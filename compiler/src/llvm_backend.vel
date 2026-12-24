@@ -1786,10 +1786,7 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
     lg.f_memcpy = ll_declare(lg, "memcpy", lg.t_ptr, ps, 3,
                              "declaring memcpy")
 
-    # the NUL-terminated view of a `str` for an `extern c` argument
-    ps[0] = lg.t_ptr
-    lg.f_cstr = ll_declare(lg, "vela_llvm_cstr", lg.t_ptr, ps, 1,
-                           "declaring vela_llvm_cstr")
+
     # the C library's own `pow`/`floor`: no wrapper, the symbol is libm's
     ps[0] = lg.t_f64
     ps[1] = lg.t_f64
@@ -4337,7 +4334,7 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                 if unpack_kind(ppk) == K_STR() {
                     # an `extern c` `str` parameter is C's `const char *`, so what
                     # crosses is a NUL-terminated copy of the bytes
-                    arg = ll_call1(lg, lg.f_cstr, arg)
+                    arg = ll_cstr_copy(lg, arg)
                 }
             }
             ps[n] = arg
