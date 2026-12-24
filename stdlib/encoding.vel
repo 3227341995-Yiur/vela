@@ -1,0 +1,187 @@
+# stdlib/encoding.vel -- lossless byte encodings with typed validation.
+#
+# Hex and standard Base64 operate on bytes, not Unicode scalars.  Decoding
+# answers `Decoded` or `Invalid` with a reason; malformed padding, digits and
+# length are not silently turned into an empty string.  URL-safe Base64 and
+# character-set decoding are separate layers and are not guessed at here.
+import str
+
+enum DecodeResult {
+    Decoded(value: str)
+    Invalid(reason: str)
+}
+
+def hex_digit(n: int) -> str {
+    return substr("0123456789abcdef", n, n + 1)
+}
+
+def hex_value(ch: str) -> int {
+    if len(ch) != 1 {
+        return -1
+    }
+    b: int = bytes_at(ch, 0)
+    if b >= 48 and b <= 57 {
+        return b - 48
+    }
+    if b >= 65 and b <= 70 {
+        return b - 55
+    }
+    if b >= 97 and b <= 102 {
+        return b - 87
+    }
+    return -1
+}
+
+def hex_encode(text: str) -> str {
+    mut out: str = ""
+    mut i: int = 0
+    while i < len(text) {
+        b: int = bytes_at(text, i)
+        out = concat(out, concat(hex_digit((b >> 4) & 15), hex_digit(b & 15)))
+        i += 1
+    }
+    return out
+}
+
+def hex_decode(text: str) -> DecodeResult {
+    if len(text) % 2 != 0 {
+        return Invalid("hex input must have an even number of digits")
+    }
+    mut out: str = ""
+    mut i: int = 0
+    while i < len(text) {
+        hi: int = hex_value(substr(text, i, i + 1))
+        lo: int = hex_value(substr(text, i + 1, i + 2))
+        if hi < 0 or lo < 0 {
+            return Invalid(concat("not a hex digit at byte ", to_str(i)))
+        }
+        out = concat(out, str.byte_of(hi * 16 + lo))
+        i += 2
+    }
+    return Decoded(out)
+}
+
+def b64_value(ch: str) -> int {
+    if len(ch) != 1 {
+        return -1
+    }
+    b: int = bytes_at(ch, 0)
+    if b >= 65 and b <= 90 {
+        return b - 65
+    }
+    if b >= 97 and b <= 122 {
+        return b - 71
+    }
+    if b >= 48 and b <= 57 {
+        return b + 4
+    }
+    if b == 43 {
+        return 62
+    }
+    if b == 47 {
+        return 63
+    }
+    return -1
+}
+
+def base64_encode(text: str) -> str {
+    alphabet: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    mut out: str = ""
+    mut i: int = 0
+    while i < len(text) {
+        a: int = bytes_at(text, i)
+        mut b: int = 0
+        mut c: int = 0
+        mut have: int = 1
+        if i + 1 < len(text) {
+            b = bytes_at(text, i + 1)
+            have = 2
+        }
+        if i + 2 < len(text) {
+            c = bytes_at(text, i + 2)
+            have = 3
+        }
+        out = concat(out, substr(alphabet, a >> 2, (a >> 2) + 1))
+        out = concat(out, substr(alphabet, ((a & 3) << 4) | (b >> 4),
+                                  (((a & 3) << 4) | (b >> 4)) + 1))
+        if have > 1 {
+            out = concat(out, substr(alphabet, ((b & 15) << 2) | (c >> 6),
+                                      (((b & 15) << 2) | (c >> 6)) + 1))
+        } else {
+            out = concat(out, "=")
+        }
+        if have > 2 {
+            out = concat(out, substr(alphabet, c & 63, (c & 63) + 1))
+        } else {
+            out = concat(out, "=")
+        }
+        i += 3
+    }
+    return out
+}
+
+def base64_decode(text: str) -> DecodeResult {
+    n: int = len(text)
+    if n % 4 != 0 {
+        return Invalid("base64 input must have a multiple of four characters")
+    }
+    mut out: str = ""
+    mut i: int = 0
+    while i < n {
+        c0: str = substr(text, i, i + 1)
+        c1: str = substr(text, i + 1, i + 2)
+        c2: str = substr(text, i + 2, i + 3)
+        c3: str = substr(text, i + 3, i + 4)
+        v0: int = b64_value(c0)
+        v1: int = b64_value(c1)
+        if v0 < 0 or v1 < 0 {
+            return Invalid(concat("invalid base64 digit at byte ", to_str(i)))
+        }
+        pad2: bool = c2 == "="
+        pad3: bool = c3 == "="
+        if pad2 {
+            if not pad3 or i + 4 != n {
+                return Invalid("base64 padding must close the final group")
+            }
+            out = concat(out, str.byte_of((v0 << 2) | (v1 >> 4)))
+        } else {
+            v2: int = b64_value(c2)
+            if v2 < 0 {
+                return Invalid(concat("invalid base64 digit at byte ", to_str(i + 2)))
+            }
+            out = concat(out, str.byte_of((v0 << 2) | (v1 >> 4)))
+            out = concat(out, str.byte_of(((v1 & 15) << 4) | (v2 >> 2)))
+            if pad3 {
+                if i + 4 != n {
+                    return Invalid("base64 padding must close the final group")
+                }
+            } else {
+                v3: int = b64_value(c3)
+                if v3 < 0 {
+                    return Invalid(concat("invalid base64 digit at byte ", to_str(i + 3)))
+                }
+                out = concat(out, str.byte_of(((v2 & 3) << 6) | v3))
+            }
+        }
+        i += 4
+    }
+    return Decoded(out)
+}
+
+def is_ok(r: DecodeResult) -> bool {
+    mut answer: bool = False
+    match r {
+        Decoded(v) { answer = True }
+        Invalid(why) { answer = False }
+    }
+    return answer
+}
+
+def error_of(r: DecodeResult) -> str {
+    mut answer: str = ""
+    match r {
+        Decoded(v) { answer = "" }
+        Invalid(why) { answer = why }
+    }
+    return answer
+}

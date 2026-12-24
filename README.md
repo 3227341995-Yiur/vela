@@ -79,5 +79,7 @@ redesign at [docs/REDESIGN.zh-CN.md](docs/REDESIGN.zh-CN.md).
 - [Architecture](docs/ARCHITECTURE.md) · [中文](docs/ARCHITECTURE.zh-CN.md)
 - [Language redesign (RFC)](docs/REDESIGN.md) · [中文](docs/REDESIGN.zh-CN.md)
 - [Full language design audit (Chinese)](docs/LANGUAGE_AUDIT.zh-CN.md)
+- [Standard-library maturity audit (Chinese)](docs/STDLIB_AUDIT.zh-CN.md)
+- [Runtime self-hosting audit (Chinese)](docs/RUNTIME_SELFHOST.zh-CN.md)
 - [Roadmap and measurement targets](docs/ROADMAP.md) · [中文](docs/ROADMAP.zh-CN.md)
 - [Contributing](CONTRIBUTING.md)

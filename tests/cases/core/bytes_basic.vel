@@ -1,0 +1,29 @@
+import bytes
+import mem
+import str
+
+def main() -> None {
+    p: int = mem.block(32)
+    if p == 0 {
+        panic("buffer allocation failed")
+    }
+    n: int = bytes.store_text(p, "hello", 32)
+    print("stored", n)
+    print("text", bytes.text_at(p, n))
+    print("partial", bytes.store_text(p, "WORLD", 4))
+    print("now", bytes.text_at(p, 5))
+
+    q: int = mem.block(2)
+    if q == 0 {
+        panic("second buffer allocation failed")
+    }
+    raw: str = concat(str.byte_of(200), str.byte_of(255))
+    print("binary stored", bytes.store_text(q, raw, 2))
+    if bytes.text_at(q, 2) == raw {
+        print("binary roundtrip ok")
+    } else {
+        print("binary roundtrip failed")
+    }
+    print("released second", mem.release(q))
+    print("released first", mem.release(p))
+}

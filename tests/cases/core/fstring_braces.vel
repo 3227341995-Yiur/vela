@@ -1,0 +1,13 @@
+# Doubled braces in an interpolated string are literal braces.  The surrounding
+# text and expressions use the same lowering as every other f-string.
+def main() -> None {
+    name: str = "vela"
+    print(f"{{literal}}")
+    print(f"{{{name}}}")
+    print(f"start {{ {name} }} end")
+    print(f"{{}}")
+    print(f"{{}} {name} }}")
+    print(f"one {1 + 2} and {{two}}")
+    print(f"{{")
+    print(f"}}")
+}

@@ -609,11 +609,9 @@ def scan_string(src: str, mut tk: Array[int, 1572864], mut cx: Ctx) -> None {
 # `f"{f(2 + 3)}"` and even `f"{upper("a")}"` -- the inner quote starts a *string
 # token*, it does not end the outer literal -- need no special case.
 #
-# What this deliberately does not have is a way to write a literal brace: `{{`
-# would have to mean `{`, and `unescape` (which is what decodes a literal chunk)
-# knows nothing about doubling, so the meaning would depend on which function read
-# the chunk.  `concat("{", ...)` is the spelling; refusing to guess is the rule
-# this compiler keeps everywhere else.
+# Doubled braces are literal braces, Python-style: the lexer emits a one-byte
+# literal chunk for one brace of the pair and skips both.  The surrounding chunks
+# are assembled by the existing lowering, so no unescape or backend case is needed.
 def scan_interp_expr(src: str, mut tk: Array[int, 1572864],
                      mut tkf: Array[float, 262144], mut cx: Ctx) -> None {
     n: int = len(src)
@@ -632,6 +630,7 @@ def scan_interp_expr(src: str, mut tk: Array[int, 1572864],
         if c == 32 or c == 9 or c == 13 {
             cx.pos += 1
         } else if c == 123 {
+
             # a `{` inside the expression: only a block can start with one, and the
             # depth counter is what keeps its `}` from ending the interpolation
             depth += 1
@@ -669,6 +668,14 @@ def scan_fstring(src: str, mut tk: Array[int, 1572864],
         if c == 92 {
             esc = 1
             cx.pos += 2
+        } else if (c == 123 or c == 125) and cx.pos + 1 < n and bytes_at(src, cx.pos + 1) == c {
+            if cx.pos > chunk {
+                push_tok(tk, cx, 4, chunk, cx.pos - chunk, 0, esc)
+            }
+            push_tok(tk, cx, 4, cx.pos, 1, 0, 0)
+            cx.pos += 2
+            chunk = cx.pos
+            esc = 0
         } else if c == 123 {
             if cx.pos > chunk {
                 push_tok(tk, cx, 4, chunk, cx.pos - chunk, 0, esc)

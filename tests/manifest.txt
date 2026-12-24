@@ -35,6 +35,7 @@ run           crlf_line_endings                        tests/cases/core/crlf_lin
 run           defer_blocks                             tests/cases/core/defer_blocks.vel
 run           dotted_types                             stdlib/examples/dotted_types.vel
 run           elif_chain                               tests/cases/core/elif_chain.vel
+run           encoding_basic                           tests/cases/core/encoding_basic.vel
 run           enum_else_arm                            tests/cases/core/enum_else_arm.vel
 run           enum_exhaustive_switch                   tests/cases/core/enum_exhaustive_switch.vel
 run           enum_field_in_struct                     tests/cases/core/enum_field_in_struct.vel
@@ -46,6 +47,7 @@ run           float_nan_compare                        tests/cases/core/float_na
 run           float_nan_print                          tests/cases/core/float_nan_print.vel
 run           fn_type                                  tests/cases/core/fn_type.vel
 run           fstring_basic                            tests/cases/core/fstring_basic.vel
+run           fstring_braces                           tests/cases/core/fstring_braces.vel
 run           fstring_call_args                        stdlib/examples/fstring_app.vel
 run           hello                                    examples/hello.vel
 run           host_roundtrip                           tests/cases/probes/host_roundtrip.vel
@@ -72,6 +74,7 @@ run           nested_family                            tests/cases/core/nested_f
 run           nested_fields                            tests/cases/core/nested_fields.vel
 run           nested_module_literals                   tests/cases/core/modules/nested_lit.vel
 run           numeric_extremes                         tests/cases/core/numeric_extremes.vel
+run           path_basic                               tests/cases/core/path_basic.vel
 run           python_floor_semantics                   tests/cases/core/python_floor_semantics.vel
 run           range_single_arg                         tests/cases/core/range_single_arg.vel
 run           range_step                               tests/cases/core/range_step.vel
@@ -102,6 +105,7 @@ run           while_with_narrowing                     tests/cases/core/while_wi
 native        addr_of_element                          tests/cases/core/addr_of_element.vel
 native        async_await                              tests/cases/core/async_await.vel
 native        async_library                            stdlib/examples/async_app.vel
+native        bytes_basic                              tests/cases/core/bytes_basic.vel
 native        extern_c_probe                           tests/cases/core/extern/extern_c_probe.vel
 native        extern_calls_as_declared                 tests/cases/probes/extern_calls_as_declared.vel
 native        extern_constant_fits_declared_kind       tests/cases/probes/extern_constant_fits_declared_kind.vel

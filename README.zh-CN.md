@@ -70,3 +70,7 @@ build/                 构建产物（已忽略）
 - [全语言设计审计](docs/LANGUAGE_AUDIT.zh-CN.md)
 - [路线图与测量目标](docs/ROADMAP.zh-CN.md) · [English](docs/ROADMAP.md)
 - [贡献指南](CONTRIBUTING.md)
+
+标准库与自举边界必须按事实看：[标准库成熟度审计](docs/STDLIB_AUDIT.zh-CN.md)、
+[运行时自举审计](docs/RUNTIME_SELFHOST.zh-CN.md)。当前运行时仍大量依赖自研 C
+实现，尚未达到完全自举；审计列出缺口和迁移顺序，不是完成声明。

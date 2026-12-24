@@ -1,0 +1,15 @@
+basename main.vel
+dirname C:\Users\vela
+extension .gz
+stem archive.tar
+dotfile ext []
+dotfile stem .profile
+combine C:\Users\vela\io.vel
+combine abs /root/config
+combine slash parent/child
+dirname drive root C:\
+root base []
+dirname root child /
+absolute drive True
+absolute slash True
+absolute relative False

@@ -1,0 +1,8 @@
+stored 5
+text hello
+partial 4
+now WORLo
+binary stored 2
+binary roundtrip ok
+released second True
+released first True

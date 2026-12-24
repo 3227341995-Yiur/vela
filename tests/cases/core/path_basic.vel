@@ -1,0 +1,19 @@
+import path
+
+def main() -> None {
+    print("basename", path.basename("C:\\Users\\vela\\main.vel"))
+    print("dirname", path.dirname("C:\\Users\\vela\\main.vel"))
+    print("extension", path.extension("archive.tar.gz"))
+    print("stem", path.stem("archive.tar.gz"))
+    print("dotfile ext", concat("[", concat(path.extension(".profile"), "]")))
+    print("dotfile stem", path.stem(".profile"))
+    print("combine", path.combine("C:\\Users\\vela", "io.vel"))
+    print("combine abs", path.combine("ignored", "/root/config"))
+    print("combine slash", path.combine("parent/", "child"))
+    print("dirname drive root", path.dirname("C:\\file.vel"))
+    print("root base", concat("[", concat(path.basename("C:\\"), "]")))
+    print("dirname root child", path.dirname("/file"))
+    print("absolute drive", path.is_absolute("C:\\x"))
+    print("absolute slash", path.is_absolute("/x"))
+    print("absolute relative", path.is_absolute("x/y"))
+}

@@ -1,0 +1,12 @@
+hex 56656c61
+hex bytes 00ff
+hex ok True
+hex bad not a hex digit at byte 0
+hex odd hex input must have an even number of digits
+b64 Zm9vYmFy
+b64 one Zg==
+b64 two Zm8=
+b64 empty []
+b64 ok True
+b64 bad invalid base64 digit at byte 4
+b64 roundtrip foobar

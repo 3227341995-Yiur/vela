@@ -1,0 +1,25 @@
+import encoding
+import str
+
+def main() -> None {
+    print("hex", encoding.hex_encode("Vela"))
+    print("hex bytes", encoding.hex_encode(concat(str.byte_of(0), str.byte_of(255))))
+    print("hex ok", encoding.is_ok(encoding.hex_decode("56656c61")))
+    print("hex bad", encoding.error_of(encoding.hex_decode("0g")))
+    print("hex odd", encoding.error_of(encoding.hex_decode("abc")))
+    print("b64", encoding.base64_encode("foobar"))
+    print("b64 one", encoding.base64_encode("f"))
+    print("b64 two", encoding.base64_encode("fo"))
+    print("b64 empty", concat("[", concat(encoding.base64_encode(""), "]")))
+    print("b64 ok", encoding.is_ok(encoding.base64_decode("Zm9vYmFy")))
+    print("b64 bad", encoding.error_of(encoding.base64_decode("Zm9v!w==")))
+    r: encoding.DecodeResult = encoding.base64_decode(encoding.base64_encode("foobar"))
+    match r {
+        Decoded(value) {
+            print("b64 roundtrip", value)
+        }
+        Invalid(reason) {
+            print("b64 roundtrip failed", reason)
+        }
+    }
+}

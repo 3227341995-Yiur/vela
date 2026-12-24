@@ -38,10 +38,10 @@ lex struct_and_methods 146748637
 parse struct_and_methods 953736762
 lex struct_value_semantics 355865368
 parse struct_value_semantics 338708065
-lex vela_lexer 16871647
-parse vela_lexer 895181308
-lex vm 872381720
-parse vm 320382223
+lex vela_lexer 119190447
+parse vela_lexer 38560069
+lex vm 961932776
+parse vm 953736681
 lex while_with_narrowing 238209595
 parse while_with_narrowing 92227595
 lex zero_div_runtime 527504479
