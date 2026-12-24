@@ -1648,6 +1648,18 @@ int64_t vshim_build_ashr(int64_t module, int64_t left, int64_t right)
     return build_int_binop(module, left, right, LLVMBuildAShr, "an integer shift right");
 }
 
+int64_t vshim_build_sdiv(int64_t module, int64_t left, int64_t right)
+{
+    clear_error();
+    return build_int_binop(module, left, right, LLVMBuildSDiv, "an integer divide");
+}
+
+int64_t vshim_build_srem(int64_t module, int64_t left, int64_t right)
+{
+    clear_error();
+    return build_int_binop(module, left, right, LLVMBuildSRem, "an integer remainder");
+}
+
 /* The three *unchecked* integer operators the language has (`&`, `|`, `^`).  They are
  * instructions rather than runtime calls on purpose: unlike `+`, `-`, `*` and `/` there
  * is no overflow to check, so the C back end emits the C operator itself and this is the

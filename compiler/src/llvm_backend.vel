@@ -1689,14 +1689,6 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
                           "declaring vela_llvm_sub_range")
     lg.f_mul = ll_declare(lg, "vela_llvm_mul_range", lg.t_i64, ps, 6,
                           "declaring vela_llvm_mul_range")
-    ps[0] = lg.t_i64
-    ps[1] = lg.t_i64
-    ps[2] = lg.t_ptr
-    ps[3] = lg.t_i32
-    lg.f_floordiv = ll_declare(lg, "vela_llvm_floor_div", lg.t_i64, ps, 4,
-                               "declaring vela_llvm_floor_div")
-    lg.f_floormod = ll_declare(lg, "vela_llvm_floor_mod", lg.t_i64, ps, 4,
-                               "declaring vela_llvm_floor_mod")
     # the array allocator: `vela_arena_alloc` re-exposed under a name the IR can
     # call (`runtime/vela_llvm_runtime.c`), because the one in
     # `runtime/vela_runtime.h` is `static`.  It returns a pointer, which is why it
@@ -3050,6 +3042,82 @@ def ll_char_at(mut lg: LG, dst: int, s: int, i: int,
     ll_at(lg, done, "positioning the builder after the string index test")
 }
 
+# Integer floor division/remainder (Python's sign rule) without a dedicated
+# runtime function.  `sdiv`/`srem` see a sanitized divisor so zero and
+# INT64_MIN / -1 never produce a poison instruction; the invalid cases then
+# branch to the exact language panic.  The sign correction is the same rule as
+# `vela_floor_div_u`/`vela_floor_mod_u`: subtract one from a truncating
+# quotient (or add the divisor to a remainder) when the signs differ.
+def ll_floor_int(mut lg: LG, a: int, b: int, is_mod: bool,
+                 path: str, line: int) -> int {
+    zero: int = ll_ck(lg, "zero", vshim_const_i64(lg.m, 0))
+    one: int = ll_ck(lg, "one", vshim_const_i64(lg.m, 1))
+    minus_one: int = ll_ck(lg, "minus one", vshim_const_i64(lg.m, 0 - 1))
+    minv: int = ll_ck(lg, "the minimum integer",
+                      vshim_const_i64(lg.m, 0 - 9223372036854775807 - 1))
+    bzero: int = ll_ck(lg, "a zero-divisor test",
+                       vshim_build_icmp(lg.m, 0, b, zero))
+    atmin: int = ll_ck(lg, "a minimum-dividend test",
+                       vshim_build_icmp(lg.m, 0, a, minv))
+    bnegone: int = ll_ck(lg, "a minus-one divisor test",
+                         vshim_build_icmp(lg.m, 0, b, minus_one))
+    overflow: int = ll_ck(lg, "a division-overflow test",
+                          vshim_build_and(lg.m, atmin, bnegone))
+    unsafe: int = ll_ck(lg, "an unsafe-divisor test",
+                        vshim_build_or(lg.m, bzero, overflow))
+    safe_b: int = ll_ck(lg, "a sanitized divisor",
+                        vshim_build_select(lg.m, unsafe, one, b))
+    q: int = ll_ck(lg, "a signed quotient", vshim_build_sdiv(lg.m, a, safe_b))
+    r: int = ll_ck(lg, "a signed remainder", vshim_build_srem(lg.m, a, safe_b))
+    rnz: int = ll_ck(lg, "a nonzero-remainder test",
+                     vshim_build_icmp(lg.m, 1, r, zero))
+    rneg: int = ll_ck(lg, "a negative-remainder test",
+                      vshim_build_icmp(lg.m, 2, r, zero))
+    bneg: int = ll_ck(lg, "a negative-divisor test",
+                      vshim_build_icmp(lg.m, 2, b, zero))
+    signs: int = ll_ck(lg, "differing-sign test",
+                       vshim_build_xor(lg.m, rneg, bneg))
+    adjust: int = ll_ck(lg, "a floor-adjustment test",
+                        vshim_build_and(lg.m, rnz, signs))
+    qminus: int = ll_ck(lg, "a decremented quotient",
+                        vshim_build_sub(lg.m, q, one))
+    qfloor: int = ll_ck(lg, "a floor quotient",
+                        vshim_build_select(lg.m, adjust, qminus, q))
+    rplus: int = ll_ck(lg, "an adjusted remainder",
+                       vshim_build_add(lg.m, r, b))
+    rfloor: int = ll_ck(lg, "a floor remainder",
+                        vshim_build_select(lg.m, adjust, rplus, r))
+    mut result: int = qfloor
+    if is_mod {
+        result = rfloor
+    }
+    here: int = lg.cur
+    done: int = ll_new(lg, "floor-done")
+    errzero: int = ll_new(lg, "floor-zero")
+    if is_mod {
+        ll_at(lg, here, "positioning the builder at the remainder-zero test")
+        ll_cbr(lg, bzero, errzero, done)
+        ll_at(lg, errzero, "positioning the builder in the remainder-zero error block")
+        ll_panic_const(lg, "remainder by zero", 8, path, line)
+        ll_br(lg, done)
+    } else {
+        ovb: int = ll_new(lg, "div-overflow-check")
+        errovf: int = ll_new(lg, "div-overflow")
+        ll_at(lg, here, "positioning the builder at the division-zero test")
+        ll_cbr(lg, bzero, errzero, ovb)
+        ll_at(lg, ovb, "positioning the builder at the division-overflow test")
+        ll_cbr(lg, overflow, errovf, done)
+        ll_at(lg, errovf, "positioning the builder in the division-overflow error block")
+        ll_panic_const(lg, "integer overflow (division)", 7, path, line)
+        ll_br(lg, done)
+        ll_at(lg, errzero, "positioning the builder in the division-zero error block")
+        ll_panic_const(lg, "division by zero", 6, path, line)
+        ll_br(lg, done)
+    }
+    ll_at(lg, done, "positioning the builder after floor division/remainder")
+    return result
+}
+
 def ll_binop(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
              flt: Array[float, 262144], src: str, path: str,
              mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
@@ -3113,11 +3181,11 @@ def ll_binop(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
         }
         if op == 20 {
             return ll_narrow(lg, lk,
-                             ll_call4(lg, lg.f_floordiv, a, b, ll_pfile(lg, path, line), const_i32(lg, line)))
+                             ll_floor_int(lg, a, b, False, path, line))
         }
         if op == 5 {
             return ll_narrow(lg, lk,
-                             ll_call4(lg, lg.f_floormod, a, b, ll_pfile(lg, path, line), const_i32(lg, line)))
+                             ll_floor_int(lg, a, b, True, path, line))
         }
         if op == 21 {
             # `x ** y` is the runtime's own power, overflow check and all: the C
@@ -4651,9 +4719,9 @@ def ll_aug(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
         } else if op == 3 {
             r = ll_call6(lg, lg.f_mul, cur, val, lo, hi, ll_pfile(lg, path, line), const_i32(lg, line))
         } else if op == 20 {
-            r = ll_call4(lg, lg.f_floordiv, cur, val, ll_pfile(lg, path, line), const_i32(lg, line))
+            r = ll_floor_int(lg, cur, val, False, path, line)
         } else if op == 5 {
-            r = ll_call4(lg, lg.f_floormod, cur, val, ll_pfile(lg, path, line), const_i32(lg, line))
+            r = ll_floor_int(lg, cur, val, True, path, line)
         } else {
             trap(path, line,
                  "this augmented operator is not compiled by the LLVM back end yet: the runtime exports no symbol for it")

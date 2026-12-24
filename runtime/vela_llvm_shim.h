@@ -383,6 +383,8 @@ int64_t vshim_build_mul(int64_t module, int64_t left, int64_t right);
 /* Unchecked LLVM integer shifts; the Vela back end checks the count itself. */
 int64_t vshim_build_shl(int64_t module, int64_t left, int64_t right);
 int64_t vshim_build_ashr(int64_t module, int64_t left, int64_t right);
+int64_t vshim_build_sdiv(int64_t module, int64_t left, int64_t right);
+int64_t vshim_build_srem(int64_t module, int64_t left, int64_t right);
 /* the three unchecked integer operators: `&`, `|`, `^` -- instructions, not calls: the
  * language checks overflow for `+ - * /` and has nothing to check here, which is why the
  * C back end emits the C operator itself */

@@ -14,7 +14,7 @@
 # int64_t -> int, int32_t -> i32, uint8_t -> u8, double -> float,
 # bool -> bool, vela_str -> str, void -> None.
 #
-# 89 declarations, in the header's order.
+# 91 declarations, in the header's order.
 # ============================================================================
 
 # Handles (modules, types, functions, blocks, values) are `int` here because
@@ -64,6 +64,8 @@ extern c def vshim_build_sub(module: int, left: int, right: int) -> int
 extern c def vshim_build_mul(module: int, left: int, right: int) -> int
 extern c def vshim_build_shl(module: int, left: int, right: int) -> int
 extern c def vshim_build_ashr(module: int, left: int, right: int) -> int
+extern c def vshim_build_sdiv(module: int, left: int, right: int) -> int
+extern c def vshim_build_srem(module: int, left: int, right: int) -> int
 extern c def vshim_build_and(module: int, left: int, right: int) -> int
 extern c def vshim_build_or(module: int, left: int, right: int) -> int
 extern c def vshim_build_xor(module: int, left: int, right: int) -> int

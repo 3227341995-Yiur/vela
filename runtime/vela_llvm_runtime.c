@@ -190,16 +190,6 @@ int64_t vela_llvm_mul_range(int64_t a, int64_t b, int64_t lo, int64_t hi,
     return vela_mul_range(a, b, lo, hi, file, line);
 }
 
-int64_t vela_llvm_floor_div(int64_t a, int64_t b, const char *file, int line)
-{
-    return vela_floor_div(a, b, file, line);
-}
-
-int64_t vela_llvm_floor_mod(int64_t a, int64_t b, const char *file, int line)
-{
-    return vela_floor_mod(a, b, file, line);
-}
-
 /* ------------------------------------------------------------------ output
  *
  * Printing is a **byte** contract, not a formatting preference: the corpus
