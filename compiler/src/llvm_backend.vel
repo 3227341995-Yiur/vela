@@ -177,8 +177,8 @@ struct LG {
     # rather than here; they sit at the *end* of this struct on purpose, because
     # `ll_zero` builds it positionally and inserting a field in the middle is a
     # miscount waiting to happen.
-    f_streq: int      # i1(ptr, ptr) -- vela_llvm_str_eq, whose two `str`s cross
-                      # by reference: a 16-byte struct does not fit a register
+    f_memcmp: int     # i32(ptr, ptr, i64) -- UCRT's byte comparison, used by the
+                      # back end's inline string equality; no custom runtime symbol
     f_sqrt: int       # f64(f64) -- the C library's own sqrt, as `<math.h>` gives it
     f_fabs: int       # f64(f64) -- likewise
     # The string builtins and the host surface, all of which take a `str` by
@@ -1703,18 +1703,15 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
     ps[0] = lg.t_i64
     lg.f_alloc = ll_declare(lg, "vela_llvm_arena_alloc", lg.t_ptr, ps, 1,
                             "declaring vela_llvm_arena_alloc")
-    # `vela_str_eq(a, b)`, which is what the C back end's `a == b` on two `str`s
-    # calls.  Both `str`s are 16-byte structs, so the Microsoft x86-64 ABI passes
-    # them **by reference** -- the same fact `vshim_fn_sret_param` exists for --
-    # and the declaration here is therefore `i1(ptr, ptr)`: the emitter hands it
-    # the addresses of the two slots the operands already live in, exactly as it
-    # hands `vela_llvm_print_str` one.  Measured rather than assumed: the corpus
-    # case `strings` is the differential that says so, and a by-value spelling
-    # here would not link.
+    # `memcmp(ptr, ptr, i64)`: the UCRT's own byte comparison.  String equality
+    # is emitted by `ll_streq` in this Vela-written backend (length check then
+    # bytes); the only external operation is the C library primitive, not a
+    # language-runtime `vela_llvm_str_eq` export.
     ps[0] = lg.t_ptr
     ps[1] = lg.t_ptr
-    lg.f_streq = ll_declare(lg, "vela_llvm_str_eq", lg.t_i1, ps, 2,
-                            "declaring vela_llvm_str_eq")
+    ps[2] = lg.t_i64
+    lg.f_memcmp = ll_declare(lg, "memcmp", lg.t_i32, ps, 3,
+                             "declaring memcmp")
     # `sqrt`/`fabs`: the C library's own symbols, under their own names, because
     # that is what the C back end's `sqrt(...)`/`fabs(...)` resolve to and the
     # corpus compares the two back ends' output byte for byte.  They are not
@@ -2306,6 +2303,16 @@ def ll_reserve_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
         return
     }
     if k == 30 {
+        # String equality merges two control-flow paths through an `i1` slot.
+        # Its storage belongs in the entry block like every other result slot,
+        # not at the expression site: a comparison inside a loop would otherwise
+        # allocate on every iteration until the stack overflowed.
+        if expr_kind(nd, ty, mem, vm, nd[e * 10 + 2]) == K_STR() {
+            if lit[e] == 0 {
+                lit[e] = ll_ck(lg, "a slot for string equality",
+                               vshim_build_alloca(lg.m, lg.t_i1, 1))
+            }
+        }
         ll_reserve_expr(lg, nd, ty, flt, src, path, mem, vm, slots, lit, nd[e * 10 + 2])
         ll_reserve_expr(lg, nd, ty, flt, src, path, mem, vm, slots, lit, nd[e * 10 + 3])
         return
@@ -2887,6 +2894,55 @@ def ll_const_text_into(mut lg: LG, dst: int, text: str, id: int) -> None {
     ll_call3(lg, lg.f_strlit, dst, g, a)
 }
 
+# `a == b` for two `str` slots, as Vela's own IR rather than a runtime export:
+# compare lengths, and only when they agree call UCRT `memcmp` over the bytes.
+# The boolean result is an `i1` alloca so both branches can write it.  This is
+# the same rule the old C helper implemented; the truth table is in the tests
+# (`strings`, `str_eq`, empty strings, embedded NUL bytes).
+def ll_streq(mut lg: LG, res: int, a: int, b: int) -> int {
+    la: int = ll_ck(lg, "the left string length",
+                    vshim_build_load(
+                        lg.m, lg.t_i64,
+                        ll_ck(lg, "the left string length field",
+                              vshim_build_gep_field(lg.m, lg.t_str, a, 1))))
+    lb: int = ll_ck(lg, "the right string length",
+                    vshim_build_load(
+                        lg.m, lg.t_i64,
+                        ll_ck(lg, "the right string length field",
+                              vshim_build_gep_field(lg.m, lg.t_str, b, 1))))
+    no: int = ll_ck(lg, "a false", vshim_const_bool(lg.m, False))
+    ll_ckst(lg, "initialising string equality to false",
+            vshim_build_store(lg.m, no, res))
+    here: int = lg.cur
+    bytesb: int = ll_new(lg, "str-eq-bytes")
+    done: int = ll_new(lg, "str-eq-done")
+    ll_at(lg, here, "positioning the builder at the string length check")
+    same_len: int = ll_ck(lg, "comparing string lengths",
+                          vshim_build_icmp(lg.m, 0, la, lb))
+    ll_cbr(lg, same_len, bytesb, done)
+    ll_at(lg, bytesb, "positioning the builder in the string bytes check")
+    da: int = ll_ck(lg, "the left string data pointer",
+                    vshim_build_load(
+                        lg.m, lg.t_ptr,
+                        ll_ck(lg, "the left string data field",
+                              vshim_build_gep_field(lg.m, lg.t_str, a, 0))))
+    db: int = ll_ck(lg, "the right string data pointer",
+                    vshim_build_load(
+                        lg.m, lg.t_ptr,
+                        ll_ck(lg, "the right string data field",
+                              vshim_build_gep_field(lg.m, lg.t_str, b, 0))))
+    mc: int = ll_call3(lg, lg.f_memcmp, da, db, la)
+    zero: int = ll_ck(lg, "a zero", vshim_const_i32(lg.m, 0))
+    same: int = ll_ck(lg, "comparing string bytes",
+                      vshim_build_icmp(lg.m, 0, mc, zero))
+    ll_ckst(lg, "storing string equality",
+            vshim_build_store(lg.m, same, res))
+    ll_br(lg, done)
+    ll_at(lg, done, "positioning the builder after the string equality")
+    return ll_ck(lg, "the string-equality result",
+                 vshim_build_load(lg.m, lg.t_i1, res))
+}
+
 def ll_binop(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
              flt: Array[float, 262144], src: str, path: str,
              mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
@@ -3040,11 +3096,11 @@ def ll_cmp(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     line: int = nd_line(nd, e)
     lk: int = expr_kind(nd, ty, mem, vm, nd[e * 10 + 2])
     if lk == K_STR() {
-        # A string comparison is a *call*, not an instruction -- a Vela `str` is a
-        # slice, and two slices are equal when their bytes are -- so this is the
-        # C back end's own `vela_str_eq(a, b)`, through the runtime symbol that
-        # already exists for it.  `!=` is the same call negated with `icmp eq` and
-        # a `false`, which is exactly the `(!vela_str_eq(a, b))` C writes.
+        # A Vela `str` is a slice, so equality compares lengths then bytes.
+        # `ll_streq` emits that directly: the integer comparisons and the UCRT
+        # `memcmp` call are instructions/calls in the program, and there is no
+        # `vela_llvm_str_eq` language-runtime entry point.  `!=` is the result
+        # negated with `icmp eq` and a `false`.
         if op != 22 and op != 23 {
             trap(path, line,
                  "only `==` and `!=` compare two `str` values, and this operator is neither")
@@ -3053,7 +3109,12 @@ def ll_cmp(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                          lit, fns, nd[e * 10 + 2])
         b: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
                          lit, fns, nd[e * 10 + 3])
-        eq: int = ll_call2(lg, lg.f_streq, a, b)
+        dst: int = lit[e]
+        if dst == 0 {
+            trap(path, line,
+                 "this string comparison was never given an entry-block result slot")
+        }
+        eq: int = ll_streq(lg, dst, a, b)
         if op == 22 {
             return eq
         }

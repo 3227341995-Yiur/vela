@@ -255,21 +255,6 @@ vela_str vela_llvm_str_lit(const char *bytes, int64_t len)
     return vela_str_lit(bytes, len);
 }
 
-vela_str vela_llvm_str_empty(void)
-{
-    return vela_str_empty();
-}
-
-int64_t vela_llvm_str_len(vela_str s)
-{
-    return s.len;
-}
-
-bool vela_llvm_str_eq(vela_str a, vela_str b)
-{
-    return vela_str_eq(a, b);
-}
-
 /* A slice, not a copy — safe for the same reason: nothing it can point at moves. */
 vela_str vela_llvm_substr(vela_str s, int64_t a, int64_t b)
 {
@@ -387,14 +372,10 @@ bool vela_llvm_write_text(vela_str path, vela_str body)
     return (bool)vela_write_text(path, body);
 }
 
-/* The three filesystem answers `stdlib/fs.vel` declares `extern c`, under the names the
- * emitted IR calls.  Each is the header's own function, so the C back end and the IR
- * back end cannot disagree about what a listing or a rename means. */
-vela_str vela_llvm_list_dir(const char *dir)
-{
-    return vela_list_dir(dir);
-}
-
+/* The two filesystem answers `stdlib/fs.vel` declares `extern c`, under the names
+ * the emitted IR calls.  Directory listing is not exported any more: it was never
+ * called by the LLVM backend or by `fs.vel` (the standard library lists through a
+ * host command until the runtime has a real result-returning listing primitive). */
 int64_t vela_llvm_file_remove(const char *path)
 {
     return vela_file_remove(path);

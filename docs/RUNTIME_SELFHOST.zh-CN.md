@@ -12,7 +12,7 @@ Vela 写、由 Vela 编译器自编译；程序每次运行、每个用户标准
 | `stdlib/*.vel` | Vela | 可见 API 和库逻辑 | 部分；其下大量基础操作仍调用 C 内建，不能单独算 |
 | `compiler/bootstrap/vela.c` | C | 由旧编译器生成的引导快照 | 只允许作 bootstrap seed；它是 C，不能当生产后端或运行时 |
 | `runtime/vela_runtime.h` | C（1488 行） | 字符串、内存区域、数组、I/O、线程、panic 等语言语义 | **否，核心缺口** |
-| `runtime/vela_llvm_runtime.c` | C（528 行） | 把头文件实现导出给 LLVM 生成码，LLVM 入口/参数/运行时符号 | **否，核心缺口**（已删去一个 bool 文本导出，见下） |
+| `runtime/vela_llvm_runtime.c` | C（509 行） | 把头文件实现导出给 LLVM 生成码，LLVM 入口/参数/运行时符号 | **否，核心缺口**（已删去 bool 文本、字符串比较和三个死导出，见下） |
 | `runtime/vela_llvm_shim.c/.h` | C（约 3465 行） | LLVM-C API 的 C ABI 绑定和编译器调用适配 | 属于 LLVM 后端的 FFI 薄边界，但应最小化、不得实现 Vela 语义 |
 | 系统库（UCRT、Windows API、`ws2_32` 等） | OS/C ABI | 内核/平台能力 | 任何原生语言都有这层外部边界，必须隔离，不算语言运行时实现 |
 
@@ -70,7 +70,7 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   不用 bool/空串冒充结果。
 - 审计文档中每一项都能指向代码和测试，不能用文档或空壳模块占位。
 
-## 已推进的第一个去 C 导出切片
+## 已推进的去 C 导出切片
 
 - `runtime/vela_llvm_runtime.c` 已删除 `vela_llvm_bool_text` 导出。
   `to_str(bool)` 现在由 Vela 写的 LLVM 后端直接生成 `True`/`False` 分支与
@@ -82,12 +82,22 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   更新到 86 个声明并校验通过。
 - bootstrap 的 C 头仍保留 `vela_bool_text` 供冷启动 seed 编译使用，这是 bootstrap
   临时路径，不是原生运行时的链接导出；生产 IR 已经不调用它。
+- `vela_llvm_str_eq` 导出也已删除。字符串 `==`/`!=` 改由 Vela 后端生成：比较
+  两个长度字段，长度一致才调用 UCRT 的 `memcmp` 比字节；结果的 `i1` 槽在入口块
+  一次性预留（修正了循环内 alloca 导致独立 lexer 栈溢出的生成错误）。这仍使用
+  不可避免的 C 库字节比较 ABI，但不再有语言运行时自己的比较符号。
+- 同时删掉没有任何 LLVM 调用方或标准库调用方的 C 运行导出：
+  `vela_llvm_str_empty`、`vela_llvm_str_len`、`vela_llvm_list_dir`。当前导出
+  从 51 个降至 47 个；本轮增量构建的 IR 不动点为 3,894,654 字节一致，独立
+  lexer 构建恢复成功，strings/fstring/to_str/concat/selfhost_fixpoint 过滤
+  验证通过。
 
 ## 配套事实
 
-- 当前 C 运行时规模：`vela_runtime.h` 1488 行、`vela_llvm_runtime.c` 528 行、
+- 当前 C 运行时规模：`vela_runtime.h` 1488 行、`vela_llvm_runtime.c` 509 行、
   `vela_llvm_shim.c`/`.h` 约 3465 行；bootstrap seed 是约 136 万字节的 C 快照。
 - 这轮**没有**完成 C 运行时移除，也没有提交网络实现；已提交的 `bytes`/
   `encoding`/`path` 是 Vela 源码基础模块，仍调用现有内建，不能当作运行时自举
-  完成。去 C 导出只完成 bool 文本这一个切片，后续仍需按符号清单迁移字符串、
+完成。去 C 导出目前只完成 bool 文本和字符串相等这两个切片、并删掉三个死导出，
+后续仍需按符号清单迁移字符串的分配/拼接/切片、内存、
   内存、IO、线程和扩展操作系统能力。
