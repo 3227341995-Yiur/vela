@@ -247,25 +247,6 @@ vela_str vela_llvm_concat(vela_str a, vela_str b)
     return vela_concat(a, b);
 }
 
-/* ---------------------------------------------------------- checked indexing
- *
- * Keeping these as functions rather than emitting the comparison inline is
- * deliberate: the failure message, the exit status and the panic path are the
- * language's, and only one place should decide what an out-of-range index means. */
-
-int64_t vela_llvm_bytes_at(vela_str s, int64_t i, const char *file, int line)
-{
-    return vela_bytes_at(s, i, file, line);
-}
-
-/* `s[i]`: one byte of a string as a one-byte `str`.  The check, the message and
- * the exit status are the header's, so the C back end and the IR back end cannot
- * disagree about what an out-of-range character index means. */
-vela_str vela_llvm_str_at(vela_str s, int64_t i, const char *file, int line)
-{
-    return vela_str_at(s, i, file, line);
-}
-
 /* `to_str` on an int: the header's spelling under a name IR can call.  Bool
  * text is emitted as control flow and literal globals by the Vela-written
  * back end, so there is no `vela_llvm_bool_text` export here any more. */

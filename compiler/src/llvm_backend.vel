@@ -1789,25 +1789,6 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
     ps[0] = lg.t_ptr
     lg.f_runcmd = ll_declare(lg, "vela_llvm_run_command", lg.t_i64, ps, 1,
                              "declaring vela_llvm_run_command")
-    ps[0] = lg.t_ptr
-    ps[1] = lg.t_i64
-    ps[2] = lg.t_ptr
-    ps[3] = lg.t_i32
-    lg.f_bytes = ll_declare(lg, "vela_llvm_bytes_at", lg.t_i64, ps, 4,
-                            "declaring vela_llvm_bytes_at")
-    # `s[i]`: the same "returns a str through a hidden pointer" shape `substr` has,
-    # plus the source location `vela_bounds_check` already carries, because a
-    # character index out of range is a panic in both back ends and the message has
-    # to name the program's own line in both of them.
-    ps[0] = lg.t_ptr
-    ps[1] = lg.t_ptr
-    ps[2] = lg.t_i64
-    ps[3] = lg.t_ptr
-    ps[4] = lg.t_i32
-    lg.f_strat = ll_declare(lg, "vela_llvm_str_at", lg.t_void, ps, 5,
-                            "declaring vela_llvm_str_at")
-    ll_ckst(lg, "the sret on vela_llvm_str_at",
-            vshim_fn_sret_param(lg.f_strat, 0, lg.t_str))
     # `to_str` on an int: a str result written through the hidden pointer, so the
     # declaration is the two-argument shape `concat` has minus the second string.
     ps[0] = lg.t_ptr
@@ -3017,6 +2998,58 @@ def ll_shift_int(mut lg: LG, a: int, b: int, left: bool,
     return res
 }
 
+# `bytes_at(s, i, file, line)` reads one unsigned byte after the same generic
+# bounds check array indexing uses.  The check and panic wording stay in the
+# one shared bounds entry; the GEP/load/zero-extension are emitted here.
+def ll_bytes_at(mut lg: LG, s: int, i: int, path: str, line: int) -> int {
+    ln: int = ll_ck(lg, "a string's length",
+                    vshim_build_load(
+                        lg.m, lg.t_i64,
+                        ll_ck(lg, "a string's length field",
+                              vshim_build_gep_field(lg.m, lg.t_str, s, 1))))
+    ll_call4(lg, lg.f_bounds, i, ln, ll_pfile(lg, path, line), const_i32(lg, line))
+    d: int = ll_ck(lg, "a string's data pointer",
+                   vshim_build_load(
+                       lg.m, lg.t_ptr,
+                       ll_ck(lg, "a string's data field",
+                             vshim_build_gep_field(lg.m, lg.t_str, s, 0))))
+    p: int = ll_ck(lg, "a byte address",
+                   vshim_build_gep(lg.m, lg.t_i8, d, i))
+    b: int = ll_ck(lg, "a raw byte", vshim_build_load(lg.m, lg.t_i8, p))
+    return ll_ck(lg, "a byte widened to int", vshim_build_zext(lg.m, lg.t_i64, b))
+}
+
+# `s[i]` as a one-byte `str`, without a dedicated C export.  An invalid index
+# takes the same `index out of range for this string` panic at the source
+# location; a valid one is the ordinary `substr(s, i, i + 1)` over the slot
+# already reserved in the entry block.
+def ll_char_at(mut lg: LG, dst: int, s: int, i: int,
+               path: str, line: int) -> None {
+    ln: int = ll_ck(lg, "a string's length",
+                    vshim_build_load(
+                        lg.m, lg.t_i64,
+                        ll_ck(lg, "a string's length field",
+                              vshim_build_gep_field(lg.m, lg.t_str, s, 1))))
+    # Unsigned `i >= length` rejects negative indices as well as past-the-end.
+    bad: int = ll_ck(lg, "a string index range test",
+                     vshim_build_icmp(lg.m, 9, i, ln))
+    here: int = lg.cur
+    errb: int = ll_new(lg, "str-index")
+    okb: int = ll_new(lg, "str-index-ok")
+    done: int = ll_new(lg, "str-index-done")
+    ll_at(lg, here, "positioning the builder at the string index check")
+    ll_cbr(lg, bad, errb, okb)
+    ll_at(lg, errb, "positioning the builder in the string index error block")
+    ll_panic_const(lg, "index out of range for this string", 5, path, line)
+    ll_br(lg, done)
+    ll_at(lg, okb, "positioning the builder in the string index success block")
+    one: int = ll_ck(lg, "one", vshim_const_i64(lg.m, 1))
+    end: int = ll_ck(lg, "the one-byte end index", vshim_build_add(lg.m, i, one))
+    ll_call4(lg, lg.f_substr, dst, s, i, end)
+    ll_br(lg, done)
+    ll_at(lg, done, "positioning the builder after the string index test")
+}
+
 def ll_binop(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
              flt: Array[float, 262144], src: str, path: str,
              mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
@@ -3645,7 +3678,7 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                              lit, fns, a1)
             i: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
                              lit, fns, nd_nx(nd, a1))
-            return ll_call4(lg, lg.f_bytes, s, i, ll_pfile(lg, path, nd_line(nd, e)), const_i32(lg, nd_line(nd, e)))
+            return ll_bytes_at(lg, s, i, path, nd_line(nd, e))
         }
         if b == B_ADDR() {
             return ll_addr_of(lg, nd, ty, flt, src, path, mem, vm, slots,
@@ -4185,15 +4218,11 @@ def ll_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                 trap(path, nd_line(nd, e),
                      "this character's result was never given a slot in the entry block")
             }
-            mut cargs: Array[int, 16]
-            cargs[0] = dst
-            cargs[1] = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
-                               lit, fns, nd[e * 10 + 1])
-            cargs[2] = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
-                               lit, fns, nd[e * 10 + 2])
-            cargs[3] = ll_pfile(lg, path, nd_line(nd, e))
-            cargs[4] = const_i32(lg, nd_line(nd, e))
-            ll_call_n(lg, lg.f_strat, cargs, 5)
+            cs: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                              lit, fns, nd[e * 10 + 1])
+            ci: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                              lit, fns, nd[e * 10 + 2])
+            ll_char_at(lg, dst, cs, ci, path, nd_line(nd, e))
             return dst
         }
         ep: int = ll_index_addr(lg, nd, ty, flt, src, path, mem, vm, slots,
