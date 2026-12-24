@@ -241,8 +241,8 @@ struct LG {
     # `vela_str_at` under a name IR can call.  Appended here for the reason the
     # comment above `f_fit_u8` gives: `ll_zero` builds this record positionally.
     f_strat: int
-    # `to_str`: `vela_llvm_int_text(i64) -> str` and `vela_llvm_bool_text(i64) -> str`,
-    # both through the hidden pointer a `str` result always uses.
+    # `to_str` on an int still calls the header's text helper.  Bool text is
+    # emitted by the back end and its slot is kept zero so LG does not move.
     f_inttext: int
     f_booltext: int
     # sync f(x) / wait h: the two runtime calls the builtins lower to
@@ -1810,19 +1810,14 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
                             "declaring vela_llvm_str_at")
     ll_ckst(lg, "the sret on vela_llvm_str_at",
             vshim_fn_sret_param(lg.f_strat, 0, lg.t_str))
-    # `to_str` on an int and on a bool: a str result written through the hidden
-    # pointer, so the declaration is the same two-argument shape `concat` has minus
-    # the second string.
+    # `to_str` on an int: a str result written through the hidden pointer, so the
+    # declaration is the two-argument shape `concat` has minus the second string.
     ps[0] = lg.t_ptr
     ps[1] = lg.t_i64
     lg.f_inttext = ll_declare(lg, "vela_llvm_int_text", lg.t_void, ps, 2,
                               "declaring vela_llvm_int_text")
     ll_ckst(lg, "the sret on vela_llvm_int_text",
             vshim_fn_sret_param(lg.f_inttext, 0, lg.t_str))
-    lg.f_booltext = ll_declare(lg, "vela_llvm_bool_text", lg.t_void, ps, 2,
-                               "declaring vela_llvm_bool_text")
-    ll_ckst(lg, "the sret on vela_llvm_bool_text",
-            vshim_fn_sret_param(lg.f_booltext, 0, lg.t_str))
     # the narrow-store check: i64(i64, ptr, i32), shared with the C back end
     ps[0] = lg.t_i64
     ps[1] = lg.t_ptr
@@ -2876,6 +2871,22 @@ def ll_lit_into(mut lg: LG, dst: int, nd: Array[int, 1310720],
     ll_call3(lg, lg.f_strlit, dst, g, a)
 }
 
+# A string the emitter itself needs, rather than one written in the program.
+# The shim's `.t<id>` name is disjoint from source literal `.s<node>` names, and
+# construction of the value goes through the same string-literal slot call as
+# source text.  This is how bool formatting gets its two words without a C
+# runtime entry point.
+def ll_const_text_into(mut lg: LG, dst: int, text: str, id: int) -> None {
+    if not ll_buf(text) {
+        ll_fail(lg, "handing a compiler string constant to the shim")
+    }
+    g: int = ll_ck(lg, "a compiler string constant",
+                   vshim_string_constant_buf(lg.m, id))
+    a: int = ll_ck(lg, "the compiler string's length",
+                   vshim_const_i64(lg.m, len(text)))
+    ll_call3(lg, lg.f_strlit, dst, g, a)
+}
+
 def ll_binop(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
              flt: Array[float, 262144], src: str, path: str,
              mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
@@ -3570,15 +3581,22 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                 return se
             }
             if ak2 == K_BOOL() {
-                # a bool is an i1 here and the runtime takes an i64, and `ll_wide`
-                # does not cover that pair (it widens the narrow *integer* kinds),
-                # so the zero-extension is written out -- `zext i1 to i64` is exactly
-                # the true/false the C back end passes as 1/0.
-                mut args3: Array[int, 16]
-                args3[0] = se
-                args3[1] = ll_ck(lg, "widening a bool to an int",
-                                 vshim_build_zext(lg.m, lg.t_i64, v2))
-                ll_call_n(lg, lg.f_booltext, args3, 2)
+                # Vela writes `True` and `False` itself.  The two constant
+                # globals hold exactly those bytes; the only remaining runtime
+                # operation is the ordinary string-slot literal construction.
+                here: int = lg.cur
+                tb: int = ll_new(lg, "bool-true")
+                fb: int = ll_new(lg, "bool-false")
+                jb: int = ll_new(lg, "bool-text-join")
+                ll_at(lg, here, "positioning the builder at a boolean text test")
+                ll_cbr(lg, v2, tb, fb)
+                ll_at(lg, tb, "positioning the builder in the True text block")
+                ll_const_text_into(lg, se, "True", 1)
+                ll_br(lg, jb)
+                ll_at(lg, fb, "positioning the builder in the False text block")
+                ll_const_text_into(lg, se, "False", 2)
+                ll_br(lg, jb)
+                ll_at(lg, jb, "positioning the builder after boolean text")
                 return se
             }
             trap(path, nd_line(nd, e),
@@ -5275,4 +5293,3 @@ def ll_emit_object(nd: Array[int, 1310720], ty: Array[int, 262144],
     }
     ll_ckst(lg, "writing the object file", vshim_emit_object_buf(lg.m))
 }
-

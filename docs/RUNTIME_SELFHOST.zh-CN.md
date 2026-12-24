@@ -12,8 +12,8 @@ Vela 写、由 Vela 编译器自编译；程序每次运行、每个用户标准
 | `stdlib/*.vel` | Vela | 可见 API 和库逻辑 | 部分；其下大量基础操作仍调用 C 内建，不能单独算 |
 | `compiler/bootstrap/vela.c` | C | 由旧编译器生成的引导快照 | 只允许作 bootstrap seed；它是 C，不能当生产后端或运行时 |
 | `runtime/vela_runtime.h` | C（1488 行） | 字符串、内存区域、数组、I/O、线程、panic 等语言语义 | **否，核心缺口** |
-| `runtime/vela_llvm_runtime.c` | C（531 行） | 把头文件实现导出给 LLVM 生成码，LLVM 入口/参数/运行时符号 | **否，核心缺口** |
-| `runtime/vela_llvm_shim.c/.h` | C（约 3400 行） | LLVM-C API 的 C ABI 绑定和编译器调用适配 | 属于 LLVM 后端的 FFI 薄边界，但应最小化、不得实现 Vela 语义 |
+| `runtime/vela_llvm_runtime.c` | C（528 行） | 把头文件实现导出给 LLVM 生成码，LLVM 入口/参数/运行时符号 | **否，核心缺口**（已删去一个 bool 文本导出，见下） |
+| `runtime/vela_llvm_shim.c/.h` | C（约 3465 行） | LLVM-C API 的 C ABI 绑定和编译器调用适配 | 属于 LLVM 后端的 FFI 薄边界，但应最小化、不得实现 Vela 语义 |
 | 系统库（UCRT、Windows API、`ws2_32` 等） | OS/C ABI | 内核/平台能力 | 任何原生语言都有这层外部边界，必须隔离，不算语言运行时实现 |
 
 编译器自己生成的 LLVM IR 调用 `vela_llvm_*` 运行时符号；bootstrap seed 也是 C。
@@ -70,10 +70,24 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   不用 bool/空串冒充结果。
 - 审计文档中每一项都能指向代码和测试，不能用文档或空壳模块占位。
 
+## 已推进的第一个去 C 导出切片
+
+- `runtime/vela_llvm_runtime.c` 已删除 `vela_llvm_bool_text` 导出。
+  `to_str(bool)` 现在由 Vela 写的 LLVM 后端直接生成 `True`/`False` 分支与
+  常量字符串（IR 中的 `.t1`/`.t2` 全局、普通 string-slot 构造），不再链接 C
+  运行时的 bool 格式化符号。实测生成的样本 IR 中 `bool_text` 提及为 0，原生
+  runtime 对象的符号表里也没有该定义。
+- 为此只在 LLVM-C 薄 shim 中加了一个 `vshim_string_constant_buf(module,id)`
+  加全局常量的 ABI 助手；它不实现 Vela 语义。`tools/gen-shim-decls.ps1` 已
+  更新到 86 个声明并校验通过。
+- bootstrap 的 C 头仍保留 `vela_bool_text` 供冷启动 seed 编译使用，这是 bootstrap
+  临时路径，不是原生运行时的链接导出；生产 IR 已经不调用它。
+
 ## 配套事实
 
-- 当前 C 运行时规模：`vela_runtime.h` 1488 行、`vela_llvm_runtime.c` 531 行、
-  `vela_llvm_shim.c`/`.h` 约 3400 行；bootstrap seed 是 19023 行 C。
-- 这轮**没有**完成 C 运行时移除，也没有提交网络实现；只保留了用 Vela 写的新
-  `bytes`/`encoding`/`path` 基础模块与 f-string 花括号修复，并明确它们仍调用
-  现有内建，因此不能当作运行时自举完成。
+- 当前 C 运行时规模：`vela_runtime.h` 1488 行、`vela_llvm_runtime.c` 528 行、
+  `vela_llvm_shim.c`/`.h` 约 3465 行；bootstrap seed 是约 136 万字节的 C 快照。
+- 这轮**没有**完成 C 运行时移除，也没有提交网络实现；已提交的 `bytes`/
+  `encoding`/`path` 是 Vela 源码基础模块，仍调用现有内建，不能当作运行时自举
+  完成。去 C 导出只完成 bool 文本这一个切片，后续仍需按符号清单迁移字符串、
+  内存、IO、线程和扩展操作系统能力。

@@ -657,6 +657,11 @@ int64_t vshim_fn_define_buf(int64_t module, int64_t signature_type);
  * returned handle is the identity; the name is a debugging aid. */
 int64_t vshim_string_global_buf(int64_t module, int64_t index);
 
+/* The same, for a constant the *emitter itself* needs (not an AST literal):
+ * the bytes are the buffer and the name suffix is `.t<id>`.  The `.t` prefix
+ * keeps it disjoint from every source literal's `.s<node>` name. */
+int64_t vshim_string_constant_buf(int64_t module, int64_t id);
+
 /* `vshim_block_append(buffer as the block name, ...)`. */
 int64_t vshim_block_append_buf(int64_t module, int64_t function);
 

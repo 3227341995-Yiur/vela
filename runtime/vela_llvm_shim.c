@@ -2696,6 +2696,24 @@ int64_t vshim_string_global_buf(int64_t module, int64_t index)
     return vshim_string_global(module, vela_str_lit(name, (int64_t)n), buffer_as_str());
 }
 
+int64_t vshim_string_constant_buf(int64_t module, int64_t id)
+{
+    char name[64];
+    int n;
+
+    clear_error();
+    if (id < 0) {
+        fail("a constant string id cannot be negative (%lld)", (long long)id);
+        return 0;
+    }
+    n = snprintf(name, sizeof name, ".t%lld", (long long)id);
+    if (n <= 0 || (size_t)n >= sizeof name) {
+        fail("could not name the constant string at id %lld", (long long)id);
+        return 0;
+    }
+    return vshim_string_global(module, vela_str_lit(name, (int64_t)n), buffer_as_str());
+}
+
 int64_t vshim_block_append_buf(int64_t module, int64_t function)
 {
     return vshim_block_append(module, function, buffer_as_str());
