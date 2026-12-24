@@ -287,3 +287,5 @@ panic         pow_negative                           tests/cases/core/pow_negati
 panic         pow_overflow                           tests/cases/core/pow_overflow.vel
 
 run           to_str_extremes                            tests/cases/core/to_str_extremes.vel
+
+run           encoding_utf8                           tests/cases/core/encoding_utf8.vel

@@ -1,0 +1,21 @@
+ascii valid True
+ascii count 4
+euro valid True
+euro count 1
+face count 1
+max valid True
+nul count 2
+overlong2 invalid UTF-8 lead byte at byte 0
+overlong3 invalid UTF-8 continuation byte at byte 1
+surrogate invalid UTF-8 continuation byte at byte 1
+above invalid UTF-8 continuation byte at byte 1
+truncated truncated UTF-8 sequence at byte 0
+badcont invalid UTF-8 continuation byte at byte 1
+invalid count -1
+encode A 41
+encode eacute c3a9
+encode euro e282ac
+encode face f09f9880
+encode max f48fbfbf
+encode surrogate error: not a Unicode scalar value
+encode above error: not a Unicode scalar value
