@@ -1193,6 +1193,9 @@ def ev_int_text(n: int) -> str {
     if n == 0 {
         return "0"
     }
+    if n == 0 - 9223372036854775807 - 1 {
+        return "-9223372036854775808"
+    }
     mut v: int = n
     mut neg: bool = False
     if v < 0 {

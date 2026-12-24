@@ -90,10 +90,13 @@ def ck_kind_name(k: int) -> str {
 
 def ck_int_text(v: int) -> str {
     # messages quote numbers, and Vela has no `str(int)`: emit_int writes to
-    # stdout, so the digits are formatted here.  -9223372036854775808 is the one
-    # value whose magnitude does not fit the positive side.
+    # stdout, so the digits are formatted here.
     if v == 0 {
         return "0"
+    }
+    # The one value whose magnitude does not fit the positive side.
+    if v == 0 - 9223372036854775807 - 1 {
+        return "-9223372036854775808"
     }
     neg: bool = v < 0
     mut n: int = v

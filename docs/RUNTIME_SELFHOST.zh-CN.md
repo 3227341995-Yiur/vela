@@ -12,7 +12,7 @@ Vela 写、由 Vela 编译器自编译；程序每次运行、每个用户标准
 | `stdlib/*.vel` | Vela | 可见 API 和库逻辑 | 部分；其下大量基础操作仍调用 C 内建，不能单独算 |
 | `compiler/bootstrap/vela.c` | C | 由旧编译器生成的引导快照 | 只允许作 bootstrap seed；它是 C，不能当生产后端或运行时 |
 | `runtime/vela_runtime.h` | C（1488 行） | 字符串、内存区域、数组、I/O、线程、panic 等语言语义 | **否，核心缺口** |
-| `runtime/vela_llvm_runtime.c` | C（398 行） | 把头文件实现导出给 LLVM 生成码，LLVM 入口/参数/运行时符号 | **否，核心缺口**（已删去 bool 文本、字符串比较、abs/移位、floor 除法取余、字节/字符索引、边界/窄化检查、range 加/减/乘、幂运算、str→C 串转换、字面量/切片/拼接 export 和三个死导出，见下） |
+| `runtime/vela_llvm_runtime.c` | C（393 行） | 把头文件实现导出给 LLVM 生成码，LLVM 入口/参数/运行时符号 | **否，核心缺口**（已删去 bool 文本、字符串比较、abs/移位、floor 除法取余、字节/字符索引、边界/窄化检查、range 加/减/乘、幂运算、str→C 串转换、字面量/切片/拼接、整数十进制文本 export 和三个死导出，见下） |
 | `runtime/vela_llvm_shim.c/.h` | C（约 3465 行） | LLVM-C API 的 C ABI 绑定和编译器调用适配 | 属于 LLVM 后端的 FFI 薄边界，但应最小化、不得实现 Vela 语义 |
 | 系统库（UCRT、Windows API、`ws2_32` 等） | OS/C ABI | 内核/平台能力 | 任何原生语言都有这层外部边界，必须隔离，不算语言运行时实现 |
 
@@ -145,14 +145,24 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   不动点 16,430,299 字节一致。strings/builtin_str_low/fstring_basic/
   to_str_builtin/array_of_str/str_substr_bounds/extern_str/string_escapes/
   str_index_out_of_range/selfhost_fixpoint 过滤通过。
+- `vela_llvm_int_text` 导出也已删除。Vela 后端生成十进制文本循环：入口块保存
+  magnitude/accumulator，`sdiv/srem 10` 取数字，复用已内联的 `substr`/`concat`；
+  `0` 与 `INT64_MIN` 走常量分支。C 导出从 31 个降至 30 个，文件缩到 393 行。
+  这一步同时暴露并修复了两个已有 Vela 版格式化器的真实 `INT64_MIN` 溢出 bug：
+  `interpreter.vel` 的 `ev_int_text`（`0 - v` panic）与 `checker.vel` 的
+  `ck_int_text`（注释声称处理但代码没处理）。新增 `to_str_extremes` 并登记，
+  覆盖 `INT64_MIN`/`INT64_MAX`/`-1`/大正数，编译+解释器通过；`to_str_builtin`、
+  数组越界动态消息、`selfhost_fixpoint` 也通过。**待优化**：该 multi-block helper
+  在每个调用点内联，使 IR 从 16,430,299 增到 40,278,926 字节（仍 fixpoint 一致，
+  构建约 2 分钟）；后续应去重为单份生成函数，目前不把它说成成熟性能状态。
 
 ## 配套事实
 
-- 当前 C 运行时规模：`vela_runtime.h` 1488 行、`vela_llvm_runtime.c` 398 行、
-  实际 C 导出 31 个（包括指针返回的 arena_alloc；此前统计漏算两个指针符号）；
+- 当前 C 运行时规模：`vela_runtime.h` 1488 行、`vela_llvm_runtime.c` 393 行、
+  实际 C 导出 30 个（包括指针返回的 arena_alloc；此前统计漏算两个指针符号）；
   `vela_llvm_shim.c`/`.h` 约 3465 行；bootstrap seed 是约 136 万字节的 C 快照。
 - 这轮**没有**完成 C 运行时移除，也没有提交网络实现；已提交的 `bytes`/
   `encoding`/`path` 是 Vela 源码基础模块，仍调用现有内建，不能当作运行时自举
   完成。去 C 导出目前完成 bool 文本、字符串相等、abs/移位、floor 除法取余、
-  字节/字符索引、边界/窄化检查、checked add/sub/mul、整数幂、str→C 串转换、字面量/切片/拼接十二个迁移点，并删掉三个死导出；后续仍需按清单迁移字符串的
+  字节/字符索引、边界/窄化检查、checked add/sub/mul、整数幂、str→C 串转换、字面量/切片/拼接、整数文本十三个迁移点，并删掉三个死导出；后续仍需按清单迁移字符串的
   分配/拼接/切片、内存、IO、线程和扩展操作系统能力。

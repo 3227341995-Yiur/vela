@@ -180,11 +180,6 @@ void vela_llvm_print_nl(void)         { vela_print_nl(); }
 /* `to_str` on an int: the header's spelling under a name IR can call.  Bool
  * text is emitted as control flow and literal globals by the Vela-written
  * back end, so there is no `vela_llvm_bool_text` export here any more. */
-vela_str vela_llvm_int_text(int64_t v)
-{
-    return vela_int_text(v);
-}
-
 vela_str vela_llvm_arg(int64_t i, const char *file, int line)
 {
     return vela_arg(i, file, line);

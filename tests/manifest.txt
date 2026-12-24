@@ -285,3 +285,5 @@ fixpoint      selfhost_fixpoint                        build/compiler.vel
 run           pow_operator                           tests/cases/llvm/pow_operator.vel
 panic         pow_negative                           tests/cases/core/pow_negative.vel
 panic         pow_overflow                           tests/cases/core/pow_overflow.vel
+
+run           to_str_extremes                            tests/cases/core/to_str_extremes.vel

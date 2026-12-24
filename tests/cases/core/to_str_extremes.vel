@@ -1,0 +1,7 @@
+# Whole signed-64-bit range and a large positive value for `to_str`.
+def main() -> None {
+    print(to_str(0 - 9223372036854775807 - 1))
+    print(to_str(9223372036854775807))
+    print(to_str(0 - 1))
+    print(to_str(1234567890123456789))
+}

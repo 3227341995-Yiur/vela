@@ -1757,10 +1757,6 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
     # declaration is the two-argument shape `concat` has minus the second string.
     ps[0] = lg.t_ptr
     ps[1] = lg.t_i64
-    lg.f_inttext = ll_declare(lg, "vela_llvm_int_text", lg.t_void, ps, 2,
-                              "declaring vela_llvm_int_text")
-    ll_ckst(lg, "the sret on vela_llvm_int_text",
-            vshim_fn_sret_param(lg.f_inttext, 0, lg.t_str))
     # A constant C-string message plus this generic panic entry replace the
     # checked helpers for abs/shift; the message and branch are Vela-generated.
     ps[0] = lg.t_ptr
@@ -2998,6 +2994,101 @@ def ll_substr_into(mut lg: LG, dst: int, s: int, a: int, b: int) -> None {
     ll_set_str_slice(lg, dst, off, outn)
 }
 
+# Decimal formatting of `v` into the supplied str slot, without a C runtime
+# helper.  Entry-block slots hold loop state across the generated loop body;
+# the digit string is fed through the already-inlined substring/concatenation
+# lowerings.  Zero and INT64_MIN are the two cases the negation cannot cover
+# safely with wrapping int64 arithmetic, so they take constant-string branches.
+def ll_int_text_into(mut lg: LG, dst: int, v: int) -> None {
+    digits: int = ll_ck(lg, "an integer digit table slot",
+                        vshim_build_entry_alloca(lg.m, lg.t_str, 8))
+    minus: int = ll_ck(lg, "a negative sign slot",
+                       vshim_build_entry_alloca(lg.m, lg.t_str, 8))
+    empty: int = ll_ck(lg, "an empty string slot",
+                       vshim_build_entry_alloca(lg.m, lg.t_str, 8))
+    mintext: int = ll_ck(lg, "a minimum integer text slot",
+                         vshim_build_entry_alloca(lg.m, lg.t_str, 8))
+    acc: int = ll_ck(lg, "an integer text accumulator slot",
+                     vshim_build_entry_alloca(lg.m, lg.t_str, 8))
+    mag: int = ll_ck(lg, "an integer magnitude slot",
+                     vshim_build_entry_alloca(lg.m, lg.t_i64, 8))
+    digit: int = ll_ck(lg, "an integer digit slot",
+                       vshim_build_entry_alloca(lg.m, lg.t_str, 8))
+    tmp: int = ll_ck(lg, "an integer digit concatenation slot",
+                     vshim_build_entry_alloca(lg.m, lg.t_str, 8))
+    ll_const_text_into(lg, digits, "0123456789", 20)
+    ll_const_text_into(lg, minus, "-", 22)
+    ll_const_text_into(lg, empty, "", 21)
+    ll_const_text_into(lg, mintext, "-9223372036854775808", 23)
+    edata: int = ll_str_ptr(lg, empty)
+    elen: int = ll_str_len(lg, empty)
+    ll_set_str_slice(lg, acc, edata, elen)
+    z: int = ll_ck(lg, "zero", vshim_const_i64(lg.m, 0))
+    one: int = ll_ck(lg, "one", vshim_const_i64(lg.m, 1))
+    ten: int = ll_ck(lg, "ten", vshim_const_i64(lg.m, 10))
+    minv: int = ll_ck(lg, "the minimum integer",
+                      vshim_const_i64(lg.m, 0 - 9223372036854775807 - 1))
+    iszero: int = ll_ck(lg, "a zero integer test", vshim_build_icmp(lg.m, 0, v, z))
+    ismin: int = ll_ck(lg, "a minimum integer test", vshim_build_icmp(lg.m, 0, v, minv))
+    neg: int = ll_ck(lg, "a negative integer test", vshim_build_icmp(lg.m, 2, v, z))
+    here: int = lg.cur
+    zb: int = ll_new(lg, "inttext-zero")
+    nz: int = ll_new(lg, "inttext-nonzero")
+    minb: int = ll_new(lg, "inttext-min")
+    normal: int = ll_new(lg, "inttext-normal")
+    loop: int = ll_new(lg, "inttext-loop")
+    body: int = ll_new(lg, "inttext-body")
+    done: int = ll_new(lg, "inttext-done")
+    negb: int = ll_new(lg, "inttext-negative")
+    posb: int = ll_new(lg, "inttext-positive")
+    fin: int = ll_new(lg, "inttext-return")
+    ll_at(lg, here, "positioning the builder at the integer text zero test")
+    ll_cbr(lg, iszero, zb, nz)
+    ll_at(lg, zb, "positioning the builder at the zero integer text")
+    ll_const_text_into(lg, dst, "0", 24)
+    ll_br(lg, fin)
+    ll_at(lg, nz, "positioning the builder at the minimum integer test")
+    ll_cbr(lg, ismin, minb, normal)
+    ll_at(lg, minb, "positioning the builder at the minimum integer text")
+    ll_const_text_into(lg, dst, "-9223372036854775808", 23)
+    ll_br(lg, fin)
+    ll_at(lg, normal, "positioning the builder at normal integer formatting")
+    negated: int = ll_ck(lg, "a negated integer", vshim_build_sub(lg.m, z, v))
+    magnitude: int = ll_ck(lg, "an unsigned magnitude",
+                           vshim_build_select(lg.m, neg, negated, v))
+    ll_ckst(lg, "initialising an integer magnitude", vshim_build_store(lg.m, magnitude, mag))
+    ll_br(lg, loop)
+    ll_at(lg, loop, "positioning the builder at the integer digit loop test")
+    mv: int = ll_ck(lg, "loading an integer magnitude",
+                    vshim_build_load(lg.m, lg.t_i64, mag))
+    more: int = ll_ck(lg, "a remaining digit test", vshim_build_icmp(lg.m, 4, mv, z))
+    ll_cbr(lg, more, body, done)
+    ll_at(lg, body, "positioning the builder in the integer digit body")
+    mv2: int = ll_ck(lg, "loading an integer magnitude to divide",
+                     vshim_build_load(lg.m, lg.t_i64, mag))
+    d: int = ll_ck(lg, "an integer digit", vshim_build_srem(lg.m, mv2, ten))
+    nextm: int = ll_ck(lg, "a shortened integer magnitude", vshim_build_sdiv(lg.m, mv2, ten))
+    ll_ckst(lg, "storing a shortened integer magnitude", vshim_build_store(lg.m, nextm, mag))
+    de: int = ll_ck(lg, "a digit end index", vshim_build_add(lg.m, d, one))
+    ll_substr_into(lg, digit, digits, d, de)
+    ll_concat_into(lg, tmp, digit, acc)
+    td: int = ll_str_ptr(lg, tmp)
+    tl: int = ll_str_len(lg, tmp)
+    ll_set_str_slice(lg, acc, td, tl)
+    ll_br(lg, loop)
+    ll_at(lg, done, "positioning the builder after the integer digit loop")
+    ll_cbr(lg, neg, negb, posb)
+    ll_at(lg, negb, "positioning the builder at the negative integer sign")
+    ll_concat_into(lg, dst, minus, acc)
+    ll_br(lg, fin)
+    ll_at(lg, posb, "positioning the builder at the positive integer text")
+    ad: int = ll_str_ptr(lg, acc)
+    al: int = ll_str_len(lg, acc)
+    ll_set_str_slice(lg, dst, ad, al)
+    ll_br(lg, fin)
+    ll_at(lg, fin, "positioning the builder after integer text formatting")
+}
+
 def ll_panic_dynamic(mut lg: LG, slot: int, path: str, line: int) -> None {
     cp: int = ll_ck(lg, "a panic message C string", ll_cstr_copy(lg, slot))
     ll_call3(lg, lg.f_panic, cp, ll_pfile(lg, path, line), const_i32(lg, line))
@@ -3007,7 +3098,7 @@ def ll_panic_dynamic(mut lg: LG, slot: int, path: str, line: int) -> None {
 def ll_panic_fit(mut lg: LG, value: int, is_i32: bool,
                  path: str, line: int) -> None {
     vs: int = ll_str_temp(lg, "the fit value text")
-    ll_call2(lg, lg.f_inttext, vs, value)
+    ll_int_text_into(lg, vs, value)
     mid: int = ll_const_slot(lg, " does not fit in ", 10,
                              "the fit message middle")
     mut sid: int = 11
@@ -3029,12 +3120,12 @@ def ll_panic_fit(mut lg: LG, value: int, is_i32: bool,
 def ll_panic_bounds(mut lg: LG, index: int, len: int,
                     path: str, line: int) -> None {
     is: int = ll_str_temp(lg, "the bad index text")
-    ll_call2(lg, lg.f_inttext, is, index)
+    ll_int_text_into(lg, is, index)
     pre: int = ll_const_slot(lg, "index ", 13, "the bounds message prefix")
     mid: int = ll_const_slot(lg, " out of range for array of length ", 14,
                              "the bounds message middle")
     ls: int = ll_str_temp(lg, "the array length text")
-    ll_call2(lg, lg.f_inttext, ls, len)
+    ll_int_text_into(lg, ls, len)
     suf: int = ll_const_slot(
         lg, " (the compiler could not prove this index in range)", 15,
         "the bounds message suffix")
@@ -4137,10 +4228,7 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                      "this `to_str` result was never given a slot in the entry block")
             }
             if ak2 == K_INT() {
-                mut args2: Array[int, 16]
-                args2[0] = se
-                args2[1] = v2
-                ll_call_n(lg, lg.f_inttext, args2, 2)
+                ll_int_text_into(lg, se, v2)
                 return se
             }
             if ak2 == K_BOOL() {
