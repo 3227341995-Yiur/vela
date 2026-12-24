@@ -1,14 +1,11 @@
 // C++ baseline for the Vela matmul benchmark.
 //
-// The same 512x512 double matrix multiply is compiled three ways so the
+// The same 512x512 double matrix multiply is compiled two ways so the
 // comparison is honest about *where* any speed difference comes from:
 //
 //   naive          : what people usually write
 //   restrict       : hand-annotated non-aliasing, so MSVC can trust it
-//   restrict+omp   : the strongest fair C++ equivalent of what Vela emits
 //
-// MSVC's OpenMP 2.0 wants the loop variable declared outside the for-init, so
-// that is what this file does too.
 
 #include <cstdio>
 #include <cstdint>
@@ -40,13 +37,8 @@ int main()
 
     auto t0 = std::chrono::steady_clock::now();
 
-#ifdef USE_OMP
-    #pragma omp parallel for
-#endif
     for (i = 0; i < N; ++i) {
-        // j and k are declared *inside* the parallel region, so each thread
-        // gets its own copy.  Declaring them outside would be a data race —
-        // exactly the class of bug Vela's `parallel for` refuses to compile.
+        // Loop temporaries stay local to each iteration.
         int j, k;
         for (j = 0; j < N; ++j) {
             double s = 0.0;

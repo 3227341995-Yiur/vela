@@ -746,10 +746,11 @@ def main() -> None {
     if argc() >= 2 {
         mode = arg(1)
     }
-    mut record: bool = mode == "record"
+    mut only_digests: bool = mode == "digests"
+    mut record: bool = mode == "record" or only_digests
     mut skip_fix: bool = mode == "fast"
     mut filter: str = ""
-    if mode != "record" and mode != "fast" and mode != "all" {
+    if mode != "record" and mode != "digests" and mode != "fast" and mode != "all" {
         filter = mode
     }
 
@@ -791,7 +792,9 @@ def main() -> None {
                 wanted = has(name, filter)
             }
             if wanted {
-                if m == "run" {
+                if only_digests and m != "dumps" and m != "lex" and m != "parse" {
+                    pass
+                } else if m == "run" {
                     total += 1
                     case_run(t, name, path, record, True)
                 } else if m == "native" {

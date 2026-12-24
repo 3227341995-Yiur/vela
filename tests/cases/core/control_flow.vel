@@ -1,4 +1,4 @@
-pure def classify(n: int) -> int {
+def classify(n: int) -> int {
     if n < 0 {
         return 0
     } else if n == 0 {

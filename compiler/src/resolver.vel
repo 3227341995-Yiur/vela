@@ -419,9 +419,6 @@ def add_function(nd: Array[int, 1310720], mut mem: Array[int, 3741696], path: st
     ft_put(mem, fn, FT_PARAM(), nd[d * 10 + 3])
     ft_put(mem, fn, FT_BODY(), nd[d * 10 + 8])
     ft_put(mem, fn, FT_NLOCAL(), 0)
-    if (nd[d * 10 + 6] & 4) == 4 {
-        ft_put(mem, fn, FT_PURE(), 1)
-    }
     if owner < 0 {
         sc_push(mem, vm, nd[d * 10 + 1], SYM_FUNC(), fn, 0, -1)
     }

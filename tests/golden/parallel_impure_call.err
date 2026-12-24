@@ -1,2 +1,0 @@
-vela: safety error: call to impure function 'log_it' inside 'parallel for'
-  at tests/cases/core/check_cases/parallel_impure_call.vel:9

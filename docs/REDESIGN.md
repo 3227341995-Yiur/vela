@@ -1,9 +1,11 @@
 # Vela 0.2 language redesign · RFC
 
-**Status: proposal, not implemented.** Vela should keep Python-like convenience
-while giving its semantics one coherent type system, runtime and implementation.
-Prototype 0.1 syntax has no compatibility promise, but convenience features such
-as `async/await`, string concatenation/interpolation and `print` are kept.
+**Status: design target; first breaking step landed, the rest is not implemented.**
+Vela keeps Python-like convenience while giving its semantics one coherent type
+system, runtime and implementation. Prototype 0.1 syntax has no compatibility
+promise. Landed so far: `elif` chains work; `parallel for` and `pure` are removed
+from lexer, parser, checker, back end, tests and the bootstrap seed. `async/await`,
+string concatenation/interpolation and `print` remain and pass their tests.
 
 ## Why redesign
 

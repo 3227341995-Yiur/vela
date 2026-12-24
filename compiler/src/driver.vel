@@ -1035,9 +1035,8 @@ def bind_alias(mut nd: Array[int, 1310720], mem: Array[int, 3741696],
 
 # D8, until steps 3 and 4 teach the back ends to carry a path per node: a program
 # out of two files is refused *by name* rather than compiled as the one file the
-# back end was handed.  A loop that says it is parallel and runs serially is the
-# failure this repository refuses to ship; a program that says it is two files and
-# is compiled as one is the same class of lie.
+# back end was handed. A program that says it is two files and is compiled as one
+# is a semantic lie this repository refuses to ship.
 def refuse_multifile(mem: Array[int, 3741696], path: str, mode: str) -> None {
     if mem[MEM_SRCS()] <= 1 {
         return

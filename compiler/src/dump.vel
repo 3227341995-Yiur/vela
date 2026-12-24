@@ -229,8 +229,6 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 262144],
         if (nd[n * 10 + 6] & 16) == 16 {
             emit_str(" async=1")
         }
-        emit_str(" pure=")
-        d_flag(nd, n, 4)
         emit_str(" ret=")
         d_type(ty, nd[n * 10 + 2])
         emit_nl()
@@ -486,8 +484,6 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 262144],
         d_indent(depth)
         emit_str("for var=")
         d_name(nd, n)
-        emit_str(" parallel=")
-        d_flag(nd, n, 1)
         emit_str(" has_step=")
         if nd[n * 10 + 4] >= 0 {
             emit_int(1)

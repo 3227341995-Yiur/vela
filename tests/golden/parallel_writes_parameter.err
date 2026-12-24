@@ -1,2 +1,0 @@
-vela: safety error: 'parallel for' writes to 'a', which is not a mutable array local to this function
-  at tests/cases/core/check_cases/parallel_writes_parameter.vel:2

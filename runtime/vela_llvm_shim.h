@@ -504,7 +504,7 @@ int64_t vshim_build_gep(int64_t module, int64_t element_type, int64_t pointer, i
  * `index` must be one of its fields: LLVM's own answer to an out-of-range field
  * index is an assertion, and this layer's answer is a status and a sentence.
  *
- * Like the array GEP, this is a pure address computation -- no bounds check, no
+ * Like the array GEP, this only computes an address -- no bounds check, no
  * load -- so the emitter decides what it reads and when. */
 int64_t vshim_build_gep_field(int64_t module, int64_t struct_type, int64_t pointer, int64_t index);
 

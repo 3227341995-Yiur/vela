@@ -12,7 +12,7 @@
 # declaration that does not match the C function is a bug the user can write;
 # Vela spells out exactly what was declared and nothing more.
 extern c def abs(x: i32) -> i32
-extern c pure def sqrt(x: float) -> float
+extern c def sqrt(x: float) -> float
 
 def main() -> None {
     print("abs(-7) =", abs(-7))

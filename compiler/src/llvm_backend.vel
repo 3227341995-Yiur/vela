@@ -114,9 +114,6 @@
 #     end branches `continue` to the loop's increment block instead, which is why
 #     the two back ends disagree about that program -- and why `build-llvm` is not
 #     the default yet.
-#   * `parallel for` - LLVM IR has no OpenMP (LLVM_PLAN.md refuses it in as many
-#     words): serialising it would ship a loop that says it is parallel and is
-#     not, which is the one failure mode this project promised never to ship.
 #   * `str` parameters and `str` returns - both need the sret/by-reference
 #     discipline applied to a *user* function, which is real work and belongs
 #     with the string milestone.
@@ -4735,10 +4732,6 @@ def ll_for(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
            slotkind: Array[int, 4096], lit: Array[int, 132096],
            fns: Array[int, 8192], s: int) -> None {
     line: int = nd_line(nd, s)
-    if (nd[s * 10 + 6] & 1) == 1 {
-        trap(path, line,
-             "`parallel for` is refused by the LLVM back end, deliberately: LLVM IR has no OpenMP and emitting the runtime ABI is out of scope, and a loop that says it is parallel while running serially is the one failure mode this project has promised never to ship (compiler/LLVM_PLAN.md)")
-    }
     hs: int = ll_slot_for(lg, slots, slotkind, nt_get(mem, s, NT_SLOT()),
                           K_INT(), path, line)
     here: int = lg.cur

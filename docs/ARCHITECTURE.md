@@ -63,8 +63,8 @@ stdlib or module-system design.
 `interpret`, `refuse`, `refuse-interp`, `panic`, `ok`, `dumps` (lexer+parser
 digests), `lex`, `parse`, and `fixpoint`. `tests/run_tests.vel` is the runner;
 `tests/run.ps1` prepares `VELA_SELF`, `tests/.work` and forwards flags.
-`tests/run.ps1 -UpdateDigests` regenerates digest locks while preserving all
-`.out/.err` expectations.
+`tests/run.ps1 -UpdateDigests` runs a digest-only pass that regenerates lexer/
+parser digest locks and never writes `.out/.err` expectations.
 
 ## Deliberate removals
 
@@ -72,5 +72,6 @@ The repository contains no editor plugin, GUI or IDE demo, historical research
 plans, one-off probe drivers, old C backend, or compatibility aliases for its
 commands. `tools/check-repository.ps1` guards against oversized artifacts.
 Remaining prototype language semantics (overloaded string `+`, f-string lowering,
-variadic `print`, `async/await`, `errdefer`, rejected `parallel for`) are recorded
-as redesign work in [REDESIGN.md](REDESIGN.md), not as architecture features.
+variadic `print`, `async/await`, `errdefer`) are recorded as redesign work in
+[REDESIGN.md](REDESIGN.md), not as architecture features. `parallel for` and
+`pure` have been removed from the compiler source, runtime and bootstrap seed.

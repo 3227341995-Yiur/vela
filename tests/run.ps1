@@ -62,22 +62,14 @@ if ($code -ne 0 -or -not (Test-Path -LiteralPath $suite)) {
 
 if ($UpdateDigests) {
     $golden = Join-Path $root 'tests\golden'
-    $backup = Join-Path $work 'golden-backup'
-    if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force }
-    New-Item -ItemType Directory -Force -Path $backup | Out-Null
-    Get-ChildItem -LiteralPath $golden -File | Where-Object { $_.Extension -in '.out', '.err' } |
-        ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $backup $_.Name) }
     $recordLog = Join-Path $work 'record-digests.log'
-    $null = Invoke-WithLog 'record-digests' $suite @('record') $recordLog
-    if (-not (Test-Path -LiteralPath (Join-Path $golden 'digests.txt'))) {
-        Write-Host 'tests: digest record pass did not write tests/golden/digests.txt'
+    $digestCode = Invoke-WithLog 'record-digests' $suite @('digests') $recordLog
+    if ($digestCode -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $golden 'digests.txt'))) {
+        Write-Host 'tests: digest-only pass failed to write tests/golden/digests.txt'
         if (Test-Path -LiteralPath $recordLog) { Get-Content -LiteralPath $recordLog -Tail 25 }
         exit 1
     }
-    Get-ChildItem -LiteralPath $backup -File | ForEach-Object {
-        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $golden $_.Name) -Force
-    }
-    if (-not $Quiet) { Write-Host 'tests: regenerated lexer/parser digests; .out/.err expectations preserved.' }
+    if (-not $Quiet) { Write-Host 'tests: regenerated only lexer/parser digest locks; no output/error golden was touched.' }
 }
 
 $argsForSuite = @()

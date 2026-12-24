@@ -1,0 +1,25 @@
+def classify(n: int) -> str {
+    if n == 0 {
+        return "zero"
+    } elif n == 1 {
+        return "one"
+    }
+    elif n == 2 {
+        return "two"
+    } else if n == 3 {
+        return "three"
+    } else {
+        return "many"
+    }
+}
+
+def main() -> None {
+    print(classify(0), classify(1), classify(2), classify(3), classify(9))
+    mut i: int = 0
+    if i == 0 {
+        i = 7
+    } elif i == 1 {
+        i = 8
+    }
+    print(i)
+}

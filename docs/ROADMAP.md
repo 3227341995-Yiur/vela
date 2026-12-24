@@ -48,6 +48,11 @@ below counts.
 - Bootstrap C is a checked-in bootstrap snapshot, not a code generator.
 - Current prototype `async/await`, string concatenation/interpolation, `print` and
   other convenience syntax remain. They are redesign work, not removed features.
+- First language pass (implemented and tested): `elif` chains work (including
+   newline chains); `parallel for` and `pure` are removed from the lexer,
+   parser, checker and back end, and the clean bootstrap seed was regenerated.
+   The typed trait system, typed async runtime and Unicode string redesign
+   are still ahead.
 
 ### P1 — Language 0.2 specification
 

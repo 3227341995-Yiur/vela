@@ -1,2 +1,0 @@
-vela: safety error: 'print' inside a 'parallel for' would interleave output unpredictably
-  at tests/cases/core/check_cases/parallel_print.vel:5

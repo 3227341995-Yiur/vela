@@ -101,7 +101,7 @@ struct Ctx {
 #        42 **=  43 //=
 # keywords: 1 def 2 return 3 if 4 elif 5 else 6 while 7 for 8 in 9 range
 #           10 break 11 continue 12 pass 13 and 14 or 15 not 16 True
-#           17 False 18 None 19 mut 20 pure 21 struct 22 parallel
+#           17 False 18 None 19 mut 21 struct (token ids 20 and 22 are retired)
 #           23 extern 24 enum 25 match 26 import
 #
 # This list stopped at 22 while the table below went on to 25 (`extern`, `enum`, `match`),
@@ -247,14 +247,8 @@ def keyword_id(src: str, off: int, ln: int) -> int {
     if name_eq(src, off, ln, "mut") {
         return 19
     }
-    if name_eq(src, off, ln, "pure") {
-        return 20
-    }
     if name_eq(src, off, ln, "struct") {
         return 21
-    }
-    if name_eq(src, off, ln, "parallel") {
-        return 22
     }
     if name_eq(src, off, ln, "extern") {
         return 23

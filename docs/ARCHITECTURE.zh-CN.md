@@ -103,7 +103,7 @@ LLVM-C.dll 和运行时/ shim 对象放在 `build/vela.exe` 旁边。C 编译器
 - `tests/manifest.txt` 是唯一样本清单。模式：`run`（LLVM 编译并执行，且解释器输出一致）、`native`（只编译执行，用于宿主 FFI）、`interpret`、`refuse`、`refuse-interp`、`panic`、`ok`、`dumps`（lexer+parser digest）、`lex`、`parse`、`fixpoint`。
 - `tests/run_tests.vel` 是测试运行器；`tests/run.ps1` 仅设置绝对 `VELA_SELF`、准备 `tests/.work/` 并转发参数。
 - `tests/cases/probes` 是测试输入；原来的 C 后端研究脚本与独立 safety 探针已删除。
-- `tests/golden/digests.txt` 只锁定 lexer/parser 输出；由 `tests/run.ps1 -UpdateDigests` 显式更新，`.out/.err` 期望会从备份还原，防止意外改题。
+- `tests/golden/digests.txt` 只锁定 lexer/parser 输出；由 `tests/run.ps1 -UpdateDigests` 以只跑 digest 的模式显式更新，不会写入 `.out/.err` 期望。
 
 ## 6. 工具边界
 
@@ -111,4 +111,4 @@ LLVM-C.dll 和运行时/ shim 对象放在 `build/vela.exe` 旁边。C 编译器
 
 ## 7. 下一版要动的边界
 
-当前编译器仍有 0.1 原型留下的心智负担：`+` 重载字符串、`f"..."` 在词法阶段改写、`print` 变参内建函数、`async/await` 与 `errdefer` 等特殊语法、`parallel for` 在 LLVM 后端仍被拒绝。这些问题不在目录层解决，而属于 [REDESIGN.zh-CN.md](REDESIGN.zh-CN.md) 的语言层范围。本次清理只保证：不再保留已废弃的 C 后端和无关产品代码。
+当前编译器仍有 0.1 原型留下的心智负担：`+` 重载字符串、`f"..."` 在词法阶段改写、`print` 变参内建函数、`async/await` 与 `errdefer` 等特殊语法。这些问题不在目录层解决，而属于 [REDESIGN.zh-CN.md](REDESIGN.zh-CN.md) 的语言层范围。`parallel for` 与 `pure` 已从词法器、解析器、检查器、运行时和后端中整套移除，bootstrap seed 也已重生成。

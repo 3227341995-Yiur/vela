@@ -68,7 +68,7 @@ static void fail(const char *fmt, ...)
  *
  * `fail()` is the only way an error is recorded, so the rule about which calls
  * clear the slot is easy to keep: a function that can fail calls `clear_error()`
- * first, and the pure readers (`buf_len`, `buf_read_byte`, `last_error_buf`,
+ * first, and the read-only accessors (`buf_len`, `buf_read_byte`, `last_error_buf`,
  * `host_triple_buf`, `buf_reset`) do not -- which is what lets a message be read
  * back after the call that produced it.
  */
@@ -2708,7 +2708,7 @@ int32_t vshim_emit_object_buf(int64_t module)
 
 int32_t vshim_host_triple_buf(void)
 {
-    /* No `clear_error()`: this is a pure read of state the shim already holds, and a
+    /* No `clear_error()`: this only reads state the shim already holds, and a
      * caller may be using it to describe a failure that just happened. */
     if (buffer_set(g_triple, strlen(g_triple)) != VSHIM_OK) return VSHIM_ERR_TOO_LONG;
     return VSHIM_OK;

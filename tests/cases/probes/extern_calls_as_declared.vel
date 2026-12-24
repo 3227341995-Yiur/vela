@@ -6,12 +6,9 @@
 # checked at the call site (check.vel, "the same rule, call site"); the refusals
 # are the other half of the promise and live one file each, next to this one.
 extern c def abs(x: i32) -> i32
-extern c pure def sqrt(x: float) -> float
+extern c def sqrt(x: float) -> float
 
-# A `pure` C function is what makes this callable from a `pure def`: a foreign
-# function is exactly the one whose side effects the compiler cannot see, so the
-# declaration is where the user says there are none.
-pure def scaled_root(x: float) -> int {
+def scaled_root(x: float) -> int {
     return to_int(sqrt(x) * 100.0)
 }
 

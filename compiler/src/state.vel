@@ -337,14 +337,8 @@ def is_mut_binding(packed: int) -> bool {
     return (packed & MUT_BIT()) != 0
 }
 
-# One more bit, one row up, for the checker's own entries: bit 42 marks a
-# *parameter*.  The parallel proof has to tell a local array from a parameter,
-# because a parameter may alias another array and two aliases race — and the
-# scope stack is the only place that difference survives, since both are locals
-# to the resolver and both carry the same kind.  Same reasoning as MUT_BIT: past
-# every mask the back end reads (`unpack_kind` the low byte, `unpack_len` bits
-# 8..37, `is_ptr_binding` bit 40, `is_mut_binding` bit 41), so no existing reader
-# has to know it exists.
+# Bit 42 marks a parameter in the scope table. The bit distinguishes it from
+# an ordinary local even when both have the same packed kind.
 def PARAM_BIT() -> int {
     return 4398046511104
 }
@@ -417,7 +411,6 @@ def FT_NLOCAL() -> int { return 3 }
 def FT_RETTY() -> int { return 4 }
 def FT_PARAM() -> int { return 5 }
 def FT_BODY() -> int { return 6 }
-def FT_PURE() -> int { return 7 }
 
 # ---------------------------------------------------------- struct table words
 
@@ -621,7 +614,6 @@ struct VM {
     depth: int      # interpreted call depth
     steps: int      # interpreted steps taken, against a budget
     cret: int       # packed return type of the function the checker is inside
-    cpure: int      # 1 when the checker is inside a `pure def`
     # --- debug mode (see DESIGN.md §10) -------------------------------------
     #
     # `vm.depth` counts interpreted calls, but it is *not* the frame identity a
@@ -676,7 +668,7 @@ def vm_new() -> VM {
     # the field is read at all.  The three enum-table cursors (nenum, nvr, vfln)
     # are the 36th, 37th and 38th, which is why they were appended rather than
     # grouped with the other cursors: this list does not have to be recounted.
-    return VM(0, 0, 0, 0, 0, 0, 0, 0, HEAP0(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", 0, 0, 0)
+    return VM(0, 0, 0, 0, 0, 0, 0, 0, HEAP0(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", 0, 0, 0)
 }
 
 # ------------------------------------------------------------- small accessors

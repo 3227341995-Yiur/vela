@@ -6,8 +6,6 @@
 # two compiler generations emit identical LLVM IR. Paths are relative to the root.
 
 # --- run ---
-run           bom_first_byte                         tests/cases/core/bom_first_byte.vel
-run           crlf_line_endings                      tests/cases/core/crlf_line_endings.vel
 run           arith_basics                             tests/cases/core/arith_basics.vel
 run           array_elem_assign                        tests/cases/core/array_elem_assign.vel
 run           array_enum_field_match                   tests/cases/core/array_enum_field_match.vel
@@ -28,12 +26,15 @@ run           array_u8                                 tests/cases/core/array_u8
 run           array_zero_filled                        tests/cases/core/array_zero_filled.vel
 run           arrays_and_len_folding                   tests/cases/core/arrays_and_len_folding.vel
 run           bitwise_ops                              tests/cases/llvm/bitwise_ops.vel
+run           bom_first_byte                           tests/cases/core/bom_first_byte.vel
 run           bool_logic                               tests/cases/core/bool_logic.vel
 run           builtin_numeric                          tests/cases/core/builtin_numeric.vel
 run           builtin_str_low                          tests/cases/core/builtin_str_low.vel
 run           control_flow                             tests/cases/core/control_flow.vel
+run           crlf_line_endings                        tests/cases/core/crlf_line_endings.vel
 run           defer_blocks                             tests/cases/core/defer_blocks.vel
 run           dotted_types                             stdlib/examples/dotted_types.vel
+run           elif_chain                               tests/cases/core/elif_chain.vel
 run           enum_else_arm                            tests/cases/core/enum_else_arm.vel
 run           enum_exhaustive_switch                   tests/cases/core/enum_exhaustive_switch.vel
 run           enum_field_in_struct                     tests/cases/core/enum_field_in_struct.vel
@@ -138,7 +139,6 @@ refuse        defer_with_return                        tests/cases/core/check_ca
 refuse        divide_float_by_literal_zero             tests/cases/core/check_cases/divide_float_by_literal_zero.vel
 refuse        division_by_constant_zero                tests/cases/core/check_cases/division_by_constant_zero.vel
 refuse        duplicate_field                          tests/cases/core/check_cases/duplicate_field.vel
-refuse        elif_is_not_vela                         tests/cases/core/check_cases/elif_is_not_vela.vel
 refuse        enum_binding_arity                       tests/cases/core/enum_binding_arity.vel
 refuse        enum_duplicate_arm                       tests/cases/core/enum_duplicate_arm.vel
 refuse        enum_else_not_last                       tests/cases/core/enum_else_not_last.vel
@@ -190,17 +190,6 @@ refuse        mutate_loop_variable                     tests/cases/core/check_ca
 refuse        negative_const_index                     tests/cases/core/check_cases/negative_const_index.vel
 refuse        nested_function                          tests/cases/core/check_cases/nested_function.vel
 refuse        no_main                                  tests/cases/core/check_cases/no_main.vel
-refuse        parallel_alias_cross_iteration           tests/cases/probes/parallel_alias_cross_iteration.vel
-refuse        parallel_concat_builtin                  tests/cases/core/check_cases/parallel_concat_builtin.vel
-refuse        parallel_impure_call                     tests/cases/core/check_cases/parallel_impure_call.vel
-refuse        parallel_interpolation                   tests/cases/core/check_cases/parallel_interpolation.vel
-refuse        parallel_print                           tests/cases/core/check_cases/parallel_print.vel
-refuse        parallel_shared_accumulator              tests/cases/core/check_cases/parallel_shared_accumulator.vel
-refuse        parallel_string_concat                   tests/cases/core/check_cases/parallel_string_concat.vel
-refuse        parallel_to_str                          tests/cases/core/check_cases/parallel_to_str.vel
-refuse        parallel_unprovable_index                tests/cases/core/check_cases/parallel_unprovable_index.vel
-refuse        parallel_writes_parameter                tests/cases/core/check_cases/parallel_writes_parameter.vel
-refuse        pure_function_impure_call                tests/cases/core/check_cases/pure_function_impure_call.vel
 refuse        return_own_array                         tests/cases/core/check_cases/return_own_array.vel
 refuse        shift_out_of_range                       tests/cases/core/check_cases/shift_out_of_range.vel
 refuse        slice_not_implemented                    tests/cases/core/check_cases/slice_not_implemented.vel
@@ -237,8 +226,6 @@ ok            enum_in_array                            tests/cases/core/enum_in_
 ok            extern_u8_argument_in_range              tests/cases/probes/extern_u8_argument_in_range.vel
 ok            extern_void_call_accepted                tests/cases/probes/extern_void_call_accepted.vel
 ok            hello_accepted                           examples/hello.vel
-ok            mandelbrot_accepted                      benchmarks/mandelbrot.vel
-ok            matmul_accepted                          benchmarks/matmul.vel
 ok            run_tests_accepted                       tests/run_tests.vel
 ok            sieve_accepted                           benchmarks/sieve.vel
 ok            vela_lexer_accepted                      compiler/src/lexer.vel
@@ -255,8 +242,6 @@ dumps         extern_c_probe                           tests/cases/core/extern/e
 dumps         float_and_math                           tests/cases/core/float_and_math.vel
 dumps         hello                                    examples/hello.vel
 dumps         int_width_literals                       tests/cases/core/int_width_literals.vel
-dumps         mandelbrot                               benchmarks/mandelbrot.vel
-dumps         matmul                                   benchmarks/matmul.vel
 dumps         python_floor_semantics                   tests/cases/core/python_floor_semantics.vel
 dumps         recursion_fib                            tests/cases/core/recursion_fib.vel
 dumps         run_tests                                tests/run_tests.vel

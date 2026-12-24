@@ -3,7 +3,7 @@
     Generate the Vela side of the LLVM shim's interface from its C header.
 
 .DESCRIPTION
-    `runtime\vela_llvm_shim.c` is the compiler's own code generator: a pure-C API over
+    `runtime\vela_llvm_shim.c` is the compiler's own code generator: a plain-C API over
     `llvm-c`, which the Vela compiler reaches through `extern c` declarations.  Those
     declarations are the interface, and an interface written twice by hand is an
     interface that drifts 闁?one side grows a function, the other does not, and the

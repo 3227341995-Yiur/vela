@@ -1,2 +1,0 @@
-vela: safety error: 'parallel for' accumulates into 'total', which is shared across iterations
-  at tests/cases/core/check_cases/parallel_shared_accumulator.vel:4

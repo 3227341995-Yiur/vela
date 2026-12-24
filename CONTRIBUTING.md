@@ -34,10 +34,10 @@ case names.
 
 - `tests/manifest.txt` lists cases (`<mode> <name> <path>`); inputs are under
   `tests/cases/`, expectations in `tests/golden/`.
-- `tests/run.ps1 -UpdateDigests` regenerates only lexer/parser digest locks. It
-  backs up and restores `.out`/`.err` expectations so they cannot be re-blessed
-  accidentally. Change `.out`/`.err` only when behaviour intentionally changes,
-  and explain why in the commit.
+- `tests/run.ps1 -UpdateDigests` runs a digest-only pass that regenerates only
+  lexer/parser digest locks and never writes `.out`/`.err` expectations. Change
+  `.out`/`.err` only when behaviour intentionally changes, and explain why in
+  the commit.
 - A change to the front end should keep the LLVM IR fixpoint green. The test
   runner builds `build/compiler.vel` with `build/vela.exe`, runs the built
   compiler, and compares emitted LLVM IR byte for byte.

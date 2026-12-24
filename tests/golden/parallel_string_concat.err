@@ -1,2 +1,0 @@
-vela: safety error: 'parallel for' may not concatenate strings: every iteration would allocate out of the same string region
-  at tests/cases/core/check_cases/parallel_string_concat.vel:4

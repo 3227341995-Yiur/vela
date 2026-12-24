@@ -673,7 +673,7 @@ static vela_str vela_substr(vela_str s, int64_t a, int64_t b)
  * the `concat(a, b)` builtin are one operation and both arrive here: the two back
  * ends lower `+` to this exact call, so there is no second implementation to
  * drift from this one.  The name stays because the *cost* stays — this allocates
- * in the permanent region below, which is why a `parallel for` may not concatenate
+ * in the permanent region below, so bulk concatenation in loops must not be assumed cheap
  * at all (the checker refuses it by name, in both spellings, for this reason).
  *
  * The result lives in the permanent region, exactly like a literal or the
