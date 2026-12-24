@@ -104,12 +104,6 @@ void vela_llvm_runtime_init(void)
  * a different level, because the operand test is what makes the check sound.
  */
 
-int64_t vela_llvm_add_range(int64_t a, int64_t b, int64_t lo, int64_t hi,
-                            const char *file, int line)
-{
-    return vela_add_range(a, b, lo, hi, file, line);
-}
-
 /* The narrow-store check, under names the emitted IR can call: the same
  * `vela_fit_u8`/`vela_fit_i32` the C back end writes into its own output, so a
  * store that cannot represent its value stops all three paths with one sentence
@@ -162,18 +156,6 @@ const char *vela_llvm_cstr(vela_str s) { return vela_cstr(s); }
 double vela_llvm_now(void) { return vela_now(); }
 
 vela_str vela_llvm_env(vela_str name) { return vela_env(name); }
-
-int64_t vela_llvm_sub_range(int64_t a, int64_t b, int64_t lo, int64_t hi,
-                            const char *file, int line)
-{
-    return vela_sub_range(a, b, lo, hi, file, line);
-}
-
-int64_t vela_llvm_mul_range(int64_t a, int64_t b, int64_t lo, int64_t hi,
-                            const char *file, int line)
-{
-    return vela_mul_range(a, b, lo, hi, file, line);
-}
 
 /* ------------------------------------------------------------------ output
  *
