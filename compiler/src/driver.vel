@@ -1,0 +1,1476 @@
+# compiler/src/driver.vel - the command-line driver of the self-hosted compiler.
+#
+# Commands:
+#   lex <file>        token stream
+#   count <file>      token count
+#   parse <file>      canonical syntax-tree dump
+#   nodes <file>      raw node pool (diagnostics for compiler development)
+#   check <file>      resolve + type check only
+#   run <file>        interpret directly, no native code generated
+#   debug <file> <cmddir> [arg...]  interpreter with the debug protocol
+#   build <file>      native executable through libLLVM + lld-link (the only backend)
+#   emit-llvm <file>  print LLVM IR for inspection
+#
+# There is one code generation backend: in-process libLLVM, emitted to a native object,
+# linked with lld-link. Generator and interpreter share the same front end and checker.
+
+def dump_tokens(tk: Array[int, 1572864], cx: Ctx) -> None {
+    mut i: int = 0
+    while i < cx.ntok {
+        emit_int(tk_kind(tk, i))
+        emit_str(" ")
+        emit_int(tk_line(tk, i))
+        emit_str(" ")
+        emit_int(tk_ival(tk, i))
+        emit_str(" ")
+        emit_int(tk_off(tk, i))
+        emit_str(" ")
+        emit_int(tk_len(tk, i))
+        emit_nl()
+        i += 1
+    }
+}
+
+def usage() -> None {
+    warn_str("usage: vela <command> <file.vel> [arguments]")
+    warn_nl()
+    warn_str("  lex <file>        token stream")
+    warn_nl()
+    warn_str("  count <file>      token count")
+    warn_nl()
+    warn_str("  parse <file>      canonical syntax-tree dump")
+    warn_nl()
+    warn_str("  nodes <file>      raw node pool")
+    warn_nl()
+    warn_str("  check <file>      resolve and type check only")
+    warn_nl()
+    warn_str("  run <file>        interpret directly")
+    warn_nl()
+    warn_str("  debug <file> <cmddir> [arg...]  interpreter with the debug protocol")
+    warn_nl()
+    warn_str("  build <file>      build a native executable with LLVM + lld-link")
+    warn_nl()
+    warn_str("  emit-llvm <file>  print LLVM IR for inspection")
+    warn_nl()
+}
+
+# The raw pool, one line per node, in index order.  The canonical dump shows the
+# tree as it should be read; this shows the ten words it is actually made of 閳?# two words per number, which is what a disagreement about a chain or a
+# terminator has to be debugged against.
+def dump_nodes(nd: Array[int, 1310720], n: int) -> None {
+    mut i: int = 0
+    while i < n {
+        emit_int(i)
+        mut k: int = 0
+        while k < 10 {
+            emit_str(" ")
+            emit_int(nd[i * 10 + k])
+            k += 1
+        }
+        emit_nl()
+        i += 1
+    }
+}
+
+# -------------------------------------------------------------------- build-c
+#
+# `vm.exe build-c file.vel` is the C back end's driver, and nothing else reaches
+# it: the C comes from this same compiler re-entered in `emit-c` mode (so the back
+# end keeps one output target -- stdout -- and the shell does the redirecting),
+# and the host's C compiler does the rest.  Three host calls make that possible
+# and no more: `concat` to name a file, `run_command` to start a compiler, `env`
+# to ask which host this is and which C compiler the user wants.  None of the
+# three hands back a pointer, a handle, or a capability that outlives the call.
+#
+# It was called `build` until the LLVM back end was promoted, and it keeps every
+# behaviour it had under that name: the same emitted C, the same command line, the
+# same 5th extra-link word.  What changed is who says its name -- the corpus says
+# `build-c` on the seven rows the LLVM back end refuses by design, on the rows the
+# `fixpoint` case needs the emitted C of, and in `tools\build.ps1` step 4 -- so no
+# program is compiled by this path without a line that says so.
+
+def quoted(s: str) -> str {
+    return concat(concat("\"", s), "\"")
+}
+
+def find_in(s: str, needle: str) -> int {
+    n: int = len(needle)
+    if n == 0 {
+        return 0
+    }
+    mut i: int = 0
+    while i + n <= len(s) {
+        if substr(s, i, i + n) == needle {
+            return i
+        }
+        i += 1
+    }
+    return 0 - 1
+}
+
+# `hello.vel` -> `hello`, so the artifacts land beside the source under the name
+# a C compiler expects.  Nothing is searched for: a `.vel` suffix is stripped or
+# the name is used as it stands.
+def strip_vel(path: str) -> str {
+    n: int = len(path)
+    if n > 4 {
+        if substr(path, n - 4, n) == ".vel" {
+            return substr(path, 0, n - 4)
+        }
+    }
+    return path
+}
+
+# A file exists when it can be read and has bytes: `read_text` is the whole of
+# the host's file surface, so this is the whole of the probe.
+def exists(path: str) -> bool {
+    if len(path) == 0 {
+        return False
+    }
+    return len(read_text(path)) > 0
+}
+
+# ------------------------------------------------------------------ path parts
+#
+# The C a build hands to cl.exe includes `runtime/vela_runtime.h`, and for a long
+# time the driver handed cl the *relative* string `runtime` 閳?which only resolves
+# when the caller happens to be standing in the repository root.  Every editor,
+# script and user outside the root therefore could not build anything: opening the
+# IDE on `vela\tests` was enough to turn every run into
+#
+#     control_flow.c(5): fatal error C1083: cannot open include file: 'vela_runtime.h'
+#     vela: panic: build: no C compiler on this host could build the emitted C
+#
+# The header has to be found from something that does not move with the caller's
+# working directory, and the one thing that never moves is the compiler itself:
+# `arg(0)` is the executable that is running.  These are the four text
+# operations that needs, and there is no `rfind` in the language (link_selfhost.vel
+# says so in the same words), so a path is scanned from its far end by shrinking
+# the candidate from the right.
+
+def last_sep(s: str) -> int {
+    mut n: int = len(s)
+    while n > 0 {
+        c: int = bytes_at(s, n - 1)
+        if c == 47 { return n - 1 }
+        if c == 92 { return n - 1 }
+        n -= 1
+    }
+    return 0 - 1
+}
+
+# The directory part of a path, without a trailing separator.  A bare name with
+# no separator at all keeps the `.` the caller meant by it.
+def dir_of(s: str) -> str {
+    at: int = last_sep(s)
+    if at < 0 {
+        return "."
+    }
+    return substr(s, 0, at)
+}
+
+# Drop one trailing separator, so that `C:\root\` and `C:\root` join the same way.
+def rstrip_sep(s: str) -> str {
+    n: int = len(s)
+    if n == 0 {
+        return s
+    }
+    c: int = bytes_at(s, n - 1)
+    if c == 47 {
+        return substr(s, 0, n - 1)
+    }
+    if c == 92 {
+        return substr(s, 0, n - 1)
+    }
+    return s
+}
+
+def join(a: str, b: str) -> str {
+    return concat(concat(rstrip_sep(a), "/"), b)
+}
+
+# The separator the path itself already uses, so a joined path reads like a path
+# and not like a mixture.  A path with no separator (a bare name) gets the
+# host's, which on Windows is the backslash a reader expects.
+def sep_of(s: str) -> str {
+    mut n: int = len(s)
+    while n > 0 {
+        c: int = bytes_at(s, n - 1)
+        if c == 47 { return "/" }
+        if c == 92 { return "\\" }
+        n -= 1
+    }
+    return "/"
+}
+
+# One directory up, computed *as text*.  This is not tidiness: cl.exe does not
+# resolve `..` inside an `/I` directory 閳?measured, both `dir/..` and `dir\..`
+# fail with C1083 for a header that is really there, while the same directory
+# spelled out works.  A walk that hands cl a `..` is therefore a walk that finds
+# the runtime and then cannot use it, which is exactly how the first version of
+# this fix failed its own test.
+def parent_of(dir: str) -> str {
+    d: str = rstrip_sep(dir)
+    n: int = len(d)
+    if n == 0 {
+        return "."
+    }
+    if n == 1 {
+        if bytes_at(d, 0) == 47 { return "/" }
+        return d
+    }
+    if d == ".." {
+        return ".."
+    }
+    at: int = last_sep(d)
+    if at < 0 {
+        return "."
+    }
+    if at == 0 {
+        return substr(d, 0, 1)
+    }
+    if at == 2 {
+        # `C:\build` -> `C:\`, not the bare drive `C:`, which names whatever
+        # directory happens to be current on that drive
+        if bytes_at(d, 1) == 58 {
+            if substr(d, 1, 2) == ":\\" {
+                return substr(d, 0, 3)
+            }
+        }
+    }
+    return substr(d, 0, at)
+}
+
+def join_with(a: str, b: str) -> str {
+    if len(a) == 0 {
+        return b
+    }
+    return concat(concat(rstrip_sep(a), sep_of(a)), b)
+}
+
+# The directory the running compiler lives in.  `arg(0)` is whatever the caller
+# typed, so it can be absolute, relative, or a bare name the host resolved on
+# PATH.  That is exactly why it cannot be used raw: with no separator in it there
+# is nothing to walk up, and joining a runtime directory onto `vm.exe` would
+# produce a path relative to the caller's working directory 閳?the same bug one
+# level down.  The answer is `"."`, which makes the candidates below `./runtime`
+# and `./../runtime`: the caller's directory, which is what a bare name means.
+def exe_dir() -> str {
+    me: str = arg(0)
+    if len(me) == 0 {
+        return "."
+    }
+    if last_sep(me) < 0 {
+        return "."
+    }
+    return rstrip_sep(dir_of(me))
+}
+
+def on_windows() -> bool {
+    return len(env("OS")) > 0
+}
+
+# `cmd.exe /c` has a documented quirk: unless the command line is exactly one
+# quoted executable, it strips the first quote character and the last one.  Every
+# command this driver builds quotes both its program and its arguments (paths can
+# contain spaces), so on Windows the whole command needs one more pair around it
+# or the executable name arrives with a stray quote and nothing is found.
+def shell(c: str) -> str {
+    if on_windows() {
+        return concat(concat("\"", c), "\"")
+    }
+    return c
+}
+
+# The function number a name was filed under, or -1.  `find_main` in eval.vel
+# asks the same question of the name `main`; this asks it of a name given here,
+# because the debug driver's exit event has to be reached by the number the
+# resolver handed out 閳?Vela 0.1 has no function values to pass instead.
+def find_function(nd: Array[int, 1310720], mem: Array[int, 3741696], vm: VM,
+                  name: str) -> int {
+    h: int = intern(name)
+    mut f: int = 0
+    while f < vm.nfn {
+        d: int = ft_get(mem, f, FT_DEF())
+        if nd[d * 10 + 1] == h {
+            if ft_get(mem, f, FT_OWNER()) < 0 {
+                return f
+            }
+        }
+        f += 1
+    }
+    return -1
+}
+
+# ------------------------------------------------- the LLVM back end's driver
+#
+# `vm.exe build FILE` and `vm.exe build-llvm FILE [rtdir]` are the plan's steps 4
+# and 7 (promotion), and they are the default now: the module is built inside this
+# process through the shim (libLLVM is linked into this binary), the object file is
+# written by this process, and the only external program on the path is `lld-link`.
+# *No C compiler is started*, and there is no fallback to one -- which is the whole
+# point of the north star, and the reason `build-c` has to be spelled out.
+#
+# `vm.exe emit-llvm FILE` is the same emitter's text: the module as a reader sees
+# it, which is also what `write_ll` below leaves in the scratch for the same reason.
+#
+# The `.ll` is written for a reader, and it is written the way the C back end
+# writes its C: this compiler re-entered in `emit-llvm` mode with the shell
+# doing the redirecting.  There is a reason beyond symmetry - Vela has no
+# mutable string, so assembling a 300 KB IR dump in memory would be one
+# `concat` per byte and would exhaust the interpreter's string table - and
+# there is a second one: the two modes share one emitter, so the text a human
+# reads and the object that gets linked cannot come from different code.
+
+def needs_shim(cfile: str) -> bool {
+    return find_in(read_text(cfile), "vshim_") >= 0
+}
+
+def find_vcvars() -> str {
+    want: str = env("VELA_VCVARS")
+    if exists(want) {
+        return want
+    }
+    if exists("C:\\Program Files\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Auxiliary\\Build\\vcvars64.bat") {
+        return "C:\\Program Files\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Auxiliary\\Build\\vcvars64.bat"
+    }
+    if exists("C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Auxiliary\\Build\\vcvars64.bat") {
+        return "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Auxiliary\\Build\\vcvars64.bat"
+    }
+    if exists("C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat") {
+        return "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat"
+    }
+    if exists("C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat") {
+        return "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat"
+    }
+    if exists("C:\\Program Files (x86)\\Microsoft Visual Studio\\2019\\BuildTools\\VC\\Auxiliary\\Build\\vcvars64.bat") {
+        return "C:\\Program Files (x86)\\Microsoft Visual Studio\\2019\\BuildTools\\VC\\Auxiliary\\Build\\vcvars64.bat"
+    }
+    if exists("C:\\Program Files (x86)\\Microsoft Visual Studio\\2019\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat") {
+        return "C:\\Program Files (x86)\\Microsoft Visual Studio\\2019\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat"
+    }
+    return ""
+}
+
+def flat_name(path: str) -> str {
+    mut out: str = ""
+    mut i: int = 0
+    while i < len(path) {
+        c: int = bytes_at(path, i)
+        if c == 92 or c == 47 or c == 58 {
+            out = concat(out, "_")
+        } else {
+            out = concat(out, substr(path, i, i + 1))
+        }
+        i += 1
+    }
+    return out
+}
+
+def build_scratch(path: str, ext: str) -> str {
+    mut t: str = env("TEMP")
+    if len(t) == 0 {
+        t = env("TMP")
+    }
+    if len(t) == 0 {
+        t = "."
+    }
+    d: str = concat(concat(t, "\\vela-build\\"), flat_name(path))
+    if on_windows() {
+        run_command(concat(concat("mkdir ", quoted(d)), " >nul 2>&1"))
+    } else {
+        run_command(concat("mkdir -p ", quoted(d)))
+    }
+    return concat(d, ext)
+}
+
+def write_ll(self: str, path: str, irfile: str) -> None {
+    mut c: str = concat(quoted(self), " emit-llvm ")
+    c = concat(c, quoted(path))
+    c = concat(c, " > ")
+    c = concat(c, quoted(irfile))
+    if run_command(shell(c)) != 0 {
+        panic("build: the LLVM back end refused this program (its reason is above)")
+    }
+    if not exists(irfile) {
+        panic("build: no .ll was written")
+    }
+}
+
+# The linker, and the runtime object, are the two things this path needs from
+# outside.  Both are looked for the way the runtime directory is looked for
+# (`find_runtime`): an explicit answer first, then a walk up from the
+# compiler's own location, because the compiler is the only thing on the
+# command line pinned to the tree.  Nothing here depends on the caller's
+# working directory.
+#
+# The walk is **four** levels and not the three `find_runtime` uses, and that
+# difference is a measurement rather than a mood: `runtime` is inside the
+# checkout (two levels above `build`), while `tools\get-llvm.ps1`
+# unpacks LLVM *beside* the checkout, one level further out.  Measured with a
+# five-line probe against the real tree: `build/../../llvm\...\bin\
+# lld-link.exe` (three levels) resolves to `<checkout>\llvm\...`, which does not
+# exist, and every `build-llvm` failed with
+#
+#     vela: panic: build-llvm: no lld-link.exe found
+#
+# while the same file read by its absolute path was there.  The fourth candidate
+# is `<checkout>\..\llvm\...`, which is where the package actually is.
+def find_lld() -> str {
+    want: str = env("VELA_LLD")
+    if exists(want) {
+        return want
+    }
+    mut base: str = exe_dir()
+    mut up: int = 0
+    while up < 4 {
+        c1: str = join_with(base,
+            "llvm\\clang+llvm-23.1.1-x86_64-pc-windows-msvc\\bin\\lld-link.exe")
+        if exists(c1) {
+            return c1
+        }
+        c2: str = join_with(base, "llvm\\bin\\lld-link.exe")
+        if exists(c2) {
+            return c2
+        }
+        c3: str = join_with(base, "bin\\lld-link.exe")
+        if exists(c3) {
+            return c3
+        }
+        base = join(base, "..")
+        up += 1
+    }
+    return ""
+}
+
+# The two inputs a program that calls the shim has to be linked against.
+#
+# `vela_llvm_shim.obj` is built by `tools\build.ps1` and copied beside every
+# `vm.exe` it writes (step 1 and step 8 there), so it is looked for exactly where
+# the runtime object and the DLL are looked for: next to the compiler, or one
+# directory up.  `LLVM-C.lib` is found from the *linker*, which `find_lld` already
+# located -- `<llvm>\bin\lld-link.exe` means the import library is at
+# `<llvm>\lib\LLVM-C.lib` -- or from `VELA_LLVM`, the same override `find_lld`
+# honours.  Nothing here is a path baked into this file.
+def find_shim_obj() -> str {
+    want: str = env("VELA_LLVM_SHIM")
+    if exists(want) {
+        return want
+    }
+    c1: str = join_with(exe_dir(), "vela_llvm_shim.obj")
+    if exists(c1) {
+        return c1
+    }
+    c2: str = join_with(join(exe_dir(), ".."), "vela_llvm_shim.obj")
+    if exists(c2) {
+        return c2
+    }
+    return ""
+}
+
+def find_llvm_lib(lld: str) -> str {
+    want: str = env("VELA_LLVM")
+    if len(want) > 0 {
+        c: str = join_with(want, "lib\\LLVM-C.lib")
+        if exists(c) {
+            return c
+        }
+    }
+    if len(lld) == 0 {
+        return ""
+    }
+    # <llvm>\bin\lld-link.exe -> <llvm> -> <llvm>\lib\LLVM-C.lib
+    return join_with(parent_of(dir_of(lld)), "lib\\LLVM-C.lib")
+}
+
+def find_llvm_rt(rt: str) -> str {    want: str = env("VELA_LLVM_RT")
+    if exists(want) {
+        return want
+    }
+    mut base: str = exe_dir()
+    mut up: int = 0
+    while up < 3 {
+        c: str = join_with(base, "vela_llvm_runtime.obj")
+        if exists(c) {
+            return c
+        }
+        if len(rt) > 0 {
+            c2: str = join_with(rt, "vela_llvm_runtime.obj")
+            if exists(c2) {
+                return c2
+            }
+        }
+        base = join(base, "..")
+        up += 1
+    }
+    return ""
+}
+
+# One `lld-link`, and a log of it, for the same reason `run_cc` logs the C
+# compiler's own command line: "which linker did it actually run, with which
+# inputs?" is the first question any failure of this step asks.
+#
+# `vcvars64.bat` is called for one reason only: `lld-link` still has to find
+# the C runtime's import libraries (`libcmt.lib` and friends) on `LIB`, because
+# the program it links calls `printf`.  No C compiler is started by that, and
+# no `.c` file exists anywhere on this path.
+def link_llvm(vcv: str, lld: str, obj: str, rtobj: str, exe: str,
+              tag: str, shimobj: str, lvmlib: str) -> int {
+    mut c: str = concat(quoted(lld), " /nologo /subsystem:console /out:")
+    c = concat(c, quoted(exe))
+    c = concat(c, " ")
+    c = concat(c, quoted(obj))
+    c = concat(c, " ")
+    c = concat(c, quoted(rtobj))
+    # The two inputs a program that calls the shim needs and nobody else does.  Empty
+    # strings mean "this program does not call the shim", and then the command is
+    # character for character what it always was -- which matters: a program that does
+    # not need the shim must not pay for it, and that is a claim about this line.
+    if len(shimobj) > 0 {
+        c = concat(c, " ")
+        c = concat(c, quoted(shimobj))
+    }
+    if len(lvmlib) > 0 {
+        c = concat(c, " ")
+        c = concat(c, quoted(lvmlib))
+    }
+    # the operating system's desktop entry points (import libraries: nothing is
+    # imported unless a symbol in them is referenced)
+    if on_windows() {
+        c = concat(c, " user32.lib gdi32.lib winmm.lib")
+    }
+    log: str = concat(tag, "_lld_cmd.txt")
+    warn_str("vela: link: ")
+    warn_str(c)
+    warn_nl()
+    if not write_text(log, concat(c, "\n")) {
+        warn_str("vela: link: could not write the link log ")
+        warn_str(log)
+        warn_nl()
+    }
+    bat: str = concat(tag, "_lld.bat")
+    mut text: str = "@echo off\r\n"
+    if len(vcv) > 0 {
+        text = concat(text, concat(concat("call ", quoted(vcv)), " >nul 2>&1\r\n"))
+    }
+    text = concat(text, "set VSLANG=1033\r\n")
+    text = concat(text, c)
+    text = concat(text, "\r\n")
+    if not write_text(bat, text) {
+        return run_command(shell(c))
+    }
+    mut rc: int = run_command(shell(bat))
+    return rc
+}
+
+def do_build_llvm(self: str, path: str, rt: str, nd: Array[int, 1310720],
+                  ty: Array[int, 262144], flt: Array[float, 262144], src: str,
+                  mut mem: Array[int, 3741696], mut vm: VM) -> None {
+    exe: str = concat(strip_vel(path), ".exe")
+    # both intermediates go to the scratch directory, and their names carry the
+    # whole source *path* flattened, so two builds of the same file name in two
+    # directories cannot share a file (the C back end learned this the same way)
+    obj: str = build_scratch(path, ".obj")
+    ir: str = build_scratch(path, ".ll")
+    # the artifact decides, exactly as in `do_build`: there is no `stat` in the
+    # language, so "the file exists" only proves freshness if nothing was there
+    # before
+    if on_windows() {
+        run_command(concat(concat("del /q ", quoted(exe)), " >nul 2>&1"))
+    } else {
+        run_command(concat(concat("rm -f ", quoted(exe)), " >nul 2>&1"))
+    }
+    # 1. the module, built and verified inside this process, written as a COFF
+    #    object.  This is where a program the back end cannot compile yet is
+    #    refused, by name, with nothing written.
+    ll_emit_object(nd, ty, flt, src, path, mem, vm, obj)
+    # 2. the same module as text, for a human - see `write_ll`
+    write_ll(self, path, ir)
+    # 3. and the link.  From here on the only external program is lld-link.
+    lld: str = find_lld()
+    if len(lld) == 0 {
+        panic("build: no lld-link.exe found (set VELA_LLD, or run tools\\get-llvm.ps1)")
+    }
+    rtobj: str = find_llvm_rt(rt)
+    if len(rtobj) == 0 {
+        panic("build: no vela_llvm_runtime.obj beside this compiler (tools\\build.ps1 writes it there)")
+    }
+    # Does this program call the *shim* -- the compiler's own code generator?  It is
+    # asked of the artifact, not of a flag, and it is the same question the C path asks
+    # of the emitted C (`needs_shim` above, and `msvc_build` below): the module is text
+    # by the time this runs, because `write_ll` wrote it a line ago.
+    #
+    # The two answers are the whole of the rule, and the reason it is a rule rather than
+    # an extra argument: `vm.exe build x.vel` is supposed to be one command whose
+    # only external tool is a linker, so an ordinary program must not have to know that a
+    # shim exists -- it gets the runtime and nothing else, exactly as before.  A program
+    # that *is* a code generator (the compiler) calls `vshim_*`, and then the shim object
+    # and `LLVM-C.lib` go on the link line, because without them the link fails with a
+    # page of `undefined symbol: vshim_...` that says nothing about what to do.
+    #
+    # The 5th word belongs to `build-c` and is not read here: that mechanism exists for
+    # *bootstrapping* (build.ps1 drives the compiler building itself, and `msvc_build`
+    # receives the extra input from the script), and taking it on this path instead would
+    # put the compiler's problem on every user of `build` -- the answer to "does this
+    # program need the shim" is in the module, which is text on disk by this point.
+    mut shim_obj: str = ""
+    mut llvm_lib: str = ""
+    if needs_shim(ir) {
+        shim_obj = find_shim_obj()
+        if len(shim_obj) == 0 {
+            panic("build: this program calls the compiler's LLVM shim, and vela_llvm_shim.obj was not found beside the compiler (tools\\build.ps1 writes it there; VELA_LLVM_SHIM names one)")
+        }
+        llvm_lib = find_llvm_lib(lld)
+        if len(llvm_lib) == 0 {
+            panic("build: this program calls the compiler's LLVM shim, so it must link LLVM-C.lib, and none was found beside lld-link.exe (set VELA_LLVM to an unpacked LLVM 23.x tree, or run tools\\get-llvm.ps1)")
+        }
+    }
+    mut rc: int = link_llvm(find_vcvars(), lld, obj, rtobj, exe, obj, shim_obj,
+                            llvm_lib)
+    if rc != 0 {
+        warn_str("vela: build: lld-link exited ")
+        warn_int(rc)
+        warn_nl()
+    }
+    if not exists(exe) {
+        if rc != 0 {
+            panic("build: lld-link could not link the object it was given")
+        }
+        panic("build: lld-link reported success but wrote no executable")
+    }
+    emit_str("built ")
+    emit_str(exe)
+    emit_str("  (LLVM in-process; lld-link, no C compiler)")
+    emit_nl()
+}
+
+# ------------------------------------------------------------------ the loader
+#
+# MODULES_PLAN.md step 2: a program is a root file plus every `import "path"` it
+# reaches, and the loader is the only part of this compiler that already does I/O.
+# The rules are the plan's decisions in its own numbering:
+#
+#   D4  imported declarations come first, outermost import first, then the root's
+#       own -- the order `tools/link-compiler.vel` produces today, which is what
+#       makes the fixpoint evidence about the merge rather than about a guess.
+#   D5  `main` belongs to the root file.  A second one is refused by name, from
+#       both sides: the file it is in and the file that owns it.
+#   D6  a path is loaded once, and `a -> b -> a` is refused with the chain printed.
+#   D7  every file gets a line base, and the (first line, path) pairs live in
+#       `mem` (see the tables in vm_state.vel) so every later stage can answer
+#       "which file is this line in" from `mem` and nothing else.
+#
+# The pass is post-order: a file is read and parsed as soon as it is reached, its
+# imports are loaded first, and only then are its own statements appended to the
+# merged chain.  A file that cannot be opened, a cycle, a duplicate top-level name
+# and a second `main` are refusals with the line they came from -- the loader is
+# where "which file" first becomes a question, so it is where the answer has to be
+# exact.
+
+struct Load {
+    head: int      # first statement of the merged program, -1 when empty
+    tail: int
+    count: int
+    next: int      # the first free line number for the next file to load
+    all: str       # every file's text, appended in load order: the stages' `src`
+}
+
+def load_fail(path: str, line: int, msg: str) -> None {
+    warn_str("vela: type error: ")
+    warn_str(msg)
+    warn_str("\n  at ")
+    warn_str(path)
+    warn_str(":")
+    warn_int(line)
+    warn_nl()
+    panic("the program could not be loaded")
+}
+
+def src_count(mem: Array[int, 3741696]) -> int {
+    return mem[MEM_SRCS()]
+}
+
+def src_path(mem: Array[int, 3741696], i: int) -> str {
+    return interned(mem[MEM_SRCS() + 2 + i * 2])
+}
+
+# The index in the sources table of a path already loaded, or -1.  The path is
+# compared as an interned handle: `intern` is content-addressed, so equal spellings
+# are equal integers and `./x.vel` and `x.vel` are two different files -- which is
+# what "resolved against the importing file's directory" means, and why the
+# resolver is `resolve_import` and not a guess at normalising separators.
+def loaded_before(mem: Array[int, 3741696], name: int) -> int {
+    mut i: int = 0
+    mut n: int = mem[MEM_SRCS()]
+    while i < n {
+        if mem[MEM_SRCS() + 2 + i * 2] == name {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+def stack_at(mem: Array[int, 3741696], name: int) -> int {
+    mut i: int = 0
+    mut n: int = mem[MEM_LSTK()]
+    while i < n {
+        if mem[MEM_LSTK() + 1 + i] == name {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+def stack_push(mut mem: Array[int, 3741696], name: int) -> None {
+    mut n: int = mem[MEM_LSTK()]
+    if n >= LSTK_MAX() {
+        panic("vela: compiler: the import chain is too deep")
+    }
+    mem[MEM_LSTK() + 1 + n] = name
+    mem[MEM_LSTK()] = n + 1
+}
+
+def stack_pop(mut mem: Array[int, 3741696]) -> None {
+    mem[MEM_LSTK()] = mem[MEM_LSTK()] - 1
+}
+
+# `a.vel -> b.vel -> a.vel`, from the stack entry the cycle closed on.
+def cycle_text(mem: Array[int, 3741696], from: int, name: int) -> str {
+    mut s: str = ""
+    mut i: int = from
+    mut n: int = mem[MEM_LSTK()]
+    while i < n {
+        if i > from {
+            s = concat(s, " -> ")
+        }
+        s = concat(s, interned(mem[MEM_LSTK() + 1 + i]))
+        i += 1
+    }
+    return concat(concat(s, " -> "), interned(name))
+}
+
+def decl_owner(mem: Array[int, 3741696], name: int) -> int {
+    mut i: int = 0
+    mut n: int = mem[MEM_LDECL()]
+    while i < n {
+        if mem[MEM_LDECL() + 1 + i * 2] == name {
+            return mem[MEM_LDECL() + 2 + i * 2]
+        }
+        i += 1
+    }
+    return -1
+}
+
+# Every *reference* to a renamed top-level function, inside the file that declared
+# it.  A name node carries the interned handle the parser wrote, so a rename is the
+# same handle written in both places -- and the range is this file's nodes and
+# nothing else (`load_file`'s `ni0 .. ni1`), which is what keeps two modules that
+# each have a `same` from being renamed into each other.
+#
+# A local variable that happens to be spelled `same` is renamed too, with its
+# declaration, so what a program *means* does not change: the rename is a
+# consistent substitution inside one file, not a scope-aware pass.
+def rename_refs(mut nd: Array[int, 1310720], first: int, last: int, old: int,
+                fresh: int) -> None {
+    mut i: int = first
+    while i < last {
+        if nd_kind(nd, i) == 25 {
+            if nd[i * 10 + 1] == old {
+                nd[i * 10 + 1] = fresh
+            }
+        }
+        i += 1
+    }
+}
+
+def decl_record(mut mem: Array[int, 3741696], name: int, file: int) -> None {    mut i: int = mem[MEM_LDECL()]
+    if i >= LDECL_MAX() {
+        panic("vela: compiler: too many top-level names to check")
+    }
+    mem[MEM_LDECL() + 1 + i * 2] = name
+    mem[MEM_LDECL() + 2 + i * 2] = file
+    mem[MEM_LDECL()] = i + 1
+}
+
+# A top-level declaration's name, once.  A name declared by *another file* is
+# refused here rather than left to shadow: the resolver would accept the second one
+# and the program would quietly mean whichever the chain reached first.
+#
+# Two declarations in the SAME file are deliberately not this function's business.
+# That is not an oversight: a single file could already declare a name twice, and
+# what happens then is each name's own rule -- the checker refuses two `extern c`
+# prototypes for one C symbol with a message about the prototypes
+# (`extern_conflicting_prototypes` in the corpus), which is a better diagnostic than
+# "duplicate definition" could be.  This pass only adds the question a file could
+# not ask before: is this name already taken by a file I imported?
+def note_decl(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
+              path: str, s: int, file: int) -> None {
+    name: int = nd[s * 10 + 1]
+    owner: int = decl_owner(mem, name)
+    if owner >= 0 {
+        if owner != file {
+            mut msg: str = concat("duplicate definition of '", interned(name))
+            msg = concat(msg, "' -- also declared in '")
+            msg = concat(msg, src_path(mem, owner))
+            msg = concat(msg, "'")
+            load_fail(path, nd_line(nd, s), msg)
+        }
+        return
+    }
+    decl_record(mem, name, file)
+}
+
+def is_abs_path(p: str) -> bool {
+    if len(p) == 0 {
+        return False
+    }
+    c: int = bytes_at(p, 0)
+    if c == 47 {
+        return True
+    }
+    if c == 92 {
+        return True
+    }
+    if len(p) >= 2 {
+        if bytes_at(p, 1) == 58 {
+            return True
+        }
+    }
+    return False
+}
+
+# D1's resolution rule, and the only one: relative to the *importing* file's
+# directory.  There is no search path, no root list and no fallback to the current
+# directory, because a compiler that guesses is a compiler whose programs mean
+# different things in different terminals.
+#
+# The separator is the *importing* path's own (`join_with`, not `join`), and that
+# is not cosmetic: file identity is this string, so `tests\build\a.vel` importing
+# `b.vel` and then `b.vel` importing `a.vel` has to come back to the same spelling
+# or the cycle is not seen -- measured the first time this ran, which is why the
+# cycle case refused as "a second `main`" instead.
+def resolve_import(importer: str, lit: str) -> str {
+    if is_abs_path(lit) {
+        return lit
+    }
+    d: str = dir_of(importer)
+    if d == "." {
+        return lit
+    }
+    return join_with(d, lit)
+}
+
+# A module name and the file it names, the Python way: `geometry` is `geometry.vel`
+# beside the importing file, and `vela.io` is `vela/io.vel` (or `vela/io/mod.vel`,
+# which is the package form).  `stdlib/` beside the *root* program is searched second, so
+# a program's own neighbours win over the library and the library is shared.
+#
+# The file is found by `read_text`: an empty read means "no such module", which is the
+# same test a path import already uses.  An empty file is reported as missing, and that
+# is the one wrong answer this rule can give -- named here rather than found later.
+def module_in(dir: str, rel: str) -> str {
+    if len(dir) <= 0 {
+        return ""
+    }
+    cand: str = join_with(dir, concat(rel, ".vel"))
+    if len(read_text(cand)) > 0 {
+        return cand
+    }
+    cand2: str = join_with(dir, join_with(rel, "mod.vel"))
+    if len(read_text(cand2)) > 0 {
+        return cand2
+    }
+    return ""
+}
+
+def module_path(mem: Array[int, 3741696], importer: str, name: str) -> str {
+    # `vela.io` becomes `vela<sep>io`, with the importer's own separator (`\` on
+    # Windows, `/` elsewhere), so a name cannot produce a path the platform cannot open
+    mut rel: str = ""
+    mut comp: str = ""
+    mut i: int = 0
+    while i < len(name) {
+        c: str = substr(name, i, i + 1)
+        if c == "." {
+            rel = join_with(rel, comp)
+            comp = ""
+        } else {
+            comp = concat(comp, c)
+        }
+        i += 1
+    }
+    rel = join_with(rel, comp)
+    # the importer's own directory first: a program's sibling module wins
+    mut found: str = module_in(dir_of(importer), rel)
+    if len(found) > 0 {
+        return found
+    }
+    # An explicit library root wins over discovery.
+    want: str = env("VELA_STDLIB")
+    if len(want) > 0 {
+        found = module_in(want, rel)
+        if len(found) > 0 {
+            return found
+        }
+    }
+    # Then look for `stdlib/` in the root program's directory and its ancestors.
+    # This lets programs under stdlib/examples and tests/cases use the library
+    # without depending on the process working directory.
+    if mem[MEM_SRCS()] > 0 {
+        root: str = src_path(mem, 0)
+        mut rd: str = dir_of(root)
+        mut depth: int = 0
+        while depth < 16 {
+            found = module_in(join_with(rd, "stdlib"), rel)
+            if len(found) > 0 {
+                return found
+            }
+            up: str = parent_of(rd)
+            if up == rd {
+                break
+            }
+            rd = up
+            depth += 1
+        }
+    }
+    return ""
+}
+
+# The name an `import` binds, Python's rule: the alias when one is written, else the
+# *first* component of the dotted path -- `import vela.io` binds `vela`, and
+# `vela.io.read(...)` walks from there.
+def alias_name(name: str, alias: str) -> str {
+    if len(alias) > 0 {
+        return alias
+    }
+    mut first: str = ""
+    mut i: int = 0
+    while i < len(name) {
+        c: str = substr(name, i, i + 1)
+        if c == "." {
+            return first
+        }
+        first = concat(first, c)
+        i += 1
+    }
+    return first
+}
+
+# `io.read(...)` is the imported `read`, and `vela.io.read(...)` is the same call one
+# level further out: a member *chain* whose deepest base is the alias collapses to its
+# last member's name.  One walk over this file's own nodes ([from, to) in the pool),
+# before anything downstream reads them.
+#
+# What this does *not* do is keep two modules' `read`s apart: the loader still merges
+# every file into one scope, so an unqualified `read(...)` also resolves, and two
+# modules exporting the same name still collide.  Real namespacing is mangling, and it
+# is the next step; the syntax and the call shape are this one's.
+def bind_alias(mut nd: Array[int, 1310720], mem: Array[int, 3741696],
+               path: str, alias: int,
+               from: int, to: int) -> None {
+    # Descending: the outermost member of `vela.io.read` is the node created last, and
+    # rewriting it first is what collapses the whole chain, leaving the inner nodes
+    # orphaned rather than half-rewritten into `attr(name=read, name=read)`.
+    mut n: int = to - 1
+    while n >= from {
+        if nd[n * 10] == 32 {
+            mut b: int = nd[n * 10 + 1]
+            mut guard: int = 0
+            mut root_ok: int = 0
+            while b >= 0 {
+                if nd[b * 10] == 25 {
+                    if nd[b * 10 + 1] == alias {
+                        root_ok = 1
+                    }
+                    b = -1
+                } else if nd[b * 10] == 32 {
+                    b = nd[b * 10 + 1]
+                } else {
+                    b = -1
+                }
+                guard += 1
+                if guard > 64 {
+                    b = -1
+                }
+            }
+            if root_ok == 1 {
+                # Two modules may declare one name: the loader renames the loser to
+                # `name$<file>`, so `alias.name` is ambiguous and folding it to the plain
+                # name silently calls whichever file kept it.  That was measured:
+                # `same_a.same(1)` answered with the *root's* `same`.  Until the alias can
+                # carry its module through to the resolver, the ambiguous spelling is
+                # refused -- a wrong answer is the one outcome worth trading for a refusal.
+                mn: int = nd[n * 10 + 2]
+                mut amb: int = 0
+                mut k: int = 1
+                while k < src_count(mem) {
+                    mh: int = intern(concat(concat(interned(mn), "$"), ck_int_text(k)))
+                    if decl_owner(mem, mh) >= 0 {
+                        amb = 1
+                        k = src_count(mem)
+                    } else {
+                        k += 1
+                    }
+                }
+                if amb == 1 {
+                    mut msg: str = concat("`", interned(alias))
+                    msg = concat(msg, ".")
+                    msg = concat(msg, interned(mn))
+                    msg = concat(msg, "`: more than one module declares '")
+                    msg = concat(msg, interned(mn))
+                    msg = concat(msg, "', and the module-qualified spelling cannot say which one yet -- rename one of them, or call it unqualified")
+                    load_fail(path, nd_line(nd, n), msg)
+                }
+                nd[n * 10] = 25
+                nd[n * 10 + 1] = nd[n * 10 + 2]
+                nd[n * 10 + 2] = 0
+                nd[n * 10 + 3] = 0
+            }
+        }
+        n -= 1
+    }
+}
+
+# D8, until steps 3 and 4 teach the back ends to carry a path per node: a program
+# out of two files is refused *by name* rather than compiled as the one file the
+# back end was handed.  A loop that says it is parallel and runs serially is the
+# failure this repository refuses to ship; a program that says it is two files and
+# is compiled as one is the same class of lie.
+def refuse_multifile(mem: Array[int, 3741696], path: str, mode: str) -> None {
+    if mem[MEM_SRCS()] <= 1 {
+        return
+    }
+    mut msg: str = concat("`", mode)
+    msg = concat(msg, "` takes one file, and '")
+    msg = concat(msg, path)
+    msg = concat(msg, "' imports '")
+    msg = concat(msg, src_path(mem, 1))
+    msg = concat(msg, "' (MODULES_PLAN.md D8: the C and LLVM back ends learn in steps 3 and 4)")
+    load_fail(path, 1, msg)
+}
+
+# The stages' `path` when a program is more than one file: `<first line>` TAB
+# `<path>` per line, root first and ascending by first line, which is what
+# `path_for_line` (vm_state.vel) reads.  A one-file program never calls this --
+# `main` keeps handing the plain path, because a plain path is what every golden
+# and every emitted C byte already contains.
+def encode_sources(mem: Array[int, 3741696]) -> str {
+    mut s: str = ""
+    mut i: int = 0
+    mut n: int = mem[MEM_SRCS()]
+    while i < n {
+        if i > 0 {
+            s = concat(s, "\n")
+        }
+        s = concat(s, ck_int_text(mem[MEM_SRCS() + 1 + i * 2]))
+        s = concat(s, "\t")
+        s = concat(s, interned(mem[MEM_SRCS() + 2 + i * 2]))
+        i += 1
+    }
+    return s
+}
+
+def load_file(path: str, src: str, base: int, depth: int, file: int,
+              mut tk: Array[int, 1572864], mut tkf: Array[float, 262144],
+              mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+              mut flt: Array[float, 262144], mut cx: Ctx,
+              mut mem: Array[int, 3741696], mut ld: Load) -> None {
+    # D7: this file's first line number, and the path every diagnostic about it
+    # will print.  The root's base is 1, so a one-file program's table has one
+    # entry and `path_for_line` answers exactly the path it was already given.
+    mut ns: int = mem[MEM_SRCS()]
+    if ns >= SRC_MAX() {
+        panic("vela: compiler: too many source files")
+    }
+    mem[MEM_SRCS() + 1 + ns * 2] = base
+    mem[MEM_SRCS() + 2 + ns * 2] = intern(path)
+    mem[MEM_SRCS()] = ns + 1
+
+    mut start: int = cx.ntok
+    mut ni0: int = cx.ni
+    cx.pos = 0
+    cx.line = base
+    # A string literal's *value* is a byte range of the source (`d_str`, and
+    # `unescape(substr(...))` in the interpreter), and the stages after this one are
+    # handed one `src`.  So there is one buffer: every file's text is appended to it
+    # before it is parsed, and the literal offsets in *this* file's nodes are moved
+    # by where it landed -- after the parse, because the parser reads names and
+    # literals against this file's own text.  One file makes the buffer *be* the file
+    # (base 0, nothing moved, byte-identical); several files make every literal
+    # address the right bytes.  Measured: before this, an imported file's `str`
+    # printed as `str ""` in `vm.exe parse` and reached `print` as "".
+    mut at: int = len(ld.all)
+    ld.all = concat(ld.all, src)
+    lex(src, tk, tkf, cx)
+    if cx.err == 1 {
+        panic("the front end stopped after an error")
+    }
+    # the next file's first line: this file owns `base .. cx.line` inclusive, so
+    # the file after it starts on the next line and no two files can share one
+    if ld.next < cx.line + 1 {
+        ld.next = cx.line + 1
+    }
+
+    cx.ti = start
+    mut m: int = parse_module(src, tk, tkf, nd, ty, flt, cx)
+    if cx.err == 1 {
+        panic("the front end stopped after an error")
+    }
+
+    # This file's own nodes are `ni0 .. cx.ni`, and the literals among them are moved
+    # onto the buffer **here**, before the import pass walks them -- while the range is
+    # still this file's alone.
+    #
+    # It used to be done at the *end* of this function over `ni0 .. cx.ni`, which is a
+    # range that no longer means "this file" once the import pass has run: loading a
+    # child appends the child's nodes to the same table, so the parent's shift landed on
+    # the child's literals a second time.  A direct import survived it (the root's own
+    # `at` is 0, so the root shifts nothing), but a module imported *by a module* had
+    # every literal moved twice: measured with `stdlib/io.vel` (which imports `stdlib/str.vel`)
+    # -- `"\n"` inside `str.split` became "" because the doubly-shifted offset ran past
+    # the end of the buffer and `substr` clamps, so `split` took its empty-separator
+    # path, `count_lines("alpha\nbeta\n")` answered 1, and `join_lines` glued two lines
+    # together with nothing between them.
+    mut ni1: int = cx.ni
+    if at > 0 {
+        mut n0: int = ni0
+        while n0 < ni1 {
+            k0: int = nd[n0 * 10]
+            if k0 == 22 {
+                nd[n0 * 10 + 1] = nd[n0 * 10 + 1] + at
+            } else if k0 == 21 {
+                nd[n0 * 10 + 2] = nd[n0 * 10 + 2] + at
+            }
+            n0 += 1
+        }
+    }
+
+    # D5, before anything is appended: an imported file may not define `main`,
+    # and the message names both ends of the disagreement
+    mut s: int = nd[m * 10 + 1]
+    while s >= 0 {
+        if nd_kind(nd, s) == 2 {
+            if nd[s * 10 + 1] == intern("main") {
+                if depth > 0 {
+                    mut msg: str = concat("a second `main` in '", path)
+                    msg = concat(msg, "': the program's `main` belongs to '")
+                    msg = concat(msg, src_path(mem, 0))
+                    msg = concat(msg, "' (MODULES_PLAN.md D5)")
+                    load_fail(path, nd_line(nd, s), msg)
+                }
+            }
+        }
+        s = nd[s * 10 + 7]
+    }
+
+    # D4 + D6: every import first, in the order it is written.  A path already on
+    # the stack is a cycle; a path already loaded is the same file reached twice,
+    # and reaching it twice is one load, not two.
+    mine_end: int = cx.ni
+    s = nd[m * 10 + 1]
+    while s >= 0 {
+        if nd_kind(nd, s) == 40 {
+            # `import vela.io`, `import vela.io as io`: the only spelling there is
+            lit: str = substr(src, nd[s * 10 + 1],
+                              nd[s * 10 + 1] + nd[s * 10 + 2])
+            mut alias: str = ""
+            if nd[s * 10 + 4] > 0 {
+                alias = substr(src, nd[s * 10 + 3],
+                               nd[s * 10 + 3] + nd[s * 10 + 4])
+            }
+            target: str = module_path(mem, path, lit)
+            if len(target) == 0 {
+                mut m2: str = concat("no module named '", lit)
+                m2 = concat(m2, "': looked for '")
+                m2 = concat(m2, concat(lit, ".vel"))
+                m2 = concat(m2, "' beside '")
+                m2 = concat(m2, path)
+                m2 = concat(m2, "' and under 'stdlib/' beside the program")
+                load_fail(path, nd_line(nd, s), m2)
+            }
+            tname: int = intern(target)
+            at: int = stack_at(mem, tname)
+            if at >= 0 {
+                load_fail(path, nd_line(nd, s),
+                          concat("import cycle: ", cycle_text(mem, at, tname)))
+            }
+            if loaded_before(mem, tname) < 0 {
+                text: str = read_text(target)
+                if len(text) == 0 {
+                    mut msg: str = concat("no module at '", target)
+                    msg = concat(msg, "' -- the path is read relative to the file it is written in")
+                    load_fail(path, nd_line(nd, s), msg)
+                }
+                stack_push(mem, tname)
+                load_file(target, text, ld.next, depth + 1, src_count(mem),
+                          tk, tkf, nd, ty, flt, cx, mem, ld)
+                stack_pop(mem)
+            }
+            # `import vela.io as io` binds `io`, and `import vela.io` binds the last
+            # component (`io`), the way Python does.  A reference written `io.read(...)`
+            # is the imported `read`, so the member node becomes a plain name here --
+            # once, over this file's own nodes, before anything downstream sees them.
+            bind_alias(nd, mem, path, intern(alias_name(lit, alias)), ni0, mine_end)
+        }
+        s = nd[s * 10 + 7]
+    }
+
+    # every literal in this file now addresses the buffer instead of this file's own
+    # text -- done above, over `[ni0, ni1)`, which is this file's nodes and nothing
+    # else.  What is left is the `import` node's own name span, which the pass above
+    # read from this file's text and which has to move now that the pass is over.
+    if at > 0 {
+        mut n0: int = ni0
+        while n0 < ni1 {
+            if nd[n0 * 10] == 40 {
+                nd[n0 * 10 + 1] = nd[n0 * 10 + 1] + at
+            }
+            n0 += 1
+        }
+    }
+
+    # ------------------------------------------- two files may name one function
+    #
+    # Until this pass, a top-level name belonged to the *program*: a second file that
+    # declared `helper` was refused ("duplicate definition of 'helper' -- also declared
+    # in ..."), and that is the one thing a library cannot live with -- `stdlib/io.vel`
+    # and `stdlib/fs.vel` both wanting an `open` is not a mistake, it is two modules.
+    #
+    # So a **function** whose name is already taken by another file is renamed here,
+    # before anything downstream sees it: `helper` becomes `helper$<file>`, and the
+    # suffix is the loader's own file index, so two modules cannot collide by
+    # construction.  A name is the handle the resolver will look up, and every
+    # reference in *this* file is rewritten with it (`rename_refs`), so each module
+    # keeps calling its own.
+    #
+    # What this deliberately does not do, and the refusal it keeps:
+    #
+    #   * `struct` and `enum` names are not renamed.  Their names are already in the
+    #     type table by the time this pass runs (`add_struct`/`add_enum_names` read
+    #     them from the AST during resolve), and a rename would have to rewrite type
+    #     records, layout rows and every annotation -- a different, larger pass.  Two
+    #     files declaring one struct are still refused by name.
+    #   * an `extern c` declaration is never renamed: its name *is* the C symbol.
+    #   * `main` is never renamed: it is how the entry point is found.
+    #
+    # The suffix is `$<index>`, not the path, because the name becomes a C identifier
+    # (`vl_` + the interned text): a path would put `/` and `.` in a symbol name.
+    s = nd[m * 10 + 1]
+    while s >= 0 {
+        if nd_kind(nd, s) == 2 {
+            if nd[s * 10 + 8] >= 0 {
+                old: int = nd[s * 10 + 1]
+                owner: int = decl_owner(mem, old)
+                if owner >= 0 and owner != file {
+                    if interned(old) != "main" {
+                        fresh: int = intern(concat(concat(interned(old), "$"),
+                                                   ck_int_text(file)))
+                        nd[s * 10 + 1] = fresh
+                        rename_refs(nd, ni0, ni1, old, fresh)
+                    }
+                }
+            }
+        }
+        s = nd[s * 10 + 7]
+    }
+
+    # `from m import area as a`: rewrite this file's references to `a` into the module's own
+    # `area`, after the rename pass above so a name it rewrote is the name this lands on.
+    # The pair was recorded by the parser on the import node's slot 8 (kind 45: +1 the
+    # imported name, +2 the local one).
+    s = nd[m * 10 + 1]
+    while s >= 0 {
+        if nd_kind(nd, s) == 40 {
+            if nd[s * 10 + 8] > 0 {
+                pr: int = nd[s * 10 + 8]
+                rename_refs(nd, ni0, ni1, nd[pr * 10 + 2], nd[pr * 10 + 1])
+            }
+        }
+        s = nd[s * 10 + 7]
+    }
+
+    # and this file's own statements last, which is what puts every imported
+    # declaration in front of the root's (D4)
+    s = nd[m * 10 + 1]
+    while s >= 0 {
+        nxt: int = nd[s * 10 + 7]
+        k: int = nd_kind(nd, s)
+        if k != 40 {
+            if k == 2 {
+                note_decl(nd, mem, path, s, file)
+            } else if k == 4 {
+                note_decl(nd, mem, path, s, file)
+            } else if k == 35 {
+                note_decl(nd, mem, path, s, file)
+            }
+            nd[s * 10 + 7] = -1
+            if ld.head < 0 {
+                ld.head = s
+            } else {
+                nd[ld.tail * 10 + 7] = s
+            }
+            ld.tail = s
+            ld.count += 1
+        }
+        s = nxt
+    }
+}
+
+def main() -> None {
+    if argc() < 3 {
+        usage()
+        panic("the front end needs a mode and a file")
+    }
+    mode: str = arg(1)
+    path: str = arg(2)
+    src: str = read_text(path)
+    if len(src) == 0 {
+        warn_str("vela: cannot read ")
+        warn_str(path)
+        warn_nl()
+        panic("the front end could not read the file")
+    }
+
+    mut tk: Array[int, 1572864]
+    mut tkf: Array[float, 262144]
+    mut nd: Array[int, 1310720]
+    mut ty: Array[int, 262144]
+    mut flt: Array[float, 262144]
+    mut cx: Ctx = Ctx(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0)
+    # the arena is allocated here rather than inside each mode, because the
+    # loader's tables live in it (vm_state.vel MEM_SRCS/MEM_LDECL/MEM_LSTK) and
+    # the stages that print locations read them from there
+    mut mem: Array[int, 3741696]
+    mut ld: Load = Load(-1, -1, 0, 1, "")
+
+    # `lex` and `count` are questions about *one file's bytes* -- what tokens it
+    # has -- so they stay one file.  Every other mode takes the program, which is
+    # the root plus every import it reaches (MODULES_PLAN.md step 2).
+    if mode == "lex" {
+        lex(src, tk, tkf, cx)
+    } else if mode == "count" {
+        lex(src, tk, tkf, cx)
+    } else {
+        stack_push(mem, intern(path))
+        load_file(path, src, 1, 0, 0, tk, tkf, nd, ty, flt, cx, mem, ld)
+        stack_pop(mem)
+        # node 0 is the root's module node; the merged chain is what the
+        # program is, so the root's own head/count are replaced by it
+        nd[1] = ld.head
+        nd[2] = ld.count
+    }
+    # the program's text: one file's bytes, or every file's appended in load order
+    # (the loader shifted each file's token offsets to match -- see `load_file`)
+    mut prog: str = ld.all
+    # what the stages that raise diagnostics are handed as `path`: the file itself
+    # when there is one, and the encoded sources table when the program has imports
+    mut diag: str = path
+    if mem[MEM_SRCS()] > 1 {
+        diag = encode_sources(mem)
+    }
+    if cx.err == 1 {
+        # the diagnostic is already on stderr; stop with a non-zero status so a
+        # caller can tell a refused file from an accepted one
+        panic("the front end stopped after an error")
+    }
+
+    if mode == "lex" {
+        dump_tokens(tk, cx)
+        return
+    }
+    if mode == "count" {
+        emit_str("tokens ")
+        emit_int(cx.ntok)
+        emit_nl()
+        return
+    }
+    if mode == "parse" {
+        dump_module(prog, nd, ty, flt)
+        return
+    }
+    if mode == "nodes" {
+        dump_nodes(nd, cx.ni)
+        return
+    }
+    if mode == "run" {
+        mut fmem: Array[float, 786432]
+        mut ipool: Array[int, 2097152]
+        mut fpool: Array[float, 1048576]
+        mut bpool: Array[u8, 33554432]
+        mut vm: VM = vm_new()
+        resolve_module(nd, ty, mem, diag, vm)
+        ck_module(nd, ty, mem, diag, vm)
+        # the empty string is the directory argument `debug` fills in: `run` is
+        # the same interpreter with no session, so nothing ever reads it
+        run_main(nd, ty, mem, fmem, flt, ipool, fpool, bpool, prog, diag, "", vm)
+        return
+    }
+    if mode == "debug" {
+        # `vm.exe debug FILE CMDDIR arg...`: the same resolve, check and run as
+        # `run`, with the vm told to stop.  Nothing about the program changes:
+        # the arena, the pools and `run_main` are the same calls in the same
+        # order, and the only new thing on the command line is the directory the
+        # driver leaves its command files in 閳?which is not passed on to the
+        # program (`arg`/`argc` skip it, eval.vel B_ARG).
+        #
+        # The directory is required rather than defaulted: a debugger with no
+        # way to hear a command would block forever on the first stop, and the
+        # honest version of that is to refuse the command line.
+        if argc() < 4 {
+            usage()
+            panic("debug needs a command directory: vela debug FILE <cmddir>")
+        }
+        mut fmem4: Array[float, 786432]
+        mut ipool4: Array[int, 2097152]
+        mut fpool4: Array[float, 1048576]
+        mut bpool4: Array[u8, 33554432]
+        mut vm4: VM = vm_new()
+        resolve_module(nd, ty, mem, diag, vm4)
+        ck_module(nd, ty, mem, diag, vm4)
+        # the exit event has to be a *function*, and this compiler cannot hand
+        # one over: Vela 0.1 has no function types, so `run_main` is given the
+        # number `dbg_exit` was filed under and looks it up in the same table
+        # every other call goes through
+        vm4.after_main = find_function(nd, mem, vm4, "dbg_exit")
+        # The one bit that says a session is wanted.  `run_main` cannot infer it
+        # from `dir` being non-empty (a `run` of a program with arguments has an
+        # empty directory and no session either way) and it cannot infer it from
+        # `after_main` (that is a function number, and 0 is a real function), so
+        # the driver says so, here, once.
+        vm4.dbg_on = 1
+        run_main(nd, ty, mem, fmem4, flt, ipool4, fpool4, bpool4, prog, diag,
+                 arg(3), vm4)
+        return
+    }
+    if mode == "check" {
+        mut vm3: VM = vm_new()
+        resolve_module(nd, ty, mem, diag, vm3)
+        ck_module(nd, ty, mem, diag, vm3)
+        emit_str("ok")
+        emit_nl()
+        return
+    }
+    if mode == "emit-llvm" {
+        # the second back end: the same parse, resolve and check as `emit-c`,
+        # and then the module is built inside this process instead of being
+        # printed as C
+        pass
+        mut vmL: VM = vm_new()
+        resolve_module(nd, ty, mem, diag, vmL)
+        ck_module(nd, ty, mem, diag, vmL)
+        ll_emit_ir(nd, ty, flt, prog, path, mem, vmL)
+        return
+    }
+    if mode == "build" {
+        # The single native path: in-process LLVM IR -> object -> lld-link.
+        mut vmD: VM = vm_new()
+        resolve_module(nd, ty, mem, diag, vmD)
+        ck_module(nd, ty, mem, diag, vmD)
+        do_build_llvm(arg(0), path, "", nd, ty, flt, prog, mem, vmD)
+        return
+    }
+    usage()
+    panic("unknown mode")
+}

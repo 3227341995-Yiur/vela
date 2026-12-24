@@ -1,4 +1,0 @@
-def main() -> None {
-    mut b: bool = True
-    print(-b)
-}

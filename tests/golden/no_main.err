@@ -1,2 +1,2 @@
 vela: type error: no 'main' function
-  at tests/build/check_cases/no_main.vel:1
+  at tests/cases/core/check_cases/no_main.vel:1

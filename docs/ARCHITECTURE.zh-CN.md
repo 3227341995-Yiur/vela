@@ -1,0 +1,114 @@
+# Vela 架构
+
+本文描述**当前代码树**的真实结构。它不记录历史方案，也不把计划写成已完成功能。语言表面的下一版设计见 [REDESIGN.zh-CN.md](REDESIGN.zh-CN.md)。
+
+## 1. 全局约束
+
+1. **编译器用 Vela 写成。** C 只用于两件事：引导编译器（`compiler/bootstrap/vela.c`）和原生程序的运行时/LLVM shim。
+2. **唯一原生后端是 LLVM。** 语法树经前端检查后，由 `llvm_backend.vel` 通过进程内 libLLVM 生成目标文件，再调用 `lld-link`。仓库里不再有 C 代码生成器、`emit-c` 或 `build-c`。
+3. **一个前端，两个执行器。** 解释器用于直接执行与差分测试；原生代码由 LLVM 后端生成。两者共享词法、语法、名字解析和类型检查。
+4. **构建产物与源码分离。** 所有生成物进入 `build/`（以及被忽略的 `tests/.work/`）；没有生成文件被提交，唯一例外是引导用的 `compiler/bootstrap/vela.c`。
+5. **单一事实来源。** LLVM shim 的 Vela 声明从 `runtime/vela_llvm_shim.h` 生成并校验；测试用例由 `tests/manifest.txt` 列出；测试期望在 `tests/golden/`。
+
+## 2. 目录
+
+```text
+compiler/
+  src/
+    lexer.vel          词法分析器（也包含独立 lexer 的入口）
+    state.vel          编译器共享常量、AST 节点布局、类型打包
+    parser.vel         语法分析
+    resolver.vel       名字解析、类型与结构布局
+    checker.vel        语义检查与诊断
+    interpreter.vel    树遍历解释器
+    type_info.vel      与后端无关的表达式/参数类型查询
+    llvm_shim.vel      自动生成的 libLLVM C API 声明
+    llvm_backend.vel   唯一的原生代码生成器
+    dump.vel           AST / 诊断转储
+    driver.vel         命令入口、模块装载、构建驱动
+  bootstrap/
+    vela.c             引导编译器的 C 快照（不是代码生成后端）
+runtime/
+  vela_runtime.h       arena、检查算术、字符串、宿主机 I/O
+  vela_llvm_runtime.c  原生程序链接的运行时对象
+  vela_llvm_shim.c/.h  编译器使用的 libLLVM 标量 C 接口
+stdlib/
+  *.vel                Vela 标准库模块
+  examples/            可运行的标准库示例
+examples/              独立示例
+benchmarks/            运行时基准、C++ 对照与驱动
+tests/
+  manifest.txt         一行一个用例：模式、名字、路径
+  run_tests.vel        用 Vela 编写的测试运行器
+  cases/               core、llvm、modules、probes 语料
+  golden/              .out/.err 期望与 lexer/parser digest 锁
+tools/
+  build.ps1            构建、自举、IR 不动点与可选全量测试
+  fetch-llvm.ps1       下载固定版本 LLVM
+  link-compiler.vel    构建期把 compiler/src 拼成单个编译器源文件
+  gen-shim-decls.ps1   从 C 头文件生成并检查 llvm_shim.vel
+  check-repository.ps1 仓库卫生检查
+docs/                  架构、重设计、路线图
+build/                 生成物（已忽略）
+```
+
+## 3. 编译管线
+
+### 3.1 解释路径
+
+```text
+source files
+  -> lexer.vel
+  -> parser.vel
+  -> resolver.vel + checker.vel
+  -> interpreter.vel
+  -> result
+```
+
+### 3.2 原生路径
+
+```text
+source files
+  -> lexer -> parser -> resolver -> checker
+  -> llvm_backend.vel (in-process libLLVM)
+  -> build/*.obj (linker scratch is under %TEMP%/vela-build)
+  -> lld-link + runtime object (+ compiler shim when the program uses libLLVM)
+  -> native executable beside the source
+```
+
+`build` 是唯一原生构建命令。`emit-llvm` 只用于检查生成的 IR；不存在 C 后端或后备构建路径。
+
+### 3.3 模块系统现状
+
+Vela 还没有完成的用户级模块系统。为了自举，`tools/link-compiler.vel` 把 `compiler/src` 的各部件按依赖顺序拼成 `build/compiler.vel`（不提交）。这是**编译器构建工具**，不是库系统设计。标准库模块由 `driver.vel` 的模块装载器解析；查找顺序为：导入者目录、`VELA_STDLIB` 覆盖、从根程序目录向上找到的 `stdlib/`。参数、可见性、命名空间隔离将随 0.2 重设计一并处理。
+
+## 4. 自举与标记
+
+`compiler/bootstrap/vela.c` 是一个已检入的 bootstrap 快照。它只负责让一个全新 checkout 在没有 Vela 编译器时启动。当前编译器不再自带 C 生成器；发布流程保留上一版已验证编译器作为下一轮 bootstrap 资产，更新的是这个快照，而不是恢复第二套后端。
+
+`tools/build.ps1` 的顺序：
+
+1. 编译 `runtime/vela_llvm_shim.c` 与 `runtime/vela_llvm_runtime.c`；
+2. 用 C 编译器编译 bootstrap 快照，得到 `build/vela.exe`；
+3. 用 `build/vela.exe` 构建 `tools/link-compiler.vel`；
+4. 链接 `compiler/src`，生成 `build/compiler.vel`；
+5. 用 bootstrap 编译器检查并编译它，得到第二代编译器；
+6. 两代编译器各自对 `build/compiler.vel` 生成 LLVM IR，逐字节比较；
+7. 把第二代复制为 `build/vela.exe`。
+
+LLVM-C.dll 和运行时/ shim 对象放在 `build/vela.exe` 旁边。C 编译器只在引导和编译 C 运行时/ shim 时使用。
+
+## 5. 测试
+
+- `tests/manifest.txt` 是唯一样本清单。模式：`run`（LLVM 编译并执行，且解释器输出一致）、`native`（只编译执行，用于宿主 FFI）、`interpret`、`refuse`、`refuse-interp`、`panic`、`ok`、`dumps`（lexer+parser digest）、`lex`、`parse`、`fixpoint`。
+- `tests/run_tests.vel` 是测试运行器；`tests/run.ps1` 仅设置绝对 `VELA_SELF`、准备 `tests/.work/` 并转发参数。
+- `tests/cases/probes` 是测试输入；原来的 C 后端研究脚本与独立 safety 探针已删除。
+- `tests/golden/digests.txt` 只锁定 lexer/parser 输出；由 `tests/run.ps1 -UpdateDigests` 显式更新，`.out/.err` 期望会从备份还原，防止意外改题。
+
+## 6. 工具边界
+
+`tools/build.ps1`、`fetch-llvm.ps1`、`link-compiler.vel`、`gen-shim-decls.ps1`、`check-repository.ps1` 是仓库长期维护的脚本。编辑器插件、GUI/IDE 演示、一次性探针、历史计划文档与第二套后端已移出本树。`check-repository.ps1` 检查被跟踪/未跟踪的大文件和明显不应入库的文件。
+
+## 7. 下一版要动的边界
+
+当前编译器仍有 0.1 原型留下的心智负担：`+` 重载字符串、`f"..."` 在词法阶段改写、`print` 变参内建函数、`async/await` 与 `errdefer` 等特殊语法、`parallel for` 在 LLVM 后端仍被拒绝。这些问题不在目录层解决，而属于 [REDESIGN.zh-CN.md](REDESIGN.zh-CN.md) 的语言层范围。本次清理只保证：不再保留已废弃的 C 后端和无关产品代码。

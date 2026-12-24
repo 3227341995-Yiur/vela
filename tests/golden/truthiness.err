@@ -1,2 +1,2 @@
 vela: type error: 'if' condition must be bool, got int
-  at tests/build/check_cases/truthiness.vel:3
+  at tests/cases/core/check_cases/truthiness.vel:3

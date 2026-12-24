@@ -1,4 +1,0 @@
-def main() -> None {
-    mut a = 1
-    print(a)
-}

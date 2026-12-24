@@ -23,8 +23,8 @@
 # as a transcript of whatever this compiler happened to do.  From stage 4 on,
 # this file *is* the guarantee:
 #
-#   selfhost/build/vm.exe build tests/run_tests.vel    && tests/run_tests.exe
-#   selfhost/build/vm.exe run   tests/run_tests.vel       # no C compiler in the loop
+#   build/vela.exe build tests/run_tests.vel    && tests/run_tests.exe
+#   build/vela.exe run   tests/run_tests.vel       # no C compiler in the loop
 #   tests/run_tests.exe fast                              # skip the self-compile
 #   tests/run_tests.exe struct                            # cases whose name matches
 #   tests/run_tests.exe record                            # re-freeze the goldens
@@ -53,31 +53,15 @@ struct Tally {
 
 def cli() -> str {
     s: str = env("VELA_SELF")
-    if len(s) > 0 {
-        return s
+    if len(s) == 0 {
+        panic("VELA_SELF must be an absolute path to the compiler under test")
     }
-    # A relative path does not survive the quoting.  `shell()` wraps every command
-    # in an extra pair of quotes for cmd.exe's sake, and with a *forward slash* path
-    # cmd.exe splits at the first `/` and answers
-    #
-    #     'selfhost' is not recognized as an internal or external command
-    #
-    # so the compiler is never started.  This function used to fall back to exactly
-    # that relative path, which meant the failure arrived as "could not be built"
-    # with the captured stderr — the driver's own harmless first line — as the only
-    # explanation.  Measured: 30 cases failed that way while the same build
-    # succeeded when typed by hand.
-    #
-    # Asking for the variable is better than a fallback that fails misleadingly.
-    # `tools\build.ps1` and `tools\refreeze.ps1` both set it, and README.md says so
-    # under "Running the suite by hand".
-    panic("the suite needs VELA_SELF: an absolute path to the compiler, because the relative fallback does not survive cmd quoting and every case would report a build failure that never happened")
-    return "selfhost/build/vm.exe"
+    return s
 }
 
 def digests_file() -> str { return "tests/golden/digests.txt" }
-def cases_file() -> str { return "tests/cases.txt" }
-def cap_dir() -> str { return "tests/build/" }
+def cases_file() -> str { return "tests/manifest.txt" }
+def cap_dir() -> str { return "tests/.work/" }
 
 # Every capture gets a file of its own, and the reason is a host fact worth
 # writing down.  cl.exe starts a detached telemetry process (vctip.exe) and a PDB
@@ -104,7 +88,7 @@ def cap_file(n: int, step: str, ext: str) -> str {
 # Windows `cmd.exe /c` strips the first and the last quote character of the line
 # it is given, which would eat the quote in front of the program name; the whole
 # command therefore needs one more pair around it.  This is the same fix, for
-# the same reason, as `shell()` in selfhost/parts/vm_main.vel.
+# the same reason, as `shell()` in compiler/src/driver.vel.
 
 def q(s: str) -> str {
     return concat("\"", concat(s, "\""))
@@ -434,27 +418,16 @@ def scored(mut t: Tally, good: bool, name: str, note: str, why: str) -> None {
 # from `run-c` to `run` is a row whose refusal is gone, and the ledger has to say
 # so too.
 
-def build_mode(c_back_end: bool) -> str {
-    if c_back_end {
-        return "build-c"
-    }
-    return "build"
-}
 
 def case_run(mut t: Tally, name: str, path: str, record: bool,
-             also_interp: bool, c_back_end: bool) -> None {
-    mut rc: int = run_capture(t, concat(concat(concat(q(cli()), " "),
-                                               build_mode(c_back_end)), concat(" ", q(path))), "build")
+             also_interp: bool) -> None {
+    mut rc: int = run_capture(t, concat(concat(q(cli()), " build "), q(path)), "build")
     if rc != 0 {
         scored(t, False, name, "", concat("could not be built: ", reads(cap_file(t.ncap, "build", ".err"))))
         return
     }
     if bytes_of(exe_for(path)) == 0 {
-        # The driver reported success and wrote no executable.  Saying "exited
-        # non-zero" here would name the wrong problem: there is nothing to run.
-        scored(t, False, name, "",
-               concat(concat("the build driver (", build_mode(c_back_end)),
-                      ") reported success but wrote no executable"))
+        scored(t, False, name, "", "the build driver reported success but wrote no executable")
         return
     }
     rc = run_capture(t, q(exe_for(path)), "prog")
@@ -477,8 +450,6 @@ def case_run(mut t: Tally, name: str, path: str, record: bool,
         return
     }
     if not also_interp {
-        # Nothing in this program needs a C library, but the case asked for the
-        # compiled path only.  Say so instead of pretending the interpreter ran.
         scored(t, True, name, "compiled", "")
         return
     }
@@ -612,19 +583,14 @@ def case_interp_refuse(mut t: Tally, name: str, path: str, record: bool) -> None
 # a row the LLVM back end refuses by design, and a corpus that says which rows
 # those are instead of leaving the choice to a fallback.
 
-def case_panic(mut t: Tally, name: str, path: str, record: bool,
-               c_back_end: bool) -> None {
-    mut rc: int = run_capture(t, concat(concat(concat(q(cli()), " "),
-                                               build_mode(c_back_end)),
-                                        concat(" ", q(path))), "build")
+def case_panic(mut t: Tally, name: str, path: str, record: bool) -> None {
+    mut rc: int = run_capture(t, concat(concat(q(cli()), " build "), q(path)), "build")
     if rc != 0 {
         scored(t, False, name, "", concat("could not be built: ", reads(cap_file(t.ncap, "build", ".err"))))
         return
     }
     if bytes_of(exe_for(path)) == 0 {
-        scored(t, False, name, "",
-               concat(concat("the build driver (", build_mode(c_back_end)),
-                      ") reported success but wrote no executable"))
+        scored(t, False, name, "", "the build driver reported success but wrote no executable")
         return
     }
     rc = run_capture(t, q(exe_for(path)), "prog")
@@ -689,12 +655,6 @@ def case_ok(mut t: Tally, name: str, path: str) -> None {
 # command line calls it `emit-c`, because that is the name that says which C it
 # is.  One translation, in one place.
 
-def cli_mode(mode: str) -> str {
-    if mode == "emit" {
-        return "emit-c"
-    }
-    return mode
-}
 
 def lookup_digest(mode: str, name: str, text: str) -> int {
     mut i: int = 0
@@ -712,7 +672,7 @@ def lookup_digest(mode: str, name: str, text: str) -> int {
 }
 
 def case_dump(mut t: Tally, mode: str, name: str, path: str, want: int, record: bool) -> str {
-    mut rc: int = run_capture(t, concat(concat(concat(q(cli()), " "), cli_mode(mode)), concat(" ", q(path))), mode)
+    mut rc: int = run_capture(t, concat(concat(concat(q(cli()), " "), mode), concat(" ", q(path))), mode)
     if rc != 0 {
         scored(t, False, name, "", concat(concat(mode, " failed: "),
                                           reads(cap_file(t.ncap, mode, ".err"))))
@@ -745,23 +705,12 @@ def case_fixpoint(mut t: Tally, name: str, path: str, record: bool) -> None {
         ok_line(name, "nothing to record: it is its own golden")
         return
     }
-    mut rc: int = run_capture(t, concat(concat(q(cli()), " emit-c "), q(path)), "gen1")
+    mut rc: int = run_capture(t, concat(concat(q(cli()), " emit-llvm "), q(path)), "gen1")
     n_gen1: int = t.ncap
     if rc != 0 {
-        scored(t, False, name, "", concat("generation 1 could not emit the C: ", reads(cap_file(t.ncap, "gen1", ".err"))))
+        scored(t, False, name, "", concat("generation 1 could not emit LLVM IR: ", reads(cap_file(t.ncap, "gen1", ".err"))))
         return
     }
-    # The compiler builds itself with the **default** mode, i.e. `build`, i.e. the
-    # LLVM path: a fixpoint proved on a path that no longer ships would be a claim
-    # about the wrong program.  That the LLVM-built compiler writes the same C the
-    # C-built one does is the strongest statement this project has about the two
-    # back ends agreeing, and `tools\selfhost-llvm.ps1` is the gate that makes the
-    # same build with no C compiler on `PATH` at all.
-    #
-    # Note what this case does *not* need any more: the emitted C.  It used to
-    # read `selfhost/vm.c`, which existed because the old C-driver `build` left it
-    # behind.  Both generations are now asked for their C directly, above and
-    # below, so the file that proved it is no longer a file anything writes.
     rc = run_capture(t, concat(concat(q(cli()), " build "), q(path)), "selfbuild")
     if rc != 0 {
         scored(t, False, name, "", concat("the compiler could not build itself: ", reads(cap_file(t.ncap, "selfbuild", ".err"))))
@@ -772,40 +721,27 @@ def case_fixpoint(mut t: Tally, name: str, path: str, record: bool) -> None {
         scored(t, False, name, "", "the build driver reported success but wrote no compiler")
         return
     }
-    rc = run_capture(t, concat(concat(q(g2), " emit-c "), q(path)), "gen2")
+    rc = run_capture(t, concat(concat(q(g2), " emit-llvm "), q(path)), "gen2")
     if rc != 0 {
-        scored(t, False, name, "", concat("generation 2 could not emit the C: ", reads(cap_file(t.ncap, "gen2", ".err"))))
+        scored(t, False, name, "", concat("generation 2 could not emit LLVM IR: ", reads(cap_file(t.ncap, "gen2", ".err"))))
         return
     }
     a: str = reads(cap_file(n_gen1, "gen1", ".out"))
     b: str = reads(cap_file(t.ncap, "gen2", ".out"))
     if len(a) == 0 {
-        scored(t, False, name, "", "generation 1 wrote no C")
+        scored(t, False, name, "", "generation 1 wrote no LLVM IR")
         return
     }
     if a != b {
-        scored(t, False, name, "", "generation 2 does not write the C generation 1 wrote")
+        scored(t, False, name, "", "generation 2 does not emit the LLVM IR generation 1 emitted")
         return
     }
-    # and the checked-in seed, which is what a machine with no Vela compiles, has
-    # to be the same C: the compiler must reproduce what it was built from, not
-    # merely agree with itself
-    seed: str = reads("selfhost/build/vm.c")
-    if seed != a {
-        scored(t, False, name, "", "selfhost/build/vm.c is not the C this compiler emits: the seed is stale")
-        return
-    }
-    scored(t, True, name, "generation 2 reproduces the C byte for byte, and it is the seed", "")
+    scored(t, True, name, "generation 2 reproduces the LLVM IR byte for byte", "")
 }
 
 # ---------------------------------------------------------------------- main
 
 def main() -> None {
-    # argv, the same rule as C: arg(0) is the program's own name, so the first
-    # argument a user typed is arg(1), and `argc() >= 2` is what "an argument was
-    # given" means.  The interpreter implements this exactly (it is handed
-    # `vm.exe run FILE ...` and reports the program as arg(0) too), which is why
-    # one program can be run both ways and argue about nothing.
     mut mode: str = ""
     if argc() >= 2 {
         mode = arg(1)
@@ -813,37 +749,26 @@ def main() -> None {
     mut record: bool = mode == "record"
     mut skip_fix: bool = mode == "fast"
     mut filter: str = ""
-    if mode != "record" {
-        if mode != "fast" {
-            if mode != "all" {
-                filter = mode
-            }
-        }
+    if mode != "record" and mode != "fast" and mode != "all" {
+        filter = mode
     }
 
     cases: str = reads(cases_file())
     if len(cases) == 0 {
-        panic("run this from the repository root: tests/cases.txt could not be read")
+        panic("run this from the repository root: tests/manifest.txt could not be read")
     }
-    # `selfhost/build/vm.c` is the seed the compiler is built from; asking for it
-    # by *text* rather than reading the binary is on purpose, because reading an
-    # executable as a string is not a thing this language should be asked to do.
-    if bytes_of("selfhost/build/vm.c") == 0 {
-        panic("no compiler to test: build selfhost/build/vm.exe from selfhost/build/vm.c first")
+    if bytes_of("build/vela.exe") == 0 {
+        panic("no compiler to test: run tools/build.ps1 first")
     }
 
     emit_str("run_tests: ")
     emit_str(cli())
-    emit_str(" against ")
-    emit_int(line_count(cases))
-    emit_str(" cases")
+    emit_str("  manifest: tests/manifest.txt")
     if record {
         emit_str("  (recording)")
     }
     emit_nl()
 
-    # The capture stamp: a fresh number for this run, so no capture file can
-    # collide with one a leaked host process is still holding (see cap_file).
     stamp: int = to_int(now())
     mut t: Tally = Tally(0, 0, stamp)
     mut dig: str = ""
@@ -857,108 +782,78 @@ def main() -> None {
     while i < n {
         line: str = line_at(cases, i)
         i += 1
-        if len(line) > 0 {
-            if bytes_at(line, 0) != 35 {
-                m: str = field(line, 0)
-                name: str = field(line, 1)
-                path: str = field(line, 2)
-                mut wanted: bool = len(filter) == 0
-                if not wanted {
-                    wanted = has(name, filter)
-                }
-                if wanted {
-                    if m == "run" {
-                        total += 1
-                        case_run(t, name, path, record, True, False)
-                    } else if m == "run-c" {
-                        # Compiled by the C back end, explicitly.  The rows that
-                        # say this are the ones `tests\llvm-refusals.txt` records
-                        # as refused by the LLVM back end permanently and by
-                        # design, and each one carries a comment in `cases.txt`
-                        # saying so.  Everything else about the case is `run`.
-                        total += 1
-                        case_run(t, name, path, record, True, True)
-                    } else if m == "native" {
-                        # compiled and executed, but not interpreted: the program
-                        # reaches for a C library, and the interpreter cannot —
-                        # `refuse-interp` is where that is asserted
-                        total += 1
-                        case_run(t, name, path, record, False, False)
-                    } else if m == "native-c" {
-                        total += 1
-                        case_run(t, name, path, record, False, True)
-                    } else if m == "interpret" {
-                        total += 1
-                        case_interpret(t, name, path, record)
-                    } else if m == "refuse" {
-                        total += 1
-                        case_refuse(t, name, path, record)
-                    } else if m == "refuse-interp" {
-                        total += 1
-                        case_interp_refuse(t, name, path, record)
-                    } else if m == "panic" {
-                        total += 1
-                        case_panic(t, name, path, record, False)
-                    } else if m == "panic-c" {
-                        total += 1
-                        case_panic(t, name, path, record, True)
-                    } else if m == "ok" {
-                        total += 1
-                        case_ok(t, name, path)
-                    } else if m == "dumps" {
-                        # one line, three checks: the tokens, the tree, the C.
-                        # The three modes are separate digests, so a change in
-                        # the back end cannot hide behind an unchanged parser.
-                        total += 3
-                        dig = concat(dig, case_dump(t, "lex", name, path,
-                                                    lookup_digest("lex", name, digests), record))
-                        dig = concat(dig, case_dump(t, "parse", name, path,
-                                                    lookup_digest("parse", name, digests), record))
-                        dig = concat(dig, case_dump(t, "emit", name, path,
-                                                    lookup_digest("emit", name, digests), record))
-                    } else if m == "lex" {
-                        total += 1
-                        dig = concat(dig, case_dump(t, "lex", name, path,
-                                                    lookup_digest("lex", name, digests), record))
-                    } else if m == "parse" {
-                        total += 1
-                        dig = concat(dig, case_dump(t, "parse", name, path,
-                                                    lookup_digest("parse", name, digests), record))
-                    } else if m == "emit" {
-                        total += 1
-                        dig = concat(dig, case_dump(t, "emit", name, path,
-                                                    lookup_digest("emit", name, digests), record))
-                    } else if m == "fixpoint" {
-                        total += 1
-                        if skip_fix {
-                            emit_str("  skip  ")
-                            emit_str(name)
-                            emit_nl()
-                        } else {
-                            case_fixpoint(t, name, path, record)
-                        }
+        if len(line) > 0 and bytes_at(line, 0) != 35 {
+            m: str = field(line, 0)
+            name: str = field(line, 1)
+            path: str = field(line, 2)
+            mut wanted: bool = len(filter) == 0
+            if not wanted {
+                wanted = has(name, filter)
+            }
+            if wanted {
+                if m == "run" {
+                    total += 1
+                    case_run(t, name, path, record, True)
+                } else if m == "native" {
+                    total += 1
+                    case_run(t, name, path, record, False)
+                } else if m == "interpret" {
+                    total += 1
+                    case_interpret(t, name, path, record)
+                } else if m == "refuse" {
+                    total += 1
+                    case_refuse(t, name, path, record)
+                } else if m == "refuse-interp" {
+                    total += 1
+                    case_interp_refuse(t, name, path, record)
+                } else if m == "panic" {
+                    total += 1
+                    case_panic(t, name, path, record)
+                } else if m == "ok" {
+                    total += 1
+                    case_ok(t, name, path)
+                } else if m == "dumps" {
+                    total += 2
+                    dig = concat(dig, case_dump(t, "lex", name, path,
+                                                lookup_digest("lex", name, digests), record))
+                    dig = concat(dig, case_dump(t, "parse", name, path,
+                                                lookup_digest("parse", name, digests), record))
+                } else if m == "lex" {
+                    total += 1
+                    dig = concat(dig, case_dump(t, "lex", name, path,
+                                                lookup_digest("lex", name, digests), record))
+                } else if m == "parse" {
+                    total += 1
+                    dig = concat(dig, case_dump(t, "parse", name, path,
+                                                lookup_digest("parse", name, digests), record))
+                } else if m == "fixpoint" {
+                    total += 1
+                    if skip_fix {
+                        emit_str("  skip  ")
+                        emit_str(name)
+                        emit_nl()
                     } else {
-                        total += 1
-                        t.nfail += 1
-                        fail_line(name, concat("unknown mode ", m))
+                        case_fixpoint(t, name, path, record)
                     }
+                } else {
+                    total += 1
+                    t.nfail += 1
+                    fail_line(name, concat("unknown mode ", m))
                 }
             }
         }
     }
 
-    if record {
-        if len(dig) > 0 {
-            if not write_text(digests_file(), dig) {
-                t.nfail += 1
-                fail_line(digests_file(), "could not be written")
-            }
-            emit_str("recorded ")
-            emit_int(line_count(dig))
-            emit_str(" digests to ")
-            emit_str(digests_file())
-            emit_nl()
+    if record and len(dig) > 0 {
+        if not write_text(digests_file(), dig) {
+            t.nfail += 1
+            fail_line(digests_file(), "could not be written")
         }
+        emit_str("recorded ")
+        emit_int(line_count(dig))
+        emit_str(" digests to ")
+        emit_str(digests_file())
+        emit_nl()
     }
 
     emit_nl()
@@ -967,16 +862,13 @@ def main() -> None {
     emit_int(t.nfail)
     emit_str(" failed  (of ")
     emit_int(total)
-    emit_str(" cases, ")
+    emit_str(" checks, ")
     emit_int(t.ncap - stamp)
     emit_str(" captures)")
     emit_nl()
 
-    # Clean up this run's capture files.  Best effort on purpose: a file a
-    # detached cl.exe helper is still holding will not delete, and that is the
-    # same fact that made fresh names necessary in the first place.
-    run_command("del /q \"tests\\build\\_cap_*\" > nul 2>&1")
-    run_command("del /q \"tests\\build\\_rec.*\" > nul 2>&1")
+    run_command("del /q \"tests\\.work\\_cap_*\" > nul 2>&1")
+    run_command("del /q \"tests\\.work\\_rec.*\" > nul 2>&1")
 
     if t.nfail > 0 {
         panic("the corpus is not green")

@@ -2,7 +2,7 @@
  *
  * Phase 2 of the LLVM plan is: `vm.exe` carries its own code generator, the way
  * `rustc` carries LLVM, and writes a COFF object itself instead of handing C text
- * to `cl.exe`.  `selfhost/LLVM_PLAN.md` records why a shim has to exist at all:
+ * to `cl.exe`.  `compiler/LLVM_PLAN.md` records why a shim has to exist at all:
  * **Vela cannot call `llvm-c` directly.**  `extern c` accepts only the scalar
  * signatures in `emit_ctype` (`int`->int64_t, `float`->double, `bool`->bool,
  * `str`->vela_str, `i32`->int32_t, `u8`->uint8_t, `None`->void), the language has
@@ -42,7 +42,7 @@
  *    copies it into a bounded, NUL-terminated buffer, or refuses with a message if
  *    it does not fit.  A string *literal* keeps its exact length: the global is
  *    `[len x i8]` with no added terminator, which is what the runtime's
- *    `vela_llvm_str_lit(ptr, i64 len)` expects and what `selfhost/llvm/m1_probe.ll`
+ *    `vela_llvm_str_lit(ptr, i64 len)` expects and what `compiler/llvm/m1_probe.ll`
  *    writes by hand today.
  * 6. **The Vela-facing subset is scalar-only, and strings travel through a byte
  *    buffer.**  `str` is deliberately *not* a type the language will accept at an
@@ -66,7 +66,7 @@
  * ## The pieces of LLVM this layer depends on, and the ABI facts behind them
  *
  * Measured on this machine (Windows, LLVM 23.1.1, MSVC x64 ABI); the measurements
- * are in `selfhost/llvm/m1_probe.ll`, `selfhost/llvm/phase2_spike.c` and
+ * are in `compiler/llvm/m1_probe.ll`, `compiler/llvm/phase2_spike.c` and
  * `runtime/vela_llvm_runtime.c`, and they are not re-derived here:
  *
  *   * The target is initialised **before** the target machine is created.  Omitting
@@ -170,7 +170,7 @@ enum {
  * `vshim_build_icmp`'s predicate.  The values are this shim's, not LLVM's enum
  * order, so they stay stable across LLVM versions; they are mapped explicitly in
  * the implementation.  The two the language's own checks need are spelled out in
- * `selfhost/LLVM_PLAN.md`: the bounds check is **unsigned** (`icmp uge i64`, so a
+ * `compiler/LLVM_PLAN.md`: the bounds check is **unsigned** (`icmp uge i64`, so a
  * negative index is caught) and overflow is decided by comparing operands, never by
  * an `nsw`/`nuw` flag. */
 enum {

@@ -1026,7 +1026,7 @@ static int64_t fn_add(int64_t module, vela_str name, int64_t signature_type)
      * goes to `@sqrt.1`, and nothing defines it: the failure is
      *     lld-link: error: undefined symbol: sqrt.1
      * at link time, or a wrong answer at run time.  Measured 2026-09-24 on
-     * `tests/probes/extern_calls_as_declared.vel`, whose IR held
+     * `tests/cases/probes/extern_calls_as_declared.vel`, whose IR held
      * `declare double @sqrt(double)` and `declare double @sqrt.1(double)` at once.
      * (A module whose globals are all *definitions* -- the corpus's plain programs
      * -- never sees it, which is why it survived every gate.)
@@ -1571,7 +1571,7 @@ int32_t vshim_build_store(int64_t module, int64_t value, int64_t pointer)
 }
 
 /* Both operands must be integers of one type: LLVM's own answer to a mismatch is an
- * assertion, and `selfhost/LLVM_PLAN.md` says the checks are never expressed with
+ * assertion, and `compiler/LLVM_PLAN.md` says the checks are never expressed with
  * `nsw`/`nuw`, so the plain builds here are exactly what a loop counter needs. */
 static int64_t build_int_binop(int64_t module, int64_t left, int64_t right,
                                LLVMValueRef (*op)(LLVMBuilderRef, LLVMValueRef, LLVMValueRef, const char *),
@@ -1641,7 +1641,7 @@ int64_t vshim_build_mul(int64_t module, int64_t left, int64_t right)
  * is no overflow to check, so the C back end emits the C operator itself and this is the
  * same instruction.  They were missing here, which is why `emit_llvm.vel` refused them
  * ("the runtime exports no symbol for it") -- and the compiler's own source is full of
- * `(flags & 2) == 2`, so refusing them is where `build-llvm selfhost/vm.vel` stopped. */
+ * `(flags & 2) == 2`, so refusing them is where `build-llvm build/compiler.vel` stopped. */
 int64_t vshim_build_and(int64_t module, int64_t left, int64_t right)
 {
     clear_error();

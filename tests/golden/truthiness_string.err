@@ -1,2 +1,2 @@
 vela: type error: 'while' condition must be bool, got str
-  at tests/build/check_cases/truthiness_string.vel:3
+  at tests/cases/core/check_cases/truthiness_string.vel:3

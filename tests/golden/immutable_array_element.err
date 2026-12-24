@@ -1,2 +1,2 @@
 vela: safety error: cannot write to elements of 'a': the array is not mutable
-  at tests/build/check_cases/immutable_array_element.vel:3
+  at tests/cases/core/check_cases/immutable_array_element.vel:3

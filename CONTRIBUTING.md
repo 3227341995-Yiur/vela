@@ -1,0 +1,51 @@
+# Contributing to Vela
+
+Vela is pre-1.0 and in a breaking redesign. Do not add compatibility shims for
+prototype syntax or removed commands. See [docs/REDESIGN.md](docs/REDESIGN.md)
+before changing the language surface.
+
+## Setup
+
+1. Install Visual Studio C++ build tools and PowerShell.
+2. Fetch the pinned LLVM next to this checkout:
+   `powershell -ExecutionPolicy Bypass -File tools\fetch-llvm.ps1`
+3. Build: `powershell -ExecutionPolicy Bypass -File tools\build.ps1`
+4. Run the suite: `powershell -ExecutionPolicy Bypass -File tests\run.ps1`
+
+`tools\build.ps1 -Tests` builds and then runs the full suite. `tests\run.ps1 -Fast`
+skips the self-build fixpoint, and `tests\run.ps1 -Filter <text>` runs matching
+case names.
+
+## Source changes
+
+- The compiler lives in `compiler/src/`. It is written in Vela; there is no C
+  code generator. The only native backend is `llvm_backend.vel`; the interpreter
+  must agree with it.
+- `compiler/bootstrap/vela.c` is a frozen bootstrap snapshot. Do not edit it by
+  hand. `compiler/src/llvm_shim.vel` is generated from
+  `runtime/vela_llvm_shim.h`; use `tools/gen-shim-decls.ps1` (and its `-Check`).
+- Library code lives in `stdlib/`; examples in `stdlib/examples/` and `examples/`.
+- Never commit `build/`, `tests/.work/`, object files, binaries or fetched LLVM.
+- Add language features through the type system and standard library, not new
+  compiler-side type switches for `print`/formatting. Update the redesign/spec
+  and negative tests with the implementation.
+
+## Tests
+
+- `tests/manifest.txt` lists cases (`<mode> <name> <path>`); inputs are under
+  `tests/cases/`, expectations in `tests/golden/`.
+- `tests/run.ps1 -UpdateDigests` regenerates only lexer/parser digest locks. It
+  backs up and restores `.out`/`.err` expectations so they cannot be re-blessed
+  accidentally. Change `.out`/`.err` only when behaviour intentionally changes,
+  and explain why in the commit.
+- A change to the front end should keep the LLVM IR fixpoint green. The test
+  runner builds `build/compiler.vel` with `build/vela.exe`, runs the built
+  compiler, and compares emitted LLVM IR byte for byte.
+- Run `powershell -ExecutionPolicy Bypass -File tools\check-repository.ps1` before
+  proposing a change.
+
+## Commits
+
+Keep commits focused. State the design reason, the commands run, and any
+target (runtime speed, safety, compile speed) only with the corresponding
+measured evidence. Update English and Chinese documentation together.

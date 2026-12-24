@@ -14,7 +14,7 @@
     is what makes "the two agree" a fact rather than an intention.
 
     The type mapping is the compiler's own, read out of `emit_ctype`
-    (`selfhost\parts\emit.vel:177`), so a declaration here produces the C the header
+    (`compiler/src/c_backend.vel:177`), so a declaration here produces the C the header
     declares:
 
         int64_t  -> int       int32_t -> i32      uint8_t -> u8
@@ -22,7 +22,7 @@
         void     -> None
 
 .PARAMETER Check
-    Do not write; fail (exit 1) if `selfhost\parts\llvm_shim.vel` is not what the
+    Do not write; fail (exit 1) if `compiler/src/llvm_shim.vel` is not what the
     header would generate right now.
 
 .EXAMPLE
@@ -37,7 +37,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $header = Join-Path $repo 'runtime\vela_llvm_shim.h'
-# Staged under selfhost\llvm\ rather than selfhost\parts\, and that is deliberate:
+# Staged under compiler/llvm\ rather than compiler/src\, and that is deliberate:
 # `tools\build.ps1` now refuses to build when a file in parts\ is not in the linker's
 # part list, and registering this one today would break the build, because `extern c`
 # refuses `str` parameters (check.vel:2580) and six of the 48 declarations take one
@@ -46,7 +46,7 @@ $header = Join-Path $repo 'runtime\vela_llvm_shim.h'
 # same change that allows a `str` parameter -- and until then it is an interface on
 # paper, not a part of the compiler.  Measured: with those six filtered out the other
 # 42 type-check (`vm.exe check` 鈫?`ok`, exit 0), so the mapping table itself is right.
-$out = Join-Path $repo 'selfhost\parts\llvm_shim.vel'
+$out = Join-Path $repo 'compiler/src/llvm_shim.vel'
 
 if (-not (Test-Path -LiteralPath $header)) { throw "no shim header at $header" }
 $text = Get-Content -LiteralPath $header -Raw

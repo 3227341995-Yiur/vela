@@ -162,7 +162,7 @@ int64_t vela_llvm_shr_int(int64_t a, int64_t b, const char *file, int line)
 /* --------------------------------------------------------------- the host surface
  *
  * The builtins a *compiler* cannot do without, and the reason the LLVM path could not
- * build `selfhost/vm.vel` any further: the C back end writes `vela_emit_str(...)`,
+ * build `build/compiler.vel` any further: the C back end writes `vela_emit_str(...)`,
  * `vela_warn_str(...)`, `vela_intern(...)` and friends into its output, and those are
  * `static` in `runtime/vela_runtime.h`, so an IR call needs a name.  Each is the
  * header's own function under a `vela_llvm_` name -- the same wrapper rule as every
@@ -369,7 +369,7 @@ void *vela_llvm_arena_alloc(int64_t n)
  * They were the last three names missing from this file, and the reason is worth
  * one sentence, because it is *not* that they are hard: they were listed under
  * "what is still open" here, which was true when the first program that needed
- * them (`tests/probes/host_roundtrip.vel`) had no emitter support at all.
+ * them (`tests/cases/probes/host_roundtrip.vel`) had no emitter support at all.
  *
  * The two shapes are the ABI's, not a choice: a function that returns a `str`
  * returns a 16-byte struct through a hidden pointer, and a function that takes one
@@ -390,7 +390,7 @@ bool vela_llvm_write_text(vela_str path, vela_str body)
     return (bool)vela_write_text(path, body);
 }
 
-/* The three filesystem answers `lib/fs.vel` declares `extern c`, under the names the
+/* The three filesystem answers `stdlib/fs.vel` declares `extern c`, under the names the
  * emitted IR calls.  Each is the header's own function, so the C back end and the IR
  * back end cannot disagree about what a listing or a rename means. */
 vela_str vela_llvm_list_dir(const char *dir)

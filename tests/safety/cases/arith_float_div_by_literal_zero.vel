@@ -1,4 +1,0 @@
-def main() -> None {
-    mut x: float = 1.0
-    print(x / 0.0)
-}

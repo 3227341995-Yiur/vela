@@ -1,0 +1,236 @@
+# compiler/src/type_info.vel - backend-neutral type queries shared by the
+# checker, interpreter and LLVM backend.
+#
+# These queries used to live in the C emitter because it was the first code generator.
+# The C backend has been retired; what remains here is language semantics, not codegen.
+def local_kind(mem: Array[int, 3741696], e: int) -> int {
+    return nt_get(mem, e, NT_LIT())
+}
+
+def expr_kind(nd: Array[int, 1310720], ty: Array[int, 262144],
+              mem: Array[int, 3741696], vm: VM, e: int) -> int {
+    return unpack_kind(expr_packed(nd, ty, mem, vm, e))
+}
+
+def is_async_fn(nd: Array[int, 1310720], mem: Array[int, 3741696], f: int) -> bool {
+    if f < 0 {
+        return False
+    }
+    d: int = ft_get(mem, f, FT_DEF())
+    if d <= 0 {
+        return False
+    }
+    return (nd[d * 10 + 6] & 16) == 16
+}
+
+def expr_packed(nd: Array[int, 1310720], ty: Array[int, 262144],
+                mem: Array[int, 3741696], vm: VM, e: int) -> int {
+    if e <= 0 {
+        return K_NONE()
+    }
+    k: int = nd_kind(nd, e)
+    if k == 20 {
+        return K_INT()
+    }
+    if k == 21 {
+        return K_FLT()
+    }
+    if k == 22 {
+        return K_STR()
+    }
+    if k == 23 {
+        return K_BOOL()
+    }
+    if k == 24 {
+        return K_NONE()
+    }
+    if k == 25 {
+        sk: int = nt_get(mem, e, NT_SYM())
+        if sk == SYM_LOCAL() {
+            return local_kind(mem, e)
+        }
+        return K_NONE()
+    }
+    if k == 31 {
+        # an index expression is the element kind of whatever it indexes -- and a
+        # str's element is a str, because Vela's character *is* a one-byte str
+        base: int = expr_packed(nd, ty, mem, vm, nd[e * 10 + 1])
+        if unpack_kind(base) == K_STR() {
+            return K_STR()
+        }
+        # An element of `Array[S, N]` keeps the struct id its array type carries:
+        # `elem_kind_of` alone answers K_ST and then no back end can spell the element.'s
+        # type, which is *why* `xs[i].x` could not be compiled on the LLVM side.
+        if elem_kind_of(unpack_kind(base)) == K_ST() {
+            # the element's struct row is already recorded on the base name (`NT_ROW` is the
+            # shape the scope cache carries), so an element of `Array[S, N]` keeps its id
+            # without any extra bits anywhere.
+            row: int = nt_get(mem, nd[e * 10 + 1], NT_ROW())
+            if row >= 0 {
+                # The row decides the kind: an enum owns a row of the same table, and its
+                # value is a tagged block, not a struct of fields.  Answering `K_ST` for an
+                # `Array[E, N]` element is what made `match a[i]` untypable.
+                if enum_of_row(mem, vm, row) >= 0 {
+                    return pack_kind(K_ENUM(), row)
+                }
+                return pack_kind(K_ST(), row)
+            }
+            return pack_kind(K_ST(), unpack_elem_sid(base))
+        }
+        return elem_value_kind(elem_kind_of(unpack_kind(base)))
+    }
+    if k == 34 {
+        # a slice of a str is a str: vela_substr hands back a view of the same
+        # bytes, so the C spelling and the type both stay exactly as they were
+        return K_STR()
+    }
+    if k == 32 {
+        base: int = nd[e * 10 + 1]
+        packed: int = expr_packed(nd, ty, mem, vm, base)
+        sid: int = unpack_len(packed)
+        idx: int = find_field(mem, sid, nd[e * 10 + 2])
+        if idx < 0 {
+            return K_NONE()
+        }
+        off: int = stb_get(mem, sid, STB_FOFF())
+        return sfl_get(mem, off + idx * 2 + 1)
+    }
+    if k == 44 {
+        # `await f(x)`: the future's packed kind carries the result type index, so the
+        # expression is worth that *declared* type rather than an int the caller has to
+        # reinterpret -- which is the whole reason `async` is a property of the function.
+        fp: int = expr_packed(nd, ty, mem, vm, nd[e * 10 + 1])
+        if unpack_kind(fp) == K_FUTURE() {
+            return type_packed(ty, unpack_len(fp), mem, vm)
+        }
+        # a future *bound to a variable* has lost its payload type by then (the binding
+        # is an int handle), and this slice requires an async result to be an int,
+        # so that is what such an await is worth.
+        return pack_kind(K_INT(), 0)
+    }
+    if k == 26 {
+        callee: int = nd[e * 10 + 1]
+        if nd_kind(nd, callee) == 32 {
+            # a method call: its kind is the method's return type, which the
+            # struct table knows because the resolver recorded the owning struct
+            recv: int = nd[callee * 10 + 1]
+            sid: int = unpack_len(expr_packed(nd, ty, mem, vm, recv))
+            mi: int = find_method(mem, sid, nd[callee * 10 + 2])
+            if mi < 0 {
+                return K_NONE()
+            }
+            return type_packed(ty, ft_get(mem, met_get(mem, mi, MET_FN()),
+                                          FT_RETTY()), mem, vm)
+        }
+        if nd_kind(nd, callee) != 25 {
+            return K_NONE()
+        }
+        sk2: int = nt_get(mem, callee, NT_SYM())
+        sv2: int = nt_get(mem, callee, NT_VAL())
+        if sk2 == SYM_FUNC() {
+            if is_async_fn(nd, mem, sv2) {
+                # a call to an `async def` answers a *future*; the packed kind carries
+                # the declared result type index, which is what makes `await` typed
+                return pack_kind(K_FUTURE(), ft_get(mem, sv2, FT_RETTY()))
+            }
+            return type_packed(ty, ft_get(mem, sv2, FT_RETTY()), mem, vm)
+        }
+        if sk2 == SYM_BUILTIN() {
+            return builtin_kind(sv2)
+        }
+        if sk2 == SYM_STRUCT() {
+            # `Box(1)`: a struct call is a value of that very struct
+            return pack_kind(K_ST(), sv2)
+        }
+        if sk2 == SYM_VARIANT() {
+            # `Circle(1.0)`: a value of the enum the variant belongs to
+            return pack_kind(K_ENUM(),
+                             enb_get(mem, vrb_get(mem, sv2, VRB_ENUM()),
+                                     ENB_SID()))
+        }
+        return K_NONE()
+    }
+    if k == 27 {
+        return expr_kind(nd, ty, mem, vm, nd[e * 10 + 2])
+    }
+    if k == 28 {
+        op: int = nd[e * 10 + 1]
+        if op == 15 {
+            return K_BOOL()
+        }
+        return expr_kind(nd, ty, mem, vm, nd[e * 10 + 2])
+    }
+    if k == 29 {
+        return K_BOOL()
+    }
+    if k == 30 {
+        return K_BOOL()
+    }
+    return K_NONE()
+}
+
+def param_packed(nd: Array[int, 1310720], ty: Array[int, 262144],
+                 mem: Array[int, 3741696], vm: VM, p: int) -> int {
+    t: int = nd[p * 10 + 2]
+    k: int = type_kind(ty, t, mem, vm)
+    if k == K_ST() {
+        sid: int = struct_of_type(ty, t, mem, vm)
+        if (nd[p * 10 + 6] & 1) == 1 {
+            return pack_ptr(pack_kind(K_ST(), sid))
+        }
+        return pack_kind(K_ST(), sid)
+    }
+    if k == K_ENUM() {
+        # An enum parameter is packed like a struct one -- the kind byte says what
+        # the value is, the payload word says which row describes it -- and it has
+        # to be spelled out here, because the fall-through below would pack
+        # `K_ENUM` with `ty_len`, which is `-1` for anything that is not an array
+        # and would make the packed kind negative.  A negative packed kind is not
+        # an error the reader sees: it is a wrong answer later.
+        row: int = shape_of_type(ty, t, mem, vm)
+        if (nd[p * 10 + 6] & 1) == 1 {
+            return pack_ptr(pack_kind(K_ENUM(), row))
+        }
+        return pack_kind(K_ENUM(), row)
+    }
+    if k == K_FN() {
+        # a function value crosses a call as the *type index* of its signature --
+        # the same word a binding carries, so a parameter and a local are the same
+        # value to every reader downstream
+        return pack_kind(K_FN(), t)
+    }
+    return pack_kind(k, ty_len(ty, t))
+}
+
+def builtin_kind(b: int) -> int {
+    if b == B_LEN() { return K_INT() }
+    if b == B_TO_FLOAT() { return K_FLT() }
+    if b == B_TO_INT() { return K_INT() }
+    if b == B_SQRT() { return K_FLT() }
+    if b == B_FABS() { return K_FLT() }
+    if b == B_FLOOR() { return K_FLT() }
+    if b == B_POW() { return K_FLT() }
+    if b == B_ABS() { return K_INT() }
+    if b == B_MIN_INT() { return K_INT() }
+    if b == B_MAX_INT() { return K_INT() }
+    if b == B_MIN_FLT() { return K_FLT() }
+    if b == B_MAX_FLT() { return K_FLT() }
+    if b == B_FUTURE_START() { return K_INT() }
+    if b == B_FUTURE_WAIT() { return K_INT() }
+    if b == B_BYTES_AT() { return K_INT() }
+    if b == B_ADDR() { return K_INT() }
+    if b == B_SUBSTR() { return K_STR() }
+    if b == B_UNESCAPE() { return K_STR() }
+    if b == B_INTERN() { return K_INT() }
+    if b == B_INTERNED() { return K_STR() }
+    if b == B_ARGC() { return K_INT() }
+    if b == B_ARG() { return K_STR() }
+    if b == B_READ_TEXT() { return K_STR() }
+    if b == B_WRITE_TEXT() { return K_BOOL() }
+    if b == B_NOW() { return K_FLT() }
+    if b == B_CONCAT() { return K_STR() }
+    if b == B_TO_STR() { return K_STR() }
+    if b == B_RUN_CMD() { return K_INT() }
+    if b == B_ENV() { return K_STR() }
+    return K_NONE()
+}

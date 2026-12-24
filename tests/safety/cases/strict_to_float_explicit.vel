@@ -1,5 +1,0 @@
-def main() -> None {
-    mut n: int = 3
-    mut f: float = to_float(n)
-    print(f)
-}

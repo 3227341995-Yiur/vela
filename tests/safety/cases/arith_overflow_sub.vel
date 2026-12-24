@@ -1,5 +1,0 @@
-def main() -> None {
-    mut x: int = -9223372036854775807
-    mut y: int = 2
-    print(x - y)
-}
