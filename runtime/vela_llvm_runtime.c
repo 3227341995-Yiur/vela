@@ -104,11 +104,6 @@ void vela_llvm_runtime_init(void)
  * a different level, because the operand test is what makes the check sound.
  */
 
-void vela_llvm_bounds_check(int64_t idx, int64_t len, const char *file, int line)
-{
-    vela_bounds_check(idx, len, file, line);
-}
-
 int64_t vela_llvm_add_range(int64_t a, int64_t b, int64_t lo, int64_t hi,
                             const char *file, int line)
 {
@@ -119,16 +114,6 @@ int64_t vela_llvm_add_range(int64_t a, int64_t b, int64_t lo, int64_t hi,
  * `vela_fit_u8`/`vela_fit_i32` the C back end writes into its own output, so a
  * store that cannot represent its value stops all three paths with one sentence
  * and one exit status (SAFETY.md §3, `hole_narrowing_binding_i32`). */
-int64_t vela_llvm_fit_u8(int64_t value, const char *file, int line)
-{
-    return vela_fit_u8(value, file, line);
-}
-
-int64_t vela_llvm_fit_i32(int64_t value, const char *file, int line)
-{
-    return vela_fit_i32(value, file, line);
-}
-
 /* `x ** y` still exports the header's checked power.  `abs(x)` and the shift
  * operators are emitted by the Vela-written LLVM backend (checked branches and
  * instructions) and no longer have runtime exports. */

@@ -12,7 +12,7 @@ Vela 写、由 Vela 编译器自编译；程序每次运行、每个用户标准
 | `stdlib/*.vel` | Vela | 可见 API 和库逻辑 | 部分；其下大量基础操作仍调用 C 内建，不能单独算 |
 | `compiler/bootstrap/vela.c` | C | 由旧编译器生成的引导快照 | 只允许作 bootstrap seed；它是 C，不能当生产后端或运行时 |
 | `runtime/vela_runtime.h` | C（1488 行） | 字符串、内存区域、数组、I/O、线程、panic 等语言语义 | **否，核心缺口** |
-| `runtime/vela_llvm_runtime.c` | C（458 行） | 把头文件实现导出给 LLVM 生成码，LLVM 入口/参数/运行时符号 | **否，核心缺口**（已删去 bool 文本、字符串比较、abs/移位、floor 除法取余、字节/字符索引和三个死导出，见下） |
+| `runtime/vela_llvm_runtime.c` | C（443 行） | 把头文件实现导出给 LLVM 生成码，LLVM 入口/参数/运行时符号 | **否，核心缺口**（已删去 bool 文本、字符串比较、abs/移位、floor 除法取余、字节/字符索引、边界/窄化检查 export 和三个死导出，见下） |
 | `runtime/vela_llvm_shim.c/.h` | C（约 3465 行） | LLVM-C API 的 C ABI 绑定和编译器调用适配 | 属于 LLVM 后端的 FFI 薄边界，但应最小化、不得实现 Vela 语义 |
 | 系统库（UCRT、Windows API、`ws2_32` 等） | OS/C ABI | 内核/平台能力 | 任何原生语言都有这层外部边界，必须隔离，不算语言运行时实现 |
 
@@ -110,13 +110,20 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   40 个，文件缩到 458 行；本轮构建 IR 不动点 3,966,847 字节一致，
   python_floor_semantics、zero_div_runtime、arith_basics、selfhost_fixpoint
   过滤通过。
+- `vela_llvm_bounds_check`、`vela_llvm_fit_u8`、`vela_llvm_fit_i32` 导出也已删除。
+  Vela 后端生成无符号边界/有符号窄化分支，失败时用 `int_text` + `concat` 在错误
+  分支组装精确消息，再经 arena 复制成 NUL 结尾字节并交给通用 panic 入口；复制
+  使用 `memcpy` 的 LLVM ABI 声明，不再有新的 C runtime 消息 helper。C 导出从
+  40 个降至 37 个，运行文件缩到 443 行；构建 IR 不动点 6,384,234 字节一致，
+  数组越界三种用例、`while_with_narrowing`、`literal_overflow`、
+  `extern_u8_argument_out_of_range`、`selfhost_fixpoint` 过滤通过。
 
 ## 配套事实
 
-- 当前 C 运行时规模：`vela_runtime.h` 1488 行、`vela_llvm_runtime.c` 458 行、
+- 当前 C 运行时规模：`vela_runtime.h` 1488 行、`vela_llvm_runtime.c` 443 行、
   `vela_llvm_shim.c`/`.h` 约 3465 行；bootstrap seed 是约 136 万字节的 C 快照。
 - 这轮**没有**完成 C 运行时移除，也没有提交网络实现；已提交的 `bytes`/
   `encoding`/`path` 是 Vela 源码基础模块，仍调用现有内建，不能当作运行时自举
   完成。去 C 导出目前完成 bool 文本、字符串相等、abs/移位、floor 除法取余、
-  字节/字符索引五个语义切片，并删掉三个死导出；后续仍需按符号清单迁移字符串的
+  字节/字符索引、边界/窄化检查六个语义切片，并删掉三个死导出；后续仍需按清单迁移字符串的
   分配/拼接/切片、内存、IO、线程和扩展操作系统能力。

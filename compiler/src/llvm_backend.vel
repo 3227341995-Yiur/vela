@@ -155,7 +155,7 @@ struct LG {
     f_sep: int
     f_nl: int
     f_strlit: int     # void(ptr sret(%vela_str), ptr, i64)
-    f_bounds: int     # void(i64, i64, ptr, i32)
+    f_memcpy: int     # ptr(ptr, ptr, i64) -- UCRT byte copy for dynamic panic messages
     f_add: int        # i64(i64, i64, i64, i64, ptr, i32)
     f_sub: int
     f_mul: int
@@ -1436,11 +1436,11 @@ def ll_adaptable(dstk: int, srck: int) -> bool {
 def ll_fit(mut lg: LG, dstk: int, srck: int, v: int, path: str,
            line: int) -> int {
     if dstk == K_U8() and (srck == K_INT() or ll_iso_wide(srck)) {
-        r: int = ll_call3(lg, lg.f_fit_u8, v, ll_pfile(lg, path, line), const_i32(lg, line))
+        r: int = ll_fit_check(lg, v, False, path, line)
         return ll_narrow(lg, dstk, r)
     }
     if dstk == K_I32() and (srck == K_INT() or ll_iso_wide(srck)) {
-        r2: int = ll_call3(lg, lg.f_fit_i32, v, ll_pfile(lg, path, line), const_i32(lg, line))
+        r2: int = ll_fit_check(lg, v, True, path, line)
         return ll_narrow(lg, dstk, r2)
     }
     return ll_adapt(lg, dstk, srck, v)
@@ -1671,12 +1671,7 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
                              "declaring vela_llvm_str_lit")
     ll_ckst(lg, "the sret on vela_llvm_str_lit",
             vshim_fn_sret_param(lg.f_strlit, 0, lg.t_str))
-    ps[0] = lg.t_i64
-    ps[1] = lg.t_i64
-    ps[2] = lg.t_ptr
-    ps[3] = lg.t_i32
-    lg.f_bounds = ll_declare(lg, "vela_llvm_bounds_check", lg.t_void, ps, 4,
-                             "declaring vela_llvm_bounds_check")
+
     ps[0] = lg.t_i64
     ps[1] = lg.t_i64
     ps[2] = lg.t_i64
@@ -1796,14 +1791,12 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
     ps[2] = lg.t_i32
     lg.f_panic = ll_declare(lg, "vela_llvm_panic", lg.t_void, ps, 3,
                             "declaring vela_llvm_panic")
-    # the narrow-store check: i64(i64, ptr, i32), shared with the C back end
-    ps[0] = lg.t_i64
+    ps[0] = lg.t_ptr
     ps[1] = lg.t_ptr
-    ps[2] = lg.t_i32
-    lg.f_fit_u8 = ll_declare(lg, "vela_llvm_fit_u8", lg.t_i64, ps, 3,
-                             "declaring vela_llvm_fit_u8")
-    lg.f_fit_i32 = ll_declare(lg, "vela_llvm_fit_i32", lg.t_i64, ps, 3,
-                              "declaring vela_llvm_fit_i32")
+    ps[2] = lg.t_i64
+    lg.f_memcpy = ll_declare(lg, "memcpy", lg.t_ptr, ps, 3,
+                             "declaring memcpy")
+
     # `vela_pow_int(base, exp, file, line)` and `vela_abs_int(a, file, line)`
     ps[0] = lg.t_i64
     ps[1] = lg.t_i64
@@ -2600,12 +2593,8 @@ def ll_array_ptr(mut lg: LG, nd: Array[int, 1310720],
 }
 
 def ll_bounds(mut lg: LG, index: int, len: int, path: str, line: int) -> None {
-    mut a: Array[int, 16]
-    a[0] = index
-    a[1] = ll_ck(lg, "an array's length", vshim_const_i64(lg.m, len))
-    a[2] = ll_pfile(lg, path, line)
-    a[3] = const_i32(lg, line)
-    ll_call_n(lg, lg.f_bounds, a, 4)
+    ln: int = ll_ck(lg, "an array's length", vshim_const_i64(lg.m, len))
+    ll_bounds_check(lg, index, ln, path, line)
 }
 
 # The address of `a[i]`, with the check made first: one place decides what an
@@ -2923,6 +2912,136 @@ def ll_panic_const(mut lg: LG, text: str, id: int, path: str, line: int) -> None
     ll_call3(lg, lg.f_panic, mp, ll_pfile(lg, path, line), const_i32(lg, line))
 }
 
+# Slots used only while assembling an error message.  They are allocated in the
+# error branch, so a successful check never touches them.
+def ll_str_temp(mut lg: LG, what: str) -> int {
+    return ll_ck(lg, what, vshim_build_alloca(lg.m, lg.t_str, 8))
+}
+
+def ll_const_slot(mut lg: LG, text: str, id: int, what: str) -> int {
+    s: int = ll_str_temp(lg, what)
+    ll_const_text_into(lg, s, text, id)
+    return s
+}
+
+# Copy a Vela string slot to NUL-terminated arena memory for the C panic ABI.
+# Allocation uses the same arena primitive arrays use; no new runtime export.
+def ll_cstr_copy(mut lg: LG, slot: int) -> int {
+    ln: int = ll_ck(lg, "a panic message length",
+                    vshim_build_load(
+                        lg.m, lg.t_i64,
+                        ll_ck(lg, "a panic message length field",
+                              vshim_build_gep_field(lg.m, lg.t_str, slot, 1))))
+    one: int = ll_ck(lg, "one", vshim_const_i64(lg.m, 1))
+    n: int = ll_ck(lg, "a terminated message size", vshim_build_add(lg.m, ln, one))
+    cp: int = ll_ck(lg, "a panic message copy", ll_call1(lg, lg.f_alloc, n))
+    data: int = ll_ck(lg, "a panic message data pointer",
+                      vshim_build_load(
+                          lg.m, lg.t_ptr,
+                          ll_ck(lg, "a panic message data field",
+                                vshim_build_gep_field(lg.m, lg.t_str, slot, 0))))
+    ll_ck(lg, "copying a panic message", ll_call3(lg, lg.f_memcpy, cp, data, ln))
+    end: int = ll_ck(lg, "the NUL slot", vshim_build_gep(lg.m, lg.t_i8, cp, ln))
+    z32: int = ll_ck(lg, "zero", vshim_const_i32(lg.m, 0))
+    z8: int = ll_ck(lg, "a zero byte", vshim_build_trunc(lg.m, lg.t_i8, z32))
+    ll_ckst(lg, "terminating a panic message", vshim_build_store(lg.m, z8, end))
+    return cp
+}
+
+def ll_panic_dynamic(mut lg: LG, slot: int, path: str, line: int) -> None {
+    cp: int = ll_ck(lg, "a panic message C string", ll_cstr_copy(lg, slot))
+    ll_call3(lg, lg.f_panic, cp, ll_pfile(lg, path, line), const_i32(lg, line))
+}
+
+# `"<value> does not fit in <u8|i32>"`.
+def ll_panic_fit(mut lg: LG, value: int, is_i32: bool,
+                 path: str, line: int) -> None {
+    vs: int = ll_str_temp(lg, "the fit value text")
+    ll_call2(lg, lg.f_inttext, vs, value)
+    mid: int = ll_const_slot(lg, " does not fit in ", 10,
+                             "the fit message middle")
+    mut sid: int = 11
+    mut suffix: str = "u8"
+    if is_i32 {
+        sid = 12
+        suffix = "i32"
+    }
+    suf: int = ll_const_slot(lg, suffix, sid, "the fit message suffix")
+    tmp: int = ll_str_temp(lg, "a fit message prefix")
+    ll_call3(lg, lg.f_concat, tmp, vs, mid)
+    out: int = ll_str_temp(lg, "a fit panic message")
+    ll_call3(lg, lg.f_concat, out, tmp, suf)
+    ll_panic_dynamic(lg, out, path, line)
+}
+
+# `"index <i> out of range for array of length <n> (the compiler could not prove
+# this index in range)"` -- one shared bounds message, same as the C helper had.
+def ll_panic_bounds(mut lg: LG, index: int, len: int,
+                    path: str, line: int) -> None {
+    is: int = ll_str_temp(lg, "the bad index text")
+    ll_call2(lg, lg.f_inttext, is, index)
+    pre: int = ll_const_slot(lg, "index ", 13, "the bounds message prefix")
+    mid: int = ll_const_slot(lg, " out of range for array of length ", 14,
+                             "the bounds message middle")
+    ls: int = ll_str_temp(lg, "the array length text")
+    ll_call2(lg, lg.f_inttext, ls, len)
+    suf: int = ll_const_slot(
+        lg, " (the compiler could not prove this index in range)", 15,
+        "the bounds message suffix")
+    a: int = ll_str_temp(lg, "a bounds message prefix")
+    ll_call3(lg, lg.f_concat, a, pre, is)
+    b: int = ll_str_temp(lg, "a bounds message middle")
+    ll_call3(lg, lg.f_concat, b, a, mid)
+    c: int = ll_str_temp(lg, "a bounds message length")
+    ll_call3(lg, lg.f_concat, c, b, ls)
+    out: int = ll_str_temp(lg, "a bounds panic message")
+    ll_call3(lg, lg.f_concat, out, c, suf)
+    ll_panic_dynamic(lg, out, path, line)
+}
+
+def ll_bounds_check(mut lg: LG, index: int, len: int,
+                    path: str, line: int) -> None {
+    bad: int = ll_ck(lg, "a bounds test",
+                     vshim_build_icmp(lg.m, 9, index, len))
+    here: int = lg.cur
+    errb: int = ll_new(lg, "bounds-error")
+    done: int = ll_new(lg, "bounds-done")
+    ll_at(lg, here, "positioning the builder at the bounds test")
+    ll_cbr(lg, bad, errb, done)
+    ll_at(lg, errb, "positioning the builder in the bounds error block")
+    ll_panic_bounds(lg, index, len, path, line)
+    ll_br(lg, done)
+    ll_at(lg, done, "positioning the builder after the bounds test")
+}
+
+def ll_fit_check(mut lg: LG, v: int, is_i32: bool,
+                 path: str, line: int) -> int {
+    mut lo: int = 0
+    mut hi: int = 255
+    if is_i32 {
+        lo = 0 - 2147483648
+        hi = 2147483647
+    }
+    lc: int = ll_ck(lg, "the narrow lower bound", vshim_const_i64(lg.m, lo))
+    hc: int = ll_ck(lg, "the narrow upper bound", vshim_const_i64(lg.m, hi))
+    low: int = ll_ck(lg, "a narrow lower-bound test",
+                     vshim_build_icmp(lg.m, 2, v, lc))
+    high: int = ll_ck(lg, "a narrow upper-bound test",
+                      vshim_build_icmp(lg.m, 4, v, hc))
+    bad: int = ll_ck(lg, "a narrow range test",
+                     vshim_build_or(lg.m, low, high))
+    here: int = lg.cur
+    errb: int = ll_new(lg, "fit-error")
+    done: int = ll_new(lg, "fit-done")
+    ll_at(lg, here, "positioning the builder at the narrowing range test")
+    ll_cbr(lg, bad, errb, done)
+    ll_at(lg, errb, "positioning the builder in the narrowing error block")
+    ll_panic_fit(lg, v, is_i32, path, line)
+    ll_br(lg, done)
+    ll_at(lg, done, "positioning the builder after the narrowing range test")
+    return v
+}
+
 # `abs(int)` without a custom runtime entry: the wrap-around negation and
 # signed select implement the language's answer; the one value that cannot be
 # negated (INT64_MIN) takes the same panic path as every Vela check.
@@ -2999,7 +3118,7 @@ def ll_bytes_at(mut lg: LG, s: int, i: int, path: str, line: int) -> int {
                         lg.m, lg.t_i64,
                         ll_ck(lg, "a string's length field",
                               vshim_build_gep_field(lg.m, lg.t_str, s, 1))))
-    ll_call4(lg, lg.f_bounds, i, ln, ll_pfile(lg, path, line), const_i32(lg, line))
+    ll_bounds_check(lg, i, ln, path, line)
     d: int = ll_ck(lg, "a string's data pointer",
                    vshim_build_load(
                        lg.m, lg.t_ptr,
