@@ -5495,12 +5495,14 @@ def ll_match(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
              "the subject of a match must be an enum value, and this back end cannot name its type")
     }
     et: int = ll_enum_ty(lg, mem, vm, lit, unpack_len(sp), path, line)
-    here: int = lg.cur
     addr: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
                         fns, subj)
     tag: int = ll_ck(lg, "loading an enum's tag",
                      vshim_build_load(lg.m, lg.t_i64,
                                       ll_cell_addr(lg, et, addr, 0, path, line)))
+    # Indexing the subject may have inlined bounds control flow; the dispatch
+    # starts where that evaluation and the tag load actually finished.
+    here: int = lg.cur
     # One block per arm, then the join.  Creating a block moves the builder, so the
     # block the dispatch belongs to is remembered and returned to before every test.
     mut n: int = 0

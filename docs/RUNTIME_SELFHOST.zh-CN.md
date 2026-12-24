@@ -155,6 +155,15 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   数组越界动态消息、`selfhost_fixpoint` 也通过。**待优化**：该 multi-block helper
   在每个调用点内联，使 IR 从 16,430,299 增到 40,278,926 字节（仍 fixpoint 一致，
   构建约 2 分钟）；后续应去重为单份生成函数，目前不把它说成成熟性能状态。
+- 本轮完整验收：先跑完整 Fast 套件，**276 passed / 6 failed**；六个失败全是
+  enum 数组用例构建报 `a tag comparison: the current block already ends with a
+  terminator`。根因是 `ll_match` 在求值 match subject（例如 `b[0]`）前缓存
+  `here`，而边界/内联检查现在会生成控制流，subject 求值后旧块已终止还往旧块
+  追加 tag 比较；将 `here = lg.cur` 移到 subject 与 tag 加载之后，与之前
+  `ll_for` 的修复同类。六个 enum 用例复测通过后重跑完整 Fast 套件：
+  **282 passed / 0 failed（283 checks，Fast 只 skip selfhost_fixpoint）**；
+  随后单独跑 `selfhost_fixpoint` 通过（第 2 代 IR 逐字节一致）。digests 按新的
+  `interpreter.vel`/`checker.vel` 源内容更新了 lexer/parser 锁。
 
 ## 配套事实
 
