@@ -51,15 +51,17 @@ build/                 构建产物（已忽略）
 
 ## 设计目标
 
-用户的三个目标写在这里，但都只是**待验证目标，不是既成事实**：
+目标如下，但都只是**待验证目标，不是既成事实**：
 
+- 对齐 Python 的便捷上手性，语法简单、好用好学；
 - 运行时性能优于 C++；
 - 内存与类型安全性至少对齐 Rust；
+- 高并发、低延迟、低内存占用；
 - 编译速度目标为 Rust 的 100 倍。
 
 当前状态和统一的测量协议见 [docs/ROADMAP.zh-CN.md](docs/ROADMAP.zh-CN.md)。
 
-下一版语言要清掉编译器里针对字符串、格式化和 `print` 的临时特判：`+` 字符串拼接、`f"..."` 的词法降级、按实参类型分派的变参 `print` 都不再是语言设计的基础。字符串、插值、格式化、I/O 和容器操作将由统一的类型系统和标准库接口承担。完整提案见 [docs/REDESIGN.zh-CN.md](docs/REDESIGN.zh-CN.md)。
+下一版语言**保留** `async/await`、字符串 `+`/`+=` 与 `f"..."` 插值、`print`、`elif`、`pass`、解构和 `errdefer` 这些 Python 风格便利写法，但把它们分散的编译器特判重做为统一的类型系统、trait 格式化、类型化异步运行时和标准库接口。完整提案见 [docs/REDESIGN.zh-CN.md](docs/REDESIGN.zh-CN.md)，逐项结论见[全语言设计审计](docs/LANGUAGE_AUDIT.zh-CN.md)。
 
 ## 文档
 

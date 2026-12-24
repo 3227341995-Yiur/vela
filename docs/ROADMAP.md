@@ -1,87 +1,90 @@
 # Vela roadmap and measurement targets
 
-Vela is a new language. It does not owe compatibility to the 0.1 prototype. This
-roadmap replaces the old stream notes and session logs with three owner-level
-goals and the gates needed to say whether they are true.
+Vela is a new language and does not owe compatibility to prototype 0.1. It should
+be **simple and pleasant like Python**, while competing on native performance,
+concurrency, safety and compiler speed. This roadmap replaces historical plans
+and session logs; it distinguishes measured facts from targets.
 
 ## 1. Owner targets
 
 | Target | Meaning | Current status |
 |---|---|---|
-| Runtime faster than C++ | On a declared workload, machine and optimisation level, Vela's native code beats an equivalent C++ program. Ties, losses and variance are reported. | **Not yet measured in this tree.** No performance claim is made here. |
-| Safety at least comparable to Rust | Safe Vela cannot cause memory unsafety or silent undefined behaviour: checked indexing/overflow/conversion, no null or raw-address access in safe code, no use-after-free, and an audited FFI boundary. | **Target, not certified.** The language still contains prototype escape cases that must be removed in 0.2. |
-| Compile speed 100× faster than Rust | On matched source/toolchain/workload and hardware, Vela compilation wall time is 100× lower than rustc. | **Aspirational target.** No matched measurement exists yet. |
+| Python-like ease | Simple, readable, familiar convenience: `async/await`, string interpolation/concatenation, `print`, `for`, imports, destructuring, minimal ceremony; new features do not expose compiler internals. | A design requirement, not a benchmark. Keep the convenient surface; rework implementation. |
+| Runtime faster than C++ | On declared workloads, machine and optimisation level, Vela native code beats equivalent C++. Report ties/losses and variance. | **Not measured in this tree.** No claim is made. |
+| Safety at least comparable to Rust | Safe Vela has no memory unsafety or silent UB: checked indexing/overflow/conversion, no null/raw addresses in safe code, no use-after-free, audited FFI. | **Target, not certified.** Prototype escape cases must be redesigned under the type system. |
+| High concurrency, low latency, low footprint | Many async tasks/connections over few OS threads; low p50/p99 tail latency, small per-task and idle memory. | **Target, not measured.** Current thread-per-task prototype is not the design. |
+| Compile speed 100× faster than Rust | On matched source, toolchain and workload, Vela compilation wall time is 100× lower than rustc. | **Aspirational target; no matched baseline yet.** Report the real ratio if smaller. |
 
-The 100× target is not a slogan. If the matched baseline shows a smaller gap, the
-number is reported as smaller; only a reproducible result with the protocol below
-counts.
+The 100× target is not a slogan. Only reproducible measurement under the protocol
+below counts.
 
 ## 2. Measurement protocol
 
-- **Runtime**: state CPU, RAM, OS, LLVM version, optimisation level, exact source
-  revisions, input sizes, thread count and warm/cold runs. Report median, best
-  and worst. Compare identical algorithms and checked/checked or unchecked/
-  unchecked semantics; do not compare Vela's checks with unchecked C++ silently.
-- **Compile time**: report cold and warm builds separately, compiler versions and
-  flags, source line counts, front-end vs LLVM/LTO time, and the exact command.
-  Rust comparison must compile an equivalent program with the same optimisation
-  and output target. 100× is the target, not a current measurement.
+- **Runtime**: CPU, RAM, OS, LLVM version, optimisation level, exact source
+  revisions, inputs, threads and device; report median/best/worst. Compare the
+  same algorithm and same check semantics (not checked Vela against unchecked C++
+  without saying so).
+- **Concurrency/latency/footprint**: state task/connection counts and rate limits;
+  report p50/p95/p99 latency, throughput, peak resident memory, per-task memory,
+  idle footprint and scheduler/thread counts. Verify cancellation and shutdown.
+- **Compile time**: separate cold and warm builds; state compiler versions,
+  flags, source lines, front-end and LLVM/LTO time, exact command. Rust comparison
+  compiles equivalent work with the same optimisation/output target.
 - **Safety**: each claim names a refusal case, expected diagnostic, and whether
-  the interpreter and LLVM product both enforce it. Unsafe FFI usage is counted
-  separately and never described as safe code.
-- Results live next to the benchmark or in a dated report with raw timings.
-  Documentation summaries link to raw data; they are not measured in prose.
+  interpreter and LLVM both enforce it. Unsafe FFI is counted separately.
+- Raw results live beside benchmarks or in dated reports. Documents link raw data;
+  they do not substitute prose for measurement.
 
 ## 3. Milestones
 
 ### P0 — Repository and native backend (this tree)
 
-- Standard language-repository layout: `compiler/`, `runtime/`, `stdlib/`,
-  `tests/`, `benchmarks/`, `tools/`, `docs/`.
-- IDEA plugin, GUI/IDE demos, research scripts, historical plans and old C
-  backend removed. No compatibility aliases for removed commands.
-- LLVM is the only native backend. Build checks the LLVM IR fixpoint between two
-  compiler generations; tests require interpreter and LLVM agreement.
-- Bootstrap C is only a checked-in bootstrap snapshot, not a code generator.
+- Standard layout: `compiler/`, `runtime/`, `stdlib/`, `tests/`, `benchmarks/`,
+  `tools/`, `docs/`.
+- Removed IDEA plugin, GUI/IDE demos, research harnesses, historical plans and the
+  old C backend. Removed commands have no compatibility alias.
+- LLVM is the only native backend. The build checks an LLVM IR fixpoint between
+  two compiler generations; tests check interpreter/LLVM agreement.
+- Bootstrap C is a checked-in bootstrap snapshot, not a code generator.
+- Current prototype `async/await`, string concatenation/interpolation, `print` and
+  other convenience syntax remain. They are redesign work, not removed features.
 
-### P1 — Language 0.2 specification (next)
+### P1 — Language 0.2 specification
 
-- Turn [REDESIGN.md](REDESIGN.md) into normative syntax and type rules.
-- Specify generics, traits, modules, `Result`/`?`, `str`/`String`, formatting and
-  `Writer` APIs before implementation.
-- Write positive and negative conformance cases for those rules.
+- Turn [REDESIGN.md](REDESIGN.md) into normative syntax, type and runtime rules.
+- Specify generics/traits, modules, `Result`/`Option`/`?`, string model, typed
+  formatting and `Writer`, and typed `Future[T]`/`Task[T]`.
+- Write positive and negative conformance cases before implementation, including
+  Unicode string indexing/slicing, f-string format errors and async cancellation.
 
-### P2 — Clean front end and removal of prototype special cases
+### P2 — Front end and convenience semantics
 
-- Implement generic/trait type checking, complete call/assignment checking and
-  real module visibility.
-- Remove (no shims): overloaded string `+`, lexer-lowered f-strings and
-  `to_str`, variadic builtin `print`, `errdefer`, unsafe `addr` in safe code,
-  and `parallel for` until a sound concurrency model exists.
-- `async/await` leaves core syntax; threading/executors return as library APIs
-  with ownership/sharing rules.
+- Implement generics/traits, complete call/assignment checking, real module
+  namespaces. Keep `async/await`, string `+`/`+=`, `f"..."`, `print`, `elif`,
+  `pass`, destructuring and `errdefer` convenience; lower them through shared
+  trait and runtime interfaces, not compiler per-type tables.
+- Withdraw only the old `parallel for` prototype until typed tasks/parallel
+  iterators and sharing rules are ready. Easy parallelism remains a goal.
 
-### P3 — Vertical standard-library slice
+### P3 — Runtime and standard-library slice
 
-- `str` (immutable UTF-8 view) and owning `String`/builder with explicit
-  allocator context.
-- Typed interpolation/formatting driven by traits; `io.Writer` and `println`
-  as library functions rather than compiler type switches.
-- Migrate compiler and stdlib as first users; update examples and goldens in the
-  same change.
+- Typed M:N async runtime with cancellation, timeouts, task groups, channels,
+  backpressure and measured low footprint/tail latency.
+- Unicode `str`, owning `String`/builder, typed interpolation and formatting,
+  `io.Writer`; `Result`/`?`. Compiler and stdlib migrate first.
 
-### P4 — Performance and safety evidence
+### P4 — Evidence
 
-- Add repeatable runtime benchmarks versus C++ with recorded results.
-- Add compiler throughput benchmarks versus rustc with cold/warm breakdown.
-- Grow the safety corpus around the new semantics; test both executors and all
-  back-end paths. Report targets honestly until gates pass.
+- Repeatable runtime benchmarks vs C++.
+- Concurrency/throughput/p99 latency/memory benchmarks.
+- Compile-time benchmarks vs rustc with cold/warm breakdown.
+- Safety corpus around the new semantics, checked on all executors.
+- Report targets honestly until gates pass.
 
 ## 4. Non-goals
 
-- Editors, IDEA plugins, GUI demos or IDE integration in this repository.
+- Removing Python-like convenience features to appear minimal.
 - Preserving 0.1 prototype syntax or a second C backend.
-- Adding public library features as compiler builtins or special-case type
-  checks.
-- Claiming Rust-level safety, C++-beating runtime, or 100× compile speed from
-  documentation edits or cherry-picked samples.
+- Shipping IDE plugins/GUI here.
+- Adding public library behavior as compiler builtin/type switches.
+- Claiming speed/safety from prose or cherry-picked samples.

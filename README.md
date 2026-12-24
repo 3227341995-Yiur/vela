@@ -60,17 +60,19 @@ build/                 generated outputs (ignored)
 
 ## Design goals
 
-Vela's owner has set three demanding targets: runtime performance better than
-C++, memory and type safety at least comparable to Rust, and compilation up to
-100× faster than Rust. These are **targets, not measured facts**. The current
-status and the measurement protocol are recorded in
-[docs/ROADMAP.md](docs/ROADMAP.md).
+The targets are Python-like ease of use, runtime performance better than C++,
+memory and type safety at least comparable to Rust, high concurrency with low
+latency and low footprint, and compilation up to 100× faster than Rust. These are
+**targets, not measured facts**. The current status and measurement protocol are
+recorded in [docs/ROADMAP.md](docs/ROADMAP.md).
 
-The next language revision removes compiler-side ad-hoc formatting and builtin
-type dispatch. Strings, interpolation, formatting, I/O and container operations
-will be expressed through one coherent type system and library interfaces. See
-the design reset in [docs/REDESIGN.md](docs/REDESIGN.md) and the Chinese version
-[docs/REDESIGN.zh-CN.md](docs/REDESIGN.zh-CN.md).
+The next language revision keeps the Python-like conveniences: `async/await`,
+string `+`/`+=` and `f"..."` interpolation, `print`, `elif`, `pass`,
+destructuring and `errdefer`. It replaces their scattered compiler special cases
+with one coherent type system, trait-based formatting, a typed async runtime and
+library interfaces. See the design reset in [docs/REDESIGN.md](docs/REDESIGN.md),
+the full [language design audit](docs/LANGUAGE_AUDIT.zh-CN.md), and the Chinese
+redesign at [docs/REDESIGN.zh-CN.md](docs/REDESIGN.zh-CN.md).
 
 ## Documentation
 

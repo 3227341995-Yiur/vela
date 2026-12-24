@@ -6,6 +6,8 @@
 # two compiler generations emit identical LLVM IR. Paths are relative to the root.
 
 # --- run ---
+run           bom_first_byte                         tests/cases/core/bom_first_byte.vel
+run           crlf_line_endings                      tests/cases/core/crlf_line_endings.vel
 run           arith_basics                             tests/cases/core/arith_basics.vel
 run           array_elem_assign                        tests/cases/core/array_elem_assign.vel
 run           array_enum_field_match                   tests/cases/core/array_enum_field_match.vel
@@ -290,4 +292,3 @@ parse         vm_state                                 compiler/src/state.vel
 
 # --- fixpoint ---
 fixpoint      selfhost_fixpoint                        build/compiler.vel
-

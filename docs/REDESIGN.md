@@ -1,167 +1,132 @@
 # Vela 0.2 language redesign · RFC
 
-**Status: proposal, not implemented.** This file sets constraints and acceptance
-criteria for the next language surface; it does not claim that the current
-compiler already has these features. Prototype 0.1 syntax has no compatibility
-promise. The repository layout and the single LLVM backend have been consolidated
-first; language-level breaking changes follow this document in phases.
+**Status: proposal, not implemented.** Vela should keep Python-like convenience
+while giving its semantics one coherent type system, runtime and implementation.
+Prototype 0.1 syntax has no compatibility promise, but convenience features such
+as `async/await`, string concatenation/interpolation and `print` are kept.
 
-## 1. Why redesign instead of adding patches
+## Why redesign
 
-The 0.1 prototype hard-codes too much language and library semantics in the
-compiler:
+The problem is not that Vela has convenient features. It is that 0.1 implements
+them as scattered compiler special cases:
 
-- **Strings are a pile of special cases.** `str` is a byte blob; `+`/`+=` are
-  overloaded as concatenation; `f"..."` is split into `concat`/`to_str` during
-  lexing; braces cannot be escaped coherently; `to_str` handles a few types,
-  refuses `float`, and `to_int`/narrowing are another set of builtin rules.
-- **Formatting and `print` dispatch on argument types in the compiler.** What
-  `print(a, b)` accepts and how `bool`/`int` become text live in a builtin table.
-  Libraries cannot define how their own types display; adding a type means
-  editing the compiler.
-- **The surface grows by special case.** `async/await` is syntax with limited
-  parameter counts and result shapes; `errdefer` depends on the name `Err`;
-  `parallel for` is not compilable by the only backend; `addr` exposes an address
-  as an integer; `pure` exists mainly for the `parallel for` checker.
-- **Modules are text splicing.** Files merge into one namespace; qualified names
-  can be omitted. That cannot support libraries, visibility, separate compilation
-  or real namespaces.
-- **The old second backend is gone.** There is no C code generator, `build-c`,
-  `emit-c` or compatibility alias. These issues can no longer be deferred by
-  “making it work” on another backend.
+- `f"..."` is lowered in the lexer into `concat`/`to_str`, with incomplete brace
+  escaping and formatting rules.
+- String `+`/`+=`, `to_str` and `print` dispatch on types inside compiler builtin
+  tables and each back end.
+- `async/await` is syntax with small slice limits (few int arguments/results) and
+  one OS thread per task; it cannot target high concurrency, low latency and low
+  footprint.
+- `str` is counted in bytes, indexing yields a one-byte `str`, `substr` clamps
+  silently; `len` mixes bytes and characters.
+- `errdefer` depends on a result variant named `Err`; modules, errors, memory and
+  FFI rules leak into several compiler stages.
+- `parallel for` only compiled on the retired C backend and is refused by LLVM;
+  the proof covers only narrow index/pure-call shapes.
 
-This is not a request for more syntax sugar. User-facing semantics have no single
-home: strings, display, I/O, errors and concurrency are scattered through parser,
-checker, interpreter and backend special cases. The redesign replaces that
-surface without keeping 0.1 compatibility.
+The redesign preserves the convenient surface and moves its meaning into traits,
+generics, a typed runtime and standard-library interfaces. The compiler must not
+decide how built-in values display or how work is scheduled per backend.
 
-## 2. Non-negotiable principles
+## Keep the Python-like surface
 
-1. **One type system.** The core knows a few primitives, structs, enums, arrays,
-   functions and generics. Strings, containers, formatting, iteration, equality
-   and ordering come from libraries through traits/generics.
-2. **The compiler does not own library formatting rules.** It may provide
-   format-string syntax and static checking, but turning a value into text is the
-   implementation of that type's trait.
-3. **Explicit over implicit.** No implicit numeric conversion, no implicit
-   `toString`, no overloaded string `+`, no one-byte-string pseudo-character.
-   Allocation, truncation and rounding are visible.
-4. **No hidden special cases.** Builtins shrink to irreducible runtime
-   primitives; public APIs live in the standard library. Every new language
-   special case must have a type/interface explanation.
-5. **Safety is checked, not documented.** Compile-time errors are diagnosed at
-   compile time; runtime checks have one semantic definition across executors.
-   FFI is a boundary, not an escape from language safety.
-6. **Performance claims need evidence.** Every claim names machine, toolchain,
-   inputs, optimisation level, cold/warm state and raw measurements. Without
-   data it is a target, not a fact.
+| Convenience | 0.2 semantics and implementation direction |
+|---|---|
+| `f"..."` interpolation | Keep arbitrary expressions, format specifiers and `{{`/`}}` escapes. Compile-time parsing delegates conversions to `Format`/`Display`; no lexer-level `to_str`/`concat` switch. |
+| String `+` / `+=` | Keep `str + str` and `+=` on mutable bindings; never mix numbers implicitly. Result stays an immutable `str`; runtime may use builders/ropes/in-place reuse so loops do not become quadratic or leak unbounded memory. |
+| `print(...)` | Keep multi-value convenience. It is a thin generic wrapper over formatting + `Writer`, not a builtin table maintained in every backend. I/O errors use explicit results. |
+| `to_str` conversions | No compiler type switch. `Display`/`Format` trait implementations define text for ints, floats, bools and user types; float precision/NaN/Inf has one spec. |
+| `async` / `await` | **Stay in the core syntax.** `async def` returns a typed `Task[T]`/`Future[T]`; `await` yields `T`. No int-only/fixed-arity slice. One M:N coroutine scheduler/event loop, cancellation, timeouts, structured concurrency and backpressure aim at high concurrency, low tail latency and small footprint; interpreter and LLVM agree. |
+| `for ... in`, `break`, `continue`, `pass`, `elif` | Keep the familiar forms; implement `elif` instead of only reserving a rejection token. Iteration is a generic trait protocol. |
+| `import`, `from ... import ... as ...` | Keep the syntax; add real modules, namespaces and visibility. No flattened file splicing. |
+| `defer` / `errdefer` | Keep cleanup convenience; `errdefer` is defined by the function's `Result` type, not the spelling of variant `Err`. |
+| Multiple assignment / destructuring | Keep Pythonic unpacking; specify field order/named patterns and mismatch errors explicitly. |
+| `struct`/methods, `enum`/`match` | Keep and complete. Payloads may be any valid type; exhaustiveness is checked; no valid program is rejected only by one back end. |
 
-## 3. Strings, interpolation, formatting and I/O
+Syntactic sugar should stay small, readable and familiar. New advanced features
+must reduce user effort, not require understanding compiler stages or backends.
 
-### 3.1 String model
+## Strings, interpolation, formatting and I/O
 
-- `str` is an **immutable UTF-8 text view** (slice): pointer plus byte length,
-  no ownership, no extension. Byte length and codepoint count are distinct.
-- `String` is an owning mutable builder in the standard library, created with
-  an explicit allocator/arena context. Only builder operations allocate or grow;
-  `+` cannot silently allocate permanent arena memory.
-- `bytes` is a separate byte-sequence type for program data. Text is not a byte
-  blob with arithmetic attached. Indexing `str` does not return a one-byte `str`;
-  characters are visited through an explicit decoder/iteration API, with a
-  defined invalid-UTF-8 policy.
-- Strings do not implement arithmetic `+` and have no implicit `to_str`.
-  Concatenation is `strings.concat(a, b)` or a builder; slicing returns a view.
-  Out-of-range slicing is explicit (refused by default, not silently clamped).
+- **`str` is an immutable Unicode text value**, indexed and iterated by character.
+  `bytes` is the separate byte sequence for binary work. `s[i]` returns a text
+  character, not a one-byte `str`.
+- **`String`/builder** owns a growable buffer for hot loops and explicit reuse.
+  `str + str` still yields an immutable value; rope/structural sharing/in-place
+  builders are implementation choices with defined value semantics. `+=` works on
+  mutable bindings. Allocation/growth is measurable.
+- **Slicing** is a text view with explicit boundary rules; out-of-range fails
+  rather than silently clamping. Explicit clamped APIs are separate. Arrays follow
+  the same rule.
+- **Interpolation** stays `f"Hello, {name}: {count:04d}"`. Placeholders compile to
+  `Display`/`Format` calls; a missing trait/type mismatch is a compile-time error.
+  Escapes, nested expressions and arbitrary function results work. No hidden
+  int/bool `to_str` branch.
+- **`print`** keeps its familiar call form but uses the same formatting and
+  `io.Writer` interface as everything else. Output failures have Result semantics;
+  the convenience overload never lives in a backend type switch.
+- **Performance**: concatenation/interpolation must not degrade to per-step O(n)
+  copies or permanently retained arena garbage. Small-string optimization,
+  growable buffers and fused formatting are design goals to benchmark.
 
-### 3.2 Typed interpolation and formatting
+## Concurrency and async
 
-The next language may keep readable interpolation, but it is **a standard-library
-formatting interface checked by the type system**, not string assembly in the
-lexer:
+- Keep `async/await`; make futures typed: `async def f(...) -> T` produces
+  `Task[T]`, and `await task` is statically a `T`. Cancellation/timeout produce
+  explicit results, not hidden global state.
+- Use M:N scheduling: many tasks multiplex over few OS threads with compact state
+  machines/coroutine frames. Targets: many concurrent tasks/connections, low tail
+  latency, low resident memory.
+- Design structured concurrency, task groups, channels, shared-state ownership and
+  `Send`-like rules together with `Result` error propagation. Interpreter and LLVM
+  must implement the same semantics.
+- Withdraw the old `parallel for` prototype: only the retired C backend compiled
+  it and its proof covers a narrow subset. Keep the goal of easy parallel loops;
+  reintroduce it after typed tasks, parallel iterators and data-race rules exist,
+  as a library API or ordinary sugar over it. No backend exception or `pure` patch.
 
-```vela
-# target syntax sketch; not implemented yet
-use std.fmt
+## Types, errors, modules, memory
 
-let who: str = "Luna"
-let count: int = 3
-let line: str = fmt"Hello, {who}: {count} items"
+- **Generics + traits** underpin public interfaces: display, iteration, equality,
+  ordering, containers and `Writer`. Then convenience syntax lowers to them.
+- Keep familiar `int`/`float` names with clear fixed widths/platform rules; add
+  explicit-width types for systems work. No implicit variable/call/return numeric
+  conversions; literal rules are explicit. `Result[T,E]`, `Option[T]` and `?` are
+  first-class; no exception escape or error marker by naming convention.
+- Overflow, division by zero, shifts, indexing and narrowing have one semantic
+  across interpreter and LLVM. Checks disappear only with proofs; speed comes from
+  better types/proofs, not disabling safety.
+- Real modules, namespaces, visibility and stable symbols. Keep import syntax, end
+  global flattening. Compiler-source concatenation is only a bootstrap tool.
+- No null/GC does not by itself make memory safe. Specify owned `String`,
+  containers, arena/value semantics, escape rules and FFI resource lifetimes.
+  Safe code has no integer `addr`. Hot-path memory footprint is a design goal.
+- `extern c` is an audited boundary: scalar ABI plus explicit string/view/handle
+  conversions and lifetimes; safe code cannot obtain a check-bypassing pointer.
+- All calls, returns, fields, assignments, narrowing and enum payloads are checked
+  in `check`; a back end must never be the first to find a type error.
 
-let fixed: str = fmt.format("{who}: {count:04d}", who, count)
-```
+## Order
 
-- `{expr}` and format specifiers are parsed by the fmt interface. Every argument
-  must implement `Display` / `Format` (or equivalent traits); absence is a type
-  error, not a runtime surprise or a numeric fallback.
-- Brace escaping is a first-class rule (for example `{{` / `}}`). The lexer does
-  not parse expressions and does not emit hidden `concat`/`to_str` calls.
-- The format string is checked at compile time for matching placeholders and
-  arguments. Format rules belong in the standard-library specification, not in
-  a `print` switch.
-- Float display, precision, NaN/Inf and rounding have one explicit specification,
-  identical for every executor.
+1. **P0 (this tree)**: single LLVM backend, coherent layout, removed unrelated
+   product code/one-off scripts, tests and IR fixpoint. The compiler still has its
+   prototype `async/await`, string concatenation/interpolation and `print`; they
+   were not removed. Their declarations remain compatibility-free redesign work.
+2. **P1**: executable grammar/type/runtime rules from this document; positive and
+   negative examples for f-strings, Unicode strings, async task typing, cancellation.
+3. **P2**: generics/traits, full checking, real module namespaces; preserve
+   convenience syntax while lowering it to shared interfaces. Retire only the old
+   `parallel for` prototype for now.
+4. **P3**: typed async runtime (high concurrency/low latency/low footprint),
+   `str`/`String`/`fmt`/`io.Writer`, `Result`/`?`; compiler and stdlib migrate first.
+5. **P4**: runtime vs C++, concurrency/tail-latency/memory benchmarks, compile speed
+   vs Rust (100× target), safety rejection corpus. No target claim without data.
 
-### 3.3 I/O and `print`
+## Non-goals
 
-- There is no compiler builtin `print` accepting arbitrary numbers and types.
-- The standard library defines a small `Writer` interface (`write_str`, etc.);
-  stdout, buffered output and files implement it.
-- `io.println<T: Display>(out, value)` is an ordinary generic library function.
-  If `print` remains it is a convenience wrapper over stdout and is not in the
-  builtin table.
-- I/O failure uses `Result`/`?`; a compiler `print` special case cannot hide it.
-
-## 4. Other parts that must be reworked
-
-- **Generics and traits are first-class.** Type parameters, trait bounds and
-  static/dynamic dispatch are defined before display, iteration, equality,
-  ordering and containers. A builtin table must not simulate polymorphism.
-- **Error handling.** `Result[T, E]` and `?` propagation; the `errdefer` magic
-  keyed on the variant name `Err` is removed. Fallible functions declare failure
-  in their result type; the checker enforces it without naming conventions.
-- **Modules and namespaces.** Real module units, `use` imports, public/private
-  visibility and stable symbol names. Files are not flattened into one scope.
-  The compiler-source concatenation is a temporary bootstrap tool to be replaced.
-- **Concurrency.** Remove `async/await` from the core syntax first; design
-  standard-library threads/executors and shared-state rules (`Send`-like).
-  `parallel for` is not a language feature until the LLVM threading model and
-  proof rules exist. `pure` is either soundly enforced or deleted.
-- **FFI and addresses.** `addr` does not expose integer addresses in safe code.
-  C ABI declarations live in audited system modules with explicit value/lifetime
-  contracts. FFI cannot hand back a pointer that bypasses checks.
-- **Nullability and ownership.** Keep `null` absent; explain owned `String` and
-  containers against the arena/value semantics in the type system instead of
-  calling leaks “permanent memory”.
-- **Complete checking.** Function arguments, returns, assignments, fields and
-  narrowing stores all get deterministic diagnostics in `check`; a backend must
-  never be the first to discover a type error.
-
-## 5. Order and acceptance
-
-1. **P0 repository and backend** (done in this tree): consolidated layout, one
-   LLVM backend, no IDE/plugin residue, IR fixpoint and conformance baseline.
-   Open language issues remain.
-2. **P1 specification**: turn this document into executable grammar/type rules.
-   Write positive and negative tests for generics/traits, modules, errors and
-   strings before implementation.
-3. **P2 front end**: generics, traits, complete call/type checking, module
-   visibility. Removed special cases (`+` for strings, f-string lowering,
-   variadic `print`, `to_str`, `errdefer`, `parallel for`, `addr`) have no
-   compatibility layer.
-4. **P3 vertical stdlib slice**: `str`/`String`, `fmt`, `io.Writer`,
-   `Result`/`?`, with the compiler and stdlib as first users; examples, docs and
-   tests move in the same change.
-5. **P4 measurement and safety gates**: fixed-machine benchmarks for runtime and
-   compile speed, rejection corpus for unsafe code. No old numbers or slogans.
-
-Every phase requires rejection tests, positive interpreter/LLVM agreement cases,
-updated public documentation and a structural/grep check that removed special
-cases are actually gone.
-
-## 6. Explicit non-goals
-
-- Compatibility aliases for 0.1 prototype syntax;
-- keeping the C backend as a fallback;
-- shipping an editor plugin, GUI or demo IDE in this repository;
-- claiming “faster/safer” through documentation edits, added special cases or
-  cherry-picked micro-benchmarks.
+- Removing `async/await`, string concatenation/interpolation, `print` or other
+  convenience syntax to make the language look simple;
+- compatibility aliases for prototype 0.1 or a fallback C backend;
+- IDE plugins/GUI in this repository;
+- compiler type switches hard-coding formatting/comparison/container operations;
+- claiming C++ speed, 100× compile speed or Rust safety from prose or tiny samples.
