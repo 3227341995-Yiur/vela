@@ -1636,6 +1636,18 @@ int64_t vshim_build_mul(int64_t module, int64_t left, int64_t right)
     return build_int_binop(module, left, right, LLVMBuildMul, "an integer multiply");
 }
 
+int64_t vshim_build_shl(int64_t module, int64_t left, int64_t right)
+{
+    clear_error();
+    return build_int_binop(module, left, right, LLVMBuildShl, "an integer shift left");
+}
+
+int64_t vshim_build_ashr(int64_t module, int64_t left, int64_t right)
+{
+    clear_error();
+    return build_int_binop(module, left, right, LLVMBuildAShr, "an integer shift right");
+}
+
 /* The three *unchecked* integer operators the language has (`&`, `|`, `^`).  They are
  * instructions rather than runtime calls on purpose: unlike `+`, `-`, `*` and `/` there
  * is no overflow to check, so the C back end emits the C operator itself and this is the
@@ -2712,6 +2724,56 @@ int64_t vshim_string_constant_buf(int64_t module, int64_t id)
         return 0;
     }
     return vshim_string_global(module, vela_str_lit(name, (int64_t)n), buffer_as_str());
+}
+
+int64_t vshim_cstring_constant_buf(int64_t module, int64_t id)
+{
+    char name[64];
+    int n;
+    shim_module *m;
+    vela_str bytes;
+    LLVMValueRef data, glob;
+    int64_t h;
+
+    clear_error();
+    if (id < 0) {
+        fail("a C string constant id cannot be negative (%lld)", (long long)id);
+        return 0;
+    }
+    m = module_of(module);
+    if (!m) return 0;
+    n = snprintf(name, sizeof name, ".c%lld", (long long)id);
+    if (n <= 0 || (size_t)n >= sizeof name) {
+        fail("could not name the C string constant at id %lld", (long long)id);
+        return 0;
+    }
+    glob = LLVMGetNamedGlobal(m->mod, name);
+    if (glob) {
+        h = slot_add(m, glob, SHIM_KIND_VALUE);
+        return h;
+    }
+    bytes = buffer_as_str();
+    if (bytes.len < 0) {
+        fail("the C string constant has a negative length (%lld)", (long long)bytes.len);
+        return 0;
+    }
+    data = LLVMConstStringInContext2(m->ctx, bytes.len ? (const char *)bytes.data : "",
+                                     (size_t)bytes.len, 0);
+    if (!data) {
+        fail("LLVMConstStringInContext2() returned NULL for the C string constant");
+        return 0;
+    }
+    glob = LLVMAddGlobal(m->mod, LLVMTypeOf(data), name);
+    if (!glob) {
+        fail("LLVMAddGlobal(\"%s\") returned NULL", name);
+        return 0;
+    }
+    LLVMSetInitializer(glob, data);
+    LLVMSetGlobalConstant(glob, 1);
+    LLVMSetLinkage(glob, LLVMPrivateLinkage);
+    LLVMSetUnnamedAddress(glob, LLVMGlobalUnnamedAddr);
+    h = slot_add(m, glob, SHIM_KIND_VALUE);
+    return h;
 }
 
 int64_t vshim_block_append_buf(int64_t module, int64_t function)

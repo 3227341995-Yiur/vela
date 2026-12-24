@@ -380,6 +380,9 @@ int32_t vshim_build_store(int64_t module, int64_t value, int64_t pointer);
 int64_t vshim_build_add(int64_t module, int64_t left, int64_t right);
 int64_t vshim_build_sub(int64_t module, int64_t left, int64_t right);
 int64_t vshim_build_mul(int64_t module, int64_t left, int64_t right);
+/* Unchecked LLVM integer shifts; the Vela back end checks the count itself. */
+int64_t vshim_build_shl(int64_t module, int64_t left, int64_t right);
+int64_t vshim_build_ashr(int64_t module, int64_t left, int64_t right);
 /* the three unchecked integer operators: `&`, `|`, `^` -- instructions, not calls: the
  * language checks overflow for `+ - * /` and has nothing to check here, which is why the
  * C back end emits the C operator itself */
@@ -661,6 +664,9 @@ int64_t vshim_string_global_buf(int64_t module, int64_t index);
  * the bytes are the buffer and the name suffix is `.t<id>`.  The `.t` prefix
  * keeps it disjoint from every source literal's `.s<node>` name. */
 int64_t vshim_string_constant_buf(int64_t module, int64_t id);
+/* The buffer as a NUL-terminated constant global, named `.c<id>`, returned as a
+ * pointer for calls such as a panic message. */
+int64_t vshim_cstring_constant_buf(int64_t module, int64_t id);
 
 /* `vshim_block_append(buffer as the block name, ...)`. */
 int64_t vshim_block_append_buf(int64_t module, int64_t function);

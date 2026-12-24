@@ -129,34 +129,12 @@ int64_t vela_llvm_fit_i32(int64_t value, const char *file, int line)
     return vela_fit_i32(value, file, line);
 }
 
-/* The two integer helpers the emitted IR had no symbol for, because the header
- * declares them `static inline` and IR cannot call a static.  They are the *same*
- * functions the C back end's output calls (`vela_pow_int`, `vela_abs_int`), so
- * `x ** y` and `abs(x)` mean one thing on both paths -- including the overflow
- * checks they carry, which is the reason a raw `mul`/`neg` instruction was not an
- * acceptable substitute (measured: `abs(-INT64_MIN)` panics "integer overflow
- * (negation)" in the C back end, and `emit_llvm.vel` used to refuse the builtin
- * rather than emit an unchecked instruction). */
+/* `x ** y` still exports the header's checked power.  `abs(x)` and the shift
+ * operators are emitted by the Vela-written LLVM backend (checked branches and
+ * instructions) and no longer have runtime exports. */
 int64_t vela_llvm_pow_int(int64_t base, int64_t exp, const char *file, int line)
 {
     return vela_pow_int(base, exp, file, line);
-}
-
-int64_t vela_llvm_abs_int(int64_t a, const char *file, int line)
-{
-    return vela_abs_int(a, file, line);
-}
-
-/* `<<` and `>>`: the header's own checked shifts (`vela_shl_int` refuses a count outside
- * 0..63, which is why the raw instruction was not an acceptable substitute). */
-int64_t vela_llvm_shl_int(int64_t a, int64_t b, const char *file, int line)
-{
-    return vela_shl_int(a, b, file, line);
-}
-
-int64_t vela_llvm_shr_int(int64_t a, int64_t b, const char *file, int line)
-{
-    return vela_shr_int(a, b, file, line);
 }
 
 /* --------------------------------------------------------------- the host surface

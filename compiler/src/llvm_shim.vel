@@ -14,7 +14,7 @@
 # int64_t -> int, int32_t -> i32, uint8_t -> u8, double -> float,
 # bool -> bool, vela_str -> str, void -> None.
 #
-# 86 declarations, in the header's order.
+# 89 declarations, in the header's order.
 # ============================================================================
 
 # Handles (modules, types, functions, blocks, values) are `int` here because
@@ -62,6 +62,8 @@ extern c def vshim_build_store(module: int, value: int, pointer: int) -> i32
 extern c def vshim_build_add(module: int, left: int, right: int) -> int
 extern c def vshim_build_sub(module: int, left: int, right: int) -> int
 extern c def vshim_build_mul(module: int, left: int, right: int) -> int
+extern c def vshim_build_shl(module: int, left: int, right: int) -> int
+extern c def vshim_build_ashr(module: int, left: int, right: int) -> int
 extern c def vshim_build_and(module: int, left: int, right: int) -> int
 extern c def vshim_build_or(module: int, left: int, right: int) -> int
 extern c def vshim_build_xor(module: int, left: int, right: int) -> int
@@ -102,6 +104,7 @@ extern c def vshim_fn_declare_buf(module: int, signature_type: int) -> int
 extern c def vshim_fn_define_buf(module: int, signature_type: int) -> int
 extern c def vshim_string_global_buf(module: int, index: int) -> int
 extern c def vshim_string_constant_buf(module: int, id: int) -> int
+extern c def vshim_cstring_constant_buf(module: int, id: int) -> int
 extern c def vshim_block_append_buf(module: int, function: int) -> int
 extern c def vshim_emit_object_buf(module: int) -> i32
 extern c def vshim_host_triple_buf() -> i32

@@ -241,10 +241,11 @@ struct LG {
     # `vela_str_at` under a name IR can call.  Appended here for the reason the
     # comment above `f_fit_u8` gives: `ll_zero` builds this record positionally.
     f_strat: int
-    # `to_str` on an int still calls the header's text helper.  Bool text is
-    # emitted by the back end and its slot is kept zero so LG does not move.
+    # `to_str` on an int still calls the header's text helper.  `f_panic` is the
+    # generic C-ABI panic entry (formatted with `ll_panic_const` from generated
+    # control flow), at the same slot as the retired bool-text declaration.
     f_inttext: int
-    f_booltext: int
+    f_panic: int
     # sync f(x) / wait h: the two runtime calls the builtins lower to
     f_future_start: int
     f_future_wait: int
@@ -1815,6 +1816,13 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
                               "declaring vela_llvm_int_text")
     ll_ckst(lg, "the sret on vela_llvm_int_text",
             vshim_fn_sret_param(lg.f_inttext, 0, lg.t_str))
+    # A constant C-string message plus this generic panic entry replace the
+    # checked helpers for abs/shift; the message and branch are Vela-generated.
+    ps[0] = lg.t_ptr
+    ps[1] = lg.t_ptr
+    ps[2] = lg.t_i32
+    lg.f_panic = ll_declare(lg, "vela_llvm_panic", lg.t_void, ps, 3,
+                            "declaring vela_llvm_panic")
     # the narrow-store check: i64(i64, ptr, i32), shared with the C back end
     ps[0] = lg.t_i64
     ps[1] = lg.t_ptr
@@ -1830,11 +1838,6 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
     ps[3] = lg.t_i32
     lg.f_pow = ll_declare(lg, "vela_llvm_pow_int", lg.t_i64, ps, 4,
                           "declaring vela_llvm_pow_int")
-    ps[0] = lg.t_i64
-    ps[1] = lg.t_ptr
-    ps[2] = lg.t_i32
-    lg.f_abs = ll_declare(lg, "vela_llvm_abs_int", lg.t_i64, ps, 3,
-                          "declaring vela_llvm_abs_int")
     # the NUL-terminated view of a `str` for an `extern c` argument
     ps[0] = lg.t_ptr
     lg.f_cstr = ll_declare(lg, "vela_llvm_cstr", lg.t_ptr, ps, 1,
@@ -1904,14 +1907,6 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
     ps[0] = lg.t_ptr
     lg.f_panic_str = ll_declare(lg, "vela_llvm_panic_str", lg.t_void, ps, 1,
                                 "declaring vela_llvm_panic_str")
-    ps[0] = lg.t_i64
-    ps[1] = lg.t_i64
-    ps[2] = lg.t_ptr
-    ps[3] = lg.t_i32
-    lg.f_shl = ll_declare(lg, "vela_llvm_shl_int", lg.t_i64, ps, 4,
-                          "declaring vela_llvm_shl_int")
-    lg.f_shr = ll_declare(lg, "vela_llvm_shr_int", lg.t_i64, ps, 4,
-                          "declaring vela_llvm_shr_int")
     lg.pfile = ll_path_global(lg, path)
 }
 
@@ -2943,6 +2938,85 @@ def ll_streq(mut lg: LG, res: int, a: int, b: int) -> int {
                  vshim_build_load(lg.m, lg.t_i1, res))
 }
 
+# A constant C-string message passed to the one generic panic entry.  The
+# message bytes are a compiler-owned `.c<id>` global (NUL-terminated because the
+# C ABI takes `const char *`); the file/line arguments are the source location.
+def ll_panic_const(mut lg: LG, text: str, id: int, path: str, line: int) -> None {
+    if not ll_buf(text) {
+        ll_fail(lg, "handing a panic message constant to the shim")
+    }
+    mp: int = ll_ck(lg, "a panic message constant",
+                    vshim_cstring_constant_buf(lg.m, id))
+    ll_call3(lg, lg.f_panic, mp, ll_pfile(lg, path, line), const_i32(lg, line))
+}
+
+# `abs(int)` without a custom runtime entry: the wrap-around negation and
+# signed select implement the language's answer; the one value that cannot be
+# negated (INT64_MIN) takes the same panic path as every Vela check.
+def ll_abs_int(mut lg: LG, a: int, path: str, line: int) -> int {
+    zero: int = ll_ck(lg, "zero", vshim_const_i64(lg.m, 0))
+    isneg: int = ll_ck(lg, "a negative sign test",
+                       vshim_build_icmp(lg.m, 2, a, zero))
+    neg: int = ll_ck(lg, "a negation", vshim_build_sub(lg.m, zero, a))
+    res: int = ll_ck(lg, "an absolute value",
+                     vshim_build_select(lg.m, isneg, neg, a))
+    one: int = ll_ck(lg, "one", vshim_const_i64(lg.m, 1))
+    minplus: int = ll_ck(lg, "the minimum plus one",
+                         vshim_const_i64(lg.m, 0 - 9223372036854775807))
+    minv: int = ll_ck(lg, "the minimum integer",
+                      vshim_build_sub(lg.m, minplus, one))
+    bad: int = ll_ck(lg, "the minimum-integer test",
+                     vshim_build_icmp(lg.m, 0, a, minv))
+    here: int = lg.cur
+    errb: int = ll_new(lg, "abs-min")
+    done: int = ll_new(lg, "abs-done")
+    ll_at(lg, here, "positioning the builder at the abs overflow test")
+    ll_cbr(lg, bad, errb, done)
+    ll_at(lg, errb, "positioning the builder in the abs overflow block")
+    ll_panic_const(lg, "integer overflow (negation)", 3, path, line)
+    ll_br(lg, done)
+    ll_at(lg, done, "positioning the builder after the abs overflow test")
+    return res
+}
+
+# Checked `<<`/`>>`: valid counts are 0..63.  The count is masked for the
+# instruction so an invalid value never builds a poison shift, and the result
+# is selected only after the valid test; invalid counts take the language panic.
+def ll_shift_int(mut lg: LG, a: int, b: int, left: bool,
+                 path: str, line: int) -> int {
+    zero: int = ll_ck(lg, "zero", vshim_const_i64(lg.m, 0))
+    lim: int = ll_ck(lg, "the shift limit", vshim_const_i64(lg.m, 63))
+    ge0: int = ll_ck(lg, "a non-negative shift count test",
+                     vshim_build_icmp(lg.m, 5, b, zero))
+    le63: int = ll_ck(lg, "an in-range shift count test",
+                      vshim_build_icmp(lg.m, 3, b, lim))
+    valid: int = ll_ck(lg, "a shift count validity test",
+                       vshim_build_and(lg.m, ge0, le63))
+    masked: int = ll_ck(lg, "a masked shift count",
+                        vshim_build_and(lg.m, b, lim))
+    mut shifted: int = 0
+    if left {
+        shifted = ll_ck(lg, "a left shift", vshim_build_shl(lg.m, a, masked))
+    } else {
+        shifted = ll_ck(lg, "a right shift", vshim_build_ashr(lg.m, a, masked))
+    }
+    res: int = ll_ck(lg, "a checked shift result",
+                     vshim_build_select(lg.m, valid, shifted, zero))
+    no: int = ll_ck(lg, "a false", vshim_const_bool(lg.m, False))
+    bad: int = ll_ck(lg, "an invalid shift count test",
+                     vshim_build_icmp(lg.m, 0, valid, no))
+    here: int = lg.cur
+    errb: int = ll_new(lg, "shift-count")
+    done: int = ll_new(lg, "shift-done")
+    ll_at(lg, here, "positioning the builder at the shift-count test")
+    ll_cbr(lg, bad, errb, done)
+    ll_at(lg, errb, "positioning the builder in the shift-count error block")
+    ll_panic_const(lg, "shift count out of range 0..63", 4, path, line)
+    ll_br(lg, done)
+    ll_at(lg, done, "positioning the builder after the shift-count test")
+    return res
+}
+
 def ll_binop(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
              flt: Array[float, 262144], src: str, path: str,
              mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
@@ -3042,11 +3116,11 @@ def ll_binop(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
         # a count outside 0..63, which is why the raw instruction was not an option
         if op == 35 {
             return ll_narrow(lg, lk,
-                             ll_call4(lg, lg.f_shl, a, b, ll_pfile(lg, path, line), const_i32(lg, line)))
+                             ll_shift_int(lg, a, b, True, path, line))
         }
         if op == 36 {
             return ll_narrow(lg, lk,
-                             ll_call4(lg, lg.f_shr, a, b, ll_pfile(lg, path, line), const_i32(lg, line)))
+                             ll_shift_int(lg, a, b, False, path, line))
         }
         trap(path, line,
              "this integer operator is not compiled by the LLVM back end yet")
@@ -3486,9 +3560,7 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
             ak: int = expr_kind(nd, ty, mem, vm, nd[e * 10 + 2])
             av: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
                               lit, fns, nd[e * 10 + 2])
-            return ll_call3(lg, lg.f_abs, ll_wide(lg, ak, av),
-                                ll_pfile(lg, path, nd_line(nd, e)),
-                            const_i32(lg, nd_line(nd, e)))
+            return ll_abs_int(lg, ll_wide(lg, ak, av), path, nd_line(nd, e))
         }
         if b == B_MIN_INT() or b == B_MAX_INT() or b == B_MIN_FLT() or b == B_MAX_FLT() {
             # `min_int(a, b)` is C's `a < b ? a : b` -- the C back end's own
