@@ -173,25 +173,10 @@ void vela_llvm_print_nl(void)         { vela_print_nl(); }
  * `VELA_PERSIST_MB`, not in the frame arena — which is why a returned string can
  * never dangle and why nothing here needs a lifetime rule. */
 
-vela_str vela_llvm_str_lit(const char *bytes, int64_t len)
-{
-    return vela_str_lit(bytes, len);
-}
-
 /* A slice, not a copy — safe for the same reason: nothing it can point at moves. */
-vela_str vela_llvm_substr(vela_str s, int64_t a, int64_t b)
-{
-    return vela_substr(s, a, b);
-}
-
 /* `concat(a, b)` and `a + b` on two strings: the LLVM back end lowers both to
  * this one call, which is the header's `vela_concat` under an IR-reachable name,
  * so the operator and the builtin cannot disagree about what they cost. */
-vela_str vela_llvm_concat(vela_str a, vela_str b)
-{
-    return vela_concat(a, b);
-}
-
 /* `to_str` on an int: the header's spelling under a name IR can call.  Bool
  * text is emitted as control flow and literal globals by the Vela-written
  * back end, so there is no `vela_llvm_bool_text` export here any more. */

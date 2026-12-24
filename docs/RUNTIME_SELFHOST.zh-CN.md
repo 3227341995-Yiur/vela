@@ -12,7 +12,7 @@ Vela 写、由 Vela 编译器自编译；程序每次运行、每个用户标准
 | `stdlib/*.vel` | Vela | 可见 API 和库逻辑 | 部分；其下大量基础操作仍调用 C 内建，不能单独算 |
 | `compiler/bootstrap/vela.c` | C | 由旧编译器生成的引导快照 | 只允许作 bootstrap seed；它是 C，不能当生产后端或运行时 |
 | `runtime/vela_runtime.h` | C（1488 行） | 字符串、内存区域、数组、I/O、线程、panic 等语言语义 | **否，核心缺口** |
-| `runtime/vela_llvm_runtime.c` | C（413 行） | 把头文件实现导出给 LLVM 生成码，LLVM 入口/参数/运行时符号 | **否，核心缺口**（已删去 bool 文本、字符串比较、abs/移位、floor 除法取余、字节/字符索引、边界/窄化检查、range 加/减/乘、幂运算、str→C 串转换 export 和三个死导出，见下） |
+| `runtime/vela_llvm_runtime.c` | C（398 行） | 把头文件实现导出给 LLVM 生成码，LLVM 入口/参数/运行时符号 | **否，核心缺口**（已删去 bool 文本、字符串比较、abs/移位、floor 除法取余、字节/字符索引、边界/窄化检查、range 加/减/乘、幂运算、str→C 串转换、字面量/切片/拼接 export 和三个死导出，见下） |
 | `runtime/vela_llvm_shim.c/.h` | C（约 3465 行） | LLVM-C API 的 C ABI 绑定和编译器调用适配 | 属于 LLVM 后端的 FFI 薄边界，但应最小化、不得实现 Vela 语义 |
 | 系统库（UCRT、Windows API、`ws2_32` 等） | OS/C ABI | 内核/平台能力 | 任何原生语言都有这层外部边界，必须隔离，不算语言运行时实现 |
 
@@ -137,14 +137,22 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   批移除 cstr 后实际导出是 34 个（不是沿用旧口径得到的 33）。构建 IR 不动点
   8,302,394 字节一致，extern_str（5）/extern_calls_as_declared/extern_c_probe
   （4）/selfhost_fixpoint 过滤通过。
+- `vela_llvm_str_lit`、`vela_llvm_substr`、`vela_llvm_concat` 三个导出也已删除。
+  Vela 后端直接写 `str` 槽字段：字面量/常量文本指向 LLVM 全局字节；切片按
+  header 的 clamp 规则做零拷贝指针偏移；拼接用 UCRT `malloc` + 两段 `memcpy`
+  + NUL 写入并填槽（零长度侧用新缓冲作 source，避免空指针复制）。没有新的
+  C 运行时语义 helper。C 导出从 34 个降至 31 个，文件缩到 398 行；构建 IR
+  不动点 16,430,299 字节一致。strings/builtin_str_low/fstring_basic/
+  to_str_builtin/array_of_str/str_substr_bounds/extern_str/string_escapes/
+  str_index_out_of_range/selfhost_fixpoint 过滤通过。
 
 ## 配套事实
 
-- 当前 C 运行时规模：`vela_runtime.h` 1488 行、`vela_llvm_runtime.c` 413 行、
-  实际 C 导出 34 个（包括指针返回的 arena_alloc；此前统计漏算两个指针符号）；
+- 当前 C 运行时规模：`vela_runtime.h` 1488 行、`vela_llvm_runtime.c` 398 行、
+  实际 C 导出 31 个（包括指针返回的 arena_alloc；此前统计漏算两个指针符号）；
   `vela_llvm_shim.c`/`.h` 约 3465 行；bootstrap seed 是约 136 万字节的 C 快照。
 - 这轮**没有**完成 C 运行时移除，也没有提交网络实现；已提交的 `bytes`/
   `encoding`/`path` 是 Vela 源码基础模块，仍调用现有内建，不能当作运行时自举
   完成。去 C 导出目前完成 bool 文本、字符串相等、abs/移位、floor 除法取余、
-  字节/字符索引、边界/窄化检查、checked add/sub/mul、整数幂、str→C 串转换九个迁移点，并删掉三个死导出；后续仍需按清单迁移字符串的
+  字节/字符索引、边界/窄化检查、checked add/sub/mul、整数幂、str→C 串转换、字面量/切片/拼接十二个迁移点，并删掉三个死导出；后续仍需按清单迁移字符串的
   分配/拼接/切片、内存、IO、线程和扩展操作系统能力。

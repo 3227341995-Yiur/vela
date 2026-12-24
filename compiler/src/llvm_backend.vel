@@ -154,7 +154,7 @@ struct LG {
     f_pbool: int      # void(i1)
     f_sep: int
     f_nl: int
-    f_strlit: int     # void(ptr sret(%vela_str), ptr, i64)
+    f_malloc: int     # ptr(i64) -- UCRT malloc for persistent string copies
     f_memcpy: int     # ptr(ptr, ptr, i64) -- UCRT byte copy for dynamic panic messages
     f_add: int        # i64(i64, i64, i64, i64, ptr, i32)
     f_sub: int
@@ -1667,10 +1667,6 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
     ps[0] = lg.t_ptr
     ps[1] = lg.t_ptr
     ps[2] = lg.t_i64
-    lg.f_strlit = ll_declare(lg, "vela_llvm_str_lit", lg.t_void, ps, 3,
-                             "declaring vela_llvm_str_lit")
-    ll_ckst(lg, "the sret on vela_llvm_str_lit",
-            vshim_fn_sret_param(lg.f_strlit, 0, lg.t_str))
 
 
     # the array allocator: `vela_arena_alloc` re-exposed under a name the IR can
@@ -1707,18 +1703,10 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
     ps[0] = lg.t_ptr
     ps[1] = lg.t_ptr
     ps[2] = lg.t_ptr
-    lg.f_concat = ll_declare(lg, "vela_llvm_concat", lg.t_void, ps, 3,
-                             "declaring vela_llvm_concat")
-    ll_ckst(lg, "the sret on vela_llvm_concat",
-            vshim_fn_sret_param(lg.f_concat, 0, lg.t_str))
     ps[0] = lg.t_ptr
     ps[1] = lg.t_ptr
     ps[2] = lg.t_i64
     ps[3] = lg.t_i64
-    lg.f_substr = ll_declare(lg, "vela_llvm_substr", lg.t_void, ps, 4,
-                             "declaring vela_llvm_substr")
-    ll_ckst(lg, "the sret on vela_llvm_substr",
-            vshim_fn_sret_param(lg.f_substr, 0, lg.t_str))
     ps[0] = lg.t_ptr
     ps[1] = lg.t_ptr
     lg.f_readtext = ll_declare(lg, "vela_llvm_read_text", lg.t_void, ps, 2,
@@ -1785,6 +1773,9 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
     ps[2] = lg.t_i64
     lg.f_memcpy = ll_declare(lg, "memcpy", lg.t_ptr, ps, 3,
                              "declaring memcpy")
+    ps[0] = lg.t_i64
+    lg.f_malloc = ll_declare(lg, "malloc", lg.t_ptr, ps, 1,
+                             "declaring malloc")
 
 
     # the C library's own `pow`/`floor`: no wrapper, the symbol is libm's
@@ -2811,7 +2802,7 @@ def ll_lit_into(mut lg: LG, dst: int, nd: Array[int, 1310720],
     g: int = ll_ck(lg, "a string literal",
                    vshim_string_global_buf(lg.m, e))
     a: int = ll_ck(lg, "the literal's length", vshim_const_i64(lg.m, len(s)))
-    ll_call3(lg, lg.f_strlit, dst, g, a)
+    ll_set_str_slice(lg, dst, g, a)
 }
 
 # A string the emitter itself needs, rather than one written in the program.
@@ -2827,7 +2818,7 @@ def ll_const_text_into(mut lg: LG, dst: int, text: str, id: int) -> None {
                    vshim_string_constant_buf(lg.m, id))
     a: int = ll_ck(lg, "the compiler string's length",
                    vshim_const_i64(lg.m, len(text)))
-    ll_call3(lg, lg.f_strlit, dst, g, a)
+    ll_set_str_slice(lg, dst, g, a)
 }
 
 # `a == b` for two `str` slots, as Vela's own IR rather than a runtime export:
@@ -2927,6 +2918,86 @@ def ll_cstr_copy(mut lg: LG, slot: int) -> int {
     return cp
 }
 
+def ll_str_len(mut lg: LG, slot: int) -> int {
+    return ll_ck(lg, "a string length",
+                 vshim_build_load(
+                     lg.m, lg.t_i64,
+                     ll_ck(lg, "a string length field",
+                           vshim_build_gep_field(lg.m, lg.t_str, slot, 1))))
+}
+
+def ll_str_ptr(mut lg: LG, slot: int) -> int {
+    return ll_ck(lg, "a string data pointer",
+                 vshim_build_load(
+                     lg.m, lg.t_ptr,
+                     ll_ck(lg, "a string data field",
+                           vshim_build_gep_field(lg.m, lg.t_str, slot, 0))))
+}
+
+def ll_set_str_slice(mut lg: LG, dst: int, data: int, ln: int) -> None {
+    ll_ckst(lg, "storing a string data pointer",
+            vshim_build_store(
+                lg.m, data,
+                ll_ck(lg, "a destination string data field",
+                      vshim_build_gep_field(lg.m, lg.t_str, dst, 0))))
+    ll_ckst(lg, "storing a string length",
+            vshim_build_store(
+                lg.m, ln,
+                ll_ck(lg, "a destination string length field",
+                      vshim_build_gep_field(lg.m, lg.t_str, dst, 1))))
+}
+
+# Concatenate two str slots into `dst`: malloc their bytes (+1 for the C ABI's
+# convenience NUL), copy each range with UCRT memcpy, and populate the result
+# fields.  Byte counts are validated by the language invariants already; a
+# zero-length side copies zero bytes from the fresh buffer to keep memcpy's
+# source valid even for a default zeroed slot.
+def ll_concat_into(mut lg: LG, dst: int, a: int, b: int) -> None {
+    al: int = ll_str_len(lg, a)
+    bl: int = ll_str_len(lg, b)
+    one: int = ll_ck(lg, "one", vshim_const_i64(lg.m, 1))
+    z: int = ll_ck(lg, "zero", vshim_const_i64(lg.m, 0))
+    n: int = ll_ck(lg, "a concatenated string length", vshim_build_add(lg.m, al, bl))
+    np: int = ll_ck(lg, "a concatenated allocation size", vshim_build_add(lg.m, n, one))
+    mem: int = ll_ck(lg, "a concatenated string buffer",
+                     ll_call1(lg, lg.f_malloc, np))
+    adata: int = ll_str_ptr(lg, a)
+    aempty: int = ll_ck(lg, "an empty left string", vshim_build_icmp(lg.m, 0, al, z))
+    asrc: int = ll_ck(lg, "a left string copy source",
+                      vshim_build_select(lg.m, aempty, mem, adata))
+    ll_ck(lg, "copying a left string", ll_call3(lg, lg.f_memcpy, mem, asrc, al))
+    bdest: int = ll_ck(lg, "a right string destination",
+                       vshim_build_gep(lg.m, lg.t_i8, mem, al))
+    bdata: int = ll_str_ptr(lg, b)
+    bempty: int = ll_ck(lg, "an empty right string", vshim_build_icmp(lg.m, 0, bl, z))
+    bsrc: int = ll_ck(lg, "a right string copy source",
+                      vshim_build_select(lg.m, bempty, mem, bdata))
+    ll_ck(lg, "copying a right string", ll_call3(lg, lg.f_memcpy, bdest, bsrc, bl))
+    end: int = ll_ck(lg, "a string terminator slot", vshim_build_gep(lg.m, lg.t_i8, mem, n))
+    z32: int = ll_ck(lg, "zero", vshim_const_i32(lg.m, 0))
+    z8: int = ll_ck(lg, "a terminating byte", vshim_build_trunc(lg.m, lg.t_i8, z32))
+    ll_ckst(lg, "terminating a concatenated string", vshim_build_store(lg.m, z8, end))
+    ll_set_str_slice(lg, dst, mem, n)
+}
+
+# `substr(s, start, end)` is a slice, not a copy; clamp exactly like the header:
+# negative start -> 0, end past length -> length, end before start -> start.
+def ll_substr_into(mut lg: LG, dst: int, s: int, a: int, b: int) -> None {
+    ln: int = ll_str_len(lg, s)
+    z: int = ll_ck(lg, "zero", vshim_const_i64(lg.m, 0))
+    aneg: int = ll_ck(lg, "a negative slice start", vshim_build_icmp(lg.m, 2, a, z))
+    a0: int = ll_ck(lg, "a clamped slice start", vshim_build_select(lg.m, aneg, z, a))
+    bhigh: int = ll_ck(lg, "a slice end above the string",
+                       vshim_build_icmp(lg.m, 4, b, ln))
+    b0: int = ll_ck(lg, "a clamped slice end", vshim_build_select(lg.m, bhigh, ln, b))
+    brev: int = ll_ck(lg, "a reversed slice range", vshim_build_icmp(lg.m, 2, b0, a0))
+    b1: int = ll_ck(lg, "an ordered slice end", vshim_build_select(lg.m, brev, a0, b0))
+    outn: int = ll_ck(lg, "a slice length", vshim_build_sub(lg.m, b1, a0))
+    data: int = ll_str_ptr(lg, s)
+    off: int = ll_ck(lg, "a slice data pointer", vshim_build_gep(lg.m, lg.t_i8, data, a0))
+    ll_set_str_slice(lg, dst, off, outn)
+}
+
 def ll_panic_dynamic(mut lg: LG, slot: int, path: str, line: int) -> None {
     cp: int = ll_ck(lg, "a panic message C string", ll_cstr_copy(lg, slot))
     ll_call3(lg, lg.f_panic, cp, ll_pfile(lg, path, line), const_i32(lg, line))
@@ -2947,9 +3018,9 @@ def ll_panic_fit(mut lg: LG, value: int, is_i32: bool,
     }
     suf: int = ll_const_slot(lg, suffix, sid, "the fit message suffix")
     tmp: int = ll_str_temp(lg, "a fit message prefix")
-    ll_call3(lg, lg.f_concat, tmp, vs, mid)
+    ll_concat_into(lg, tmp, vs, mid)
     out: int = ll_str_temp(lg, "a fit panic message")
-    ll_call3(lg, lg.f_concat, out, tmp, suf)
+    ll_concat_into(lg, out, tmp, suf)
     ll_panic_dynamic(lg, out, path, line)
 }
 
@@ -2968,13 +3039,13 @@ def ll_panic_bounds(mut lg: LG, index: int, len: int,
         lg, " (the compiler could not prove this index in range)", 15,
         "the bounds message suffix")
     a: int = ll_str_temp(lg, "a bounds message prefix")
-    ll_call3(lg, lg.f_concat, a, pre, is)
+    ll_concat_into(lg, a, pre, is)
     b: int = ll_str_temp(lg, "a bounds message middle")
-    ll_call3(lg, lg.f_concat, b, a, mid)
+    ll_concat_into(lg, b, a, mid)
     c: int = ll_str_temp(lg, "a bounds message length")
-    ll_call3(lg, lg.f_concat, c, b, ls)
+    ll_concat_into(lg, c, b, ls)
     out: int = ll_str_temp(lg, "a bounds panic message")
-    ll_call3(lg, lg.f_concat, out, c, suf)
+    ll_concat_into(lg, out, c, suf)
     ll_panic_dynamic(lg, out, path, line)
 }
 
@@ -3213,7 +3284,7 @@ def ll_char_at(mut lg: LG, dst: int, s: int, i: int,
     ll_at(lg, okb, "positioning the builder in the string index success block")
     one: int = ll_ck(lg, "one", vshim_const_i64(lg.m, 1))
     end: int = ll_ck(lg, "the one-byte end index", vshim_build_add(lg.m, i, one))
-    ll_call4(lg, lg.f_substr, dst, s, i, end)
+    ll_substr_into(lg, dst, s, i, end)
     ll_br(lg, done)
     ll_at(lg, done, "positioning the builder after the string index test")
 }
@@ -3409,7 +3480,7 @@ def ll_binop(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                 trap(path, line,
                      "this concatenation's result was never given a slot in the entry block")
             }
-            ll_call3(lg, lg.f_concat, dst, a, b)
+            ll_concat_into(lg, dst, a, b)
             return dst
         }
         trap(path, line,
@@ -3986,9 +4057,9 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                 a = nd_nx(nd, a)
             }
             if b == B_CONCAT() {
-                ll_call_n(lg, lg.f_concat, args, n)
+                ll_concat_into(lg, args[0], args[1], args[2])
             } else if b == B_SUBSTR() {
-                ll_call_n(lg, lg.f_substr, args, n)
+                ll_substr_into(lg, args[0], args[1], args[2], args[3])
             } else {
                 ll_call_n(lg, lg.f_readtext, args, n)
             }
@@ -4606,7 +4677,7 @@ def ll_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
             # `vela_substr` clamps anything past the end, which is the whole point.
             sargs[3] = const_i64(lg, 9223372036854775807)
         }
-        ll_call_n(lg, lg.f_substr, sargs, 4)
+        ll_substr_into(lg, sargs[0], sargs[1], sargs[2], sargs[3])
         return dst
     }
     if k == 32 {
@@ -4954,7 +5025,7 @@ def ll_aug(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
         }
         val3: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
                             lit, fns, v)
-        ll_call3(lg, lg.f_concat, h, h, val3)
+        ll_concat_into(lg, h, h, val3)
         return
     }
     t: int = ll_type_of(lg, k)
