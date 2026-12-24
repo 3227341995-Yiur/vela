@@ -108,14 +108,6 @@ void vela_llvm_runtime_init(void)
  * `vela_fit_u8`/`vela_fit_i32` the C back end writes into its own output, so a
  * store that cannot represent its value stops all three paths with one sentence
  * and one exit status (SAFETY.md §3, `hole_narrowing_binding_i32`). */
-/* `x ** y` still exports the header's checked power.  `abs(x)` and the shift
- * operators are emitted by the Vela-written LLVM backend (checked branches and
- * instructions) and no longer have runtime exports. */
-int64_t vela_llvm_pow_int(int64_t base, int64_t exp, const char *file, int line)
-{
-    return vela_pow_int(base, exp, file, line);
-}
-
 /* --------------------------------------------------------------- the host surface
  *
  * The builtins a *compiler* cannot do without, and the reason the LLVM path could not

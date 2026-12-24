@@ -1786,13 +1786,6 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
     lg.f_memcpy = ll_declare(lg, "memcpy", lg.t_ptr, ps, 3,
                              "declaring memcpy")
 
-    # `vela_pow_int(base, exp, file, line)` and `vela_abs_int(a, file, line)`
-    ps[0] = lg.t_i64
-    ps[1] = lg.t_i64
-    ps[2] = lg.t_ptr
-    ps[3] = lg.t_i32
-    lg.f_pow = ll_declare(lg, "vela_llvm_pow_int", lg.t_i64, ps, 4,
-                          "declaring vela_llvm_pow_int")
     # the NUL-terminated view of a `str` for an `extern c` argument
     ps[0] = lg.t_ptr
     lg.f_cstr = ll_declare(lg, "vela_llvm_cstr", lg.t_ptr, ps, 1,
@@ -3098,6 +3091,84 @@ def ll_shift_int(mut lg: LG, a: int, b: int, left: bool,
     return res
 }
 
+# Integer `x ** y` (non-negative exponent) as a loop in Vela-generated IR.
+# Result/base/exponent live in entry-block allocas (not per iteration); the
+# multiply step calls the checked-multiply helper above, so both overflow and
+# negative exponent diagnostics have the same words and source location.
+def ll_pow_int(mut lg: LG, a: int, b: int, path: str, line: int) -> int {
+    rs: int = ll_ck(lg, "a power result slot",
+                    vshim_build_entry_alloca(lg.m, lg.t_i64, 8))
+    bs: int = ll_ck(lg, "a power base slot",
+                    vshim_build_entry_alloca(lg.m, lg.t_i64, 8))
+    es: int = ll_ck(lg, "a power exponent slot",
+                    vshim_build_entry_alloca(lg.m, lg.t_i64, 8))
+    z: int = ll_ck(lg, "zero", vshim_const_i64(lg.m, 0))
+    one: int = ll_ck(lg, "one", vshim_const_i64(lg.m, 1))
+    lo: int = ll_ck(lg, "the lower bound", vshim_const_i64(lg.m, 0 - 9223372036854775807 - 1))
+    hi: int = ll_ck(lg, "the upper bound", vshim_const_i64(lg.m, 9223372036854775807))
+    ll_ckst(lg, "initialising a power result", vshim_build_store(lg.m, one, rs))
+    ll_ckst(lg, "initialising a power base", vshim_build_store(lg.m, a, bs))
+    ll_ckst(lg, "initialising a power exponent", vshim_build_store(lg.m, b, es))
+    neg: int = ll_ck(lg, "a negative exponent test",
+                     vshim_build_icmp(lg.m, 2, b, z))
+    here: int = lg.cur
+    errb: int = ll_new(lg, "pow-negative")
+    loopb: int = ll_new(lg, "pow-loop")
+    bodyb: int = ll_new(lg, "pow-body")
+    oddb: int = ll_new(lg, "pow-odd")
+    shiftb: int = ll_new(lg, "pow-shift")
+    squareb: int = ll_new(lg, "pow-square")
+    nextb: int = ll_new(lg, "pow-next")
+    exitb: int = ll_new(lg, "pow-exit")
+    ll_at(lg, here, "positioning the builder at the power exponent test")
+    ll_cbr(lg, neg, errb, loopb)
+    ll_at(lg, errb, "positioning the builder in the negative exponent block")
+    ll_panic_const(lg, "negative exponent for integer **", 19, path, line)
+    ll_br(lg, loopb)
+    ll_at(lg, loopb, "positioning the builder at the power loop test")
+    ev: int = ll_ck(lg, "loading a power exponent",
+                    vshim_build_load(lg.m, lg.t_i64, es))
+    pos: int = ll_ck(lg, "a power exponent test",
+                     vshim_build_icmp(lg.m, 4, ev, z))
+    ll_cbr(lg, pos, bodyb, exitb)
+    ll_at(lg, bodyb, "positioning the builder in the power body")
+    ev2: int = ll_ck(lg, "loading a power exponent bit",
+                     vshim_build_load(lg.m, lg.t_i64, es))
+    bits: int = ll_ck(lg, "a power exponent low bit",
+                      vshim_build_and(lg.m, ev2, one))
+    odd: int = ll_ck(lg, "an odd power exponent test",
+                     vshim_build_icmp(lg.m, 1, bits, z))
+    ll_cbr(lg, odd, oddb, shiftb)
+    ll_at(lg, oddb, "positioning the builder in the odd power block")
+    rv: int = ll_ck(lg, "loading a power result",
+                    vshim_build_load(lg.m, lg.t_i64, rs))
+    bv: int = ll_ck(lg, "loading a power base",
+                    vshim_build_load(lg.m, lg.t_i64, bs))
+    nr: int = ll_range_mul(lg, rv, bv, lo, hi, path, line)
+    ll_ckst(lg, "storing a power result", vshim_build_store(lg.m, nr, rs))
+    ll_br(lg, shiftb)
+    ll_at(lg, shiftb, "positioning the builder at the exponent shift")
+    ev3: int = ll_ck(lg, "loading a power exponent to shift",
+                     vshim_build_load(lg.m, lg.t_i64, es))
+    half: int = ll_ck(lg, "half a power exponent",
+                      vshim_build_ashr(lg.m, ev3, one))
+    ll_ckst(lg, "storing a shifted exponent", vshim_build_store(lg.m, half, es))
+    more: int = ll_ck(lg, "a remaining power exponent test",
+                      vshim_build_icmp(lg.m, 4, half, z))
+    ll_cbr(lg, more, squareb, nextb)
+    ll_at(lg, squareb, "positioning the builder at the power square")
+    bv2: int = ll_ck(lg, "loading a power base to square",
+                     vshim_build_load(lg.m, lg.t_i64, bs))
+    nb: int = ll_range_mul(lg, bv2, bv2, lo, hi, path, line)
+    ll_ckst(lg, "storing a squared power base", vshim_build_store(lg.m, nb, bs))
+    ll_br(lg, nextb)
+    ll_at(lg, nextb, "positioning the builder at the next power iteration")
+    ll_br(lg, loopb)
+    ll_at(lg, exitb, "positioning the builder after the power loop")
+    return ll_ck(lg, "the power result",
+                 vshim_build_load(lg.m, lg.t_i64, rs))
+}
+
 # `bytes_at(s, i, file, line)` reads one unsigned byte after the same generic
 # bounds check array indexing uses.  The check and panic wording stay in the
 # one shared bounds entry; the GEP/load/zero-extension are emitted here.
@@ -3384,7 +3455,7 @@ def ll_binop(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
             # like every other integer operator's here, because that is what C's
             # implicit conversion at the store does with it.
             return ll_narrow(lg, lk,
-                             ll_call4(lg, lg.f_pow, a, b, ll_pfile(lg, path, line), const_i32(lg, line)))
+                             ll_pow_int(lg, a, b, path, line))
         }
         # `&`, `|`, `^`: the C back end emits the C operator itself, because there is
         # no overflow to check -- so these are instructions here too, through the shim.

@@ -374,6 +374,10 @@ int32_t vshim_build_ret_void(int64_t module);
  */
 
 int64_t vshim_build_alloca(int64_t module, int64_t type, int64_t align_bytes);
+/* Same alloca, placed at the start of the current function's entry block so
+ * storage used by a loop does not grow with every iteration or expression
+ * evaluation. */
+int64_t vshim_build_entry_alloca(int64_t module, int64_t type, int64_t align_bytes);
 int64_t vshim_build_load(int64_t module, int64_t type, int64_t pointer);
 int32_t vshim_build_store(int64_t module, int64_t value, int64_t pointer);
 

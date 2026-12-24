@@ -1,0 +1,5 @@
+def main() -> None {
+    mut base: int = 2
+    mut exp: int = 0 - 1
+    print(base ** exp)
+}

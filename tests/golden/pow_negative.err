@@ -1,0 +1,2 @@
+vela: panic: negative exponent for integer **
+  at tests/cases/core/pow_negative.vel:4

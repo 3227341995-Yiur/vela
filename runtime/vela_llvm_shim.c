@@ -1498,6 +1498,57 @@ int64_t vshim_build_alloca(int64_t module, int64_t type, int64_t align_bytes)
     return h;
 }
 
+int64_t vshim_build_entry_alloca(int64_t module, int64_t type, int64_t align_bytes)
+{
+    shim_module *m, *owner = NULL;
+    LLVMTypeRef ty;
+    LLVMValueRef slot;
+    LLVMBuilderRef b;
+    LLVMBasicBlockRef cur, entry;
+    LLVMValueRef fn, first;
+    int64_t h;
+
+    clear_error();
+    m = module_of(module);
+    if (!m) return 0;
+    ty = (LLVMTypeRef)lookup(type, SHIM_KIND_TYPE, &owner);
+    if (!ty) return 0;
+    if (owner != m) {
+        fail("the type belongs to another module");
+        return 0;
+    }
+    if (align_bytes < 0) {
+        fail("an alignment cannot be negative (%lld)", (long long)align_bytes);
+        return 0;
+    }
+    if (check_builder(m) != VSHIM_OK) return 0;
+    cur = LLVMGetInsertBlock(m->builder);
+    fn = cur ? LLVMGetBasicBlockParent(cur) : NULL;
+    entry = fn ? LLVMGetEntryBasicBlock(fn) : NULL;
+    if (!entry) {
+        fail("an entry-block alloca needs an open function");
+        return 0;
+    }
+    b = LLVMCreateBuilderInContext(LLVMGetModuleContext(m->mod));
+    if (!b) {
+        fail("LLVMCreateBuilderInContext() returned NULL for an entry alloca");
+        return 0;
+    }
+    first = LLVMGetFirstInstruction(entry);
+    if (first) LLVMPositionBuilderBefore(b, first);
+    else LLVMPositionBuilderAtEnd(b, entry);
+    slot = LLVMBuildAlloca(b, ty, "");
+    LLVMDisposeBuilder(b);
+    if (!slot) {
+        fail("LLVMBuildAlloca() returned NULL for an entry alloca");
+        return 0;
+    }
+    if (align_bytes > 0) LLVMSetAlignment(slot, (unsigned)align_bytes);
+    h = slot_add(m, slot, SHIM_KIND_VALUE);
+    if (!h) return 0;
+    return h;
+}
+
 int64_t vshim_build_load(int64_t module, int64_t type, int64_t pointer)
 {
     shim_module *m, *owner = NULL;

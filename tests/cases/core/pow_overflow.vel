@@ -1,0 +1,7 @@
+def power(base: int, exp: int) -> int {
+    return base ** exp
+}
+
+def main() -> None {
+    print(power(2, 64))
+}

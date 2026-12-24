@@ -281,3 +281,7 @@ parse         vm_state                                 compiler/src/state.vel
 
 # --- fixpoint ---
 fixpoint      selfhost_fixpoint                        build/compiler.vel
+
+run           pow_operator                           tests/cases/llvm/pow_operator.vel
+panic         pow_negative                           tests/cases/core/pow_negative.vel
+panic         pow_overflow                           tests/cases/core/pow_overflow.vel

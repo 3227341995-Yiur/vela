@@ -1,0 +1,2 @@
+vela: panic: integer overflow (multiply)
+  at tests/cases/core/pow_overflow.vel:2
