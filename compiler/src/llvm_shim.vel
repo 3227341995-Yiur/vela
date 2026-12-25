@@ -21,102 +21,102 @@
 # they are opaque pointers in C: the emitter passes them back unchanged and
 # never looks inside one.
 
-extern c def vshim_open() -> i32
-extern c def vshim_shutdown() -> i32
+unsafe extern c def vshim_open() -> i32
+unsafe extern c def vshim_shutdown() -> i32
 # omitted: vshim_module_open  (takes or returns a str; the scalar form is vshim_module_open_buf, below)
-extern c def vshim_module_close(module: int) -> i32
+unsafe extern c def vshim_module_close(module: int) -> i32
 # omitted: vshim_last_error  (takes or returns a str; the scalar form is vshim_last_error_buf, below)
 # omitted: vshim_host_triple  (takes or returns a str; the scalar form is vshim_host_triple_buf, below)
 # omitted: vshim_module_ir  (takes or returns a str; the scalar form is vshim_module_ir_buf, below)
-extern c def vshim_type_void(module: int) -> int
-extern c def vshim_type_i1(module: int) -> int
-extern c def vshim_type_i8(module: int) -> int
-extern c def vshim_type_i32(module: int) -> int
-extern c def vshim_type_i64(module: int) -> int
-extern c def vshim_type_f64(module: int) -> int
-extern c def vshim_type_f32(module: int) -> int
-extern c def vshim_type_ptr(module: int) -> int
-extern c def vshim_type_str(module: int) -> int
-extern c def vshim_type_size(module: int, type: int) -> int
-extern c def vshim_sig_begin(module: int, return_type: int) -> int
-extern c def vshim_sig_param(signature: int, parameter_type: int) -> i32
-extern c def vshim_sig_vararg(signature: int) -> i32
-extern c def vshim_sig_finish(signature: int) -> int
-extern c def vshim_sig_abandon(signature: int) -> i32
+unsafe extern c def vshim_type_void(module: int) -> int
+unsafe extern c def vshim_type_i1(module: int) -> int
+unsafe extern c def vshim_type_i8(module: int) -> int
+unsafe extern c def vshim_type_i32(module: int) -> int
+unsafe extern c def vshim_type_i64(module: int) -> int
+unsafe extern c def vshim_type_f64(module: int) -> int
+unsafe extern c def vshim_type_f32(module: int) -> int
+unsafe extern c def vshim_type_ptr(module: int) -> int
+unsafe extern c def vshim_type_str(module: int) -> int
+unsafe extern c def vshim_type_size(module: int, type: int) -> int
+unsafe extern c def vshim_sig_begin(module: int, return_type: int) -> int
+unsafe extern c def vshim_sig_param(signature: int, parameter_type: int) -> i32
+unsafe extern c def vshim_sig_vararg(signature: int) -> i32
+unsafe extern c def vshim_sig_finish(signature: int) -> int
+unsafe extern c def vshim_sig_abandon(signature: int) -> i32
 # omitted: vshim_fn_declare  (takes or returns a str; the scalar form is vshim_fn_declare_buf, below)
 # omitted: vshim_fn_define  (takes or returns a str; the scalar form is vshim_fn_define_buf, below)
-extern c def vshim_fn_param(function: int, index: int) -> int
-extern c def vshim_fn_sret_param(function: int, index: int, sret_type: int) -> i32
-extern c def vshim_fn_set_internal(function: int) -> i32
-extern c def vshim_const_i64(module: int, value: int) -> int
-extern c def vshim_const_i32(module: int, value: int) -> int
-extern c def vshim_const_f64(module: int, value: float) -> int
-extern c def vshim_const_bool(module: int, value: bool) -> int
+unsafe extern c def vshim_fn_param(function: int, index: int) -> int
+unsafe extern c def vshim_fn_sret_param(function: int, index: int, sret_type: int) -> i32
+unsafe extern c def vshim_fn_set_internal(function: int) -> i32
+unsafe extern c def vshim_const_i64(module: int, value: int) -> int
+unsafe extern c def vshim_const_i32(module: int, value: int) -> int
+unsafe extern c def vshim_const_f64(module: int, value: float) -> int
+unsafe extern c def vshim_const_bool(module: int, value: bool) -> int
 # omitted: vshim_string_global  (takes or returns a str; the scalar form is vshim_string_global_buf, below)
 # omitted: vshim_global_zero  (takes or returns a str; the scalar form is vshim_global_zero_buf, below)
 # omitted: vshim_block_append  (takes or returns a str; the scalar form is vshim_block_append_buf, below)
-extern c def vshim_pos_at_end(module: int, block: int) -> i32
-extern c def vshim_build_br(module: int, block: int) -> i32
-extern c def vshim_build_cond_br(module: int, condition: int, if_true: int, if_false: int) -> i32
-extern c def vshim_build_ret(module: int, value: int) -> i32
-extern c def vshim_build_ret_void(module: int) -> i32
-extern c def vshim_build_alloca(module: int, type: int, align_bytes: int) -> int
-extern c def vshim_build_entry_alloca(module: int, type: int, align_bytes: int) -> int
-extern c def vshim_build_load(module: int, type: int, pointer: int) -> int
-extern c def vshim_build_store(module: int, value: int, pointer: int) -> i32
-extern c def vshim_build_add(module: int, left: int, right: int) -> int
-extern c def vshim_build_sub(module: int, left: int, right: int) -> int
-extern c def vshim_build_mul(module: int, left: int, right: int) -> int
-extern c def vshim_build_shl(module: int, left: int, right: int) -> int
-extern c def vshim_build_ashr(module: int, left: int, right: int) -> int
-extern c def vshim_build_sdiv(module: int, left: int, right: int) -> int
-extern c def vshim_build_srem(module: int, left: int, right: int) -> int
-extern c def vshim_build_and(module: int, left: int, right: int) -> int
-extern c def vshim_build_or(module: int, left: int, right: int) -> int
-extern c def vshim_build_xor(module: int, left: int, right: int) -> int
-extern c def vshim_build_fadd(module: int, left: int, right: int) -> int
-extern c def vshim_build_fsub(module: int, left: int, right: int) -> int
-extern c def vshim_build_fmul(module: int, left: int, right: int) -> int
-extern c def vshim_build_fdiv(module: int, left: int, right: int) -> int
-extern c def vshim_build_sitofp(module: int, dest_type: int, value: int) -> int
-extern c def vshim_build_fptosi(module: int, dest_type: int, value: int) -> int
-extern c def vshim_build_fpext(module: int, dest_type: int, value: int) -> int
-extern c def vshim_build_fptrunc(module: int, dest_type: int, value: int) -> int
-extern c def vshim_build_zext(module: int, dest_type: int, value: int) -> int
-extern c def vshim_build_sext(module: int, dest_type: int, value: int) -> int
-extern c def vshim_build_trunc(module: int, dest_type: int, value: int) -> int
-extern c def vshim_build_ptrtoint(module: int, dest_type: int, value: int) -> int
-extern c def vshim_build_inttoptr(module: int, dest_type: int, value: int) -> int
-extern c def vshim_build_bitcast(module: int, dest_type: int, value: int) -> int
-extern c def vshim_build_icmp(module: int, predicate: i32, left: int, right: int) -> int
-extern c def vshim_build_fcmp(module: int, predicate: i32, left: int, right: int) -> int
-extern c def vshim_build_select(module: int, condition: int, if_true: int, if_false: int) -> int
-extern c def vshim_build_gep(module: int, element_type: int, pointer: int, index: int) -> int
-extern c def vshim_build_gep_field(module: int, struct_type: int, pointer: int, index: int) -> int
-extern c def vshim_struct_type_opaque_buf(module: int) -> int
-extern c def vshim_struct_set_body(module: int, struct_type: int, field_type: int) -> i32
-extern c def vshim_arglist_begin(module: int) -> int
-extern c def vshim_arglist_add(arguments: int, value: int) -> i32
-extern c def vshim_arglist_abandon(arguments: int) -> i32
-extern c def vshim_call(arguments: int, function: int) -> int
-extern c def vshim_call_indirect(arguments: int, function_type: int, callee: int) -> int
-extern c def vshim_verify(module: int) -> i32
-extern c def vshim_optimize_module(module: int) -> i32
+unsafe extern c def vshim_pos_at_end(module: int, block: int) -> i32
+unsafe extern c def vshim_build_br(module: int, block: int) -> i32
+unsafe extern c def vshim_build_cond_br(module: int, condition: int, if_true: int, if_false: int) -> i32
+unsafe extern c def vshim_build_ret(module: int, value: int) -> i32
+unsafe extern c def vshim_build_ret_void(module: int) -> i32
+unsafe extern c def vshim_build_alloca(module: int, type: int, align_bytes: int) -> int
+unsafe extern c def vshim_build_entry_alloca(module: int, type: int, align_bytes: int) -> int
+unsafe extern c def vshim_build_load(module: int, type: int, pointer: int) -> int
+unsafe extern c def vshim_build_store(module: int, value: int, pointer: int) -> i32
+unsafe extern c def vshim_build_add(module: int, left: int, right: int) -> int
+unsafe extern c def vshim_build_sub(module: int, left: int, right: int) -> int
+unsafe extern c def vshim_build_mul(module: int, left: int, right: int) -> int
+unsafe extern c def vshim_build_shl(module: int, left: int, right: int) -> int
+unsafe extern c def vshim_build_ashr(module: int, left: int, right: int) -> int
+unsafe extern c def vshim_build_sdiv(module: int, left: int, right: int) -> int
+unsafe extern c def vshim_build_srem(module: int, left: int, right: int) -> int
+unsafe extern c def vshim_build_and(module: int, left: int, right: int) -> int
+unsafe extern c def vshim_build_or(module: int, left: int, right: int) -> int
+unsafe extern c def vshim_build_xor(module: int, left: int, right: int) -> int
+unsafe extern c def vshim_build_fadd(module: int, left: int, right: int) -> int
+unsafe extern c def vshim_build_fsub(module: int, left: int, right: int) -> int
+unsafe extern c def vshim_build_fmul(module: int, left: int, right: int) -> int
+unsafe extern c def vshim_build_fdiv(module: int, left: int, right: int) -> int
+unsafe extern c def vshim_build_sitofp(module: int, dest_type: int, value: int) -> int
+unsafe extern c def vshim_build_fptosi(module: int, dest_type: int, value: int) -> int
+unsafe extern c def vshim_build_fpext(module: int, dest_type: int, value: int) -> int
+unsafe extern c def vshim_build_fptrunc(module: int, dest_type: int, value: int) -> int
+unsafe extern c def vshim_build_zext(module: int, dest_type: int, value: int) -> int
+unsafe extern c def vshim_build_sext(module: int, dest_type: int, value: int) -> int
+unsafe extern c def vshim_build_trunc(module: int, dest_type: int, value: int) -> int
+unsafe extern c def vshim_build_ptrtoint(module: int, dest_type: int, value: int) -> int
+unsafe extern c def vshim_build_inttoptr(module: int, dest_type: int, value: int) -> int
+unsafe extern c def vshim_build_bitcast(module: int, dest_type: int, value: int) -> int
+unsafe extern c def vshim_build_icmp(module: int, predicate: i32, left: int, right: int) -> int
+unsafe extern c def vshim_build_fcmp(module: int, predicate: i32, left: int, right: int) -> int
+unsafe extern c def vshim_build_select(module: int, condition: int, if_true: int, if_false: int) -> int
+unsafe extern c def vshim_build_gep(module: int, element_type: int, pointer: int, index: int) -> int
+unsafe extern c def vshim_build_gep_field(module: int, struct_type: int, pointer: int, index: int) -> int
+unsafe extern c def vshim_struct_type_opaque_buf(module: int) -> int
+unsafe extern c def vshim_struct_set_body(module: int, struct_type: int, field_type: int) -> i32
+unsafe extern c def vshim_arglist_begin(module: int) -> int
+unsafe extern c def vshim_arglist_add(arguments: int, value: int) -> i32
+unsafe extern c def vshim_arglist_abandon(arguments: int) -> i32
+unsafe extern c def vshim_call(arguments: int, function: int) -> int
+unsafe extern c def vshim_call_indirect(arguments: int, function_type: int, callee: int) -> int
+unsafe extern c def vshim_verify(module: int) -> i32
+unsafe extern c def vshim_optimize_module(module: int) -> i32
 # omitted: vshim_emit_object  (takes or returns a str; the scalar form is vshim_emit_object_buf, below)
-extern c def vshim_buf_reset() -> i32
-extern c def vshim_buf_byte(b: i32) -> i32
-extern c def vshim_buf_len() -> i32
-extern c def vshim_buf_read_byte(index: int) -> i32
-extern c def vshim_module_open_buf() -> int
-extern c def vshim_fn_declare_buf(module: int, signature_type: int) -> int
-extern c def vshim_fn_define_buf(module: int, signature_type: int) -> int
-extern c def vshim_string_global_buf(module: int, index: int) -> int
-extern c def vshim_global_zero_buf(module: int, element_type: int, count: int) -> int
-extern c def vshim_string_constant_buf(module: int, id: int) -> int
-extern c def vshim_cstring_constant_buf(module: int, id: int) -> int
-extern c def vshim_block_append_buf(module: int, function: int) -> int
-extern c def vshim_emit_object_buf(module: int) -> i32
-extern c def vshim_host_triple_buf() -> i32
-extern c def vshim_module_ir_buf(module: int) -> i32
-extern c def vshim_last_error_buf() -> i32
+unsafe extern c def vshim_buf_reset() -> i32
+unsafe extern c def vshim_buf_byte(b: i32) -> i32
+unsafe extern c def vshim_buf_len() -> i32
+unsafe extern c def vshim_buf_read_byte(index: int) -> i32
+unsafe extern c def vshim_module_open_buf() -> int
+unsafe extern c def vshim_fn_declare_buf(module: int, signature_type: int) -> int
+unsafe extern c def vshim_fn_define_buf(module: int, signature_type: int) -> int
+unsafe extern c def vshim_string_global_buf(module: int, index: int) -> int
+unsafe extern c def vshim_global_zero_buf(module: int, element_type: int, count: int) -> int
+unsafe extern c def vshim_string_constant_buf(module: int, id: int) -> int
+unsafe extern c def vshim_cstring_constant_buf(module: int, id: int) -> int
+unsafe extern c def vshim_block_append_buf(module: int, function: int) -> int
+unsafe extern c def vshim_emit_object_buf(module: int) -> i32
+unsafe extern c def vshim_host_triple_buf() -> i32
+unsafe extern c def vshim_module_ir_buf(module: int) -> i32
+unsafe extern c def vshim_last_error_buf() -> i32
 

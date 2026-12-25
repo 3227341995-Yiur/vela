@@ -1,0 +1,62 @@
+# task-13: an `unsafe { ... }` block is an ordinary statement block as far as the
+# language is concerned -- its statements run in place, declarations are scoped to
+# it, and `return`, `break` and `continue` inside it leave the enclosing function
+# or loop exactly as they would without the block.  What the block adds is a
+# checker context: only inside one (or inside an `unsafe def`) may an `extern c`
+# function or an `unsafe def` be called.  No extern is needed here: the block is
+# checked and run on both paths.
+def early(x: int) -> int {
+    unsafe {
+        if x > 0 {
+            return x * 10
+        }
+    }
+    return x - 100
+}
+
+def loop_over() -> int {
+    mut total: int = 0
+    for i in range(0, 8) {
+        unsafe {
+            if i == 2 {
+                continue
+            }
+            if i == 6 {
+                break
+            }
+            total += i
+        }
+    }
+    return total
+}
+
+def with_defer() -> int {
+    mut mark: int = 0
+    defer {
+        print("cleanup", mark)
+    }
+    unsafe {
+        mark = 7
+        return mark + 1
+    }
+}
+
+def main() -> None {
+    mut n: int = 1
+    unsafe {
+        n = n + 1
+        print("in block", n)
+    }
+    print("after block", n)
+    unsafe {
+        mut inner: int = 40
+        print("inner", inner)
+    }
+    print("early", early(3), early(-1))
+    print("loop", loop_over())
+    # the deferred print happens inside with_defer, so bind its result first:
+    # an argument list with a side effect is evaluated differently by the two
+    # back ends (print's arguments are written as they are evaluated)
+    d: int = with_defer()
+    print("defer", d)
+}

@@ -6,7 +6,7 @@
 # the C compiler.  A constant of 200 in the same position is accepted — see
 # extern_constant_fits_declared_kind.vel, which is the half of the pair that must
 # keep working.
-extern c def double_byte(x: u8) -> i32
+unsafe extern c def double_byte(x: u8) -> i32
 
 def main() -> None {
     print(double_byte(300))

@@ -676,6 +676,14 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 1048576],
         d_body(src, nd, ty, flt, nd[n * 10 + 3], depth + 1)
         return
     }
+    if k == 62 {
+        # `unsafe { ... }` (task-13): one header line and its statement body
+        d_indent(depth)
+        emit_str("unsafe")
+        emit_nl()
+        d_body(src, nd, ty, flt, nd[n * 10 + 1], depth + 1)
+        return
+    }
     if k == 13 {
         d_indent(depth)
         emit_str("break")

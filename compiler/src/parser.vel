@@ -103,6 +103,12 @@
 # once and must not evaluate `c` when the first test is false.  A single
 # comparison is still kind 30, so the canonical dump and every existing digest
 # that contains one are unchanged.
+# kind 62 unsafe      a=first stmt  b=stmt count   an `unsafe { ... }` block
+#                     statement (task-13).  Its body is an ordinary block: the
+#                     resolver scopes it like any other, the checker raises its
+#                     unsafe depth while it walks the body, and both executors
+#                     run the statements in place (control flow -- return,
+#                     break, continue -- propagates out of it unchanged).
 # kind 51 try         a=operand       `expr?`: postfix error propagation.
 #                     The checker fills NT_LIT (the success variant), NT_VAL
 #                     (the failure variant), NT_ROW (the failure variant of the
@@ -1174,6 +1180,11 @@ def defers_stamp(mut nd: Array[int, 1310720], first: int, dchain: int,
             defers_stamp(nd, nd[s * 10 + 8], dchain, echain)
         } else if k == 56 {
             defers_stamp(nd, nd[s * 10 + 3], dchain, echain)
+        } else if k == 62 {
+            # an `unsafe { ... }` block (task-13): word 1 is its first statement,
+            # so a `return` written in it runs the function's cleanups like any
+            # other return
+            defers_stamp(nd, nd[s * 10 + 1], dchain, echain)
         } else if k == 37 {
             mut a: int = nd[s * 10 + 2]
             while a > 0 {
@@ -1304,6 +1315,82 @@ def parse_unpack(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     nd[n * 10 + 3] = count
     nd[n * 10 + 4] = -1
     return n
+}
+
+# `unsafe` — the explicit capability boundary for the foreign function interface
+# (task-13).  Three forms, and nothing else:
+#
+#   unsafe def f(...) -> T { ... }        an unsafe function: its body is an
+#                                         unsafe context and calling it needs one
+#   unsafe extern c def f(...) -> T       a C declaration: the only spelling of
+#                                         one, and a call to it needs an unsafe
+#                                         context
+#   unsafe { ... }                        an unsafe block statement inside a
+#                                         function body
+#
+# The parser only records the shapes.  The rules are the checker's (a call site
+# outside an unsafe context is a type error with the line of the call), and the
+# flag bit `FLAG_UNSAFE` in a def node's word 6 is how the checker learns that a
+# function is one: 256, the next bit above the generic (64) and trait-signature
+# (128) bits, both of which already live in the same word.
+#
+# The block is node kind 62: word 1 is the first statement, word 2 the count --
+# the same two words an `if` then-body uses (kind 10 words 2/3), so the resolver,
+# the checker and the two back ends treat its body exactly like any other block.
+def parse_unsafe_stmt(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
+                      mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                      mut flt: Array[float, 262144], mut cx: Ctx, line: int) -> int {
+    cx.ti += 1
+    if at_kw(tk, cx, 1) {
+        if cx.instruct == 1 {
+            # A method is called through a receiver (`p.m()`), which resolves to
+            # a method record and not to a `SYM_FUNC` name; the capability check
+            # reads direct calls.  Until the method path carries it too, an
+            # `unsafe def` is refused where it could only be a hole.
+            perr(cx, "a method cannot be an `unsafe def`: write a top-level `unsafe def` and pass the value as a parameter", line)
+            return -1
+        }
+        return parse_funcdef(src, tk, tkf, nd, ty, flt, cx, FLAG_UNSAFE())
+    }
+    if at_kw(tk, cx, 23) {
+        cx.ti += 1
+        if not at_name(tk, cx) {
+            perr(cx, "expected 'c' after 'extern'", line)
+            return -1
+        }
+        if not name_eq(src, tk_off(tk, cx.ti), tk_len(tk, cx.ti), "c") {
+            perr(cx, "'extern' declares C functions only: write 'extern c'",
+                 line)
+            return -1
+        }
+        cx.ti += 1
+        if not at_kw(tk, cx, 1) {
+            perr(cx, "expected a function definition after 'unsafe extern c'", line)
+            return -1
+        }
+        return parse_funcdef(src, tk, tkf, nd, ty, flt, cx, 8 + FLAG_UNSAFE())
+    }
+    if at_op(tk, cx, 33) {
+        # A block, not a function: it needs a function body to live in the way a
+        # `defer` does.  The statements are an ordinary block (`parse_body`), so
+        # declarations inside it are scoped to it and a `return` in it returns
+        # from the enclosing function.
+        if cx.fndef == 0 {
+            perr(cx, "an `unsafe` block belongs to a function body", line)
+            return -1
+        }
+        first: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
+        cnt: int = cx.rslot
+        if cx.err != 0 {
+            return -1
+        }
+        n: int = new_node(nd, cx, 62, line)
+        nd[n * 10 + 1] = first
+        nd[n * 10 + 2] = cnt
+        return n
+    }
+    perr(cx, "`unsafe` must be followed by `def`, `extern c def`, or a `{ ... }` block", line)
+    return -1
 }
 
 def parse_stmt(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
@@ -1464,29 +1551,18 @@ def parse_stmt(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     if at_kw(tk, cx, 1) {
         return parse_funcdef(src, tk, tkf, nd, ty, flt, cx, 0)
     }
+    if at_kw(tk, cx, 30) {
+        # `unsafe` opens the FFI capability boundary (task-13).  All three shapes
+        # are parsed in `parse_unsafe_stmt`: `unsafe def` (an unsafe function),
+        # `unsafe extern c def` (a C declaration) and `unsafe { ... }` (a block).
+        return parse_unsafe_stmt(src, tk, tkf, nd, ty, flt, cx, line)
+    }
     if at_kw(tk, cx, 23) {
-        # `extern c def puts(s: str) -> None` — a *declaration*, not a
-        # definition: it says a C library function exists and what its C
-        # prototype is, and Vela emits that prototype and the call.  There is no
-        # header to name, because the declaration *is* the prototype; and there
-        # is no body, which is what flag 8 means to the resolver and the emitter.
-        cx.ti += 1
-        if not at_name(tk, cx) {
-            perr(cx, "expected 'c' after 'extern'", line)
-            return -1
-        }
-        if not name_eq(src, tk_off(tk, cx.ti), tk_len(tk, cx.ti), "c") {
-            perr(cx, "'extern' declares C functions only: write 'extern c'",
-                 line)
-            return -1
-        }
-        cx.ti += 1
-
-        if not at_kw(tk, cx, 1) {
-            perr(cx, "expected a function definition after 'extern c'", line)
-            return -1
-        }
-        return parse_funcdef(src, tk, tkf, nd, ty, flt, cx, 8)
+        # A bare `extern c def` is no longer a declaration: the boundary has to
+        # be spelled out.  Refusing it here, at the place the reader wrote it,
+        # is the whole difference between a reviewable boundary and a comment.
+        perr(cx, "an `extern c` declaration is an unsafe boundary: write `unsafe extern c def ...`", line)
+        return -1
     }
     if at_kw(tk, cx, 21) {
         return parse_structdef(src, tk, tkf, nd, ty, flt, cx)

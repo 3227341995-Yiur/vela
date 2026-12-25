@@ -6,7 +6,7 @@
 # a value is not: `int` and `i32` are different kinds, and `int + i32` is refused
 # for the same reason.  The way to write the narrowing down is a binding whose
 # declared type says so — `mut n: i32 = big` — and the rule then sees `i32`.
-extern c def abs(x: i32) -> i32
+unsafe extern c def abs(x: i32) -> i32
 
 def main() -> None {
     mut big: int = 5000000000

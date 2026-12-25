@@ -3237,6 +3237,13 @@ def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 1048576],
             return exec_forin(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
                               vm, s)
     }
+    if k == 62 {
+        # `unsafe { ... }` (task-13): the boundary is a checker rule, so at run
+        # time the block is an ordinary statement list.  Its body's control flow
+        # (`return`, `break`, `continue`) is handed back unchanged.
+        return run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                        vm, nd[s * 10 + 1])
+    }
     if k == 13 {
         return C_BREAK()
     }
@@ -3801,6 +3808,11 @@ def dbg_walk_body(mut recs: Array[int, 8192], mut n: int,
         }
         if k == 11 {
             dbg_walk_body(recs, n, mem, nd, nd[s * 10 + 2], upto)
+        }
+        if k == 62 {
+            # an `unsafe { ... }` block: its locals are ordinary frame slots the
+            # resolver gave their declarations, so the debugger walk visits them
+            dbg_walk_body(recs, n, mem, nd, nd[s * 10 + 1], upto)
         }
         if k == 37 {
             # A match's binding names are locals of their arm's block, and a walk
