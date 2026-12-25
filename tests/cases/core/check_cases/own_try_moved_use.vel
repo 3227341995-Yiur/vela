@@ -1,0 +1,16 @@
+# Refuse-case.  `expr?` still evaluates its operand: using a moved array inside
+# the operand of `?` must be diagnosed, not skipped with the new node.
+def maybe(n: int) -> Option[int] {
+    return Option.Some(n)
+}
+
+def use() -> Option[int] {
+    mut a: Array[int, 3] = [1, 2, 3]
+    mut b: Array[int, 3] = a
+    v: int = maybe(a[0])?
+    return Option.Some(v)
+}
+
+def main() -> None {
+    r: Option[int] = use()
+}

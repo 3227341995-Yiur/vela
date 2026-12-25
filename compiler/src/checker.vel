@@ -3479,6 +3479,42 @@ def ck_own_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
         }
         return
     }
+    if k == 51 {
+        # `expr?`: the operand is evaluated and its payload is produced; the
+        # operand must still be walked so a moved binding or a lambda capture
+        # inside it is seen.
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], nlocal, consume)
+        return
+    }
+    if k == 52 {
+        # `then if cond else other` (a=then, b=cond, c=else): only one arm
+        # runs, so snapshot/restore/merge exactly like an `if` statement.
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], nlocal, 0)
+        base1: int = own_snap(mem, nlocal)
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], nlocal, consume)
+        base2: int = own_snap(mem, nlocal)
+        own_restore(mem, nlocal, base1)
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 3], nlocal, consume)
+        own_merge(mem, nlocal, base2)
+        own_drop(mem, nlocal)
+        own_drop(mem, nlocal)
+        return
+    }
+    if k == 53 {
+        # Chained comparison (a=first operand, b=first link, links via nx):
+        # every operand is read, including the rhs of every kind-54 link.
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], nlocal, 0)
+        mut lk: int = nd[e * 10 + 2]
+        while lk > 0 {
+            ck_own_expr(nd, ty, mem, path, vm, nd[lk * 10 + 2], nlocal, 0)
+            lk = nd_nx(nd, lk)
+        }
+        return
+    }
+    if k == 54 {
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], nlocal, 0)
+        return
+    }
     if k == 25 {
         if nt_get(mem, e, NT_SYM()) == SYM_LOCAL() {
             slot: int = nt_get(mem, e, NT_VAL())

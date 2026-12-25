@@ -249,6 +249,9 @@ refuse        own_match_arm_move                      tests/cases/core/check_cas
 refuse        own_move_param                          tests/cases/core/check_cases/own_move_param.vel
 refuse        own_lambda_capture_param                tests/cases/core/check_cases/own_lambda_capture_param.vel
 refuse        own_array_literal_reinit                tests/cases/core/check_cases/own_array_literal_reinit.vel
+refuse        own_try_moved_use                       tests/cases/core/check_cases/own_try_moved_use.vel
+refuse        own_conditional_moved_use               tests/cases/core/check_cases/own_conditional_moved_use.vel
+refuse        own_chain_moved_use                     tests/cases/core/check_cases/own_chain_moved_use.vel
 
 # --- refuse-interp ---
 refuse-interp extern_c_probe_interp                    tests/cases/core/extern/extern_c_probe.vel
