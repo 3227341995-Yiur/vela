@@ -1,0 +1,242 @@
+# std.iter -- concrete iterators written against the protocol in
+# docs/ITERATORS.zh-CN.md.  Nothing here is built into the compiler: each type is
+# an ordinary struct with `next(mut self) -> Step`, and `for x in ...` drives it
+# exactly like an array or a `str`.
+#
+# The step enum is the typed next/done value: one payload-free variant ends the
+# loop, one single-payload variant carries the next element.  The protocol reads
+# the shape, not the names, so every iterator below names its variants after
+# itself (`SpanDone`/`SpanValue`, ...) and they can live in one module.
+#
+#     import std.iter as iter
+#     for i in iter.span(0, 10, 2) { ... }
+#     for c in iter.chars("abc") { ... }
+#     for p in iter.enumerate_span(iter.span(0, 3, 1)) { print(p.index, p.value) }
+#
+# An iterator is lazy by construction: `next` computes one value per call and
+# holds only its own state, so an unbounded source is a struct with no `left`
+# field rather than a list that was materialised first.
+
+# ---------------------------------------------------------------- span
+#
+# `span(start, stop, step)` is the iterator behind `range(...)`: the same
+# half-open bounds and the same direction rule, but a value that can be stored,
+# passed and advanced by hand.
+
+pub enum SpanStep {
+    SpanDone
+    SpanValue(v: int)
+}
+
+pub struct Span {
+    cur: int
+    stop: int
+    step: int
+
+    pub def next(mut self: Span) -> SpanStep {
+        if self.step == 0 {
+            panic("span: a step of zero never ends")
+        }
+        if self.step > 0 {
+            if self.cur >= self.stop {
+                return SpanDone
+            }
+        } else {
+            if self.cur <= self.stop {
+                return SpanDone
+            }
+        }
+        v: int = self.cur
+        self.cur = self.cur + self.step
+        return SpanValue(v)
+    }
+}
+
+pub def span(start: int, stop: int, step: int) -> Span {
+    return Span(start, stop, step)
+}
+
+# ---------------------------------------------------------------- chars
+#
+# `chars(s)` walks a `str` one byte at a time and yields the same one-byte `str`
+# that `s[i]` gives.  `for c in s` is the built-in spelling of the same walk.
+
+pub enum CharStep {
+    CharDone
+    CharValue(c: str)
+}
+
+pub struct Chars {
+    s: str
+    i: int
+
+    pub def next(mut self: Chars) -> CharStep {
+        if self.i >= len(self.s) {
+            return CharDone
+        }
+        c: str = self.s[self.i]
+        self.i = self.i + 1
+        return CharValue(c)
+    }
+}
+
+pub def chars(s: str) -> Chars {
+    return Chars(s, 0)
+}
+
+# ---------------------------------------------------------------- take
+#
+# `take_span(s, n)` wraps a span and stops after `n` values.  The inner iterator
+# is a struct field, so an adapter is just another iterator: no closure, no
+# trait object, no compiler knowledge of `Take`.
+
+pub enum TakeStep {
+    TakeDone
+    TakeValue(v: int)
+}
+
+pub struct TakeSpan {
+    inner: Span
+    left: int
+
+    pub def next(mut self: TakeSpan) -> TakeStep {
+        if self.left <= 0 {
+            return TakeDone
+        }
+        # The inner iterator is stepped through a local and written back: before the
+        # ownership slice (main 84e0e00) the interpreter did not advance a `mut self`
+        # receiver that is a struct field (`o.inner.bump()` left the field alone
+        # there, while the compiled program mutated it), and this module must mean
+        # the same thing on both paths.  A local copy and a whole-struct store are
+        # the shape both agree on, and it stays correct now that the interpreter
+        # advances the field in place (ownership's place_cell).
+        mut inner: Span = self.inner
+        mut step: SpanStep = inner.next()
+        self.inner = inner
+        mut out: TakeStep = TakeDone
+        match step {
+            SpanDone {
+                out = TakeDone
+            }
+            SpanValue(v) {
+                self.left = self.left - 1
+                out = TakeValue(v)
+            }
+        }
+        return out
+    }
+}
+
+pub def take_span(s: Span, n: int) -> TakeSpan {
+    return TakeSpan(s, n)
+}
+
+# ---------------------------------------------------------------- enumerate
+#
+# `enumerate_span(s)` pairs each value with its index.  The pair is a struct
+# payload of the step enum -- the one payload field the protocol allows -- so
+# `for p in ...` binds a `Pair` and reads `p.index` / `p.value`.
+
+pub struct Pair {
+    pub index: int
+    pub value: int
+
+    # `Pair` is an *iterable* rather than an iterator: it has no `next` of its
+    # own, it has `iter()` returning a fresh `PairIter`.  `for v in p` calls
+    # `iter()` once and then drives the result, so the same `Pair` can be
+    # iterated again.
+    pub def iter(self: Pair) -> PairIter {
+        return PairIter(self, 0)
+    }
+}
+
+pub struct PairIter {
+    p: Pair
+    i: int
+
+    pub def next(mut self: PairIter) -> PairStep {
+        if self.i == 0 {
+            self.i = 1
+            return PairValue(self.p.index)
+        }
+        if self.i == 1 {
+            self.i = 2
+            return PairValue(self.p.value)
+        }
+        return PairDone
+    }
+}
+
+pub enum PairStep {
+    PairDone
+    PairValue(v: int)
+}
+
+pub enum EnumStep {
+    EnumDone
+    EnumValue(p: Pair)
+}
+
+pub struct EnumerateSpan {
+    inner: Span
+    index: int
+
+    pub def next(mut self: EnumerateSpan) -> EnumStep {
+        # See `TakeSpan.next`: step the inner iterator through a local and write it
+        # back, so the interpreter and the compiled program agree.  The result is
+        # collected in `out` and returned after the match: the checker's
+        # always-returns walk cannot see the type of a local, so a `match` on a
+        # method call is not by itself a returning tail.
+        mut inner: Span = self.inner
+        mut step: SpanStep = inner.next()
+        self.inner = inner
+        mut out: EnumStep = EnumDone
+        match step {
+            SpanDone {
+                out = EnumDone
+            }
+            SpanValue(v) {
+                p: Pair = Pair(self.index, v)
+                self.index = self.index + 1
+                out = EnumValue(p)
+            }
+        }
+        return out
+    }
+}
+
+pub def enumerate_span(s: Span) -> EnumerateSpan {
+    return EnumerateSpan(s, 0)
+}
+
+# ---------------------------------------------------------------- fib
+#
+# A lazy source with no bound of its own: `fib(n)` yields the first `n`
+# Fibonacci numbers, one per `next` call, and holds only three ints.
+
+pub enum FibStep {
+    FibDone
+    FibValue(v: int)
+}
+
+pub struct Fib {
+    a: int
+    b: int
+    left: int
+
+    pub def next(mut self: Fib) -> FibStep {
+        if self.left <= 0 {
+            return FibDone
+        }
+        v: int = self.a
+        nxt: int = self.a + self.b
+        self.a = self.b
+        self.b = nxt
+        self.left = self.left - 1
+        return FibValue(v)
+    }
+}
+
+pub def fib(n: int) -> Fib {
+    return Fib(0, 1, n)
+}

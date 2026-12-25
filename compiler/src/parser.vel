@@ -36,6 +36,11 @@
 # kind 11 while       a=cond  b=first  c=count
 # kind 12 for         a=var name  b=start  c=stop  d=step(-1)
 #                     e=first stmt  f=stmt count
+# kind 56 forin       a=var name  b=iterable expr  c=first stmt  d=stmt count
+#                     (the resolver writes the element's packed kind into NT_LIT,
+#                     its shape row into NT_ROW, the iterator frame slot into
+#                     NT_VAL and the step frame slot into NT_TY; `for x in
+#                     range(...)` stays kind 12, so the range lowering is untouched)
 # kind 13 break       14 continue      15 pass
 # kind 20 int         a=value
 # kind 21 float       a=index into the float pool  b=offset  c=length
@@ -911,6 +916,8 @@ def defers_stamp(mut nd: Array[int, 1310720], first: int, dchain: int,
             # a `for` node keeps its body in word 8; word 5 is the line number,
             # and recursing into that stamped return nodes of unrelated statements
             defers_stamp(nd, nd[s * 10 + 8], dchain, echain)
+        } else if k == 56 {
+            defers_stamp(nd, nd[s * 10 + 3], dchain, echain)
         } else if k == 37 {
             mut a: int = nd[s * 10 + 2]
             while a > 0 {
@@ -1719,73 +1726,91 @@ def parse_for(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
         return -1
     }
     cx.ti += 1
-    if not at_kw(tk, cx, 9) {
-        perr(cx, "this front end iterates range(...) only", ti_line(tk, cx))
-        return -1
-    }
-    if not at_op2(tk, cx, 1, 9) {
-        perr(cx, "'range' is a function: write range(0, n)", ti_line(tk, cx))
-        return -1
-    }
-    cx.ti += 1
-    cx.ti += 1
-    mut start: int = -1
-    mut stop: int = -1
-    mut step: int = -1
-    mut nargs: int = 0
-    if not at_op(tk, cx, 10) {
-        while cx.err == 0 {
-            a: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
-            if nargs == 0 {
-                start = a
-            } else if nargs == 1 {
-                stop = a
-            } else if nargs == 2 {
-                step = a
-            }
-            nargs += 1
-            if at_op(tk, cx, 11) {
-                cx.ti += 1
-                continue
-            }
-            break
+    if at_kw(tk, cx, 9) {
+        # `for i in range(...)`: the integer range loop, unchanged.  It is the one
+        # iterable the parser still recognises by spelling, because the loop node
+        # carries the three bounds and every stage already lowers that shape.
+        if not at_op2(tk, cx, 1, 9) {
+            perr(cx, "'range' is a function: write range(0, n)", ti_line(tk, cx))
+            return -1
         }
+        cx.ti += 1
+        cx.ti += 1
+        mut start: int = -1
+        mut stop: int = -1
+        mut step: int = -1
+        mut nargs: int = 0
+        if not at_op(tk, cx, 10) {
+            while cx.err == 0 {
+                a: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+                if nargs == 0 {
+                    start = a
+                } else if nargs == 1 {
+                    stop = a
+                } else if nargs == 2 {
+                    step = a
+                }
+                nargs += 1
+                if at_op(tk, cx, 11) {
+                    cx.ti += 1
+                    continue
+                }
+                break
+            }
+        }
+        if not at_op(tk, cx, 10) {
+            perr(cx, "expected ')' to close range(...)", ti_line(tk, cx))
+            return -1
+        }
+        cx.ti += 1
+        if nargs < 1 or nargs > 3 {
+            perr(cx, "range() takes 1 to 3 arguments", line)
+            return -1
+        }
+        if nargs == 1 {
+            # `range(n)` is sugar for `range(0, n)`, and the single argument landed in
+            # `start` (the first one parsed), NOT in `stop`.  This line read `stop` until
+            # it was measured: with one argument `stop` was still -1, so the loop node
+            # carried `stop = -1` and every walker that followed it -- the dumper, the C
+            # back end, the LLVM back end and the interpreter -- dereferenced node -1 and
+            # died with 0xC000000D.  `check` accepted the program, so nothing caught it,
+            # and no corpus file used a one-argument `range`, which is why it survived.
+            kept: int = start
+            zero: int = new_node(nd, cx, 20, line)
+            nd[zero * 10 + 1] = 0
+            start = zero
+            stop = kept
+        }
+        cx.aux += 1
+        body: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
+        bcount: int = cx.rslot
+        cx.aux -= 1
+        n: int = new_node(nd, cx, 12, line)
+        nd[n * 10 + 1] = var
+        nd[n * 10 + 2] = start
+        nd[n * 10 + 3] = stop
+        nd[n * 10 + 4] = step
+        nd[n * 10 + 8] = body
+        nd[n * 10 + 9] = bcount
+        return n
     }
-    if not at_op(tk, cx, 10) {
-        perr(cx, "expected ')' to close range(...)", ti_line(tk, cx))
+    # `for x in expr`: the iterable is any expression.  Whether it is iterable at
+    # all -- an array, a `str`, a struct with `next`, a struct with `iter()` -- is
+    # the resolver's question, because only the type tables can answer it.
+    it: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+    if cx.err != 0 {
         return -1
-    }
-    cx.ti += 1
-    if nargs < 1 or nargs > 3 {
-        perr(cx, "range() takes 1 to 3 arguments", line)
-        return -1
-    }
-    if nargs == 1 {
-        # `range(n)` is sugar for `range(0, n)`, and the single argument landed in
-        # `start` (the first one parsed), NOT in `stop`.  This line read `stop` until
-        # it was measured: with one argument `stop` was still -1, so the loop node
-        # carried `stop = -1` and every walker that followed it -- the dumper, the C
-        # back end, the LLVM back end and the interpreter -- dereferenced node -1 and
-        # died with 0xC000000D.  `check` accepted the program, so nothing caught it,
-        # and no corpus file used a one-argument `range`, which is why it survived.
-        kept: int = start
-        zero: int = new_node(nd, cx, 20, line)
-        nd[zero * 10 + 1] = 0
-        start = zero
-        stop = kept
     }
     cx.aux += 1
-    body: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
-    bcount: int = cx.rslot
+    body2: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
+    bcount2: int = cx.rslot
     cx.aux -= 1
-    n: int = new_node(nd, cx, 12, line)
-    nd[n * 10 + 1] = var
-    nd[n * 10 + 2] = start
-    nd[n * 10 + 3] = stop
-    nd[n * 10 + 4] = step
-    nd[n * 10 + 8] = body
-    nd[n * 10 + 9] = bcount
-    return n
+    n2: int = new_node(nd, cx, 56, line)
+    nd[n2 * 10 + 1] = var
+    nd[n2 * 10 + 2] = it
+    nd[n2 * 10 + 3] = body2
+    nd[n2 * 10 + 4] = bcount2
+    return n2
 }
 
 # `match s { Circle(r) { ... } else { ... } }`

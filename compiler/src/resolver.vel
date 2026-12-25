@@ -1735,6 +1735,39 @@ def walk_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.scn = mark
         return
     }
+        if k == 56 {
+            # `for x in expr`: the loop variable's type is the element type the
+        # iterator protocol yields, and the protocol is asked here because this is
+        # the first pass that has the struct, method and enum tables.
+        walk_expr(nd, ty, mem, path, vm, nd[s * 10 + 2])
+        pk: int = expr_packed(nd, ty, mem, vm, nd[s * 10 + 2])
+        rh: int = expr_row_of(nd, ty, mem, vm, nd[s * 10 + 2])
+        ep: int = iter_elem_packed(ty, mem, vm, pk, rh)
+        if unpack_kind(ep) == K_BAD() {
+            fail_kind(path, nd_line(nd, s), "type error",
+                      "this value is not iterable: `for x in expr` needs an array, a `str`, a struct with a `next` method returning a two-variant step enum, or a struct with `iter()` returning one")
+        }
+        nt_put(mem, s, NT_LIT(), ep)
+        nt_put(mem, s, NT_ROW(), row_of_packed(ep))
+        mark: int = vm.scn
+        name: int = nd[s * 10 + 1]
+        slot: int = vm.nlocal
+        vm.nlocal += 1
+        nt_put(mem, s, NT_SLOT(), slot)
+        sc_push(mem, vm, name, SYM_LOCAL(), slot, ep, row_of_packed(ep))
+        # The iterator and step frame slots the LLVM back end reserves for a
+        # struct iterator; an array or `str` loop uses the iterator slot as its
+        # index.  They are ordinary locals, so the interpreter ignores them.
+        islot: int = vm.nlocal
+        vm.nlocal += 1
+        sslot: int = vm.nlocal
+        vm.nlocal += 1
+        nt_put(mem, s, NT_VAL(), islot)
+        nt_put(mem, s, NT_TY(), sslot)
+        walk_body(nd, ty, mem, path, vm, nd[s * 10 + 3])
+        vm.scn = mark
+        return
+    }
     if k == 37 {
         walk_expr(nd, ty, mem, path, vm, nd[s * 10 + 1])
         # The subject's packed type is read before the arms: a prelude pattern

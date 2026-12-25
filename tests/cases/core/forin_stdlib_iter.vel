@@ -1,0 +1,124 @@
+# `std.iter` -- concrete iterators written against the protocol in
+# docs/ITERATORS.zh-CN.md.  They are ordinary user types: the compiler knows
+# nothing about `Span` or `Fib` beyond `next()` returning a two-variant step enum.
+#
+# Expected stdout, byte for byte:
+#     20
+#     321
+#     3
+#     6
+#     0 10
+#     1 11
+#     2 12
+#     011235813
+#     7
+#     8
+#     7
+#     8
+#     0
+#     1
+#     done
+#     8
+#     10
+import std.iter as iter
+
+def main() -> None {
+    # span(start, stop, step): half-open, either direction
+    mut total: int = 0
+    for i in iter.span(0, 10, 2) {
+        total += i
+    }
+    print(total)
+
+    mut down: str = ""
+    for i in iter.span(3, 0, 0 - 1) {
+        down = concat(down, to_str(i))
+    }
+    print(down)
+
+    # chars(s): one one-byte character per call
+    mut n: int = 0
+    for c in iter.chars("abc") {
+        n += 1
+    }
+    print(n)
+
+    # take_span: an adapter that is itself an iterator
+    mut t: int = 0
+    for v in iter.take_span(iter.span(0, 100, 1), 4) {
+        t += v
+    }
+    print(t)
+
+    # enumerate_span: the step payload is a struct
+    for p in iter.enumerate_span(iter.span(10, 13, 1)) {
+        print(p.index, p.value)
+    }
+
+    # fib: lazy, one value per `next`
+    mut f: str = ""
+    for v in iter.fib(8) {
+        f = concat(f, to_str(v))
+    }
+    print(f)
+
+    # a Pair is an iterable through `iter()`: a fresh iterator each time
+    p: iter.Pair = iter.Pair(7, 8)
+    for v in p {
+        print(v)
+    }
+    for v in p {
+        print(v)
+    }
+
+    # the step enum is an ordinary typed value: step an iterator by hand
+    mut s: iter.Span = iter.span(0, 2, 1)
+    match s.next() {
+        iter.SpanDone {
+            print("unexpected")
+        }
+        iter.SpanValue(v) {
+            print(v)
+        }
+    }
+    match s.next() {
+        iter.SpanDone {
+            print("unexpected")
+        }
+        iter.SpanValue(v) {
+            print(v)
+        }
+    }
+    match s.next() {
+        iter.SpanDone {
+            print("done")
+        }
+        iter.SpanValue(v) {
+            print(v)
+        }
+    }
+
+    # break and continue over a library iterator
+    mut sum: int = 0
+    for v in iter.span(0, 10, 1) {
+        if v == 2 {
+            continue
+        }
+        if v == 5 {
+            break
+        }
+        sum += v
+    }
+    print(sum)
+
+    # a library iterator as a function argument
+    print(sum_span(iter.span(0, 5, 1)))
+}
+
+def sum_span(s: iter.Span) -> int {
+    mut t: int = 0
+    for v in s {
+        t += v
+    }
+    return t
+}

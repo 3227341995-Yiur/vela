@@ -1,0 +1,95 @@
+# `for c in s` -- a `str` is an iterable: one one-byte character per iteration,
+# the same value `s[i]` gives.  `break` and `continue` are the loop's own.
+#
+# Expected stdout, byte for byte:
+#     a
+#     b
+#     c
+#     3
+#     abc
+#     a-c-
+#     3
+#     0
+#     4
+#     z
+#     2
+#     abcabc
+def join_chars(s: str) -> str {
+    mut out: str = ""
+    for c in s {
+        out = concat(out, c)
+    }
+    return out
+}
+
+def main() -> None {
+    s: str = "abc"
+    mut n: int = 0
+    for c in s {
+        print(c)
+        n += 1
+    }
+    print(n)
+
+    # the characters are the string's own bytes, in order
+    print(join_chars(s))
+
+    # break and continue
+    mut dashed: str = ""
+    for c in "abcd" {
+        if c == "b" {
+            continue
+        }
+        if c == "d" {
+            break
+        }
+        dashed = concat(dashed, concat(c, "-"))
+    }
+    print(dashed)
+
+    # a string parameter is an iterable too
+    print(count_vowels("hello world"))
+
+    # an empty string runs the body zero times
+    mut empty: int = 0
+    for c in "" {
+        empty += 1
+    }
+    print(empty)
+
+    # nested loops over two strings
+    mut pairs: int = 0
+    for a in "xy" {
+        for b in "12" {
+            pairs += 1
+        }
+    }
+    print(pairs)
+
+    # a loop variable may shadow an outer name
+    c: str = "z"
+    mut seen: int = 0
+    for c in "xy" {
+        seen += 1
+    }
+    print(c)
+    print(seen)
+
+    # the loop variable is a copy of the character: concatenating does not touch
+    # the source string
+    mut t: str = "abc"
+    for ch in t {
+        t = concat(t, ch)
+    }
+    print(t)
+}
+
+def count_vowels(s: str) -> int {
+    mut n: int = 0
+    for c in s {
+        if c == "a" or c == "e" or c == "i" or c == "o" or c == "u" {
+            n += 1
+        }
+    }
+    return n
+}

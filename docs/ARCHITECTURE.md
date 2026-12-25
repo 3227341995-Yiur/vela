@@ -63,6 +63,19 @@ generation to `build/vela.exe`. The generated compiler source is a build-time
 linker product while Vela's user-facing modules remain unfinished; this is not a
 std or module-system design.
 
+## Iteration
+
+`for x in expr` drives a structural iterator protocol shared by arrays, `str` and
+user structs: an iterator is a struct with `next(mut self) -> Step`, where `Step` is
+an enum with one payload-free variant (done) and one single-payload variant (the
+next value). A struct with `iter() -> I` is an iterable that returns a fresh
+iterator. `for i in range(...)` keeps its own lowering. The protocol queries live
+in `type_info.vel` (`iter_*`) and are shared by resolver, checker, interpreter and
+the LLVM backend; `std.iter` provides concrete iterators (`span`, `chars`,
+`take_span`, `enumerate_span`, `fib`). There is no `yield`, comprehension or `with`
+sugar yet. The full rules, limits and tests are in
+[ITERATORS.zh-CN.md](ITERATORS.zh-CN.md).
+
 ## Tests
 
 `tests/manifest.txt` is the only corpus list. Modes are `run`, `native`,
