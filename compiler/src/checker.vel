@@ -1281,6 +1281,21 @@ def ck_row_of(nd: Array[int, 1310720], mem: Array[int, 3741696], vm: VM,
     }
     if k == 26 {
         callee: int = nd[e * 10 + 1]
+        if nd_kind(nd, callee) == 32 {
+            rc: int = ck_recv_ck(nd, mem, vm, nd[callee * 10 + 1])
+            if rc > 0 and unpack_kind(rc) == K_ST() {
+                sid: int = unpack_len(rc)
+                mi: int = find_method(mem, sid, nd[callee * 10 + 2])
+                if mi >= 0 {
+                    fn: int = met_get(mem, mi, MET_FN())
+                    defn: int = ft_get(mem, fn, FT_DEF())
+                    pk: int = nt_get(mem, defn, NT_TY())
+                    if unpack_kind(pk) == K_ENUM() {
+                        return unpack_len(pk)
+                    }
+                }
+            }
+        }
         if nd_kind(nd, callee) == 25 {
             sk: int = nt_get(mem, callee, NT_SYM())
             if sk == SYM_VARIANT() {

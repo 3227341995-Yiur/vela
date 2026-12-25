@@ -306,3 +306,5 @@ run           time_utc                               tests/cases/core/time_utc.v
 refuse        std_module_missing                      tests/cases/core/check_cases/std_module_missing.vel
 
 run           match_call_subject                      tests/cases/core/match_call_subject.vel
+
+run           match_method_subject                     tests/cases/core/match_method_subject.vel
