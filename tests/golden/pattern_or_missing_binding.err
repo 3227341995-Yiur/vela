@@ -1,0 +1,2 @@
+vela: type error: or-pattern alternatives must bind the same names: this alternative does not bind 'x'
+  at tests/cases/core/pattern_or_missing_binding.vel:12

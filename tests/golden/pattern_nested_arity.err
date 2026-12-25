@@ -1,0 +1,2 @@
+vela: type error: variant 'Small' carries 1 payload value(s), so its pattern binds 1 name(s), not 2
+  at tests/cases/core/pattern_nested_arity.vel:16

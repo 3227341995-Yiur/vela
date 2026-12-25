@@ -1,0 +1,2 @@
+vela: type error: the name 'x' is bound more than once in this pattern
+  at tests/cases/core/pattern_dup_binding.vel:10

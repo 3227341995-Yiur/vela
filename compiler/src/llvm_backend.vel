@@ -569,8 +569,8 @@ def ll_field_cells(k: int) -> int {
     return -1
 }
 
-def ll_payload_cells(mem: Array[int, 3741696], packed: int, path: str,
-                     line: int) -> int {
+def ll_payload_cells(mem: Array[int, 3741696], vm: VM, packed: int,
+                     path: str, line: int) -> int {
     k: int = unpack_kind(packed)
     if k == K_ST() {
         # A struct payload is *flattened* into cells, one per field (a `str` is two): a payload
@@ -585,27 +585,39 @@ def ll_payload_cells(mem: Array[int, 3741696], packed: int, path: str,
         mut total: int = 0
         mut i: int = 0
         while i < n {
-            total += ll_payload_cells(mem, sfl_get(mem, off + i * 2 + 1), path, line)
+            total += ll_payload_cells(mem, vm, sfl_get(mem, off + i * 2 + 1), path, line)
             i += 1
         }
         return total
     }
+    if k == K_ENUM() {
+        # An enum payload that is itself an enum gets its own block inside the
+        # cells: tag first, then its widest payload.  `ll_enum_cells` already
+        # counts the widest payload, so the value is `1 + that`, recursively.
+        # The resolver refuses cycles, so this recursion terminates.
+        sid: int = unpack_len(packed)
+        eid: int = enum_of_row(mem, vm, sid)
+        if eid < 0 {
+            trap(path, line, "this enum payload has no enum row")
+        }
+        return 1 + ll_enum_cells(mem, vm, eid, path, line)
+    }
     w: int = ll_field_cells(k)
     if w < 0 {
         trap(path, line,
-             "an enum payload that is itself an enum is not compiled by the LLVM back end yet: a payload cell is one i64 (or the two halves of a str), and a second tag has no cell width here")
+             "this payload field has no cell width in the LLVM back end")
     }
     return w
 }
 
-def ll_variant_cells(mem: Array[int, 3741696], vi: int, path: str,
+def ll_variant_cells(mem: Array[int, 3741696], vm: VM, vi: int, path: str,
                      line: int) -> int {
     nf: int = vrb_get(mem, vi, VRB_NFIELD())
     off: int = vrb_get(mem, vi, VRB_FOFF())
     mut n: int = 0
     mut f: int = 0
     while f < nf {
-        n += ll_payload_cells(mem, vfl_get(mem, off + f * 2 + 1), path,
+        n += ll_payload_cells(mem, vm, vfl_get(mem, off + f * 2 + 1), path,
                               line)
         f += 1
     }
@@ -615,20 +627,20 @@ def ll_variant_cells(mem: Array[int, 3741696], vi: int, path: str,
 # How many cells the payload fields *before* field `j` take, which is the cell
 # offset of field `j` inside the block (field 0 is the tag, so the first payload
 # cell is 1).
-def ll_payload_cell_of(mem: Array[int, 3741696], vi: int, j: int, path: str,
-                       line: int) -> int {
+def ll_payload_cell_of(mem: Array[int, 3741696], vm: VM, vi: int, j: int,
+                       path: str, line: int) -> int {
     off: int = vrb_get(mem, vi, VRB_FOFF())
     mut n: int = 0
     mut f: int = 0
     while f < j {
-        n += ll_payload_cells(mem, vfl_get(mem, off + f * 2 + 1), path,
+        n += ll_payload_cells(mem, vm, vfl_get(mem, off + f * 2 + 1), path,
                               line)
         f += 1
     }
     return n
 }
 
-def ll_enum_cells(mem: Array[int, 3741696], eid: int, path: str,
+def ll_enum_cells(mem: Array[int, 3741696], vm: VM, eid: int, path: str,
                   line: int) -> int {
     nv: int = enb_get(mem, eid, ENB_NVAR())
     voff: int = enb_get(mem, eid, ENB_VOFF())
@@ -638,7 +650,7 @@ def ll_enum_cells(mem: Array[int, 3741696], eid: int, path: str,
     mut widest: int = 0
     mut i: int = 0
     while i < nv {
-        n: int = ll_variant_cells(mem, voff + i, path, line)
+        n: int = ll_variant_cells(mem, vm, voff + i, path, line)
         if n > widest {
             widest = n
         }
@@ -674,7 +686,7 @@ def ll_enum_ty(mut lg: LG, mem: Array[int, 3741696], vm: VM,
     }
     t: int = ll_ck(lg, "an opaque enum type", vshim_struct_type_opaque_buf(lg.m))
     sty[s] = t
-    cells: int = 1 + ll_enum_cells(mem, eid, path, line)
+    cells: int = 1 + ll_enum_cells(mem, vm, eid, path, line)
     mut i: int = 0
     while i < cells {
         ll_ckst(lg, "setting an enum field type",
@@ -959,7 +971,7 @@ def ll_variant_slot(mut lg: LG, nd: Array[int, 1310720], path: str,
         trap(path, line,
              "this variant value was never given a slot in the entry block")
     }
-    cells: int = 1 + ll_enum_cells(mem, eid, path, line)
+    cells: int = 1 + ll_enum_cells(mem, vm, eid, path, line)
     mut i: int = 0
     while i < cells {
         ll_cell_store(lg, et, dst, i, const_i64(lg, 0),
@@ -1054,7 +1066,7 @@ def ll_enum_put(mut lg: LG, path: str, mem: Array[int, 3741696], vm: VM,
             fa: int = ll_ck(lg, "the address of a struct payload's field",
                             vshim_build_gep_field(lg.m, st, av, i))
             mut fv: int = 0
-            if fk2 == K_ST() or fk2 == K_STR() {
+            if fk2 == K_ST() or fk2 == K_STR() or fk2 == K_ENUM() {
                 fv = fa
             } else {
                 ft: int = ll_type_of(lg, fk2)
@@ -1065,13 +1077,37 @@ def ll_enum_put(mut lg: LG, path: str, mem: Array[int, 3741696], vm: VM,
                            vshim_build_load(lg.m, ft, fa))
             }
             ll_enum_put(lg, path, mem, vm, lit, et, base, off + acc, fpk, fv, fk2, line)
-            acc += ll_payload_cells(mem, fpk, path, line)
+            acc += ll_payload_cells(mem, vm, fpk, path, line)
             i += 1
         }
         return
     }
     if fk == K_ENUM() {
-        trap(path, line, "a payload field that is an enum is not compiled by the LLVM back end yet")
+        # A nested enum is a block of `1 + widest payload` cells; `av` is the
+        # address of that block, so a flat copy of its cells is the value copy
+        # (no reference is shared with the source).
+        if ak != K_ENUM() {
+            trap(path, line,
+                 "an enum payload needs an enum value, and this one is a different kind")
+        }
+        sid2: int = unpack_len(packed)
+        ieid: int = enum_of_row(mem, vm, sid2)
+        if ieid < 0 {
+            trap(path, line, "this enum payload has no enum row")
+        }
+        iet: int = ll_enum_ty(lg, mem, vm, lit, sid2, path, line)
+        cells: int = 1 + ll_enum_cells(mem, vm, ieid, path, line)
+        mut i: int = 0
+        while i < cells {
+            sp2: int = ll_ck(lg, "the address of a nested enum payload cell",
+                             vshim_build_gep_field(lg.m, iet, av, i))
+            sv: int = ll_ck(lg, "loading a nested enum payload cell",
+                            vshim_build_load(lg.m, lg.t_i64, sp2))
+            ll_cell_store(lg, et, base, off + i, sv,
+                          "storing a nested enum payload cell", path, line)
+            i += 1
+        }
+        return
     }
     mut wv: int = av
     if ak == K_FLT() {
@@ -1115,7 +1151,7 @@ def ll_variant_make(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                  "this variant takes fewer values than this construction has")
         }
         fpk: int = vfl_get(mem, foff + j * 2 + 1)
-        off: int = 1 + ll_payload_cell_of(mem, vi, j, path, line)
+        off: int = 1 + ll_payload_cell_of(mem, vm, vi, j, path, line)
         # the argument is read *here*, in source order, and its value is what the
         # cell writer gets -- see `ll_enum_put` for why the writer does not read it
         av: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
@@ -1154,7 +1190,28 @@ def ll_enum_take(mut lg: LG, path: str, mem: Array[int, 3741696], vm: VM,
             fa: int = ll_ck(lg, "the address of a struct binding's field",
                             vshim_build_gep_field(lg.m, st, dst, i))
             ll_enum_take(lg, path, mem, vm, lit, et, base, off + acc, fpk, fa, line)
-            acc += ll_payload_cells(mem, fpk, path, line)
+            acc += ll_payload_cells(mem, vm, fpk, path, line)
+            i += 1
+        }
+        return
+    }
+    if k == K_ENUM() {
+        sid2: int = unpack_len(packed)
+        ieid: int = enum_of_row(mem, vm, sid2)
+        if ieid < 0 {
+            trap(path, line, "this enum payload has no enum row")
+        }
+        iet: int = ll_enum_ty(lg, mem, vm, lit, sid2, path, line)
+        cells: int = 1 + ll_enum_cells(mem, vm, ieid, path, line)
+        mut i: int = 0
+        while i < cells {
+            cp: int = ll_cell_addr(lg, et, base, off + i, path, line)
+            cv: int = ll_ck(lg, "loading a nested enum payload cell",
+                            vshim_build_load(lg.m, lg.t_i64, cp))
+            dp: int = ll_ck(lg, "the address of a nested enum payload field",
+                            vshim_build_gep_field(lg.m, iet, dst, i))
+            ll_ckst(lg, "restoring a nested enum payload cell",
+                    vshim_build_store(lg.m, cv, dp))
             i += 1
         }
         return
@@ -1211,8 +1268,8 @@ def ll_enum_bind(mut lg: LG, path: str, mem: Array[int, 3741696], vm: VM,
     k: int = unpack_kind(packed)
     slot: int = nt_get(mem, b, NT_SLOT())
     h: int = ll_slot_for(lg, slots, slotkind, slot, k, path, line)
-    off: int = 1 + ll_payload_cell_of(mem, vi, j, path, line)
-    if k == K_ST() {
+    off: int = 1 + ll_payload_cell_of(mem, vm, vi, j, path, line)
+    if k == K_ST() or k == K_ENUM() {
         # The binding's slot is already an alloca of the struct's own type (the reserve pass
         # made it one), so the payload goes straight into it.
         ll_enum_take(lg, path, mem, vm, lit, et, base, off, packed, h, line)
@@ -2290,6 +2347,35 @@ def ll_reserve_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     # literals, booleans, `None` and names hold nothing that needs storage
 }
 
+# Every binding node in a pattern gets the entry-block slot a declaration would
+# get.  An or-pattern's alternatives share a slot (the resolver gave them the
+# same NT_SLOT), so reserving the node twice just notes the same alloca again.
+def ll_reserve_pat(mut lg: LG, nd: Array[int, 1310720], mem: Array[int, 3741696],
+                   vm: VM, mut slots: Array[int, 4096],
+                   mut slotkind: Array[int, 4096], mut lit: Array[int, 132096],
+                   path: str, p: int) -> None {
+    k: int = nd_kind(nd, p)
+    if k == 50 {
+        mut a: int = nd[p * 10 + 1]
+        while a > 0 {
+            ll_reserve_pat(lg, nd, mem, vm, slots, slotkind, lit, path, a)
+            a = nd_nx(nd, a)
+        }
+        return
+    }
+    if k == 49 {
+        if nt_get(mem, p, NT_SYM()) == SYM_VARIANT() {
+            mut ch: int = nd[p * 10 + 2]
+            while ch > 0 {
+                ll_reserve_pat(lg, nd, mem, vm, slots, slotkind, lit, path, ch)
+                ch = nd_nx(nd, ch)
+            }
+        } else {
+            ll_reserve_decl(lg, nd, mem, vm, slots, slotkind, lit, path, p)
+        }
+    }
+}
+
 def ll_reserve_decl(mut lg: LG, nd: Array[int, 1310720],
                     mut mem: Array[int, 3741696], vm: VM,
                     mut slots: Array[int, 4096], mut slotkind: Array[int, 4096],
@@ -2446,12 +2532,16 @@ def ll_reserve_stmt(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                         nd[s * 10 + 1])
         mut a37: int = nd[s * 10 + 2]
         while a37 > 0 {
-            mut b37: int = nd[a37 * 10 + 2]
-            while b37 > 0 {
-                # a binding node carries the same `NT_LIT`/`NT_SLOT` pair a
-                # declaration does, so the declaration path reserves it
-                ll_reserve_decl(lg, nd, mem, vm, slots, slotkind, lit, path, b37)
-                b37 = nd_nx(nd, b37)
+            # a binding node carries the same `NT_LIT`/`NT_SLOT` pair a
+            # declaration does; walk the pattern tree to find them all
+            ll_reserve_pat(lg, nd, mem, vm, slots, slotkind, lit, path,
+                           nd[a37 * 10 + 1])
+            # a guard is an expression like any other: its string/float literals
+            # need entry-block slots too
+            g37: int = nd[a37 * 10 + 2]
+            if g37 > 0 {
+                ll_reserve_expr(lg, nd, ty, flt, src, path, mem, vm, slots, lit,
+                                g37)
             }
             ll_reserve_body(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
                             lit, nd[a37 * 10 + 4])
@@ -5906,23 +5996,110 @@ def ll_for(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
 
 # ---------------------------------------------------------------- `match`
 #
-# A `match` is one tag load and a chain of tests: the subject is evaluated **once**
-# into an address, cell 0 of that block is loaded once, and every pattern compares
-# that tag with the variant's own tag+1.  The shim exposes no `switch`, and it does
-# not need one -- a chain of `icmp`/`br` is what a C `switch` over a handful of
-# cases compiles to anyway -- so nothing about the language waits on it.
+# A match arm is a small test tree in continuation-passing form:
+# `ll_pat_test` is given the subject block (et, base, off=0), a success block
+# and a failure block, and emits tests that branch to one of the two.  A variant
+# pattern loads the tag cell, compares it with the variant's tag+1 and, on
+# success, recurses into the payload children at their flat cell offsets; a
+# binding copies the value at its cell offset into the local the resolver gave
+# it and continues; a wildcard branches straight to the success target.  An
+# or-pattern (`ll_pat_test`'s kind-50 case) runs its alternatives in order with
+# each one's failure continuing to the next, so the arm's guard and body are
+# reached only after one alternative fully matched.
 #
-# Each arm's body runs in its own block and every arm branches to one join block, so
-# the statement after the `match` is reached by exactly one path.  `else` is the
-# checker's exhaustiveness escape hatch and the parser requires it last, so it
-# becomes the fall-through: the block the last test would have jumped to is then
-# dead, which is why the loop tracks whether an `else` arm closed the chain.
-#
-# A tag of 0 -- an array element nobody wrote, a zero-filled field -- matches no
-# pattern and falls through to the join.  The interpreter traps there and the C
-# back end's `switch` falls through; this back end takes the C back end's side
-# rather than inventing a third answer, and both of the corpus programs that hold
-# enum values (`enum_in_array`, `errdefer_groups`) write every value they read.
+# The arm blocks are planned before any test is emitted: one test-start block,
+# one block after the pattern tests (where bindings are live and the guard runs)
+# and one body block per arm, plus the join.  A guard that is false branches to
+# the *next arm's* test entry, exactly as if the pattern had not matched; the
+# bindings it may have written are simply overwritten by whichever later arm
+# wins.  A tag of 0 (a zero-filled array element) matches no variant and reaches
+# the join, which is the interpreter's trap only when the checker let a
+# non-exhaustive match through -- which it does not.
+def ll_pat_fields(mut lg: LG, nd: Array[int, 1310720], mem: Array[int, 3741696],
+                  vm: VM, mut lit: Array[int, 132096], slots: Array[int, 4096],
+                  slotkind: Array[int, 4096], path: str, et: int, base: int,
+                  off: int, vi: int, j: int, b: int, succ: int, fail: int) -> None {
+    if b <= 0 {
+        ll_br(lg, succ)
+        return
+    }
+    coff: int = off + 1 + ll_payload_cell_of(mem, vm, vi, j, path, nd_line(nd, b))
+    nxt: int = nd_nx(nd, b)
+    if nxt <= 0 {
+        ll_pat_test(lg, nd, mem, vm, lit, slots, slotkind, path, et, base, coff,
+                    b, succ, fail)
+        return
+    }
+    # The builder must emit the first child's test in the block it is in now;
+    # `ll_new` moves it, so remember the block and come back.
+    here: int = lg.cur
+    mid: int = ll_new(lg, "pat_tail")
+    ll_at(lg, here, "positioning the builder at a subpattern")
+    ll_pat_test(lg, nd, mem, vm, lit, slots, slotkind, path, et, base, coff, b,
+                mid, fail)
+    ll_at(lg, mid, "positioning the builder at the next subpattern")
+    ll_pat_fields(lg, nd, mem, vm, lit, slots, slotkind, path, et, base, off,
+                  vi, j + 1, nxt, succ, fail)
+}
+
+def ll_pat_test(mut lg: LG, nd: Array[int, 1310720], mem: Array[int, 3741696],
+                vm: VM, mut lit: Array[int, 132096], slots: Array[int, 4096],
+                slotkind: Array[int, 4096], path: str, et: int, base: int,
+                off: int, p: int, succ: int, fail: int) -> None {
+    k: int = nd_kind(nd, p)
+    if k == 47 {
+        ll_br(lg, succ)
+        return
+    }
+    if k == 50 {
+        mut a: int = nd[p * 10 + 1]
+        while a > 0 {
+            nxt: int = nd_nx(nd, a)
+            if nxt > 0 {
+                here: int = lg.cur
+                mid: int = ll_new(lg, "pat_or")
+                ll_at(lg, here, "positioning the builder at an or-pattern alternative")
+                ll_pat_test(lg, nd, mem, vm, lit, slots, slotkind, path, et, base,
+                            off, a, succ, mid)
+                ll_at(lg, mid, "positioning the builder at the next or-pattern alternative")
+            } else {
+                ll_pat_test(lg, nd, mem, vm, lit, slots, slotkind, path, et, base,
+                            off, a, succ, fail)
+            }
+            a = nxt
+        }
+        return
+    }
+    if k == 49 {
+        if nt_get(mem, p, NT_SYM()) != SYM_VARIANT() {
+            # a binding: copy the value at (et, base, off) into its local slot
+            packed: int = nt_get(mem, p, NT_LIT())
+            slot: int = nt_get(mem, p, NT_SLOT())
+            pk: int = unpack_kind(packed)
+            h: int = ll_slot_for(lg, slots, slotkind, slot, pk, path, nd_line(nd, p))
+            ll_enum_take(lg, path, mem, vm, lit, et, base, off, packed, h,
+                         nd_line(nd, p))
+            ll_br(lg, succ)
+            return
+        }
+        vi: int = nt_get(mem, p, NT_VAL())
+        here: int = lg.cur
+        okb: int = ll_new(lg, "pat_ok")
+        ll_at(lg, here, "positioning the builder at a variant pattern's test")
+        tag: int = ll_ck(lg, "loading an enum's tag",
+                         vshim_build_load(lg.m, lg.t_i64,
+                             ll_cell_addr(lg, et, base, off, path, nd_line(nd, p))))
+        cond: int = ll_ck(lg, "a variant pattern's tag comparison",
+                          vshim_build_icmp(lg.m, 0, tag, const_i64(lg, vi + 1)))
+        ll_cbr(lg, cond, okb, fail)
+        ll_at(lg, okb, "positioning the builder inside a matched variant pattern")
+        ll_pat_fields(lg, nd, mem, vm, lit, slots, slotkind, path, et, base, off,
+                      vi, 0, nd[p * 10 + 2], succ, fail)
+        return
+    }
+    trap(path, nd_line(nd, p), "the LLVM back end cannot lower this pattern kind")
+}
+
 def ll_match(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
              flt: Array[float, 262144], src: str, path: str,
              mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
@@ -5938,84 +6115,58 @@ def ll_match(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     et: int = ll_enum_ty(lg, mem, vm, lit, unpack_len(sp), path, line)
     addr: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
                         fns, subj)
-    tag: int = ll_ck(lg, "loading an enum's tag",
-                     vshim_build_load(lg.m, lg.t_i64,
-                                      ll_cell_addr(lg, et, addr, 0, path, line)))
     # Indexing the subject may have inlined bounds control flow; the dispatch
-    # starts where that evaluation and the tag load actually finished.
+    # starts where that evaluation actually finished.
     here: int = lg.cur
-    # One block per arm, then the join.  Creating a block moves the builder, so the
-    # block the dispatch belongs to is remembered and returned to before every test.
+    mut aa: Array[int, 64]
+    mut tb: Array[int, 64]
+    mut rb: Array[int, 64]
+    mut bb: Array[int, 64]
     mut n: int = 0
     mut a: int = nd[s * 10 + 2]
     while a > 0 {
         if n >= 64 {
             trap(path, line, "the LLVM back end's match holds sixty-four arms")
         }
+        aa[n] = a
+        tb[n] = ll_new(lg, "arm_test")
+        rb[n] = ll_new(lg, "arm_ready")
+        bb[n] = ll_new(lg, "arm_body")
         n += 1
         a = nd_nx(nd, a)
     }
-    mut ab: Array[int, 64]
-    mut i: int = 0
-    while i < n {
-        ab[i] = ll_new(lg, "arm")
-        i += 1
-    }
     join: int = ll_new(lg, "match")
-    mut dispatch: int = here
-    mut closed: int = 0
-    mut a2: int = nd[s * 10 + 2]
-    mut i2: int = 0
-    while i2 < n {
-        pat: int = nd[a2 * 10 + 1]
-        ll_at(lg, dispatch, "positioning the builder at a match test")
-        if pat < 0 {
-            ll_br(lg, ab[i2])
-            closed = 1
-        } else {
-            vi: int = find_variant(mem, vm, pat)
-            if vi < 0 {
-                trap(path, nd_line(nd, a2),
-                     "this match names a variant that does not exist")
-            }
-            nxt: int = ll_new(lg, "next")
-            ll_at(lg, dispatch, "positioning the builder at a match test")
-            cond: int = ll_ck(lg, "a tag comparison",
-                              vshim_build_icmp(lg.m, 0, tag,
-                                               const_i64(lg, vi + 1)))
-            ll_cbr(lg, cond, ab[i2], nxt)
-            dispatch = nxt
-        }
-        i2 += 1
-        a2 = nd_nx(nd, a2)
-    }
-    if closed == 0 {
-        ll_at(lg, dispatch, "positioning the builder after the last match test")
+    ll_at(lg, here, "positioning the builder at the match dispatch")
+    if n > 0 {
+        ll_br(lg, tb[0])
+    } else {
         ll_br(lg, join)
     }
-    mut i3: int = 0
-    mut a3: int = nd[s * 10 + 2]
-    while i3 < n {
-        pat3: int = nd[a3 * 10 + 1]
-        ll_at(lg, ab[i3], "positioning the builder in a match arm")
-        if pat3 >= 0 {
-            vi3: int = find_variant(mem, vm, pat3)
-            mut b: int = nd[a3 * 10 + 2]
-            mut j: int = 0
-            while b > 0 {
-                ll_enum_bind(lg, path, mem, vm, lit, slots, slotkind, et, addr, vi3, j, b,
-                             nd)
-                j += 1
-                b = nd_nx(nd, b)
-            }
+    mut i: int = 0
+    while i < n {
+        mut nextb: int = join
+        if i + 1 < n {
+            nextb = tb[i + 1]
         }
-        ll_body(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns,
-                nd[a3 * 10 + 4])
+        ll_at(lg, tb[i], "positioning the builder at a match arm test")
+        ll_pat_test(lg, nd, mem, vm, lit, slots, slotkind, path, et, addr, 0,
+                    nd[aa[i] * 10 + 1], rb[i], nextb)
+        ll_at(lg, rb[i], "positioning the builder after a match arm's pattern tests")
+        g: int = nd[aa[i] * 10 + 2]
+        if g > 0 {
+            cond: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                slotkind, lit, fns, g)
+            ll_cbr(lg, cond, bb[i], nextb)
+        } else {
+            ll_br(lg, bb[i])
+        }
+        ll_at(lg, bb[i], "positioning the builder in a match arm body")
+        ll_body(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
+                fns, nd[aa[i] * 10 + 4])
         if lg.term == 0 {
             ll_br(lg, join)
         }
-        i3 += 1
-        a3 = nd_nx(nd, a3)
+        i += 1
     }
     ll_at(lg, join, "positioning the builder after the match")
 }

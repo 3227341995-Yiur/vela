@@ -1,0 +1,2 @@
+vela: type error: this match arm is unreachable: earlier arms already handle every value it matches
+  at tests/cases/core/pattern_unreachable_nested.vel:25

@@ -1,0 +1,105 @@
+# Run-case.  Nested enum patterns: a variant payload that is itself an enum is
+# destructured recursively (`Wrap(Small(n))`), a nullary nested variant is
+# matched by name (`Wrap(Zero)`), and a bare name in a payload position that is
+# not a variant of that enum is a binding (`Wrap(inner)`).  Or-patterns bind the
+# same name in every alternative, and guards can use those bindings.  The last
+# block copies an Outer value whose payload is a nested enum, so the LLVM
+# back end's nested-enum block layout and its value copy are exercised too.
+
+enum Inner {
+    Small(n: int)
+    Zero
+}
+
+enum Outer {
+    Wrap(inner: Inner)
+    Nothing
+    Pair(a: Inner, b: int)
+}
+
+enum Kind {
+    A(n: int)
+    B(n: int)
+    C
+    D(tag: str)
+}
+
+def score(o: Outer) -> int {
+    match o {
+        Wrap(Small(n)) if n > 2 {
+            return n * 10
+        }
+        Wrap(Small(n)) {
+            return n
+        }
+        Wrap(Zero) {
+            return 0
+        }
+        Pair(Small(n), k) {
+            return n + k
+        }
+        Pair(Zero, k) {
+            return k
+        }
+        Nothing {
+            return 0 - 1
+        }
+    }
+}
+
+def weight(k: Kind) -> int {
+    match k {
+        A(x) | B(x) {
+            return x + 1
+        }
+        C {
+            return 0
+        }
+        D(_) {
+            return 7
+        }
+    }
+}
+
+def deep(o: Outer) -> int {
+    match o {
+        Wrap(inner) {
+            match inner {
+                Small(n) {
+                    return n
+                }
+                Zero {
+                    return 0
+                }
+            }
+        }
+        Pair(_, k) {
+            return k
+        }
+        Nothing {
+            return 0 - 1
+        }
+    }
+}
+
+def main() -> None {
+    print(score(Wrap(Small(5))))
+    print(score(Wrap(Small(1))))
+    print(score(Wrap(Zero)))
+    print(score(Nothing))
+    print(score(Pair(Small(2), 10)))
+    print(weight(A(3)))
+    print(weight(B(4)))
+    print(weight(C))
+    print(weight(D("x")))
+    print(deep(Wrap(Small(8))))
+    print(deep(Pair(Small(2), 7)))
+    print(deep(Nothing))
+    mut o: Outer = Wrap(Small(4))
+    mut p: Outer = o
+    print(score(p))
+    print(score(o))
+    p = Wrap(Zero)
+    print(score(p))
+    print(score(o))
+}

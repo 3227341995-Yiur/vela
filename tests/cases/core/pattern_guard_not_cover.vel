@@ -1,0 +1,23 @@
+# Refuse-case.  A guarded arm does not cover its variant for exhaustiveness:
+# `Red if True` may fail its guard and nothing else handles Red, so the match
+# is not exhaustive even though the guard is a bool.
+
+enum Color {
+    Red
+    Green
+}
+
+def f(c: Color) -> int {
+    match c {
+        Red if True {
+            return 1
+        }
+        Green {
+            return 2
+        }
+    }
+}
+
+def main() -> None {
+    print(f(Red))
+}
