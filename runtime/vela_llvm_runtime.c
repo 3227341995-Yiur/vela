@@ -345,6 +345,9 @@ int64_t vela_cpu_count(void) { return vela_impl_cpu_count(); }
  * active task's job frame, which rejects that task's Promise.
  */
 
+/* Layout contract: the four 64-bit fields sit at byte offsets 0, 8, 16, 24.
+   Generated LLVM IR reads kind/line/message through the opaque Error handle
+   at those words (no error accessor C exports); keep them first and in order. */
 typedef struct vela_async_error {
     int64_t kind;             /* 0 rejected, 1 cancelled */
     int64_t line;
@@ -695,34 +698,6 @@ static void va_group_adopt_inner(vela_group *g, vela_promise *p)
     }
 }
 
-int64_t vela_group_new(void)
-{
-    return (int64_t)(intptr_t)va_group_new_inner();
-}
-
-void vela_group_adopt(int64_t gh, int64_t ph)
-{
-    vela_group *g = (vela_group *)(intptr_t)gh;
-    vela_promise *p = (vela_promise *)(intptr_t)ph;
-    if (g == NULL || p == NULL) {
-        va_raise(va_error_new(0, 0, "group_adopt needs a TaskGroup and a Future", 38));
-        return;
-    }
-    va_group_adopt_inner(g, p);
-}
-
-bool vela_cancel(int64_t ph, int64_t line)
-{
-    vela_promise *p = (vela_promise *)(intptr_t)ph;
-    return va_cancel_promise(p, line);
-}
-
-bool vela_group_cancel(int64_t gh, int64_t line)
-{
-    vela_group *g = (vela_group *)(intptr_t)gh;
-    return va_group_cancel(g, line);
-}
-
 void vela_async_start(void *run, int64_t promise, void *env)
 {
     vela_promise *p = (vela_promise *)(intptr_t)promise;
@@ -916,9 +891,8 @@ static void va_task_complete(vela_promise *p, vela_task *t, void *src,
     va_fulfill_value(p, src, size);
 }
 
-void vela_group_wait(int64_t gh)
+static void va_group_wait_inner(vela_group *g)
 {
-    vela_group *g = (vela_group *)(intptr_t)gh;
     if (g == NULL) {
         va_raise(va_error_new(0, 0, "`group_wait` needs a TaskGroup", 28));
         return;
@@ -941,6 +915,44 @@ void vela_group_wait(int64_t gh)
         va_raise(e);
         return;
     }
+}
+
+/* One exported control entry for the task-18 builtins instead of five:
+     op 0: cancel(p, line)                 -> 0/1
+     op 1: group_new()                     -> TaskGroup handle
+     op 2: group_adopt(group, future)      -> 0
+     op 3: group_cancel(group, line)       -> 0/1
+     op 4: group_wait(group)               -> 0 (or raises the group/task Error)
+   Moving these out of separate C symbols keeps the runtime export surface
+   small while the scheduler state stays C-owned for both generated code and
+   the interpreter's independent Vela executor. */
+int64_t vela_task_ctl(int64_t op, int64_t a, int64_t b, int64_t c)
+{
+    (void)c;
+    if (op == 0) {
+        return va_cancel_promise((vela_promise *)(intptr_t)a, b) ? 1 : 0;
+    }
+    if (op == 1) {
+        return (int64_t)(intptr_t)va_group_new_inner();
+    }
+    if (op == 2) {
+        vela_group *g = (vela_group *)(intptr_t)a;
+        vela_promise *p = (vela_promise *)(intptr_t)b;
+        if (g == NULL || p == NULL) {
+            va_raise(va_error_new(0, 0, "group_adopt needs a TaskGroup and a Future", 42));
+            return 0;
+        }
+        va_group_adopt_inner(g, p);
+        return 0;
+    }
+    if (op == 3) {
+        return va_group_cancel((vela_group *)(intptr_t)a, b) ? 1 : 0;
+    }
+    if (op == 4) {
+        va_group_wait_inner((vela_group *)(intptr_t)a);
+        return 0;
+    }
+    return 0;
 }
 
 static vela_promise *va_expect_future(int64_t ph)
@@ -997,32 +1009,6 @@ void vela_async_fail(void *strp, int64_t line)
     }
     vela_async_error *e = va_error_new(0, line, data, len);
     va_raise(e);
-}
-
-int64_t vela_error_kind(int64_t eh)
-{
-    vela_async_error *e = (vela_async_error *)(intptr_t)eh;
-    return e != NULL ? e->kind : 0;
-}
-
-int64_t vela_error_line(int64_t eh)
-{
-    vela_async_error *e = (vela_async_error *)(intptr_t)eh;
-    return e != NULL ? e->line : 0;
-}
-
-void vela_error_message(int64_t eh, void *out)
-{
-    vela_async_error *e = (vela_async_error *)(intptr_t)eh;
-    vela_str *s = (vela_str *)out;
-    if (s == NULL) return;
-    if (e == NULL) {
-        s->data = (const uint8_t *)"";
-        s->len = 0;
-    } else {
-        s->data = (const uint8_t *)e->msg;
-        s->len = e->len;
-    }
 }
 
 int64_t vela_then(int64_t sph, int64_t okc, void *okt,

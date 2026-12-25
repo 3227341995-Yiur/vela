@@ -1865,15 +1865,6 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
     lg.f_async_set_file = ll_declare(lg, "vela_async_set_file", lg.t_void, ps,
                                      1, "declaring vela_async_set_file")
     ps[0] = lg.t_i64
-    lg.f_error_kind = ll_declare(lg, "vela_error_kind", lg.t_i64, ps, 1,
-                                 "declaring vela_error_kind")
-    lg.f_error_line = ll_declare(lg, "vela_error_line", lg.t_i64, ps, 1,
-                                 "declaring vela_error_line")
-    ps[0] = lg.t_i64
-    ps[1] = lg.t_ptr
-    lg.f_error_message = ll_declare(lg, "vela_error_message", lg.t_void, ps, 2,
-                                    "declaring vela_error_message")
-    ps[0] = lg.t_i64
     ps[1] = lg.t_i64
     ps[2] = lg.t_ptr
     ps[3] = lg.t_i64
@@ -1897,22 +1888,10 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
                                "declaring vela_block_on")
     ps[0] = lg.t_i64
     ps[1] = lg.t_i64
-    lg.f_cancel = ll_declare(lg, "vela_cancel", lg.t_i1, ps, 2,
-                             "declaring vela_cancel")
-    ps[0] = lg.t_i64
-    lg.f_group_new = ll_declare(lg, "vela_group_new", lg.t_i64, ps, 0,
-                                "declaring vela_group_new")
-    ps[0] = lg.t_i64
-    ps[1] = lg.t_i64
-    lg.f_group_adopt = ll_declare(lg, "vela_group_adopt", lg.t_void, ps, 2,
-                                  "declaring vela_group_adopt")
-    ps[0] = lg.t_i64
-    ps[1] = lg.t_i64
-    lg.f_group_cancel = ll_declare(lg, "vela_group_cancel", lg.t_i1, ps, 2,
-                                   "declaring vela_group_cancel")
-    ps[0] = lg.t_i64
-    lg.f_group_wait = ll_declare(lg, "vela_group_wait", lg.t_void, ps, 1,
-                                 "declaring vela_group_wait")
+    ps[2] = lg.t_i64
+    ps[3] = lg.t_i64
+    lg.f_cancel = ll_declare(lg, "vela_task_ctl", lg.t_i64, ps, 4,
+                             "declaring vela_task_ctl")
     ps[0] = lg.t_ptr
     ps[1] = lg.t_ptr
     lg.f_writetext = ll_declare(lg, "vela_llvm_write_text", lg.t_i1, ps, 2,
@@ -5192,31 +5171,55 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
             return const_i64(lg, 0)
         }
         if b == B_ERROR_KIND() or b == B_ERROR_LINE() {
+            # The opaque Error handle is a pointer to {i64 kind, i64 line, ptr msg,
+            # i64 len} in runtime/vela_llvm_runtime.c; reading it directly keeps
+            # the three tiny accessors out of the exported C surface.
             ev: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
                               slotkind, lit, fns, nd[e * 10 + 2])
+            evp: int = ll_ck(lg, "an Error handle",
+                             vshim_build_inttoptr(lg.m, lg.t_ptr, ev))
             if b == B_ERROR_KIND() {
-                return ll_call1(lg, lg.f_error_kind, ev)
+                return ll_ck(lg, "an Error kind",
+                             vshim_build_load(lg.m, lg.t_i64,
+                                              ll_word_addr(lg, evp, 0)))
             }
-            return ll_call1(lg, lg.f_error_line, ev)
+            return ll_ck(lg, "an Error line",
+                         vshim_build_load(lg.m, lg.t_i64,
+                                          ll_word_addr(lg, evp, 1)))
         }
         if b == B_ERROR_MESSAGE() {
             ev: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
                               slotkind, lit, fns, nd[e * 10 + 2])
+            evp: int = ll_ck(lg, "an Error handle",
+                             vshim_build_inttoptr(lg.m, lg.t_ptr, ev))
             mut dstm: int = lit[e]
             if dstm == 0 {
                 dstm = ll_ck(lg, "a message result slot",
                              vshim_build_entry_alloca(lg.m, lg.t_str, 8))
             }
-            ll_call2(lg, lg.f_error_message, ev, dstm)
+            msgp: int = ll_ck(lg, "an Error message pointer",
+                              vshim_build_load(lg.m, lg.t_ptr,
+                                               ll_word_addr(lg, evp, 2)))
+            msglen: int = ll_ck(lg, "an Error message length",
+                                vshim_build_load(lg.m, lg.t_i64,
+                                                 ll_word_addr(lg, evp, 3)))
+            ll_ckst(lg, "storing an Error message pointer",
+                    vshim_build_store(lg.m, msgp, ll_word_addr(lg, dstm, 0)))
+            ll_ckst(lg, "storing an Error message length",
+                    vshim_build_store(lg.m, msglen, ll_word_addr(lg, dstm, 1)))
             return dstm
         }
         if b == B_CANCEL() {
             pv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
                               slotkind, lit, fns, nd[e * 10 + 2])
-            return ll_call2(lg, lg.f_cancel, pv, const_i64(lg, nd_line(nd, e)))
+            rv: int = ll_call4(lg, lg.f_cancel, const_i64(lg, 0), pv,
+                               const_i64(lg, nd_line(nd, e)), const_i64(lg, 0))
+            return ll_ck(lg, "a cancellation result",
+                         vshim_build_icmp(lg.m, 1, rv, const_i64(lg, 0)))
         }
         if b == B_GROUP_NEW() {
-            return ll_call0(lg, lg.f_group_new)
+            return ll_call4(lg, lg.f_cancel, const_i64(lg, 1),
+                            const_i64(lg, 0), const_i64(lg, 0), const_i64(lg, 0))
         }
         if b == B_GROUP_ADOPT() {
             gv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
@@ -5224,18 +5227,22 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
             a2: int = nd_nx(nd, nd[e * 10 + 2])
             pv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
                               slotkind, lit, fns, a2)
-            ll_call2(lg, lg.f_group_adopt, gv, pv)
+            ll_call4(lg, lg.f_cancel, const_i64(lg, 2), gv, pv, const_i64(lg, 0))
             return const_i64(lg, 0)
         }
         if b == B_GROUP_CANCEL() {
             gv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
                               slotkind, lit, fns, nd[e * 10 + 2])
-            return ll_call2(lg, lg.f_group_cancel, gv, const_i64(lg, nd_line(nd, e)))
+            rv: int = ll_call4(lg, lg.f_cancel, const_i64(lg, 3), gv,
+                               const_i64(lg, nd_line(nd, e)), const_i64(lg, 0))
+            return ll_ck(lg, "a group cancellation result",
+                         vshim_build_icmp(lg.m, 1, rv, const_i64(lg, 0)))
         }
         if b == B_GROUP_WAIT() {
             gv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
                               slotkind, lit, fns, nd[e * 10 + 2])
-            ll_call1(lg, lg.f_group_wait, gv)
+            ll_call4(lg, lg.f_cancel, const_i64(lg, 4), gv,
+                     const_i64(lg, 0), const_i64(lg, 0))
             return const_i64(lg, 0)
         }
         if b == B_LEN() {
