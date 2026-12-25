@@ -20,6 +20,8 @@
 # have a language-level `<`, and a length order pretending to be lexicographic
 # would be a lie in a library.
 
+import std.str as str
+
 # `lt(a, b)` is the one operation "ordered" means.  A generic body calls it as
 # `T.lt(a, b)`: T is the type parameter and the bound on the trait is what makes
 # the call legal before any concrete type is known.
@@ -84,4 +86,389 @@ pub def min_of[T: Ordered](a: T, b: T) -> T {
 # erasure-free path (the clone's parameter and result are the concrete T).
 pub def identity[T](x: T) -> T {
     return x
+}
+
+# ------------------------------------------------------- growable containers
+#
+# Both containers below own runtime byte buffers through the move-only `token`
+# guard, so they have no fixed-slot capacity: the backing byte arrays grow by
+# reallocation.  Records are length-prefixed (20 decimal digits) in the data
+# buffer and indexed by 20-digit byte offsets, which keeps variable-size blobs
+# (`str` values, encoded structs) addressable without any fixed element width.
+#
+# `Codec` turns a Copy value into a byte blob and back.  Useful for every
+# value that is cheap to copy, including str; users can implement it for their
+# own structs.  Non-Copy element types are not supported yet: `List` keeps a
+# sample value to decode with, and there is no move/ownership plumbing for
+# stored non-Copy payloads.
+
+pub enum CollectionError {
+    AllocationFailed
+}
+
+pub def error_text(e: CollectionError) -> str {
+    match e {
+        AllocationFailed {
+            return "allocation failed"
+        }
+    }
+    return "collection error"
+}
+
+pub trait Codec {
+    def encode(self: Self) -> str
+    def decode(self: Self, data: str) -> Self
+    def same(self: Self, other: Self) -> bool
+}
+
+impl Codec for int {
+    def encode(self: int) -> str {
+        return str.int_text(self)
+    }
+
+    def decode(self: int, data: str) -> int {
+        return str.parse_int(data)
+    }
+
+    def same(self: int, other: int) -> bool {
+        return self == other
+    }
+}
+
+impl Codec for bool {
+    def encode(self: bool) -> str {
+        if self {
+            return "1"
+        }
+        return "0"
+    }
+
+    def decode(self: bool, data: str) -> bool {
+        return len(data) == 1 and bytes_at(data, 0) == 49
+    }
+
+    def same(self: bool, other: bool) -> bool {
+        return self == other
+    }
+}
+
+impl Codec for str {
+    def encode(self: str) -> str {
+        return self
+    }
+
+    def decode(self: str, data: str) -> str {
+        return data
+    }
+
+    def same(self: str, other: str) -> bool {
+        return self == other
+    }
+}
+
+def raw_new(cap: int) -> int {
+    return rt_new(1, cap, 0, "")
+}
+
+def raw_len(h: int) -> int {
+    return rt_int(1, h, 0, 0, "")
+}
+
+def raw_append_text(h: int, s: str) -> bool {
+    return rt_int(4, h, 0, 0, s) == 1
+}
+
+def raw_slice(h: int, start: int, end: int) -> str {
+    return rt_text(2, h, start, end, "")
+}
+
+def raw_truncate(h: int, n: int) -> bool {
+    return rt_int(7, h, n, 0, "") == 1
+}
+
+def raw_clear(h: int) -> bool {
+    return rt_int(8, h, 0, 0, "") == 1
+}
+
+def raw_clone(h: int) -> int {
+    return rt_int(10, h, 0, 0, "")
+}
+
+def raw_release(h: int) -> bool {
+    return rt_int(11, h, 0, 0, "") == 1
+}
+
+def raw_write(h: int, off: int, s: str) -> bool {
+    return rt_int(12, h, off, 0, s) == 1
+}
+
+def digit_pad(n: int) -> str {
+    digits: str = str.int_text(n)
+    if len(digits) >= 20 {
+        return digits
+    }
+    return f"{substr("00000000000000000000", 0, 20 - len(digits))}{digits}"
+}
+
+def record_append(dh: int, ih: int, blob: str) -> bool {
+    if raw_len(dh) < 0 or raw_len(ih) < 0 {
+        return False
+    }
+    off: int = raw_len(dh)
+    if not raw_append_text(dh, f"{digit_pad(len(blob))}{blob}") {
+        return False
+    }
+    if not raw_append_text(ih, digit_pad(off)) {
+        raw_truncate(dh, off)
+        return False
+    }
+    return True
+}
+
+def record_at(dh: int, ih: int, index: int) -> str {
+    off_s: str = raw_slice(ih, index * 20, index * 20 + 20)
+    if len(off_s) != 20 {
+        return ""
+    }
+    off: int = str.parse_int(off_s)
+    hdr: str = raw_slice(dh, off, off + 20)
+    if len(hdr) != 20 {
+        return ""
+    }
+    n: int = str.parse_int(hdr)
+    return raw_slice(dh, off + 20, off + 20 + n)
+}
+
+pub struct List[T: Codec] {
+    dh: int
+    ih: int
+    count: int
+    sample: T
+    _owned: token
+
+    pub def len(self: List[T]) -> int {
+        return self.count
+    }
+
+    pub def is_empty(self: List[T]) -> bool {
+        return self.count == 0
+    }
+
+    pub def push(mut self: List[T], value: T) -> Result[bool, CollectionError] {
+        blob: str = T.encode(value)
+        if not record_append(self.dh, self.ih, blob) {
+            return Result.Err(AllocationFailed)
+        }
+        self.count += 1
+        return Result.Ok(True)
+    }
+
+    pub def get(self: List[T], index: int) -> Option[T] {
+        if index < 0 or index >= self.count {
+            return Option.None
+        }
+        data: str = record_at(self.dh, self.ih, index)
+        value: T = T.decode(self.sample, data)
+        return Option.Some(value)
+    }
+
+    pub def pop(mut self: List[T]) -> Option[T] {
+        if self.count <= 0 {
+            return Option.None
+        }
+        idx: int = self.count - 1
+        off_s: str = raw_slice(self.ih, idx * 20, idx * 20 + 20)
+        if len(off_s) != 20 {
+            return Option.None
+        }
+        off: int = str.parse_int(off_s)
+        data: str = record_at(self.dh, self.ih, idx)
+        value: T = T.decode(self.sample, data)
+        raw_truncate(self.dh, off)
+        raw_truncate(self.ih, idx * 20)
+        self.count -= 1
+        return Option.Some(value)
+    }
+
+    pub def clear(mut self: List[T]) -> bool {
+        a: bool = raw_clear(self.dh)
+        b: bool = raw_clear(self.ih)
+        self.count = 0
+        return a and b
+    }
+
+    pub def clone(self: List[T]) -> Result[List[T], CollectionError] {
+        nd: int = raw_clone(self.dh)
+        ni: int = raw_clone(self.ih)
+        if nd <= 0 or ni <= 0 {
+            if nd > 0 {
+                raw_release(nd)
+            }
+            if ni > 0 {
+                raw_release(ni)
+            }
+            return Result.Err(AllocationFailed)
+        }
+        return Result.Ok(List[T](nd, ni, self.count, self.sample, token_new()))
+    }
+
+    pub def release(self: List[T]) -> bool {
+        a: bool = raw_release(self.dh)
+        b: bool = raw_release(self.ih)
+        return a and b
+    }
+}
+
+pub def list_new[T: Codec](sample: T) -> List[T] {
+    dh: int = raw_new(0)
+    ih: int = raw_new(0)
+    if dh <= 0 or ih <= 0 {
+        if dh > 0 {
+            raw_release(dh)
+        }
+        if ih > 0 {
+            raw_release(ih)
+        }
+        return List[T](0, 0, 0, sample, token_new())
+    }
+    return List[T](dh, ih, 0, sample, token_new())
+}
+
+# A growable association map.  Lookup is a linear scan over the stored keys
+# (O(n), not a hash table); updates overwrite the value index and leave the
+# superseded value bytes as garbage in the value data buffer until release.
+# There is no remove yet because no tombstone strategy is implemented.
+pub struct Map[K: Codec, V: Codec] {
+    kd: int
+    ki: int
+    vd: int
+    vi: int
+    count: int
+    sample_k: K
+    sample_v: V
+    _owned: token
+
+    pub def len(self: Map[K, V]) -> int {
+        return self.count
+    }
+
+    pub def is_empty(self: Map[K, V]) -> bool {
+        return self.count == 0
+    }
+
+    pub def put(mut self: Map[K, V], key: K, value: V) -> Result[bool, CollectionError] {
+        if self.count > 0 and raw_len(self.kd) < 0 {
+            return Result.Err(AllocationFailed)
+        }
+        mut i: int = 0
+        while i < self.count {
+            kb: str = record_at(self.kd, self.ki, i)
+            old_key: K = K.decode(self.sample_k, kb)
+            if K.same(old_key, key) {
+                voff: int = raw_len(self.vd)
+                vblob: str = V.encode(value)
+                rec: str = f"{digit_pad(len(vblob))}{vblob}"
+                if voff < 0 or not raw_append_text(self.vd, rec) {
+                    return Result.Err(AllocationFailed)
+                }
+                if not raw_write(self.vi, i * 20, digit_pad(voff)) {
+                    raw_truncate(self.vd, voff)
+                    return Result.Err(AllocationFailed)
+                }
+                return Result.Ok(False)
+            }
+            i += 1
+        }
+        kd0: int = raw_len(self.kd)
+        ki0: int = raw_len(self.ki)
+        vd0: int = raw_len(self.vd)
+        vi0: int = raw_len(self.vi)
+        if kd0 < 0 or ki0 < 0 or vd0 < 0 or vi0 < 0 {
+            return Result.Err(AllocationFailed)
+        }
+        kblob: str = K.encode(key)
+        vblob: str = V.encode(value)
+        if not record_append(self.kd, self.ki, kblob) {
+            raw_truncate(self.kd, kd0)
+            raw_truncate(self.ki, ki0)
+            return Result.Err(AllocationFailed)
+        }
+        if not record_append(self.vd, self.vi, vblob) {
+            raw_truncate(self.kd, kd0)
+            raw_truncate(self.ki, ki0)
+            raw_truncate(self.vd, vd0)
+            raw_truncate(self.vi, vi0)
+            return Result.Err(AllocationFailed)
+        }
+        self.count += 1
+        return Result.Ok(True)
+    }
+
+    pub def get(self: Map[K, V], key: K) -> Option[V] {
+        mut i: int = 0
+        while i < self.count {
+            kb: str = record_at(self.kd, self.ki, i)
+            stored_key: K = K.decode(self.sample_k, kb)
+            if K.same(stored_key, key) {
+                vb: str = record_at(self.vd, self.vi, i)
+                stored: V = V.decode(self.sample_v, vb)
+                return Option.Some(stored)
+            }
+            i += 1
+        }
+        return Option.None
+    }
+
+    pub def contains_key(self: Map[K, V], key: K) -> bool {
+        mut i: int = 0
+        while i < self.count {
+            kb: str = record_at(self.kd, self.ki, i)
+            stored_key: K = K.decode(self.sample_k, kb)
+            if K.same(stored_key, key) {
+                return True
+            }
+            i += 1
+        }
+        return False
+    }
+
+    pub def clear(mut self: Map[K, V]) -> bool {
+        a: bool = raw_clear(self.kd)
+        b: bool = raw_clear(self.ki)
+        c: bool = raw_clear(self.vd)
+        d: bool = raw_clear(self.vi)
+        self.count = 0
+        return a and b and c and d
+    }
+
+    pub def release(self: Map[K, V]) -> bool {
+        a: bool = raw_release(self.kd)
+        b: bool = raw_release(self.ki)
+        c: bool = raw_release(self.vd)
+        d: bool = raw_release(self.vi)
+        return a and b and c and d
+    }
+}
+
+pub def map_new[K: Codec, V: Codec](sample_k: K, sample_v: V) -> Map[K, V] {
+    kd: int = raw_new(0)
+    ki: int = raw_new(0)
+    vd: int = raw_new(0)
+    vi: int = raw_new(0)
+    if kd <= 0 or ki <= 0 or vd <= 0 or vi <= 0 {
+        if kd > 0 {
+            raw_release(kd)
+        }
+        if ki > 0 {
+            raw_release(ki)
+        }
+        if vd > 0 {
+            raw_release(vd)
+        }
+        if vi > 0 {
+            raw_release(vi)
+        }
+        return Map[K, V](0, 0, 0, 0, 0, sample_k, sample_v, token_new())
+    }
+    return Map[K, V](kd, ki, vd, vi, 0, sample_k, sample_v, token_new())
 }

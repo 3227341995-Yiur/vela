@@ -1,0 +1,47 @@
+benchmarks: building the harness with the current compiler
+vela: link: "C:\Users\Administrator\Downloads\llvm\clang+llvm-23.1.1-x86_64-pc-windows-msvc\bin\lld-link.exe" /nologo /subsystem:console /out:"benchmarks\run_bench.exe" "C:\Users\ADMINI~1\AppData\Local\Temp\dsh-iWgviy\vela-build\benchmarks_run_bench.vel.obj" "C:\Users\Administrator\Downloads\vela-team-perf-clean\build\vela_llvm_runtime.obj" user32.lib gdi32.lib winmm.lib ws2_32.lib
+built benchmarks\run_bench.exe  (LLVM in-process; lld-link, no C compiler)
+benchmarks: started 2026-12-26 06:48:47 +08:00
+            host: AMD Ryzen 9 5900HX with Radeon Graphics; 16 logical CPU(s); Windows 10 Home 25H2 build 26200.9711
+            memory: 19 GB available at start
+            git: b4fccaba89d01df009e38e4dd4e260731925a8fb
+            compiler: C:\Users\Administrator\Downloads\vela-team-perf-clean\build\vela.exe sha256 b0a0869d45ea3a807229cdc49c042d1c48399f6d1246f974591df7e68d025e5a
+            baseline compiler: C:\Users\Administrator\Downloads\vela-perf3-baseline\vela.exe sha256 ab25daeb6718498d8197f9a87a13dbda1dc89fa6e376de3cb7500c63ba19f292
+            LLVM lld: LLD 23.1.1 (https://github.com/llvm/llvm-project 6dfe1677ab8dffbc6ec13d53a1e0215d75147689)
+            VELA_LLVM: C:\Users\Administrator\Downloads\llvm\clang+llvm-23.1.1-x86_64-pc-windows-msvc
+            command: benchmarks\run.ps1 -Reps 21
+benchmarks: 21 repetition(s) per variant
+run_bench: MSVC /O2 C++ twins; times measured inside each program
+           21 interleaved repetitions per variant
+           VELA_SELF_BASE: C:\Users\Administrator\Downloads\vela-perf3-baseline\vela.exe
+
+--- building
+        1 file(s) copied.
+        1 file(s) copied.
+        1 file(s) copied.
+        1 file(s) copied.
+
+--- matmul 512x512 f64
+  variant                         best     median      worst  answer
+  C++ serial                   0.392045   0.486157   0.572513  1090512707
+      raw C++ serial: 0.484646 0.487360 0.463969 0.433601 0.553605 0.456511 0.440778 0.485600 0.431750 0.498836 0.497031 0.502775 0.484069 0.522850 0.521468 0.516340 0.486157 0.553712 0.572513 0.394566 0.392045
+  C++ restrict                 0.410856   0.493223   0.578530  1090512707
+      raw C++ restrict: 0.497877 0.529428 0.462200 0.437756 0.425180 0.457811 0.477200 0.441581 0.493223 0.426272 0.474711 0.518317 0.506499 0.495635 0.496822 0.558022 0.530741 0.527805 0.578530 0.428631 0.410856
+  Vela baseline serial         0.404453   0.497486   1.482284  1090512707
+      raw Vela baseline serial: 0.715394 0.629008 0.417318 0.985331 0.479084 0.414595 1.206110 0.462466 0.415448 1.108345 0.524571 1.482284 0.497486 0.417252 0.434246 0.971096 0.404453 0.510296 0.527004 0.479058 0.425038
+  Vela current serial          0.276560   0.308242   0.344762  1090512707
+      raw Vela current serial: 0.311822 0.334548 0.301718 0.295620 0.331693 0.276562 0.307058 0.291440 0.299637 0.303458 0.290377 0.305272 0.322107 0.323433 0.318260 0.318696 0.308242 0.315419 0.328701 0.344762 0.276560
+
+--- sieve n = 20e6
+  variant                         best     median      worst  answer
+  C++ unchecked ints           0.098454   0.113547   0.142930  1270607
+      raw C++ unchecked ints: 0.098454 0.142930 0.117512 0.123695 0.110482 0.115631 0.106964 0.105630 0.113092 0.107676 0.118258 0.125481 0.122081 0.110050 0.120054 0.129267 0.109388 0.112562 0.118040 0.113547 0.107817
+  Vela baseline checked ints   0.106686   0.124147   0.143070  1270607
+      raw Vela baseline checked ints: 0.131736 0.143070 0.133063 0.114276 0.134880 0.124147 0.140753 0.117744 0.117772 0.114616 0.124177 0.131897 0.133038 0.116027 0.119278 0.139954 0.127277 0.116459 0.122172 0.117679 0.106686
+  Vela current checked ints    0.115478   0.128514   0.151827  1270607
+      raw Vela current checked ints: 0.151827 0.138333 0.130518 0.118403 0.128514 0.150124 0.125118 0.120696 0.129892 0.124844 0.121042 0.134066 0.125632 0.134697 0.116367 0.117094 0.130453 0.130595 0.137491 0.127222 0.115478
+
+every sample printed the answer it must: the numbers are comparable
+columns: best / median / worst of 21 interleaved runs, the expected answer, and raw samples in round order
+
+Record raw timings with CPU, OS, LLVM and optimisation level; do not claim a target without them.

@@ -185,6 +185,10 @@ def builtin_id(h: int) -> int {
     if s == "group_adopt" { return B_GROUP_ADOPT() }
     if s == "group_cancel" { return B_GROUP_CANCEL() }
     if s == "group_wait" { return B_GROUP_WAIT() }
+    if s == "token_new" { return B_TOKEN_NEW() }
+    if s == "rt_new" { return B_RT_NEW() }
+    if s == "rt_int" { return B_RT_INT() }
+    if s == "rt_text" { return B_RT_TEXT() }
     return 0
 }
 
@@ -221,6 +225,10 @@ def builtin_arity(b: int) -> int {
     if b == B_ARGC() { return 0 }
     if b == B_NOW() { return 0 }
     if b == B_OPTION_NONE() { return 0 }
+    if b == B_TOKEN_NEW() { return 0 }
+    if b == B_RT_NEW() { return 4 }
+    if b == B_RT_INT() { return 5 }
+    if b == B_RT_TEXT() { return 5 }
     return 1
 }
 
@@ -383,6 +391,7 @@ def type_kind(ty: Array[int, 1048576], t: int, mem: Array[int, 3741696],
     if s == "f32" { return K_F32() }
     if s == "i32" { return K_I32() }
     if s == "None" { return K_NONE() }
+    if s == "token" { return K_TOKEN() }
     # the enum lookup is a separate table from the struct one and is asked
     # *first*, on purpose: an enum registers a layout row of its own (under its
     # own name) so that so many other things keep working, and `find_struct`

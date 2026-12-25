@@ -85,6 +85,7 @@ def ck_kind_name(k: int) -> str {
     # row), but "?" in a diagnostic is worse than a phrase: it reads as a compiler
     # that does not know what it is looking at
     if k == K_ENUM() { return "an enum value" }
+    if k == K_TOKEN() { return "token" }
     if k == K_PTR() { return "a raw pointer" }
     return "?"
 }
@@ -3203,6 +3204,9 @@ def ck_is_copy_packed(mem: Array[int, 3741696], vm: VM, pk: int,
         return False
     }
     k: int = unpack_kind(pk)
+    if k == K_TOKEN() {
+        return False
+    }
     if k == K_ST() {
         return ck_struct_copy(mem, vm, unpack_len(pk), depth)
     }
@@ -3993,6 +3997,10 @@ def ck_builtin_kind(b: int) -> int {
     if b == B_GROUP_WAIT() { return K_NONE() }
     if b == B_READ_TEXT() { return K_STR() }
     if b == B_WRITE_TEXT() { return K_BOOL() }
+    if b == B_TOKEN_NEW() { return K_TOKEN() }
+    if b == B_RT_NEW() { return K_INT() }
+    if b == B_RT_INT() { return K_INT() }
+    if b == B_RT_TEXT() { return K_STR() }
     return K_BAD()
 }
 

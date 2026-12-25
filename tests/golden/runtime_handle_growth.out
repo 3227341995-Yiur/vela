@@ -1,0 +1,8 @@
+first True 1
+clone True 1 76
+clone_append 1 5 1
+orig_text 76
+released 1 0 -1 []
+release_clone 1 0
+reused True True 1
+invalid -1 0 0 -1

@@ -1,0 +1,16 @@
+import std.text as text
+
+def main() -> None {
+    r: Result[text.String, text.TextError] = text.string_from("abc")
+    match r {
+        Result.Ok(v) {
+            mut a: text.String = v
+            b: text.String = a
+            print(f"{b.byte_len()}")
+            print(f"{a.byte_len()}")
+        }
+        Result.Err(e) {
+            print(text.error_text(e))
+        }
+    }
+}

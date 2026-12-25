@@ -1,0 +1,2 @@
+vela: type error: type 'Plain$0' does not implement trait 'Codec$1', required by type parameter 'T'
+  at tests/cases/core/check_cases/list_refuse_no_codec.vel:8
