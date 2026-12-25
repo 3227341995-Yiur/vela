@@ -1,0 +1,77 @@
+# Cancellation is cooperative and typed: queued tasks reject immediately with
+# an Error of kind 1, running tasks observe the request at their next await
+# (with children cascaded), and the cancelled Error flows through combinators.
+
+async def counted(tag: str, n: int) -> int {
+    print("body ", tag, " ", n, "\n")
+    return n
+}
+
+async def target() -> int {
+    print("target-start\n")
+    kid: Future[int] = counted("kid", 9)
+    v: int = await kid
+    print("target-unreachable ", v, "\n")
+    return v
+}
+
+async def trigger(x: int) -> int {
+    return x
+}
+
+async def failing() -> int {
+    print("failing-run\n")
+    fail("ordinary")
+    return 0
+}
+
+def request_cancel(p: Future[int]) -> int {
+    if cancel(p) {
+        return 1
+    }
+    return 0
+}
+
+async def main() -> None {
+    # Ordinary failure (kind 0) and cancellation (kind 1) are distinct Errors.
+    f: Future[int] = failing()
+    fk: Future[int] = recover(f, lambda(e: Error) -> int: error_kind(e))
+    print("fail-kind ", await fk, "\n")
+
+    # Cancelling a queued task rejects its Future immediately and its body
+    # never runs.  A second cancel request reports that nothing changed.
+    q: Future[int] = counted("queued", 1)
+    print("queued-cancel ", cancel(q), "\n")
+    print("queued-again ", cancel(q), "\n")
+    qk: Future[int] = recover(q, lambda(e: Error) -> int: error_kind(e))
+    print("queued-kind ", await qk, "\n")
+    # Cancellation propagates through map/then as a rejected Error.
+    qm: Future[int] = map(q, lambda(x: int) -> int: x + 100)
+    qmk: Future[int] = recover(qm, lambda(e: Error) -> int: error_kind(e))
+    print("mapped-kind ", await qmk, "\n")
+    qmsg: Future[str] = then(q, lambda(x: int) -> str: "ok", lambda(e: Error) -> str: error_message(e))
+    print("cancel-msg ", await qmsg, "\n")
+
+    # A running task is cancelled by a callback that runs while it is
+    # suspended at await.  Its queued child is cascaded and never starts;
+    # the code after the await is not executed.
+    t: Future[int] = trigger(7)
+    tv: int = await t
+    p: Future[int] = target()
+    m: Future[int] = map(t, lambda(x: int) -> int: request_cancel(p))
+    print("running-cancel ", await m, "\n")
+    pk: Future[int] = recover(p, lambda(e: Error) -> int: error_kind(e))
+    print("running-kind ", await pk, "\n")
+
+    # Resource/queue stress: 64 queued tasks are cancelled before START runs.
+    mut i: int = 0
+    mut accepted: int = 0
+    while i < 64 {
+        s: Future[int] = counted("stress", i)
+        if cancel(s) {
+            accepted += 1
+        }
+        i += 1
+    }
+    print("stress-cancelled ", accepted, "\n")
+}

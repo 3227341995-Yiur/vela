@@ -1,0 +1,2 @@
+vela: type error: `group_wait` is only allowed inside the body of an `async def`: it is a structured wait point for the current task
+  at tests/cases/core/check_cases/group_wait_outside_async.vel:4

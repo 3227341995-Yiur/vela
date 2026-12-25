@@ -637,6 +637,15 @@ def parse_type(src: str, tk: Array[int, 1572864], mut ty: Array[int, 1048576],
         }
         return ty_add(ty, cx, intern("Error"), -1, -1, line)
     }
+    if qname == "TaskGroup" {
+        # The opaque structured-scope handle.  Its adopted Futures and error
+        # state are owned by the executor and reached through the group_* builtins.
+        if at_op(tk, cx, 14) {
+            perr(cx, "TaskGroup takes no type arguments", ti_line(tk, cx))
+            return -1
+        }
+        return ty_add(ty, cx, intern("TaskGroup"), -1, -1, line)
+    }
     mut elem: int = -1
     mut size: int = -1
     if at_op(tk, cx, 14) {

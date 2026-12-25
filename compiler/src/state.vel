@@ -102,6 +102,11 @@ def K_FUTURE() -> int { return 20 }
 # values that arithmetic or comparison can look inside.
 def K_ERROR() -> int { return 21 }
 
+# `K_GROUP()` is 22: the opaque handle of a structured TaskGroup scope.  A
+# group owns adopted Futures and records their first failure/cancellation; it is
+# never a Future payload or a printable value.
+def K_GROUP() -> int { return 22 }
+
 # ------------------------------------------------------------- mem cell words
 
 def W_TAG() -> int { return 0 }
@@ -623,6 +628,15 @@ def B_ERROR_KIND() -> int { return 49 }
 def B_ERROR_LINE() -> int { return 50 }
 def B_ERROR_MESSAGE() -> int { return 51 }
 
+# Structured cancellation / TaskGroup (task-18).  `cancel(p)` is a synchronous
+# cooperative request; the group builtins are explicit Swift-style scope
+# operations.  `group_wait` is only legal in an async task body.
+def B_CANCEL() -> int { return 52 }
+def B_GROUP_NEW() -> int { return 53 }
+def B_GROUP_ADOPT() -> int { return 54 }
+def B_GROUP_CANCEL() -> int { return 55 }
+def B_GROUP_WAIT() -> int { return 56 }
+
 
 # The element kind of an Array record decides which pool holds its elements.
 # Nested arrays are refused rather than silently mis-stored: Vela 0.1 has no
@@ -776,6 +790,11 @@ struct VM {
     nfut: int
     nobs: int
     nerr: int
+    # task-18: encoded current async task id + 1 (0 = no task) and the group
+    # table cursor.  Appended so the positional vm_new constructor only grows
+    # by two zeros at its end.
+    cur_task: int
+    ngrp: int
     # --- the FFI safety boundary (task-13), after the async fields -----------
     # `unsd` is the checker's unsafe depth: 0 in ordinary code, 1 or more while
     # checking the body of an `unsafe def` or an `unsafe { ... }` block.  The
@@ -797,7 +816,7 @@ def vm_new() -> VM {
     # the field is read at all.  The three enum-table cursors (nenum, nvr, vfln)
     # are the 36th, 37th and 38th, which is why they were appended rather than
     # grouped with the other cursors: this list does not have to be recounted.
-    return VM(0, 0, 0, 0, 0, 0, 0, 0, HEAP0(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    return VM(0, 0, 0, 0, 0, 0, 0, 0, HEAP0(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 }
 
 # ------------------------------------------------------------- small accessors
