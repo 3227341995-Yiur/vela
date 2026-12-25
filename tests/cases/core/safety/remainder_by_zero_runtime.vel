@@ -1,0 +1,7 @@
+# Remainder guard: a runtime zero divisor is refused, not passed to the CPU.
+def main() -> None {
+    mut z: int = 0
+    z = 0
+    mut a: int = 7
+    print(a % z)
+}

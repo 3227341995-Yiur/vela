@@ -1,0 +1,104 @@
+# Claim: `expr?` propagates the failure variant of Option/Result as an early
+# return, identically in the interpreter and the compiled program:
+#   - on the success variant it is the payload value;
+#   - on the failure variant the enclosing function returns at once with that
+#     failure (the same error type; a different success type is allowed);
+#   - nothing after the early return is evaluated (the `noisy` trace pins it);
+#   - `?` on an Option in an Option-returning function and `?` on a Result in a
+#     Result-returning function with the same error type are the two families;
+#   - `?` also works inside an expression and inside an `if` condition.
+
+def parse(n: int) -> Result[int, str] {
+    if n > 0 {
+        return Result.Ok(n * 2)
+    }
+    return Result.Err("not positive")
+}
+
+def maybe(n: int) -> Option[int] {
+    if n > 0 {
+        return Option.Some(n + 1)
+    }
+    return Option.None
+}
+
+def add_parsed(a: int, b: int) -> Result[int, str] {
+    x: int = parse(a)?
+    y: int = parse(b)?
+    return Result.Ok(x + y)
+}
+
+def report(n: int) -> Result[str, str] {
+    v: int = parse(n)?
+    return Result.Ok(to_str(v))
+}
+
+def plus_hundred(n: int) -> Result[int, str] {
+    return Result.Ok(parse(n)? + 100)
+}
+
+def positive_double(n: int) -> Result[int, str] {
+    if parse(n)? > 10 {
+        return Result.Ok(1)
+    }
+    return Result.Ok(0)
+}
+
+def nested_option(n: int) -> Option[int] {
+    a: int = maybe(n)?
+    b: int = maybe(a)?
+    return Option.Some(a + b)
+}
+
+def noisy(n: int) -> Result[int, str] {
+    print("noisy", n)
+    if n > 0 {
+        return Result.Ok(n)
+    }
+    return Result.Err("neg")
+}
+
+def two(a: int, b: int) -> Result[int, str] {
+    x: int = noisy(a)?
+    print("after first")
+    y: int = noisy(b)?
+    print("after second")
+    return Result.Ok(x + y)
+}
+
+def show_result(r: Result[int, str]) -> None {
+    match r {
+        Result.Ok(v) { print("ok", v) }
+        Result.Err(e) { print("err", e) }
+    }
+}
+
+def show_text(r: Result[str, str]) -> None {
+    match r {
+        Result.Ok(v) { print("ok", v) }
+        Result.Err(e) { print("err", e) }
+    }
+}
+
+def show_option(o: Option[int]) -> None {
+    match o {
+        Option.Some(v) { print("some", v) }
+        Option.None { print("none") }
+    }
+}
+
+def main() -> None {
+    show_result(add_parsed(1, 2))
+    show_result(add_parsed(1, 0))
+    show_text(report(3))
+    show_text(report(0))
+    show_result(plus_hundred(4))
+    show_result(plus_hundred(0))
+    show_result(positive_double(3))
+    show_result(positive_double(6))
+    show_result(positive_double(0))
+    show_result(two(1, 2))
+    show_result(two(1, -1))
+    show_option(nested_option(1))
+    show_option(nested_option(0))
+}

@@ -1,0 +1,22 @@
+# A `mut self` method called through a field is a write through the root
+# binding: `o` is `mut`, so `o.inner.bump()` is allowed.
+#
+# Expected stdout, byte for byte:
+#     2
+struct Inner {
+    pub v: int
+
+    pub def bump(mut self: Inner) -> None {
+        self.v = self.v + 1
+    }
+}
+
+struct Outer {
+    pub inner: Inner
+}
+
+def main() -> None {
+    mut o: Outer = Outer(Inner(1))
+    o.inner.bump()
+    print(o.inner.v)
+}

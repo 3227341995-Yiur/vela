@@ -1,0 +1,2 @@
+vela: type error: `?` is only allowed inside a function that returns Option[T] or Result[T, E]
+  at tests/cases/core/result_question_in_none_fn.vel:9

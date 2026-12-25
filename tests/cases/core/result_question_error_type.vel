@@ -1,0 +1,15 @@
+# Refuse-case.  Claim: `?` requires the error type of the operand and of the
+# enclosing function's Result to be the same; no conversion is invented.
+
+def g() -> Result[int, str] {
+    return Result.Ok(1)
+}
+
+def h() -> Result[int, int] {
+    v: int = g()?
+    return Result.Ok(v)
+}
+
+def main() -> None {
+    print(1)
+}

@@ -1,0 +1,8 @@
+# Refuse-case.  A lambda captures the enclosing bindings its body refers to,
+# by value.  A non-Copy capture (an Array) takes the value, so the source
+# binding is moved.
+def main() -> None {
+    mut a: Array[int, 2] = [1, 2]
+    f: () -> int = lambda() -> int: a[0]
+    print(a[1])
+}

@@ -12,7 +12,10 @@ generics、closures、Result/错误传播、模式完备性、所有权/生命�
 - match 现在支持嵌套 enum payload 模式、顶层 or 模式、guard 与递归的穷尽/
   可达性检查（见 PATTERN_MATCHING.zh-CN.md）；仍没有同名词的 enum 类型
   消歧、struct 模式或字面量模式；
-- 内存仍由编译器/C runtime 管理，语言没有所有权或生命周期规则。
+- 内存仍由编译器/C runtime 管理；所有权/可变性的**第一切片**已经实现（见
+  [OWNERSHIP.zh-CN.md](OWNERSHIP.zh-CN.md)）：结构性 Copy 分类、`Array` 的
+  move 与 use-after-move 拒绝、调用参数的共享/可变借用与别名限制、根绑定的
+  可变性。引用类型、显式生命周期与析构尚未实现。
 
 ## 2. 必须补齐的语言语义
 
@@ -43,11 +46,31 @@ generics、closures、Result/错误传播、模式完备性、所有权/生命�
 
 ### 所有权、生命周期与可变性
 
-- 值默认按值移动/复制规则处理，引用（共享/独占）必须显式；
+**已实现的第一切片**（规则、诊断与边界见 [OWNERSHIP.zh-CN.md](OWNERSHIP.zh-CN.md)）：
+
+- 结构性 Copy 分类：标量、函数值、字段全 Copy 的 struct、payload 全 Copy 的
+  enum 是 Copy；`Array[T, N]` 是拥有句柄，永远不是 Copy；
+- 非 Copy 绑定在消费位置（绑定初始化、赋值右侧、`return`、数组字面量元素、
+  构造参数）被移动，之后任何使用都是 `use of moved value` 安全错误；已移动的
+  `mut` 绑定可以由赋值重新初始化；
+- 函数参数是借用：非 `mut` 共享、`mut` 可变；一次调用中同一非 Copy 绑定不能
+  被可变借用两次，也不能同时被可变借用和共享借用；`mut self` 接收者是根绑定
+  的可变借用；
+- 字段/元素写入与 `mut self` 调用按**根绑定**检查 `mut`；
+- 移动状态按帧槽记录，`if` 取两路并集，循环体检查两次以发现第二次迭代的
+  use-after-move。
+
+仍然缺失（同一节的要求，未实现）：
+
+- 值默认按值移动/复制规则处理，引用（共享/独占）必须显式——**没有引用类型**，
+  没有 `&T` / `&mut T`，没有显式生命周期标注，没有返回引用的规则；
 - 变量 mutability、借用冲突和生命周期由前端拒绝，不交给 C 编译器或
-  运行时“恰好能跑”；
-- struct 字段、数组元素、闭包捕获共用同一套所有权规则；
-- 值语义和地址稳定性必须写进规范，不能以某后端 ABI 反推语言行为。
+  运行时“恰好能跑”——**已做**（第一切片）；
+- struct 字段、数组元素、闭包捕获共用同一套所有权规则——字段/元素写入已按
+  根绑定检查，闭包捕获还没有；
+- 值语义和地址稳定性必须写进规范，不能以某后端 ABI 反推语言行为——值语义
+  与 Copy 分类已写进 OWNERSHIP 文档；地址稳定性仍由运行时 arena 决定；
+- 没有析构 / `Drop`，没有部分移动，没有 `Send`/`Sync`。
 
 ### 并发与 FFI
 
@@ -73,3 +96,17 @@ generics、closures、Result/错误传播、模式完备性、所有权/生命�
 6. 最后按成熟 API 重做 stdlib 与 runtime self-host。
 
 在 1-5 的语义规则没有跨引擎一致之前，不再加玩具式 stdlib 快捷 API。
+
+## 4. 已落地的第一个切片（部分完成）
+
+见 [RESULT_OPTION_SLICE.zh-CN.md](RESULT_OPTION_SLICE.zh-CN.md)：实现了内置
+`Option[T]` / `Result[T, E]` 的按实例化物化（合成普通枚举）、限定构造器
+与模式 `Option.Some` / `Option.None` / `Result.Ok` / `Result.Err`、枚举
+穷尽性检查对这两个类型的覆盖，以及后置 `expr?` 在解释器与 LLVM 后端的
+早返回传播（成功取 payload，失败返回同族失败的变体；`Result` 要求错误
+类型相同，`Option`/`Result` 各自族内可用）。`?` 在带 `defer`/`errdefer`
+的函数里暂被拒绝，直到两种执行器都能在早返回时运行清理。
+
+这**不是**泛型的完成：用户自定义泛型 `struct`/`enum`/`def`、类型参数
+推断、约束/trait、闭包/迭代器、所有权/生命周期、异步类型化等仍未实现；
+第 2 节里其余条目继续有效。

@@ -1,0 +1,16 @@
+# Refuse-case.  Claim: a match on a Result instantiation without the Err arm is
+# refused, and the message names the missing variant and the concrete enum.
+
+def f(n: int) -> Result[int, str] {
+    if n > 0 {
+        return Result.Ok(n)
+    }
+    return Result.Err("neg")
+}
+
+def main() -> None {
+    r: Result[int, str] = f(1)
+    match r {
+        Result.Ok(v) { print(v) }
+    }
+}

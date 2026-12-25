@@ -1,0 +1,10 @@
+# Refuse-case.  One call may not borrow the same binding mutably and again.
+def bump(mut xs: Array[int, 2], ys: Array[int, 2]) -> None {
+    xs[0] = 9
+}
+
+def main() -> None {
+    mut a: Array[int, 2] = [1, 2]
+    bump(a, a)
+    print(a[0])
+}

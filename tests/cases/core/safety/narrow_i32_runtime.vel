@@ -1,0 +1,7 @@
+# Narrow-store guard: a runtime int that does not fit i32 is refused.
+def main() -> None {
+    mut v: int = 3000000000
+    mut x: i32 = 0
+    x = v
+    print(x)
+}

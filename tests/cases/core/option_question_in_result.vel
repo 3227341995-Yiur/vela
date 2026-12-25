@@ -1,0 +1,16 @@
+# Refuse-case.  Claim: `?` on an Option belongs in an Option-returning
+# function; propagating it from a Result-returning function is refused (there is
+# no implicit conversion between the two families).
+
+def g() -> Option[int] {
+    return Option.Some(1)
+}
+
+def h() -> Result[int, str] {
+    v: int = g()?
+    return Result.Ok(v)
+}
+
+def main() -> None {
+    print(1)
+}

@@ -1,0 +1,13 @@
+# Refuse-case.  A parameter is a borrow, not an owned value: a non-Copy
+# parameter cannot be moved into a local (which would let a shared parameter
+# mutate the caller's storage through a `mut` local).
+def leak(a: Array[int, 3]) -> None {
+    mut b: Array[int, 3] = a
+    b[0] = 99
+}
+
+def main() -> None {
+    mut a: Array[int, 3] = [1, 2, 3]
+    leak(a)
+    print(a[0])
+}

@@ -1,0 +1,2 @@
+vela: panic: integer overflow (subtraction)
+  at tests/cases/core/safety/overflow_sub_runtime.vel:5

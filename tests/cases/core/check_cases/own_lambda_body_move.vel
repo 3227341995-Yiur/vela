@@ -1,0 +1,10 @@
+# Refuse-case.  A lambda body is a function of its own, and the ownership pass
+# checks it like any other: a moved capture may not be read again.
+def main() -> None {
+    mut src: Array[int, 2] = [1, 2]
+    f: () -> int = lambda() -> int {
+        mut b: Array[int, 2] = src
+        return src[0]
+    }
+    print(f())
+}

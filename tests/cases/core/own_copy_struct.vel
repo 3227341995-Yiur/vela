@@ -1,0 +1,19 @@
+# A struct whose fields are all Copy is Copy: binding it to another name copies
+# it, and the two values are independent.
+#
+# Expected stdout, byte for byte:
+#     1 11
+struct Counter {
+    pub v: int
+
+    pub def bump(mut self: Counter, k: int) -> None {
+        self.v = self.v + k
+    }
+}
+
+def main() -> None {
+    mut a: Counter = Counter(1)
+    mut b: Counter = a
+    b.bump(10)
+    print(a.v, b.v)
+}

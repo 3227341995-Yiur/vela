@@ -1,0 +1,9 @@
+# Refuse-case.  Re-initialising a moved array binding transfers another array
+# binding's handle; a fresh array literal is not a handle transfer and must be
+# refused by the front end rather than panicking in a back end.
+def main() -> None {
+    mut a: Array[int, 3] = [1, 2, 3]
+    mut b: Array[int, 3] = a
+    a = [4, 5, 6]
+    print(a[0], b[0])
+}

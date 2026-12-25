@@ -297,6 +297,11 @@ int64_t vshim_type_size(int64_t module, int64_t type);
  * message, past `VSHIM_MAX_PARAMS`. */
 int64_t vshim_sig_begin(int64_t module, int64_t return_type);
 int32_t vshim_sig_param(int64_t signature, int64_t parameter_type);
+/* Mark the signature being built as variadic before finishing it.  This is an
+ * ABI shape for C variadic entry points (for example printf), not a Vela
+ * language feature: callers still build and type-check every explicit
+ * argument at the call site. */
+int32_t vshim_sig_vararg(int64_t signature);
 int64_t vshim_sig_finish(int64_t signature);
 int32_t vshim_sig_abandon(int64_t signature);
 
@@ -596,6 +601,22 @@ int64_t vshim_call_indirect(int64_t arguments, int64_t function_type,
 /* Run LLVM's verifier over the module.  `VSHIM_OK`, or `VSHIM_ERR_VERIFY` with the
  * verifier's own message. */
 int32_t vshim_verify(int64_t module);
+
+/* Run LLVM's standard `default<O2>` pipeline over the module in place.
+ *
+ * The emitter writes direct IR: every source operator is its own instruction,
+ * every local lives in an alloca, and the only tests are the explicit language
+ * checks.  This is the release pipeline that removes the bookkeeping while
+ * leaving those checks intact (they are ordinary control flow, not assumptions).
+ * It verifies the module first, so malformed input is a sentence rather than an
+ * assertion inside a pass, and the caller verifies after it (ll_emit_ir and
+ * vshim_emit_object both do) before reading or writing the result.
+ *
+ * Returns `VSHIM_OK`, `VSHIM_ERR_ARG` for a bad handle, `VSHIM_ERR_STATE` when
+ * there is no target machine, `VSHIM_ERR_VERIFY` if the module does not verify,
+ * or `VSHIM_ERR_LLVM` with LLVM's own failure message.  Deterministic for a
+ * given module. */
+int32_t vshim_optimize_module(int64_t module);
 
 /* Verify, then write a COFF object for the host to `path`.  The path is the
  * caller's decision and the caller's scratch directory: nothing in this layer ever
