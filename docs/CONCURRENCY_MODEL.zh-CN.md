@@ -128,6 +128,9 @@ count > 0 时从 head 取值、推进 head、减少 count 并 `wake_one(not_full
 
 `extern c` 的既有编译器限制仍然是标量参数/返回值，`str` 仅作为输入；函数值
 传给整数参数是现有线程 trampoline 的窄口，仍不是经过审计的通用回调能力。
-普通模块仍能声明 `extern c`，编译器也尚未实现显式的 `unsafe`/能力标注或
-对这些 OS 句柄的静态隔离。因此本轮**没有**声称 FFI 边界已安全化，只把新增
-平台动作限制在上述五个最小操作，并把语言层逻辑留在 Vela 中。
+本轮当时的 main 上普通模块仍能声明 `extern c`；此后 task-13 的 `unsafe` 边界切片
+（worktree `team/ffi`，见 [FFI_BOUNDARY.zh-CN.md](FFI_BOUNDARY.zh-CN.md)）把声明
+改成 `unsafe extern c def`、把 extern 调用限制在 `unsafe def` / `unsafe { ... }`
+上下文，本模块的 `vela_lock_*`/`vela_cond_*` 声明与包装函数已迁移为该写法（公开
+签名与行为不变）。OS 句柄仍只是 `int`：类型化句柄、生命周期与资源契约仍缺，
+因此**仍然没有**声称 FFI 边界已完整安全化。

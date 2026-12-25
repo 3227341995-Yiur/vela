@@ -8,12 +8,14 @@
 # `strlen` is the CRT's, so this exercises the boundary without any OS window:
 # `strlen("hello")` must be 5, and a string built at run time (`concat`) must cross
 # the same way -- a literal and a heap string are different buffers.
-extern c def strlen(s: str) -> int
+unsafe extern c def strlen(s: str) -> int
 
 def main() -> None {
-    print(strlen("hello"))
-    mut s: str = "hel"
-    s = concat(s, "lo again")
-    print(strlen(s))
-    print(s)
+    unsafe {
+        print(strlen("hello"))
+        mut s: str = "hel"
+        s = concat(s, "lo again")
+        print(strlen(s))
+        print(s)
+    }
 }

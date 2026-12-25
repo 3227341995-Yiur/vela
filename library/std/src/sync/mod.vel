@@ -17,48 +17,60 @@
 
 import std.mem as mem
 
-extern c def vela_lock_new() -> int
-extern c def vela_lock_enter(lock: int) -> int
-extern c def vela_lock_leave(lock: int) -> int
-extern c def vela_lock_free(lock: int) -> int
-extern c def vela_cond_new() -> int
-extern c def vela_cond_free(cond: int) -> int
-extern c def vela_cond_wait(cond: int, lock: int) -> int
-extern c def vela_cond_wake_one(cond: int) -> int
-extern c def vela_cond_wake_all(cond: int) -> int
+unsafe extern c def vela_lock_new() -> int
+unsafe extern c def vela_lock_enter(lock: int) -> int
+unsafe extern c def vela_lock_leave(lock: int) -> int
+unsafe extern c def vela_lock_free(lock: int) -> int
+unsafe extern c def vela_cond_new() -> int
+unsafe extern c def vela_cond_free(cond: int) -> int
+unsafe extern c def vela_cond_wait(cond: int, lock: int) -> int
+unsafe extern c def vela_cond_wake_one(cond: int) -> int
+unsafe extern c def vela_cond_wake_all(cond: int) -> int
 
 # A mutex handle is an OS critical section.  Zero is the failure value returned
 # by `mutex_new`; every other operation on zero answers False.  The current
 # Windows object is reentrant, but the API should be used with non-recursive
 # discipline so a future platform implementation can keep the same contract.
 pub def mutex_new() -> int {
-    return vela_lock_new()
+    unsafe {
+        return vela_lock_new()
+    }
 }
 
 pub def mutex_lock(m: int) -> bool {
-    return vela_lock_enter(m) != 0
+    unsafe {
+        return vela_lock_enter(m) != 0
+    }
 }
 
 pub def mutex_unlock(m: int) -> bool {
-    return vela_lock_leave(m) != 0
+    unsafe {
+        return vela_lock_leave(m) != 0
+    }
 }
 
 # The caller must own the mutex and must not have another thread waiting on or
 # using the mutex.  A held mutex or live waiter is a caller bug, not a state
 # this wrapper can repair.
 pub def mutex_free(m: int) -> bool {
-    return vela_lock_free(m) != 0
+    unsafe {
+        return vela_lock_free(m) != 0
+    }
 }
 
 # A condition variable must be paired with the mutex passed to wait.  All waits
 # are infinite and predicate-checked; notifications are hints and can be lost
 # when no thread is waiting, which is why the predicate is the source of truth.
 pub def condvar_new() -> int {
-    return vela_cond_new()
+    unsafe {
+        return vela_cond_new()
+    }
 }
 
 pub def condvar_free(cv: int) -> bool {
-    return vela_cond_free(cv) != 0
+    unsafe {
+        return vela_cond_free(cv) != 0
+    }
 }
 
 # Atomically releases `m`, blocks until notified, and reacquires `m` before
@@ -67,18 +79,24 @@ pub def condvar_free(cv: int) -> bool {
 # if it believes the wait returned with it held (Windows reacquires on normal
 # and error returns, but a false result is a program error and should unwind).
 pub def condvar_wait(cv: int, m: int) -> bool {
-    return vela_cond_wait(cv, m) != 0
+    unsafe {
+        return vela_cond_wait(cv, m) != 0
+    }
 }
 
 # Wake one waiter or all waiters.  A notification made while holding the mutex
 # is not lost for an already-waiting thread; a notification before any waiter
 # arrives is not remembered.
 pub def condvar_wake_one(cv: int) -> bool {
-    return vela_cond_wake_one(cv) != 0
+    unsafe {
+        return vela_cond_wake_one(cv) != 0
+    }
 }
 
 pub def condvar_wake_all(cv: int) -> bool {
-    return vela_cond_wake_all(cv) != 0
+    unsafe {
+        return vela_cond_wake_all(cv) != 0
+    }
 }
 
 # Outcomes name whether the operation changed the queue, would block, or the

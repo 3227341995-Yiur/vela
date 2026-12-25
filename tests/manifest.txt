@@ -470,3 +470,15 @@ run           async_pipeline                          examples/async_pipeline.ve
 run           str_library                             examples/str.vel
 refuse        fmt_refuse_no_display                   tests/cases/core/check_cases/fmt_refuse_no_display.vel
 refuse        std_private_text                        tests/cases/core/check_cases/std_private_text.vel
+
+# --- FFI safety boundary (task-13: unsafe) ---
+run           unsafe_block_ok                           tests/cases/core/unsafe_block_ok.vel
+run           unsafe_def_ok                             tests/cases/core/unsafe_def_ok.vel
+native        unsafe_ffi_ok                             tests/cases/core/unsafe_ffi_ok.vel
+refuse        unsafe_extern_call_outside                tests/cases/core/check_cases/unsafe_extern_call_outside.vel
+refuse        unsafe_def_call_outside                   tests/cases/core/check_cases/unsafe_def_call_outside.vel
+refuse        unsafe_extern_value                       tests/cases/core/check_cases/unsafe_extern_value.vel
+refuse        unsafe_def_value                          tests/cases/core/check_cases/unsafe_def_value.vel
+refuse        unsafe_old_extern_decl                    tests/cases/core/check_cases/unsafe_old_extern_decl.vel
+refuse        unsafe_def_method                         tests/cases/core/check_cases/unsafe_def_method.vel
+refuse        unsafe_lambda_body                        tests/cases/core/check_cases/unsafe_lambda_body.vel

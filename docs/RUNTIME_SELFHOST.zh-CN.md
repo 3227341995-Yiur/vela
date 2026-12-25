@@ -350,7 +350,7 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   3. 再删除整个 `build/`，用最终入库种子从零构建：`RESULT: ok`，fixpoint
      **40,349,924 字节逐字节相同**；完整套件再次 **419 passed / 0 failed
      （419 checks，790 captures）**，含 `selfhost_fixpoint`。
-- `tools/check-repository.ps1`：`846 tracked files, limit 5 MB ... RESULT: ok`
+- `tools/check-repository.ps1`：`871 tracked files, limit 5 MB ... RESULT: ok`
   （除唯一原生种子资产外无二进制/生成物入库）。
 - 说明：刚重建的 `build/vela.exe` 与种子来源的旧第 2 代 exe 文件哈希不同（lld
   每次链接写入 PE 时间戳/非确定字节；体积同为 6,355,968 字节），两代编译器生成
@@ -360,14 +360,11 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
 - 种子仍是 2.1MB 的预编译二进制资产。它不再是 C，但"真正最小 seed"（只含编译
   编译器所需子集的最小 Vela 引导编译器、或按需裁剪/可审计的小种子）尚未做；下一步
   计划是以当前 LLVM 构建种子为基线定义最小种子语言子集与体积/构建时间目标。
-- C runtime/shim 语义仍在并被 MSVC `cl` 编译：`runtime/vela_llvm_runtime.c`
-  （361 行，12 个 `vela_llvm_*` 导出：arena_alloc/runtime_init/set_args/arg/argc/
-  env/now、read_text/write_text、run_command、file_remove/file_rename；另有 29 个
-  raw `vela_*` 导出：memory/thread/lock/cond/future/args/dispatch），
-  `runtime/vela_runtime.h`（1556 行 static 语义 helper），
-  `runtime/vela_llvm_shim.c/.h`（约 3787 行 C，LLVM-C 绑定）。下一步继续把语言
-  语义导出迁入 LLVM 生成码（例如 args/env/now 或文件/进程 IO 家族）直至 C 只剩
-  OS/CRT ABI。
+- C runtime/shim 语义仍在并被 MSVC `cl` 编译。当时（本轮之前）是
+  `runtime/vela_llvm_runtime.c` 764 行、12 个 `vela_llvm_*` 导出 + 33 个 raw
+  `vela_*` 导出（memory 7、thread/lock/condvar 12、async/Promise executor 14），
+  `runtime/vela_runtime.h` 1556 行 static 语义 helper，`runtime/vela_llvm_shim.c/.h`
+  约 3787 行 C；本轮把 memory 7 导出迁走并清理死 helper，见下一节。
 - 构建工具链仍依赖 PowerShell 脚本、MSVC Build Tools（现在只编 C 对象）与 LLVM
   包（运行时加载 74MB `LLVM-C.dll`、`lld-link`、头文件）；尚无完全 Vela 的构建
   驱动与打包。
@@ -376,15 +373,13 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
 
 ## 配套事实
 
-- 本轮重建后 `runtime/vela_llvm_runtime.c` 361 行、`vela_llvm_*` 导出 12 个
-  （`llvm-nm --defined-only --extern-only build/vela_llvm_runtime.obj` 验证）。
-  另有 29 个 raw `vela_*` 导出：memory（alloc/release/load/store/copy）、
-  thread/lock/cond/future/args/dispatch；其中 5 个 `vela_cond_*` 只做 Win32
-  条件变量 ABI 映射。`runtime/vela_runtime.h` 1556 行，
-  `vela_llvm_shim.c/.h` 合计 3787 行。bootstrap 资产（2026-12-26 起）是
-  `compiler/bootstrap/vela-seed.exe.gz` 2,108,746 字节（解压后 6,355,968 字节的
-  LLVM 构建编译器）；`compiler/bootstrap/vela.c`（1,932,946 字节 / 29,851 行）
-  已删除。
+- 最新重建（2026-12-26 memory helper 切片后）`runtime/vela_llvm_runtime.c` 718 行，
+  `vela_llvm_*` 导出 12 个、raw `vela_*` 导出 26 个
+  （`llvm-nm --defined-only --extern-only build/vela_llvm_runtime.obj` 验证）；
+  `runtime/vela_runtime.h` 1269 行（净删 287 行死 legacy static helper），
+  `vela_llvm_shim.c/.h` 合计 3787 行。bootstrap 资产是
+  `compiler/bootstrap/vela-seed.exe.gz`（见下节与 memory 切片节的最新值）；
+  `compiler/bootstrap/vela.c`（1,932,946 字节 / 29,851 行）已删除。
 - 这轮**没有**完成 C 运行时移除，也没有提交网络实现；已提交的 `bytes`/
   `encoding`/`path` 是 Vela 源码基础模块，仍调用现有内建，不能当作运行时自举
   完成。去 C 导出目前完成 bool 文本、字符串相等、abs/移位、floor 除法取余、
@@ -394,9 +389,76 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   三个死导出；此前迁移 `intern`/`interned` 两个导出，本轮再删掉七个整数/布尔/
   分隔符输出导出；本轮再迁移六个字符串/浮点/警告输出导出。当前剩余 12 个
   `vela_llvm_*` 导出只有 arena_alloc、runtime_init、set_args、arg/argc、env/now、
-  read_text/write_text、run_command、file_remove/file_rename；另有 29 个 raw
-  导出。本轮新增的五个条件变量适配只做 Win32 ABI 映射。字符串分配/拼接/切片/
+  read_text/write_text、run_command、file_remove/file_rename；raw 导出最新为 26 个
+  （见 memory 切片节）。五个条件变量适配只做 Win32 ABI 映射。字符串分配/拼接/切片/
   字节索引/整数文本和输出格式化已经迁到 Vela 后端，不再列为待办。网络只有数值
   IPv4 的阻塞 TCP 起步，同步已有互斥锁/条件变量/有界 word 通道；但没有静态
   Send/Sync、类型化通道与所有权；成熟容器、日期时间、错误体系等 stdlib 缺口
   仍远未补齐。
+
+## 内存原语去 C 导出：raw memory helpers 迁入 LLVM 生成码（task-17 下一增量，2026-12-26）
+
+### 迁移范围与语义
+- `library/std/src/mem/mod.vel` 的 7 个 `extern c` 原语由 `runtime/vela_llvm_runtime.c`
+  导出迁为 LLVM 后端每模块生成的 internal 函数 `vl$mem_alloc` / `vl$mem_release` /
+  `vl$mem_load_i64` / `vl$mem_store_i64` / `vl$mem_load_u8` / `vl$mem_store_u8` /
+  `vl$mem_copy`（`ll_emit_mem_helpers` / `ll_mem_helper_body`），语义与原 C 包装完全一致：
+  - `vela_alloc(n)`：`n <= 0` 返回 0；否则 `malloc(n)` 转整数地址（UCRT `malloc`）。
+  - `vela_release(p)`：`p == 0` 不做事；否则 `free`（UCRT `free`）；总返回 0。
+  - `vela_load_i64(p)` / `vela_load_u8(p)`：`p == 0` 返回 0；否则直接 LLVM load（u8 零扩展）。
+  - `vela_store_i64(p,v)` / `vela_store_u8(p,v)`：`p == 0` 返回 0；否则存 i64 / 截低 8 位后
+    store i8，返回 1。
+  - `vela_copy(dst,src,n)`：任一侧为 0 或 `n <= 0` 返回 0；否则 UCRT `memmove`（可重叠），
+    返回 dst。
+- LLVM 后端在 `ll_call_expr` 对 extern-c callee 按符号名（`ll_fn_name`）把上述 7 个名字
+  重定向到生成的 helper；不再声明/链接 C 侧 `vela_alloc` 等符号。调用点是 `std.mem` 的
+  `extern c` 声明以及直接声明它们的外部程序（如 `tests/cases/core/addr_of_element.vel`），
+  两者都走同一名字重定向。helper 的选择由 `op` 参数（0..6）完成，每模块各生成一份。
+- 仅剩的 UCRT 外部调用是 `malloc`/`free`/`memmove`（无新增 C runtime 符号、无 wrapper
+  改名）。`runtime/vela_llvm_runtime.c` 删除这 7 个导出与对应注释块，文件 764→718 行、
+  28,054→27,081 字节；`#define VELA_NO_MEM_WRAPPERS` 随之移除。
+- **顺带清理死 legacy static helper**（`runtime/vela_runtime.h`）：
+  - 删除 raw-memory 的 C 副本（`#ifndef VELA_NO_MEM_WRAPPERS` 块，75 行；旧 C 后端
+    路径，现已无调用方）；
+  - 删除旧 async/args/dispatch 实现（`vela_future_rec`、`vela_future_body`、
+    `vela_impl_args_new/set`、`vela_args0..4`、`vela_impl_args_free`、`vela_impl_disp0..4`、
+    `vela_impl_future_start`、`vela_impl_future_wait`，197 行）与 `VELA_NO_THREAD_WRAPPERS`
+    下的同名 wrapper（`vela_future_start/wait`、`vela_args_new/free`、`vela_disp0..4`，
+    15 行）——新 Promise executor（`vela_async_start` 等）已取代它们，仓库无引用；
+  - 头文件 1556→1269 行、61,284→51,745 字节（净 -287 行）。保留仍被
+    `vela_llvm_runtime.c` 调用/导出的 thread/lock/condvar/cpu_count static 实现与 wrapper。
+
+### 导出计数（`llvm-nm --defined-only --extern-only build\vela_llvm_runtime.obj`）
+- 之前：`vela_llvm_*` 12 个；raw `vela_*` 33 个。
+- 之后：`vela_llvm_*` 12 个（未动：arena_alloc/runtime_init/set_args/arg/argc/env/now/
+  read_text/write_text/run_command/file_remove/file_rename）；raw `vela_*` **26 个**
+  （删 7：alloc/release/load_i64/store_i64/load_u8/store_u8/copy）。26 个 = thread/lock/
+  condvar/cpu_count 12 个 + async/Promise executor 14 个。
+- `runtime/vela_llvm_runtime.c` 718 行；`runtime/vela_runtime.h` 1269 行；
+  `vela_llvm_shim.c/.h` 3046+741=3787 行不变。生成 IR 中 `vela_alloc` 等 7 个旧符号
+  不应再出现（`llvm-nm` 的 obj 导出清单与测试均无它们）。
+
+### 构建/测试证据
+- 先合并 main `81ef816`（async、strings/text/IO、新种子）得到 merge `089873d`（无冲突）。
+- 修改后端后以旧种子构建：`tools/build.ps1` → `RESULT: ok`，LLVM IR fixpoint
+  **43,404,921 字节逐字节相同**（`emit-llvm` 打印 O2 后 IR：编译器自身不调用
+  std.mem，新增的 internal `vl$mem_*` 被优化掉，故两代 IR 仍一致）。
+- 按版本耦合流程把刚构建的 stage2 `build/compiler.exe`（6,805,504 字节，SHA256
+  `D6F0163588893338219F57A06C9E121A070784D532ACABEE2C39CC8D8AE5278E`）作为 interim
+  seed 压缩写回，再跑 `tools/build.ps1 -RegenerateSeed`：fixpoint 43,404,921 字节一致，
+  日志 `regenerated native bootstrap seed (2249855 bytes)`；最终入库种子
+  `compiler/bootstrap/vela-seed.exe.gz` 2,249,855 字节，SHA256
+  `2B22F44842B415A3D0FC6825F641F062925C13DA29BB50641BEBA277B0E027AF`。
+- 定向：`mem_library`（compiled）通过；`addr_of_element`（直接 extern-c
+  `vela_store_i64`）通过。
+- `tests/run.ps1 -UpdateDigests -Quiet`：摘要锁只更新 `lex vm` / `parse vm` 两行
+  （linked compiler source 的 lexer/parser 摘要随 `llvm_backend.vel` 变化）；
+  随后完整套件 **430 passed / 0 failed（430 checks，816 captures）**，含
+  `selfhost_fixpoint (generation 2 reproduces the LLVM IR byte for byte)`。
+- IR 检查：`build/vela.exe emit-llvm examples/mem.vel` 的产物中旧 7 个
+  `vela_alloc/.release/.load_i64/.store_i64/.load_u8/.store_u8/.copy` 符号出现
+  0 次；外部只剩 UCRT `malloc`/`free`（`declare`）与 `llvm.memmove` 内建；
+  helper 被 O2 内联（可见 `vl$mem_alloc`/`vl$mem_release`/`vl$mem_copy` 内联块
+  标签，load/store 折成普通访存）。
+- `tools/check-repository.ps1`：`871 tracked files, limit 5 MB ... RESULT: ok`
+  （唯一 tracked 二进制仍是原生种子）。

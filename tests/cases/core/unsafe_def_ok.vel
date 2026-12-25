@@ -1,0 +1,29 @@
+# task-13: `unsafe def` -- an unsafe function.  Its whole body is an unsafe
+# context and a call to it needs one; a safe function is still callable from
+# everywhere, including from inside an unsafe function.
+unsafe def bump(x: int) -> int {
+    return x + 1
+}
+
+unsafe def twice(x: int) -> int {
+    # inside an unsafe def the capability is already in hand: no block needed
+    return bump(x) + bump(x)
+}
+
+def safe_double(x: int) -> int {
+    return x * 2
+}
+
+unsafe def with_safe(x: int) -> int {
+    # a safe function can be called from an unsafe one like from anywhere else
+    return safe_double(bump(x))
+}
+
+def main() -> None {
+    print("safe", safe_double(3))
+    unsafe {
+        print("bump", bump(1))
+        print("twice", twice(4))
+        print("with_safe", with_safe(5))
+    }
+}

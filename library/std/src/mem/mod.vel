@@ -13,32 +13,38 @@
 # negative count are checked, an out-of-range index is not and cannot be.
 #
 # They are `extern c` wrappers rather than the CRT's own `malloc`, and that is not taste:
-# a Vela program that declares `extern c def malloc(n: int) -> int` collides with the
+# a Vela program that declares `unsafe extern c def malloc(n: int) -> int` collides with the
 # <stdlib.h> prototype in the generated C ("'malloc': 'int64_t (int64_t)' differs in levels
 # of indirection from 'void *(size_t)'").  The runtime carries the cast.
-extern c def vela_alloc(n: int) -> int
-extern c def vela_release(p: int) -> int
-extern c def vela_load_i64(p: int) -> int
-extern c def vela_store_i64(p: int, v: int) -> int
-extern c def vela_load_u8(p: int) -> int
-extern c def vela_store_u8(p: int, v: int) -> int
-extern c def vela_copy(dst: int, src: int, n: int) -> int
+unsafe extern c def vela_alloc(n: int) -> int
+unsafe extern c def vela_release(p: int) -> int
+unsafe extern c def vela_load_i64(p: int) -> int
+unsafe extern c def vela_store_i64(p: int, v: int) -> int
+unsafe extern c def vela_load_u8(p: int) -> int
+unsafe extern c def vela_store_u8(p: int, v: int) -> int
+unsafe extern c def vela_copy(dst: int, src: int, n: int) -> int
 
 # A block of `n` bytes, or 0 when the host refuses.  0 is the only failure this can
 # report, so a caller checks it once instead of trusting an exception that does not exist.
 pub def block(n: int) -> int {
-    return vela_alloc(n)
+    unsafe {
+        return vela_alloc(n)
+    }
 }
 
 pub def release(p: int) -> bool {
-    return vela_release(p) == 0
+    unsafe {
+        return vela_release(p) == 0
+    }
 }
 
 pub def load_i64(p: int, offset: int) -> int {
     if offset < 0 {
         return 0
     }
-    return vela_load_i64(p + offset)
+    unsafe {
+        return vela_load_i64(p + offset)
+    }
 }
 
 # True when the word was written.
@@ -46,26 +52,34 @@ pub def store_i64(p: int, offset: int, v: int) -> bool {
     if offset < 0 {
         return False
     }
-    return vela_store_i64(p + offset, v) != 0
+    unsafe {
+        return vela_store_i64(p + offset, v) != 0
+    }
 }
 
 pub def load_byte(p: int, offset: int) -> int {
     if offset < 0 {
         return 0
     }
-    return vela_load_u8(p + offset)
+    unsafe {
+        return vela_load_u8(p + offset)
+    }
 }
 
 pub def store_byte(p: int, offset: int, v: int) -> bool {
     if offset < 0 {
         return False
     }
-    return vela_store_u8(p + offset, v) != 0
+    unsafe {
+        return vela_store_u8(p + offset, v) != 0
+    }
 }
 
 # Copies `n` bytes from `src` to `dst`; the destination, or 0 when it could not.
 pub def copy(dst: int, src: int, n: int) -> int {
-    return vela_copy(dst, src, n)
+    unsafe {
+        return vela_copy(dst, src, n)
+    }
 }
 
 # Fills `n` bytes with one value, one store at a time: a `memset` wrapper would be one

@@ -8,27 +8,29 @@
 #   * a name that does not exist returns 0, which is the negative half;
 #   * `GetSystemMetrics` is user32's and `CreateCompatibleDC` is gdi32's, so the
 #     two import libraries the driver links are both exercised.
-extern c def GetModuleHandleA(name: str) -> int
-extern c def GetSystemMetrics(index: i32) -> i32
-extern c def CreateCompatibleDC(dc: int) -> int
+unsafe extern c def GetModuleHandleA(name: str) -> int
+unsafe extern c def GetSystemMetrics(index: i32) -> i32
+unsafe extern c def CreateCompatibleDC(dc: int) -> int
 
 def main() -> None {
-    h: int = GetModuleHandleA("kernel32.dll")
-    if h == 0 {
-        print("the text did not reach GetModuleHandleA")
-        return
+    unsafe {
+        h: int = GetModuleHandleA("kernel32.dll")
+        if h == 0 {
+            print("the text did not reach GetModuleHandleA")
+            return
+        }
+        if GetModuleHandleA("no-such-module-xyz-vela.dll") != 0 {
+            print("a name that does not exist still found a module")
+            return
+        }
+        if GetSystemMetrics(0) <= 0 {
+            print("user32 did not answer")
+            return
+        }
+        if CreateCompatibleDC(0) == 0 {
+            print("gdi32 did not answer")
+            return
+        }
+        print("windows api ok")
     }
-    if GetModuleHandleA("no-such-module-xyz-vela.dll") != 0 {
-        print("a name that does not exist still found a module")
-        return
-    }
-    if GetSystemMetrics(0) <= 0 {
-        print("user32 did not answer")
-        return
-    }
-    if CreateCompatibleDC(0) == 0 {
-        print("gdi32 did not answer")
-        return
-    }
-    print("windows api ok")
 }

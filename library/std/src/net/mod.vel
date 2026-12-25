@@ -19,24 +19,24 @@ import std.mem as mem
 import std.bytes as bytes
 import std.str as str
 
-extern c def WSAStartup(version: i32, data: int) -> i32
-extern c def WSACleanup() -> i32
-extern c def WSAGetLastError() -> i32
-extern c def socket(af: i32, kind: i32, protocol: i32) -> int
-extern c def connect(s: int, name: int, name_len: i32) -> i32
-extern c def bind(s: int, name: int, name_len: i32) -> i32
-extern c def listen(s: int, backlog: i32) -> i32
-extern c def accept(s: int, name: int, name_len: int) -> int
-extern c def getsockname(s: int, name: int, name_len: int) -> i32
-extern c def closesocket(s: int) -> i32
-extern c def send(s: int, buf: str, length: i32, flags: i32) -> i32
-extern c def recv(s: int, buf: int, length: i32, flags: i32) -> i32
-extern c def sendto(s: int, buf: str, length: i32, flags: i32, to: int, to_len: i32) -> i32
-extern c def recvfrom(s: int, buf: int, length: i32, flags: i32, from: int, from_len: int) -> i32
-extern c def setsockopt(s: int, level: i32, optname: i32, optval: int, optlen: i32) -> i32
-extern c def inet_pton(family: i32, text: str, out: int) -> i32
-extern c def getaddrinfo(name: str, service: int, hints: int, result: int) -> i32
-extern c def freeaddrinfo(result: int) -> None
+unsafe extern c def WSAStartup(version: i32, data: int) -> i32
+unsafe extern c def WSACleanup() -> i32
+unsafe extern c def WSAGetLastError() -> i32
+unsafe extern c def socket(af: i32, kind: i32, protocol: i32) -> int
+unsafe extern c def connect(s: int, name: int, name_len: i32) -> i32
+unsafe extern c def bind(s: int, name: int, name_len: i32) -> i32
+unsafe extern c def listen(s: int, backlog: i32) -> i32
+unsafe extern c def accept(s: int, name: int, name_len: int) -> int
+unsafe extern c def getsockname(s: int, name: int, name_len: int) -> i32
+unsafe extern c def closesocket(s: int) -> i32
+unsafe extern c def send(s: int, buf: str, length: i32, flags: i32) -> i32
+unsafe extern c def recv(s: int, buf: int, length: i32, flags: i32) -> i32
+unsafe extern c def sendto(s: int, buf: str, length: i32, flags: i32, to: int, to_len: i32) -> i32
+unsafe extern c def recvfrom(s: int, buf: int, length: i32, flags: i32, from: int, from_len: int) -> i32
+unsafe extern c def setsockopt(s: int, level: i32, optname: i32, optval: int, optlen: i32) -> i32
+unsafe extern c def inet_pton(family: i32, text: str, out: int) -> i32
+unsafe extern c def getaddrinfo(name: str, service: int, hints: int, result: int) -> i32
+unsafe extern c def freeaddrinfo(result: int) -> None
 
 pub enum StartupResult {
     Started(context: int)
@@ -75,271 +75,299 @@ pub enum ResolveResult {
 }
 
 pub def last_error() -> int {
-    return to_int(WSAGetLastError())
+    unsafe {
+        return to_int(WSAGetLastError())
+    }
 }
 
 # AF_INET = 2, SOCK_STREAM = 1, IPPROTO_TCP = 6.
 def make_socket() -> int {
-    return socket(2, 1, 6)
+    unsafe {
+        return socket(2, 1, 6)
+    }
 }
 
 # Fills a 16-byte `sockaddr_in` in host memory: family (little endian), port
 # (network byte order), then inet_pton writes the four IPv4 bytes.
 def prepare_addr(p: int, address: str, port: int) -> bool {
-    if p == 0 or port < 0 or port > 65535 {
-        return False
+    unsafe {
+        if p == 0 or port < 0 or port > 65535 {
+            return False
+        }
+        if not mem.fill(p, 16, 0) {
+            return False
+        }
+        if not mem.store_byte(p, 0, 2) or not mem.store_byte(p, 1, 0) {
+            return False
+        }
+        if not mem.store_byte(p, 2, (port >> 8) & 255) {
+            return False
+        }
+        if not mem.store_byte(p, 3, port & 255) {
+            return False
+        }
+        ok: i32 = inet_pton(2, address, p + 4)
+        return ok == 1
     }
-    if not mem.fill(p, 16, 0) {
-        return False
-    }
-    if not mem.store_byte(p, 0, 2) or not mem.store_byte(p, 1, 0) {
-        return False
-    }
-    if not mem.store_byte(p, 2, (port >> 8) & 255) {
-        return False
-    }
-    if not mem.store_byte(p, 3, port & 255) {
-        return False
-    }
-    ok: i32 = inet_pton(2, address, p + 4)
-    return ok == 1
 }
 
 # WSAStartup(0x0202) once; the returned block is the WSAData storage and the
 # context every later call is given back on shutdown.
 pub def startup() -> StartupResult {
-    data: int = mem.block(512)
-    if data == 0 {
-        return StartupFailed(-1)
+    unsafe {
+        data: int = mem.block(512)
+        if data == 0 {
+            return StartupFailed(-1)
+        }
+        rc: i32 = WSAStartup(514, data)
+        if rc != 0 {
+            mem.release(data)
+            return StartupFailed(rc)
+        }
+        return Started(data)
     }
-    rc: i32 = WSAStartup(514, data)
-    if rc != 0 {
-        mem.release(data)
-        return StartupFailed(rc)
-    }
-    return Started(data)
 }
 
 pub def shutdown(context: int) -> int {
-    if context == 0 {
-        return -1
+    unsafe {
+        if context == 0 {
+            return -1
+        }
+        rc: i32 = WSACleanup()
+        mem.release(context)
+        return to_int(rc)
     }
-    rc: i32 = WSACleanup()
-    mem.release(context)
-    return to_int(rc)
 }
 
 # Bind and listen on a numeric IPv4 address.  Port 0 asks the OS for an
 # ephemeral port; read it with `local_port(listener)`.  A failed call releases
 # its own address block and returns the Winsock error code.
 pub def tcp_listen(address: str, port: int, backlog: int) -> SocketResult {
-    if port < 0 or port > 65535 or backlog < 1 or backlog > 2147483647 {
-        return SocketFailed(10022)
-    }
-    addr: int = mem.block(16)
-    if addr == 0 {
-        return SocketFailed(-1)
-    }
-    if not prepare_addr(addr, address, port) {
+    unsafe {
+        if port < 0 or port > 65535 or backlog < 1 or backlog > 2147483647 {
+            return SocketFailed(10022)
+        }
+        addr: int = mem.block(16)
+        if addr == 0 {
+            return SocketFailed(-1)
+        }
+        if not prepare_addr(addr, address, port) {
+            mem.release(addr)
+            return SocketFailed(10022)
+        }
+        s: int = make_socket()
+        if s == -1 {
+            err: i32 = WSAGetLastError()
+            mem.release(addr)
+            return SocketFailed(err)
+        }
+        name_len: i32 = 16
+        mut b32: i32 = backlog
+        if bind(s, addr, name_len) != 0 {
+            err: i32 = WSAGetLastError()
+            closesocket(s)
+            mem.release(addr)
+            return SocketFailed(err)
+        }
+        if listen(s, b32) != 0 {
+            err: i32 = WSAGetLastError()
+            closesocket(s)
+            mem.release(addr)
+            return SocketFailed(err)
+        }
         mem.release(addr)
-        return SocketFailed(10022)
+        return Opened(s)
     }
-    s: int = make_socket()
-    if s == -1 {
-        err: i32 = WSAGetLastError()
-        mem.release(addr)
-        return SocketFailed(err)
-    }
-    name_len: i32 = 16
-    mut b32: i32 = backlog
-    if bind(s, addr, name_len) != 0 {
-        err: i32 = WSAGetLastError()
-        closesocket(s)
-        mem.release(addr)
-        return SocketFailed(err)
-    }
-    if listen(s, b32) != 0 {
-        err: i32 = WSAGetLastError()
-        closesocket(s)
-        mem.release(addr)
-        return SocketFailed(err)
-    }
-    mem.release(addr)
-    return Opened(s)
 }
 
 # Blocking TCP connect to a numeric IPv4 address.
 pub def tcp_connect(address: str, port: int) -> SocketResult {
-    if port < 0 or port > 65535 {
-        return SocketFailed(10022)
-    }
-    addr: int = mem.block(16)
-    if addr == 0 {
-        return SocketFailed(-1)
-    }
-    if not prepare_addr(addr, address, port) {
+    unsafe {
+        if port < 0 or port > 65535 {
+            return SocketFailed(10022)
+        }
+        addr: int = mem.block(16)
+        if addr == 0 {
+            return SocketFailed(-1)
+        }
+        if not prepare_addr(addr, address, port) {
+            mem.release(addr)
+            return SocketFailed(10022)
+        }
+        s: int = make_socket()
+        if s == -1 {
+            err: i32 = WSAGetLastError()
+            mem.release(addr)
+            return SocketFailed(err)
+        }
+        name_len: i32 = 16
+        if connect(s, addr, name_len) != 0 {
+            err: i32 = WSAGetLastError()
+            closesocket(s)
+            mem.release(addr)
+            return SocketFailed(err)
+        }
         mem.release(addr)
-        return SocketFailed(10022)
+        return Opened(s)
     }
-    s: int = make_socket()
-    if s == -1 {
-        err: i32 = WSAGetLastError()
-        mem.release(addr)
-        return SocketFailed(err)
-    }
-    name_len: i32 = 16
-    if connect(s, addr, name_len) != 0 {
-        err: i32 = WSAGetLastError()
-        closesocket(s)
-        mem.release(addr)
-        return SocketFailed(err)
-    }
-    mem.release(addr)
-    return Opened(s)
 }
 
 pub def tcp_accept(listener: int) -> SocketResult {
-    s: int = accept(listener, 0, 0)
-    if s == -1 {
-        return SocketFailed(WSAGetLastError())
+    unsafe {
+        s: int = accept(listener, 0, 0)
+        if s == -1 {
+            return SocketFailed(WSAGetLastError())
+        }
+        return Opened(s)
     }
-    return Opened(s)
 }
 
 # The local port of a bound socket, or -1 when getsockname fails.
 pub def local_port(s: int) -> int {
-    if s == -1 {
-        return -1
-    }
-    addr: int = mem.block(16)
-    lenp: int = mem.block(8)
-    if addr == 0 or lenp == 0 {
-        if addr != 0 {
+    unsafe {
+        if s == -1 {
+            return -1
+        }
+        addr: int = mem.block(16)
+        lenp: int = mem.block(8)
+        if addr == 0 or lenp == 0 {
+            if addr != 0 {
+                mem.release(addr)
+            }
+            if lenp != 0 {
+                mem.release(lenp)
+            }
+            return -1
+        }
+        if not mem.store_i64(lenp, 0, 16) {
             mem.release(addr)
-        }
-        if lenp != 0 {
             mem.release(lenp)
+            return -1
         }
-        return -1
-    }
-    if not mem.store_i64(lenp, 0, 16) {
+        rc: i32 = getsockname(s, addr, lenp)
+        if rc != 0 {
+            mem.release(addr)
+            mem.release(lenp)
+            return -1
+        }
+        hi: int = mem.load_byte(addr, 2)
+        lo: int = mem.load_byte(addr, 3)
         mem.release(addr)
         mem.release(lenp)
-        return -1
+        return (hi << 8) | lo
     }
-    rc: i32 = getsockname(s, addr, lenp)
-    if rc != 0 {
-        mem.release(addr)
-        mem.release(lenp)
-        return -1
-    }
-    hi: int = mem.load_byte(addr, 2)
-    lo: int = mem.load_byte(addr, 3)
-    mem.release(addr)
-    mem.release(lenp)
-    return (hi << 8) | lo
 }
 
 # Sends at most `len(text)` bytes; a short write is reported as `Sent(count)`.
 pub def send_text(s: int, text: str) -> SendResult {
-    total: int = len(text)
-    if s == -1 or total > 2147483647 {
-        return SendFailed(10022)
+    unsafe {
+        total: int = len(text)
+        if s == -1 or total > 2147483647 {
+            return SendFailed(10022)
+        }
+        mut n32: i32 = total
+        rc: i32 = send(s, text, n32, 0)
+        if rc < 0 {
+            return SendFailed(WSAGetLastError())
+        }
+        return Sent(to_int(rc))
     }
-    mut n32: i32 = total
-    rc: i32 = send(s, text, n32, 0)
-    if rc < 0 {
-        return SendFailed(WSAGetLastError())
-    }
-    return Sent(to_int(rc))
 }
 
 # Receives one recv() chunk into a temporary block.  0 bytes means the peer
 # closed (PeerClosed); a negative recv result is a Winsock error, not empty text.
 pub def recv_text(s: int, capacity: int) -> RecvResult {
-    if s == -1 or capacity <= 0 or capacity > 2147483647 {
-        return RecvFailed(10022)
-    }
-    buf: int = mem.block(capacity)
-    if buf == 0 {
-        return RecvFailed(-1)
-    }
-    mut cap32: i32 = capacity
-    got: i32 = recv(s, buf, cap32, 0)
-    if got < 0 {
-        err: i32 = WSAGetLastError()
+    unsafe {
+        if s == -1 or capacity <= 0 or capacity > 2147483647 {
+            return RecvFailed(10022)
+        }
+        buf: int = mem.block(capacity)
+        if buf == 0 {
+            return RecvFailed(-1)
+        }
+        mut cap32: i32 = capacity
+        got: i32 = recv(s, buf, cap32, 0)
+        if got < 0 {
+            err: i32 = WSAGetLastError()
+            mem.release(buf)
+            return RecvFailed(err)
+        }
+        if got == 0 {
+            mem.release(buf)
+            return PeerClosed
+        }
+        n: int = to_int(got)
+        text: str = bytes.text_at(buf, n)
         mem.release(buf)
-        return RecvFailed(err)
+        return Received(text)
     }
-    if got == 0 {
-        mem.release(buf)
-        return PeerClosed
-    }
-    n: int = to_int(got)
-    text: str = bytes.text_at(buf, n)
-    mem.release(buf)
-    return Received(text)
 }
 
 # SOCK_DGRAM = 2, IPPROTO_UDP = 17.
 def make_udp_socket() -> int {
-    return socket(2, 2, 17)
+    unsafe {
+        return socket(2, 2, 17)
+    }
 }
 
 # Bind a UDP socket to a numeric IPv4 address.  Port 0 asks for an ephemeral
 # port; `local_port(socket)` reads it back.
 pub def udp_bind(address: str, port: int) -> SocketResult {
-    if port < 0 or port > 65535 {
-        return SocketFailed(10022)
-    }
-    addr: int = mem.block(16)
-    if addr == 0 {
-        return SocketFailed(-1)
-    }
-    if not prepare_addr(addr, address, port) {
+    unsafe {
+        if port < 0 or port > 65535 {
+            return SocketFailed(10022)
+        }
+        addr: int = mem.block(16)
+        if addr == 0 {
+            return SocketFailed(-1)
+        }
+        if not prepare_addr(addr, address, port) {
+            mem.release(addr)
+            return SocketFailed(10022)
+        }
+        s: int = make_udp_socket()
+        if s == -1 {
+            err: i32 = WSAGetLastError()
+            mem.release(addr)
+            return SocketFailed(err)
+        }
+        name_len: i32 = 16
+        if bind(s, addr, name_len) != 0 {
+            err: i32 = WSAGetLastError()
+            closesocket(s)
+            mem.release(addr)
+            return SocketFailed(err)
+        }
         mem.release(addr)
-        return SocketFailed(10022)
+        return Opened(s)
     }
-    s: int = make_udp_socket()
-    if s == -1 {
-        err: i32 = WSAGetLastError()
-        mem.release(addr)
-        return SocketFailed(err)
-    }
-    name_len: i32 = 16
-    if bind(s, addr, name_len) != 0 {
-        err: i32 = WSAGetLastError()
-        closesocket(s)
-        mem.release(addr)
-        return SocketFailed(err)
-    }
-    mem.release(addr)
-    return Opened(s)
 }
 
 pub def udp_send_to(s: int, text: str, address: str, port: int) -> SendResult {
-    total: int = len(text)
-    if s == -1 or port < 0 or port > 65535 or total > 2147483647 {
-        return SendFailed(10022)
-    }
-    addr: int = mem.block(16)
-    if addr == 0 {
-        return SendFailed(-1)
-    }
-    if not prepare_addr(addr, address, port) {
+    unsafe {
+        total: int = len(text)
+        if s == -1 or port < 0 or port > 65535 or total > 2147483647 {
+            return SendFailed(10022)
+        }
+        addr: int = mem.block(16)
+        if addr == 0 {
+            return SendFailed(-1)
+        }
+        if not prepare_addr(addr, address, port) {
+            mem.release(addr)
+            return SendFailed(10022)
+        }
+        mut n32: i32 = total
+        to_len: i32 = 16
+        rc: i32 = sendto(s, text, n32, 0, addr, to_len)
+        if rc < 0 {
+            err: i32 = WSAGetLastError()
+            mem.release(addr)
+            return SendFailed(err)
+        }
         mem.release(addr)
-        return SendFailed(10022)
+        return Sent(to_int(rc))
     }
-    mut n32: i32 = total
-    to_len: i32 = 16
-    rc: i32 = sendto(s, text, n32, 0, addr, to_len)
-    if rc < 0 {
-        err: i32 = WSAGetLastError()
-        mem.release(addr)
-        return SendFailed(err)
-    }
-    mem.release(addr)
-    return Sent(to_int(rc))
 }
 
 def ipv4_text(p: int) -> str {
@@ -422,73 +450,77 @@ pub def format_ipv4(value: int) -> str {
 # datagram is valid and returns UdpReceived("", host, port); only a negative
 # recvfrom result is an error.
 pub def udp_recv_from(s: int, capacity: int) -> UdpRecvResult {
-    if s == -1 or capacity <= 0 or capacity > 2147483647 {
-        return UdpReceiveFailed(10022)
-    }
-    buf: int = mem.block(capacity)
-    from: int = mem.block(16)
-    lenp: int = mem.block(8)
-    if buf == 0 or from == 0 or lenp == 0 {
-        if buf != 0 {
+    unsafe {
+        if s == -1 or capacity <= 0 or capacity > 2147483647 {
+            return UdpReceiveFailed(10022)
+        }
+        buf: int = mem.block(capacity)
+        from: int = mem.block(16)
+        lenp: int = mem.block(8)
+        if buf == 0 or from == 0 or lenp == 0 {
+            if buf != 0 {
+                mem.release(buf)
+            }
+            if from != 0 {
+                mem.release(from)
+            }
+            if lenp != 0 {
+                mem.release(lenp)
+            }
+            return UdpReceiveFailed(-1)
+        }
+        if not mem.store_i64(lenp, 0, 16) {
             mem.release(buf)
-        }
-        if from != 0 {
             mem.release(from)
-        }
-        if lenp != 0 {
             mem.release(lenp)
+            return UdpReceiveFailed(-1)
         }
-        return UdpReceiveFailed(-1)
-    }
-    if not mem.store_i64(lenp, 0, 16) {
+        mut cap32: i32 = capacity
+        got: i32 = recvfrom(s, buf, cap32, 0, from, lenp)
+        if got < 0 {
+            err: i32 = WSAGetLastError()
+            mem.release(buf)
+            mem.release(from)
+            mem.release(lenp)
+            return UdpReceiveFailed(err)
+        }
+        n: int = to_int(got)
+        text: str = bytes.text_at(buf, n)
+        host: str = ipv4_text(from + 4)
+        port: int = (mem.load_byte(from, 2) << 8) | mem.load_byte(from, 3)
         mem.release(buf)
         mem.release(from)
         mem.release(lenp)
-        return UdpReceiveFailed(-1)
+        return UdpReceived(text, host, port)
     }
-    mut cap32: i32 = capacity
-    got: i32 = recvfrom(s, buf, cap32, 0, from, lenp)
-    if got < 0 {
-        err: i32 = WSAGetLastError()
-        mem.release(buf)
-        mem.release(from)
-        mem.release(lenp)
-        return UdpReceiveFailed(err)
-    }
-    n: int = to_int(got)
-    text: str = bytes.text_at(buf, n)
-    host: str = ipv4_text(from + 4)
-    port: int = (mem.load_byte(from, 2) << 8) | mem.load_byte(from, 3)
-    mem.release(buf)
-    mem.release(from)
-    mem.release(lenp)
-    return UdpReceived(text, host, port)
 }
 
 # SOL_SOCKET = 0xffff, SO_RCVTIMEO = 0x1006, SO_SNDTIMEO = 0x1005; the option
 # value is a DWORD of milliseconds.  This is a per-socket timeout, not a
 # cancellation token and not a connect timeout; 0 disables it.
 def set_timeout_option(s: int, ms: int, optname: i32) -> TimeoutResult {
-    if s == -1 or ms < 0 or ms > 2147483647 {
-        return TimeoutFailed(10022)
-    }
-    value: int = mem.block(8)
-    if value == 0 {
-        return TimeoutFailed(-1)
-    }
-    if not mem.store_i64(value, 0, ms) {
+    unsafe {
+        if s == -1 or ms < 0 or ms > 2147483647 {
+            return TimeoutFailed(10022)
+        }
+        value: int = mem.block(8)
+        if value == 0 {
+            return TimeoutFailed(-1)
+        }
+        if not mem.store_i64(value, 0, ms) {
+            mem.release(value)
+            return TimeoutFailed(-1)
+        }
+        optlen: i32 = 4
+        rc: i32 = setsockopt(s, 65535, optname, value, optlen)
+        if rc != 0 {
+            err: i32 = WSAGetLastError()
+            mem.release(value)
+            return TimeoutFailed(err)
+        }
         mem.release(value)
-        return TimeoutFailed(-1)
+        return TimeoutSet
     }
-    optlen: i32 = 4
-    rc: i32 = setsockopt(s, 65535, optname, value, optlen)
-    if rc != 0 {
-        err: i32 = WSAGetLastError()
-        mem.release(value)
-        return TimeoutFailed(err)
-    }
-    mem.release(value)
-    return TimeoutSet
 }
 
 pub def set_recv_timeout(s: int, milliseconds: int) -> TimeoutResult {
@@ -500,11 +532,13 @@ pub def set_send_timeout(s: int, milliseconds: int) -> TimeoutResult {
 }
 
 pub def close_socket(s: int) -> int {
-    if s == -1 {
-        return -1
+    unsafe {
+        if s == -1 {
+            return -1
+        }
+        rc: i32 = closesocket(s)
+        return to_int(rc)
     }
-    rc: i32 = closesocket(s)
-    return to_int(rc)
 }
 
 # One numeric IPv4 result from the OS resolver (getaddrinfo with AF_INET,
@@ -512,63 +546,65 @@ pub def close_socket(s: int) -> int {
 # ai_next at +40; the returned sockaddr_in has its address bytes at +4.
 # This is a first address only: no list, no IPv6, no service resolution.
 pub def resolve_ipv4(name: str) -> ResolveResult {
-    hints: int = mem.block(48)
-    resultp: int = mem.block(8)
-    if hints == 0 or resultp == 0 {
-        if hints != 0 {
+    unsafe {
+        hints: int = mem.block(48)
+        resultp: int = mem.block(8)
+        if hints == 0 or resultp == 0 {
+            if hints != 0 {
+                mem.release(hints)
+            }
+            if resultp != 0 {
+                mem.release(resultp)
+            }
+            return ResolveFailed(-1)
+        }
+        if not mem.fill(hints, 48, 0) {
             mem.release(hints)
-        }
-        if resultp != 0 {
             mem.release(resultp)
+            return ResolveFailed(-1)
         }
-        return ResolveFailed(-1)
-    }
-    if not mem.fill(hints, 48, 0) {
-        mem.release(hints)
-        mem.release(resultp)
-        return ResolveFailed(-1)
-    }
-    # little-endian pair (ai_flags=0, ai_family=AF_INET=2), then
-    # (ai_socktype=SOCK_STREAM=1, ai_protocol=IPPROTO_TCP=6)
-    if not mem.store_i64(hints, 0, 8589934592) {
-        mem.release(hints)
-        mem.release(resultp)
-        return ResolveFailed(-1)
-    }
-    if not mem.store_i64(hints, 8, 25769803777) {
-        mem.release(hints)
-        mem.release(resultp)
-        return ResolveFailed(-1)
-    }
-    if not mem.store_i64(resultp, 0, 0) {
-        mem.release(hints)
-        mem.release(resultp)
-        return ResolveFailed(-1)
-    }
-    rc: i32 = getaddrinfo(name, 0, hints, resultp)
-    if rc != 0 {
-        mem.release(hints)
-        mem.release(resultp)
-        return ResolveFailed(rc)
-    }
-    ai: int = mem.load_i64(resultp, 0)
-    if ai == 0 {
-        mem.release(hints)
-        mem.release(resultp)
-        return ResolveFailed(-1)
-    }
-    addr: int = mem.load_i64(ai, 32)
-    if addr == 0 {
+        # little-endian pair (ai_flags=0, ai_family=AF_INET=2), then
+        # (ai_socktype=SOCK_STREAM=1, ai_protocol=IPPROTO_TCP=6)
+        if not mem.store_i64(hints, 0, 8589934592) {
+            mem.release(hints)
+            mem.release(resultp)
+            return ResolveFailed(-1)
+        }
+        if not mem.store_i64(hints, 8, 25769803777) {
+            mem.release(hints)
+            mem.release(resultp)
+            return ResolveFailed(-1)
+        }
+        if not mem.store_i64(resultp, 0, 0) {
+            mem.release(hints)
+            mem.release(resultp)
+            return ResolveFailed(-1)
+        }
+        rc: i32 = getaddrinfo(name, 0, hints, resultp)
+        if rc != 0 {
+            mem.release(hints)
+            mem.release(resultp)
+            return ResolveFailed(rc)
+        }
+        ai: int = mem.load_i64(resultp, 0)
+        if ai == 0 {
+            mem.release(hints)
+            mem.release(resultp)
+            return ResolveFailed(-1)
+        }
+        addr: int = mem.load_i64(ai, 32)
+        if addr == 0 {
+            freeaddrinfo(ai)
+            mem.release(hints)
+            mem.release(resultp)
+            return ResolveFailed(-1)
+        }
+        host: str = ipv4_text(addr + 4)
         freeaddrinfo(ai)
         mem.release(hints)
         mem.release(resultp)
-        return ResolveFailed(-1)
+        return Resolved(host)
     }
-    host: str = ipv4_text(addr + 4)
-    freeaddrinfo(ai)
-    mem.release(hints)
-    mem.release(resultp)
-    return Resolved(host)
 }
 
 pub def tcp_connect_host(host: str, port: int) -> SocketResult {

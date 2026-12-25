@@ -23,24 +23,32 @@
 # no value in this slice: an `async def` is the result-carrying form and `await`
 # consumes its runtime record.  A program that never joins leaks the OS handle
 # until the process exits.
-extern c def vela_thread_spawn(fn: int, arg: int) -> int
-extern c def vela_thread_join(handle: int) -> int
-extern c def vela_cpu_count() -> int
+unsafe extern c def vela_thread_spawn(fn: int, arg: int) -> int
+unsafe extern c def vela_thread_join(handle: int) -> int
+unsafe extern c def vela_cpu_count() -> int
 
 # Start `entry` on a new thread with `arg`.  The value handed across is one
 # `int` because that is what the runtime trampoline carries; a program that
-# needs more puts it behind an address.
+# needs more puts it behind an address.  The `unsafe` block is this module's
+# business: a caller of `spawn` writes ordinary code, and the one raw call this
+# wrapper is made of stays inside the module's own boundary (task-13).
 pub def spawn(entry: (int) -> None, arg: int) -> int {
-    return vela_thread_spawn(entry, arg)
+    unsafe {
+        return vela_thread_spawn(entry, arg)
+    }
 }
 
 # Wait for and release `handle`.  True means the worker was joined; False means
 # the OS wait failed or the handle was already consumed or invalid.
 pub def join(handle: int) -> bool {
-    return vela_thread_join(handle) != 0
+    unsafe {
+        return vela_thread_join(handle) != 0
+    }
 }
 
 # How many threads the machine can run at once: the number a pool sizes itself by.
 pub def cpus() -> int {
-    return vela_cpu_count()
+    unsafe {
+        return vela_cpu_count()
+    }
 }
