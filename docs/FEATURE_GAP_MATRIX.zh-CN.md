@@ -15,7 +15,7 @@ captures）。本表按 Python 语言参考/PEP（async/await、数据模型、�
 | 模块系统 | 文件=模块、默认私有、显式 pub、import/from、类型/函数/成员/枚举可见性 | 集成验证，`aa10683`；模块过滤与完整套件覆盖可见性正负例 | — | 模块级重新导出/签名文件；逻辑模块身份不再依赖内部 `$file` 链接名 |
 | 并发同步原语 | 真实 mutex/condvar/有界多生产多消费通道、正确唤醒/关闭 | 集成验证，`3001a3b` + `ccfe2d1`；原生线程/通道测试 | task-6 completed | 无静态 Send/Sync、句柄可复制、消息只有 64 位 word、无超时/取消/select/poisoning；Windows-only |
 | stdlib 字节/编码 | 可增长缓冲、严格 UTF-8/BOM、公开/私有 API 收口 | 集成验证，`08c212c` + `7146379` | task-7 completed | Buffer 是具体 u8 缓冲且仅编译路径；非泛型集合；无流式转码、Unicode 规范化、固定 64 槽 split/join 仍在 |
-| runtime 自托管 | 语言语义/runtime 从 C 迁到 Vela/LLVM 生成码，C 只剩 OS ABI | 部分：`b1bd3e6`/`6697b62`/`037aa10` 删除 intern；`cfbc4ed` 删整/布尔输出；`d24e6aa`/`4b02f09` 再删 stdout/stderr/float 输出 6 个导出，`vela_llvm_*` 18→12 | task-17 in_progress（来自 task-12 切片） | 仍剩 12 个 `vela_llvm_*` + 29 个 raw `vela_*` 导出；bootstrap C 仍含 static 语义 helper；PowerShell/LLVM/MSVC 工具链仍在；**不是完整自举** |
+| runtime 自托管 | 语言语义/runtime 从 C 迁到 Vela/LLVM 生成码，C 只剩 OS ABI | 部分：`b1bd3e6`/`6697b62`/`037aa10` 删除 intern；`cfbc4ed` 删整/布尔输出；`d24e6aa`/`4b02f09` 再删 stdout/stderr/float 输出 6 个导出，`vela_llvm_*` 18→12；task-17 切片（2026-12-26）删除 1,932,946 字节/29,851 行生成 C 编译器 `compiler/bootstrap/vela.c` 与 old-emitter→C 引导依赖，改为 LLVM 构建的原生编译器种子 `vela-seed.exe.gz`（2,108,746 字节）解压引导；去 C 导出仍 12+29 个 | task-17 in_progress（不等于完成） | 仍剩 12 个 `vela_llvm_*` + 29 个 raw `vela_*` 导出；`vela_runtime.h` static 语义 helper 与 `vela_llvm_shim.c/.h` 仍在；种子仍是预编译二进制（非最小 seed）；PowerShell/LLVM/MSVC 工具链仍在；**不是完整自举** |
 | Lambda/闭包/函数式 | 一等函数、lambda、词法捕获、闭包作为参数/返回值/局部值 | 集成验证，`a157fa8`/`2e421a2`；lambda 正例与捕获正负例 | task-1 completed | 不可变按值捕获，无可变引用捕获、递归 lambda、async lambda；闭包环境无 GC |
 | Python 语法糖 | 链式比较（中间操作数一次求值）、条件表达式、for-in、更多复合语法 | 集成验证：`5a15abb`/`7bf1d0f` 提供链式比较（52/53/54）与条件表达式；for-in 由迭代器协议负责 | task-2 completed | 数组值条件表达式尚被检查器拒绝；默认/关键字/可变参数、解包、更多推导式未分配 |
 | 泛型/约束/traits | 真类型参数、约束/trait、静态实例化、泛型函数/类型/容器 | 集成验证，`98d7e52`/`6c25fd6`；泛型过滤 26/26，完整 419/419；节点 57 tparam/58 bound/59 targ/60 trait/61 impl（56 留给 for-in） | task-10 completed | 仅显式类型实参；无泛型 enum/method、trait objects/dyn、默认方法、supertrait、关联类型、泛型 impl/特化、const generics；单态化代码膨胀；`std.collections` Box/Pair 是值容器不是可增长集合 |
@@ -55,9 +55,11 @@ captures）。本表按 Python 语言参考/PEP（async/await、数据模型、�
   内建迁到类型化 stdlib，`defer`/`errdefer` 围绕 Result 重整，并补齐
   default/keyword/varargs/splat、推导式/装饰器/上下文管理器、字面量/运算符/切片
   表面和 typed parallel-for/结构化迭代。
-- **task-17**（runtime-dev，in_progress，不等于完成）：移除其余 C runtime
-  语义 helper、bootstrap C 种子与 PowerShell/LLVM 工具链依赖；在 task-12 切片
-  （整/布尔输出与 stdout/stderr/float 输出迁移）之后仍剩 12+29 个 C 导出。
+- **task-17**（type-dev，in_progress，不等于完成）：移除其余 C runtime
+  语义 helper、bootstrap C 种子与 PowerShell/LLVM 工具链依赖。2026-12-26 切片
+  已移除 1.93MB 生成 C 编译器 seed 与 old-emitter→C 引导路径（改为 LLVM 构建的
+  原生种子 `vela-seed.exe.gz` 解压引导，见 RUNTIME_SELFHOST）；仍剩 12+29 个 C
+  导出、C runtime/shim 语义、预编译种子最小化与 PowerShell/LLVM/MSVC 工具链。
 
 当前 agent slot 已不再被早期 8 个任务占满；按依赖与明确验收顺序继续认领，
 不因用户举例才补。
@@ -66,7 +68,7 @@ captures）。本表按 Python 语言参考/PEP（async/await、数据模型、�
 
 1. 每项必须有正面与负例 conformance、边界/资源测试，并在解释器与 LLVM 路径一致；
 2. 独立 worktree 提交 -> lead 审阅/合并 -> 主树重建（link-compiler、
-   old-emitter、tools/build.ps1）-> 完整套件全绿；
+   tools/build.ps1；种子用 -RegenerateSeed 重生成）-> 完整套件全绿；
 3. 任何 parser-only、单一后端、固定槽、只能特定类型/特定数量工作的实现都退回；
 4. 合并时同步解决文档/manifest/生成代码冲突，并提交最终 bootstrap 种子；
 5. async/await 对外先讲清 `async def` / `await` / `block_on` 三件事，Promise
