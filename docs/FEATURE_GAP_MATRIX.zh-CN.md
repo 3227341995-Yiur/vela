@@ -37,6 +37,26 @@ Rust Reference/async book（泛型、traits、所有权/借用、Future）、Go/
 - 尚无人负责的大项：FFI 安全边界、默认/关键字/可变参数与解包、上下文管理器/
   装饰器/格式化说明符、std 泛型容器与 IO/JSON/HTTP/TLS/时区等。
 
+## 从既有审计补记、尚未分配的 backlog（不冒充在开发）
+
+- **task-12**（pending）：真正自举收口；清掉剩余 C runtime/bootstrap/toolchain
+  依赖（当前仍有 `compiler/bootstrap/vela.c`、`runtime/*.c/.h`、PowerShell 脚本与
+  LLVM/Clang/MSVC 构建依赖）。
+- **task-13**（pending）：FFI 安全边界与跨平台 OS/ABI 抽象；独立 unsafe/能力边界、
+  类型化句柄/生命周期/资源契约，不再让 `extern c` 与 shell 泄漏成普通 API。
+- **task-14**（pending）：字符串/格式化/IO 完整层：owned UTF-8 `String` 与 bytes、
+  f-string 的 `Display`/格式说明符、builder/rope、泛型 `Reader`/`Writer` 与 Result
+  错误；替换现有固定槽 split/join 和仅编译 Buffer。
+- **task-15**（pending）：内建函数表清理/错误与诊断统一/语法补全 backlog：
+  38 个内建迁到类型化 stdlib，`defer`/`errdefer` 围绕 Result 重整，并补齐
+  default/keyword/varargs/splat、推导式/装饰器/上下文管理器、字面量/运算符/切片
+  表面和 typed parallel-for/结构化迭代。
+
+这些来自 `docs/LANGUAGE_AUDIT.zh-CN.md`、`docs/REDESIGN.zh-CN.md`、
+`docs/ROADMAP*`、`docs/STD_AUDIT.zh-CN.md` 的既有审计与代码核对；当前 8 个
+agent slot 已被 task-1/2/3/4/5/9/10/11 占满，待有空位或完成合并后按依赖顺序
+assign，不因用户举例才补。
+
 ## 验收规则
 
 1. 每项必须有正面与负例 conformance、边界/资源测试，并在解释器与 LLVM 路径一致；
