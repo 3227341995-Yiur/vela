@@ -1,0 +1,33 @@
+# An owned, growable byte builder.  `std.bytes.Buffer` allocates through the
+# raw heap layer, so it is compiled-only and this example is native.
+#
+# OWNERSHIP: a Buffer owns its block.  Vela copies struct values on assignment
+# and has no destructor yet, so keep the buffer in one `mut` binding, pass it
+# as a `mut` parameter, and finish with `finish` (returns the text and frees
+# the block) or `release`.
+import std.bytes as bytes
+import std.str as str
+
+def main() -> None {
+    mut out: bytes.Buffer = bytes.buffer(8)
+    mut ok: bool = out.append_text("title,len\n")
+    ok = ok and out.append_text("espresso")
+    ok = ok and out.push(44)
+    ok = ok and out.append_text("3")
+    ok = ok and out.push(10)
+    ok = ok and out.append_text("oat latte")
+    ok = ok and out.push(44)
+    ok = ok and out.append_text("7")
+    print(f"append ok {ok}; bytes {out.length()}; room reserved {out.capacity() >= out.length()}")
+
+    # `text` copies the bytes out and leaves the buffer usable for more appends.
+    for line in str.lines(out.text()) {
+        print(f"  | {line}")
+    }
+
+    # `finish` is the consuming form: it materialises the text and frees the
+    # owned block, resetting the buffer to empty.
+    final: str = out.finish()
+    last: str = str.after_last(final, "\n")
+    print(f"finish: {len(final)} bytes, last row [{last}], empty after {out.is_empty()}")
+}

@@ -5,16 +5,20 @@
 # the parameter's kind.  That is the whole of what `extern c` accepts, and it is
 # checked at the call site (check.vel, "the same rule, call site"); the refusals
 # are the other half of the promise and live one file each, next to this one.
-extern c def abs(x: i32) -> i32
-extern c def sqrt(x: float) -> float
+unsafe extern c def abs(x: i32) -> i32
+unsafe extern c def sqrt(x: float) -> float
 
 def scaled_root(x: float) -> int {
-    return to_int(sqrt(x) * 100.0)
+    unsafe {
+        return to_int(sqrt(x) * 100.0)
+    }
 }
 
 def main() -> None {
-    mut n: i32 = -7
-    print("abs(-7) =", abs(n))
-    print("abs(9) =", abs(9))
-    print("sqrt(2) scaled =", scaled_root(2.0))
+    unsafe {
+        mut n: i32 = -7
+        print("abs(-7) =", abs(n))
+        print("abs(9) =", abs(9))
+        print("sqrt(2) scaled =", scaled_root(2.0))
+    }
 }

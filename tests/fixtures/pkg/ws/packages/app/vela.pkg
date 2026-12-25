@@ -1,0 +1,19 @@
+format = 1
+
+[package]
+name = "app"
+version = "0.3.0"
+edition = "2026"
+
+[lib]
+path = "src/lib.vel"
+
+[bin.app]
+path = "src/main.vel"
+
+[dependency.core]
+path = "../core"
+version = "0.2.0"
+
+[dependency.util]
+path = "../../../util"

@@ -1,16 +1,40 @@
-# The run that proves library/std/src/test/mod.vel: four checks that hold, one that does not, and the
-# tally that says so.
+# A program that tests itself with std.test.  A Tally is a value the caller
+# owns and passes to each check as `mut t`; report prints the totals and
+# returns the failure count.  Two deliberate failures keep the failure format
+# visible without hiding the passing checks.
+import std.str as str
 import std.test as test
+
+# A small helper under test: ignore case and surrounding whitespace.
+def is_palindrome(text: str) -> bool {
+    s: str = str.lower(str.trim(text))
+    mut i: int = 0
+    mut j: int = len(s) - 1
+    while i < j {
+        left: str = str.char_at(s, i)
+        right: str = str.char_at(s, j)
+        if not (left == right) {
+            return False
+        }
+        i += 1
+        j -= 1
+    }
+    return True
+}
 
 def main() -> None {
     mut t: test.Tally = test.tally()
-    test.check_int(t, "one plus one", 1 + 1, 2)
-    test.check_int(t, "subtraction", 5 - 8, 0 - 3)
-    test.check_int(t, "deliberate failure", 3, 4)
-    test.check_str(t, "concat", concat("ve", "la"), "vela")
-    test.check_str(t, "interpolation", f"{1 + 1}", "2")
-    test.check_true(t, "one is less than two", 1 < 2)
-    test.check_false(t, "one is less than two (negated)", 1 < 2)
+    test.check_str(t, "trim", str.trim("  vela  "), "vela")
+    test.check_str(t, "lower", str.lower("VeLa"), "vela")
+    test.check_true(t, "palindrome: Level", is_palindrome("Level"))
+    test.check_true(t, "palindrome: racecar", is_palindrome("racecar"))
+    test.check_false(t, "palindrome: vela", is_palindrome("vela"))
+    test.check_int(t, "trimmed length", len(str.trim("  hello  ")), 5)
+
+    # Deliberate failures: these show how a failing check is reported.
+    test.check_int(t, "deliberate mismatch", 3, 4)
+    test.check_false(t, "deliberate false check", 1 < 2)
+
     failures: int = test.report(t)
-    print(failures)
+    print(f"failures: {failures}")
 }

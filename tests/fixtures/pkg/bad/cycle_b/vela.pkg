@@ -1,0 +1,12 @@
+format = 1
+
+[package]
+name = "cycle_b"
+version = "0.1.0"
+edition = "2026"
+
+[lib]
+path = "src/lib.vel"
+
+[dependency.cycle_a]
+path = "../cycle_a"

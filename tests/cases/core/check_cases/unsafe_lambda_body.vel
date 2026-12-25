@@ -1,0 +1,12 @@
+# task-13: a lambda's body is its own function record; the surrounding
+# `unsafe { ... }` block does not make it an unsafe context.
+unsafe def risky(x: int) -> int {
+    return x + 1
+}
+
+def main() -> None {
+    unsafe {
+        f: (int) -> int = lambda(x: int) -> int { return risky(x) }
+        print(f(1))
+    }
+}

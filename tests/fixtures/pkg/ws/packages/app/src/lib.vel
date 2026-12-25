@@ -1,0 +1,6 @@
+import core
+import util
+
+pub def score(x: int) -> int {
+    return core.triple(util.double(x))
+}

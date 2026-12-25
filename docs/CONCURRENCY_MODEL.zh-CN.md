@@ -9,7 +9,8 @@
 `std.thread` 只负责线程生命周期：
 
 - `spawn(entry: (int) -> None, arg: int) -> int`：启动 OS 线程。一个线程入口
-  只携带一个机器字；没有闭包时，需要共享的数据通过 `arg` 指向 `mem` 中的记录。
+  只携带一个机器字；具名顶层函数可作为入口，捕获型 lambda 不能跨 C trampoline。
+  需要共享的数据通过 `arg` 传 `std.sync` 句柄或指向 `mem` 中记录的地址。
   返回 OS 句柄，0 表示创建失败。
 - `join(handle: int) -> bool`：等待线程结束并释放 OS 句柄；成功后同一句柄
   不再有效，重复 `join` 返回 `False`。普通线程入口没有返回值，带值的任务仍由
@@ -80,8 +81,10 @@ count > 0 时从 head 取值、推进 head、减少 count 并 `wake_one(not_full
 - `tests/cases/core/sync_channel_close.vel`：覆盖空、满、关闭后拒绝发送、
   关闭后排空、幂等关闭；还让容量 1 的满通道上 4 个发送者阻塞，再用
   `wake_all` 使它们全部以 `SendClosed` 返回并 join，验证关闭不会留下睡眠线程。
-- 迁移后的 `examples/thread.vel` 仍通过 `thread_library` 用例：8 个线程在真实
-  互斥量下对共享计数做 16000 次更新，并检查 join 和线程私有输出。
+- `examples/thread.vel` 通过 `thread_library` 用例：3 个真实 OS 线程共享一个
+  容量 32 的有界通道，先入队 6 个任务、每个工人取 2 个平方后回送；主线程
+  join 全部工人后收齐 6 个结果、总和 91，覆盖线程创建/join 与通道作为任务和
+  结果队列。互斥量与条件变量的行为仍由上面的原生同步用例单独覆盖。
 
 用例在 manifest 中登记为 `native`，不宣称解释器能执行宿主线程调用。
 
@@ -125,6 +128,9 @@ count > 0 时从 head 取值、推进 head、减少 count 并 `wake_one(not_full
 
 `extern c` 的既有编译器限制仍然是标量参数/返回值，`str` 仅作为输入；函数值
 传给整数参数是现有线程 trampoline 的窄口，仍不是经过审计的通用回调能力。
-普通模块仍能声明 `extern c`，编译器也尚未实现显式的 `unsafe`/能力标注或
-对这些 OS 句柄的静态隔离。因此本轮**没有**声称 FFI 边界已安全化，只把新增
-平台动作限制在上述五个最小操作，并把语言层逻辑留在 Vela 中。
+本轮当时的 main 上普通模块仍能声明 `extern c`；此后 task-13 的 `unsafe` 边界切片
+（worktree `team/ffi`，见 [FFI_BOUNDARY.zh-CN.md](FFI_BOUNDARY.zh-CN.md)）把声明
+改成 `unsafe extern c def`、把 extern 调用限制在 `unsafe def` / `unsafe { ... }`
+上下文，本模块的 `vela_lock_*`/`vela_cond_*` 声明与包装函数已迁移为该写法（公开
+签名与行为不变）。OS 句柄仍只是 `int`：类型化句柄、生命周期与资源契约仍缺，
+因此**仍然没有**声称 FFI 边界已完整安全化。

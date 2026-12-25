@@ -1,0 +1,9 @@
+format = 1
+
+[package]
+name = "bad_edition"
+version = "0.1.0"
+edition = "2020"
+
+[lib]
+path = "src/lib.vel"

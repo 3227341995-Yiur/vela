@@ -1,32 +1,34 @@
-# The run that proves library/std/src/mem/mod.vel: a block of memory, words written and read back.
-#
-# Every value printed here was WRITTEN first.  The first version of this file also printed
-# a word it had never written, and the corpus caught it the way it should: a fresh `malloc`
-# block is not zeroed, so the line was different on every run and the comparison failed
-# with "the compiled program printed something else".  Determinism is part of the test.
+# LOW-LEVEL: std.mem exposes raw-address memory through safe wrapper
+# functions.  Their bodies sit inside the standard library's unsafe FFI
+# boundary (see docs/FFI_BOUNDARY.zh-CN.md), but the operations themselves
+# perform no bounds, ownership or lifetime checks: a wrong address, size or
+# offset is a memory error.  This native-only example stays inside one
+# allocated block and never prints an address, so its output is the same on
+# every run.
 import std.mem as mem
 
 def main() -> None {
-    p: int = mem.block(64)
-    print(p != 0)
-    print(mem.store_i64(p, 0, 42))
-    print(mem.load_i64(p, 0))
-    print(mem.store_i64(p, 8, 0 - 7))
-    print(mem.load_i64(p, 8))
-    print(mem.store_i64(p, 16, 1000))
-    print(mem.load_i64(p, 16))
-    print(mem.store_byte(p, 24, 65))
-    print(mem.load_byte(p, 24))
-    print(mem.fill(p, 4, 1))
-    print(mem.load_byte(p, 0))
-    print(mem.load_byte(p, 3))
-    # the copy's own answer is the destination ADDRESS, which differs every run, so this
-    # prints what landed there instead
-    print(mem.copy(p + 32, p + 8, 8) != 0)
-    print(mem.load_i64(p + 32, 0))
-    print(mem.store_i64(0, 0, 1))
-    print(mem.load_i64(0, 0))
-    print(mem.block(0))
-    print(mem.block(0 - 4))
-    print(mem.release(p))
+    p: int = mem.block(32)
+    if p == 0 {
+        print("allocation failed")
+        return
+    }
+    print(f"store word: {mem.store_i64(p, 0, 0 - 7)}, load word: {mem.load_i64(p, 0)}")
+    print(f"store byte: {mem.store_byte(p, 12, 65)}, load byte: {mem.load_byte(p, 12)}")
+
+    # Copy the first word into the second half of the same block.
+    copied: bool = mem.copy(p + 16, p, 8) != 0
+    print(f"copy: {copied}, copied word: {mem.load_i64(p + 16, 0)}")
+
+    # fill(p, n, value) writes one byte value over n bytes.
+    filled: bool = mem.fill(p, 4, 1)
+    b0: int = mem.load_byte(p, 0)
+    b1: int = mem.load_byte(p, 1)
+    b2: int = mem.load_byte(p, 2)
+    b3: int = mem.load_byte(p, 3)
+    print(f"fill: {filled}, first four bytes: {b0} {b1} {b2} {b3}")
+
+    # Zero and negative sizes are refused before any memory is touched.
+    print(f"refused sizes: {mem.block(0)} {mem.block(0 - 4)}")
+    print(f"released: {mem.release(p)}")
 }

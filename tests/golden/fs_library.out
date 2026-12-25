@@ -1,16 +1,8 @@
-False
-False
-0
-0
-
-
-False
-False
-False
-False
-False
-False
-0
-False
-0
-False
+write a: True, write b: True
+contains a: True, contains missing: False
+demo entries: 2 -> fs_demo_a.txt fs_demo_b.txt
+fs module entries: 1 -> mod.vel
+rename a -> moved: True; a present: False, moved present: True
+moved content: alpha
+remove b: True, remove moved: True
+after cleanup: b present False, moved present False

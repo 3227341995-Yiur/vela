@@ -1,0 +1,31 @@
+# menu.vel -- the cafe's categories and the words for them.
+#
+# This module imports money, so module dependencies chain: main -> menu -> money.
+# Category is a public enum; its variants travel with the enum and are reached
+# through the module alias (menu.Coffee).
+import money as money
+
+pub enum Category {
+    Coffee
+    Bakery
+    Merch
+}
+
+pub def category_label(category: Category) -> str {
+    match category {
+        Coffee {
+            return "coffee"
+        }
+        Bakery {
+            return "bakery"
+        }
+        Merch {
+            return "merch"
+        }
+    }
+}
+
+# One readable menu line composed from both modules.
+pub def line_for(name: str, cents: int, category: Category) -> str {
+    return f"{name} [{category_label(category)}] {money.text(cents)}"
+}

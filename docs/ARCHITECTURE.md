@@ -37,7 +37,8 @@ library/std/src/         standard-library packages, one directory per module:
 examples/                runnable examples; never nested inside the library
 benchmarks/             runtime benchmark sources, C++ twins, harness
 tests/                   manifest, Vela test runner, cases/, golden/
-tools/                   build, LLVM fetch, source linker, shim generator, repo checks
+tools/                   build, LLVM fetch, source linker, shim generator, repo checks;
+                         vela-pkg.vel: package manager / CLI front end
 docs/                    architecture, redesign, roadmap
 build/                   generated output (ignored)
 ```
@@ -53,18 +54,61 @@ build/                   generated output (ignored)
 - `build` is the only native build command. `emit-llvm` exists only as an
   inspection/debugging command.
 
+## Packages and workspaces
+
+`build/vela-pkg.exe` (from `tools/vela-pkg.vel`) owns the strict line-oriented
+`vela.pkg` manifest, virtual workspaces, path dependencies, the canonical
+`vela.lock`, target discovery (`tests/`, `examples/`), `vela new`, and the
+package commands `new/manifest/lock/check/build/run/test`. `build/vela.exe`
+delegates those commands to it. The compiler does not parse manifests: the
+package tool passes a tab-separated package context with `--pkg-context`, and
+`compiler/src/pkgctx.vel` uses it only for package-qualified imports and the
+workspace `stdlib/` overlay. Plain `.vel` arguments keep the original
+single-file compiler commands and their interpreter/native behaviour. Details,
+predecessor comparison and gaps: [PACKAGES.zh-CN.md](PACKAGES.zh-CN.md).
+
+## Node capacity and the arena gap
+
+The AST pool is 139,264 nodes (`NODE_MAX()` in `state.vel`; `nd` arrays are
+1,392,640 words). The merged compiler source — main `5f21551` (typed raw
+pointers, examples modernization) plus `pkgctx.vel` and the package-aware
+driver — measures **135,169 nodes**, leaving 4,095 nodes of headroom. The old
+131,072-node cap was raised with a second node-table bank: nodes below 131,072
+stay at `MEM_NT` (1,600,000) and nodes 131,072..139,263 live at `MEM_NT2`
+(1,432,000). Every stage addresses the table only through `nt_get`/`nt_put`,
+so no other caller changes. The package context occupies
+1,400,000..1,431,296, `MEM_LIBROOT` is 1,560,000 and the package tool's option
+region (1595000..1595600, tool-only) is above the second bank; the LLVM
+literal/struct-type cache is `NODE_MAX()+1024 = 140288` words. Bootstrap
+history: the first compiler carrying this capacity was built from the merged
+source with `dump.vel` stubbed so it fit the old 131,072-node seed and used as
+an interim seed; after merging main `5f21551` the ordinary seed already has
+the raised capacity, so it rebuilt the merged source directly and
+`-RegenerateSeed` packed the final stage-2 seed. Only the final seed is
+checked in.
+
 `generics.vel` runs before the resolver: it expands generic `def`/`struct`
 templates at explicit type arguments, validates `trait`/`impl` constraints, and
 rewrites constrained `T.method(...)` calls to the concrete impl functions. The
 rest of the pipeline sees ordinary monomorphic declarations. Design and gaps:
 [GENERICS.zh-CN.md](GENERICS.zh-CN.md).
 
+Typed raw pointers (`*const T`/`*mut T`) are a language type: their type record keeps
+the pointee in word 5, their packed kind is `K_PTR` with the pointee kind and
+mutability in the payload, and `unsafe def` is a flag on the def node checked while
+its body is walked. The pointer primitives (`ptr_load/store/offset/eq/is_null/
+to_int/size_of/align_of/addr_of`) are shared checker rules and LLVM lowering; the
+interpreter refuses them by name (native-only slice), because it has no host address
+space. Pointees are scalar only in this slice, and safe `&T`/`&mut T` references,
+dynamic provenance and bounds are not implemented. Details, references and the full
+gap list: [MEMORY_MODEL.zh-CN.md](MEMORY_MODEL.zh-CN.md).
+
 ## Self-hosting
 
 `compiler/bootstrap/vela-seed.exe.gz` is a native compiler binary seed: a Vela
 compiler executable produced by this repository's own LLVM backend from the Vela
 compiler sources (no C code generator and no generated C compiler are involved in
-producing or using it). It is checked in gzip-compressed (2,108,746 bytes) and
+producing or using it). It is checked in gzip-compressed (2,357,629 bytes) and
 only starts a fresh checkout; `build/vela.exe` is regenerated from source in
 every build.
 

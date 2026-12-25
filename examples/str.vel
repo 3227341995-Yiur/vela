@@ -1,71 +1,174 @@
-# The run that proves `library/std/src/str/mod.vel`: one line per function.
-# `split` and `lines` return lazy iterators (no fixed 64-slot output array) and
-# `join[P: Parts]` consumes any source of pieces with balanced accumulation.
+# Strict Unicode text and the string toolkit around it.
+#
+# std.text validates UTF-8 before it iterates, slices or counts scalars, so
+# each step below returns Result[..., TextError] and `?` hands a failure to
+# the report() caller.  std.str stays the byte/text helper layer: trimming,
+# replacing, ordering and search.  A small editorial report exercises both.
 import std.str as str
+import std.text as text
 
-def slot(o: Option[str]) -> str {
-    match o {
-        Option.Some(v) {
-            return f"[{v}]"
+def title_case(word: str) -> Result[str, text.TextError] {
+    n: int = text.char_count(word)?
+    if n == 0 {
+        return Result.Ok("")
+    }
+    first: str = text.slice_chars(word, 0, 1)?
+    rest: str = text.slice_chars(word, 1, n)?
+    return Result.Ok(f"{str.upper(first)}{str.lower(rest)}")
+}
+
+# Turn one raw line into a clean Title Case heading.
+def heading(raw: str) -> Result[str, text.TextError] {
+    cleaned: str = str.replace(str.replace(str.trim(raw), ",", ""), ".", "")
+    parts: str.Split = text.split(cleaned, " ")?
+    mut out: str = ""
+    for part in parts {
+        if len(part) == 0 {
+            continue
         }
-        Option.None {
-            return "none"
+        word: str = title_case(part)?
+        if len(out) > 0 {
+            out = f"{out} "
+        }
+        out = f"{out}{word}"
+    }
+    return Result.Ok(out)
+}
+
+# Greedy wrap by Unicode scalar count (not bytes); width is in scalars.
+def wrap(clean: str, width: int) -> Result[str, text.TextError] {
+    words: str.Split = text.split(clean, " ")?
+    mut out: str = ""
+    mut line: str = ""
+    for word in words {
+        if len(word) == 0 {
+            continue
+        }
+        w: int = text.char_count(word)?
+        n: int = text.char_count(line)?
+        if n == 0 {
+            line = word
+        } else {
+            if n + 1 + w <= width {
+                line = f"{line} {word}"
+            } else {
+                out = f"{out}{line}\n"
+                line = word
+            }
         }
     }
+    if len(line) > 0 {
+        out = f"{out}{line}\n"
+    }
+    return Result.Ok(out)
+}
+
+def report(note: str, width: int) -> Result[str, text.TextError] {
+    chars: int = text.char_count(note)?
+    lines: str.Lines = text.lines(note)?
+    mut out: str = f"scalars {chars}, bytes {len(note)}\n"
+    mut no: int = 0
+    for raw in lines {
+        clean_heading: str = heading(raw)?
+        if len(clean_heading) == 0 {
+            continue
+        }
+        wrapped: str = wrap(clean_heading, width)?
+        wrapped_lines: str.Lines = str.lines(wrapped)
+        for line in wrapped_lines {
+            no += 1
+            number: str = str.pad_left(str.int_text(no), 2, " ")
+            out = f"{out}{number} | {line}\n"
+        }
+    }
+    return Result.Ok(out)
 }
 
 def main() -> None {
-    text3: str = f"one\ntwo\nthree"
-    print(str.int_text(0))
-    print(str.int_text(42))
-    print(str.int_text(0 - 7))
-    print(str.to_str_f(3.25, 2))
-    print(str.to_str_f(0.5, 3))
-    print(str.to_str_f(0.0 - 1.5, 1))
-    print(str.index_of("hello world", "world"))
-    print(str.index_of("hello", "zzz"))
-    print(str.count_of("banana", "an"))
-    print(str.replace("a-b-c", "-", "+"))
-    print(str.trim("  padded\t\n"))
-    print(str.starts_with("vela.io", "vela"))
-    print(str.ends_with("vela.io", ".io"))
-    print(str.upper("Vela 0.1"))
-    print(str.lower("Vela 0.1"))
-    print(str.char_at("abc", 1))
-    print(str.char_at("abc", 9))
-    print(str.byte_of(65))
-    print(str.parse_int("-1234"))
-    print(str.parse_int("1 234"))
-    print(str.repeat("ab", 3))
-    print(str.pad_left("7", 3, "0"))
-    print(str.hex_of(255))
-    print(str.line_at(text3, 1))
-    print(str.int_text(str.count_of("mississippi", "is")))
-
-    # Checked byte slice: Some(view) or None.
-    print(slot(str.slice("abcdef", 1, 4)))
-    print(slot(str.slice("abcdef", 3, 3)))
-    print(slot(str.slice("abcdef", 4, 2)))
-    print(slot(str.slice("abcdef", 0 - 1, 2)))
-    print(slot(str.slice("abcdef", 2, 7)))
-
-    # Lazy split and join: pieces are produced one at a time.
-    parts: str.Split = str.split("a,b,,c", ",")
-    print(parts.join("|"))
-    print(str.join[str.Split](str.split("x-y-z", "-"), " + "))
-    mut n: int = 0
-    for p in str.split("a,b,,c", ",") {
-        n += 1
+    note: str = "  fresh, focused systems scripting.\nVela blends static types with readable syntax.\nSmall tools, café-ready unicode.\n"
+    match report(note, 28) {
+        Result.Ok(body) {
+            print("== Vela text report ==")
+            print(str.trim(body))
+        }
+        Result.Err(e) {
+            print(f"report refused: {text.error_text(e)}")
+        }
     }
-    print(str.int_text(n))
-    mut empty_parsed: int = 0
-    for p in str.split("", ",") {
-        empty_parsed += 1
-    }
-    print(str.int_text(empty_parsed))
 
-    # Lazy lines, CRLF stripped, trailing newline not an extra line.
-    ls: str.Lines = str.lines("one\r\ntwo\nthree\n")
-    print(ls.join("/"))
-    print(str.line_at("one\r\ntwo\nthree\n", 2))
+    # Ordering is explicit for strings: str.gt drives this insertion sort.
+    mut tags: Array[str, 4] = ["runtime", "unicode", "systems", "syntax"]
+    mut i: int = 1
+    while i < 4 {
+        keep: str = tags[i]
+        mut j: int = i - 1
+        while j >= 0 and str.gt(tags[j], keep) {
+            tags[j + 1] = tags[j]
+            j -= 1
+        }
+        tags[j + 1] = keep
+        i += 1
+    }
+    mut joined: str = ""
+    for tag in tags {
+        if len(joined) > 0 {
+            joined = f"{joined}, "
+        }
+        joined = f"{joined}{tag}"
+    }
+    print(f"tags sorted: {joined}")
+
+    # Search helpers: first vs later matches, and the text around the last one.
+    meta: str = "report:2026:unicode"
+    first_colon: int = str.index_of(meta, ":")
+    second_colon: int = str.index_of_from(meta, ":", first_colon + 1)
+    label: str = substr(meta, 0, first_colon)
+    year: int = str.parse_int(substr(meta, first_colon + 1, second_colon))
+    theme: str = substr(meta, second_colon + 1, len(meta))
+    print(f"meta: {label} {year} {theme}")
+    later_hit: int = str.index_of_from("a:b:c:d", ":", 2)
+    route: str = "docs/unicode/guide.md"
+    file: str = str.after_last(route, "/")
+    folder: str = str.before_last(route, "/")
+    ext: str = str.after_last(file, ".")
+    slash: int = str.last_index_of(route, "/")
+    print(f"search: later colon at {later_hit}, last slash at {slash}")
+    print(f"path: folder={folder} file={file} ext={ext}")
+
+    # text.chars is the strict scalar iterator: one Unicode scalar per step.
+    match text.chars("café") {
+        Result.Ok(scalars) {
+            mut total: int = 0
+            mut vowels: int = 0
+            for ch in scalars {
+                total += 1
+                if ch == "a" or ch == "e" or ch == "é" {
+                    vowels += 1
+                }
+            }
+            print(f"scalars in café: {total} ({vowels} vowels)")
+        }
+        Result.Err(e) {
+            print(f"chars refused: {text.error_text(e)}")
+        }
+    }
+
+    # Malformed UTF-8 is refused by every strict std.text operation.
+    bad: str = f"{str.byte_of(192)}{str.byte_of(175)}"
+    print(f"utf8 valid: {text.is_valid(note)} {text.is_valid(bad)}")
+    match text.char_count(bad) {
+        Result.Ok(n) {
+            print(f"unexpected scalar count {n}")
+        }
+        Result.Err(e) {
+            match e {
+                text.InvalidUtf8(reason) {
+                    print(f"malformed refused: {reason}")
+                }
+                _ {
+                    print("malformed refused")
+                }
+            }
+        }
+    }
 }

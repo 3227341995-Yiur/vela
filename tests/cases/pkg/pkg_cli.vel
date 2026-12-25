@@ -1,0 +1,345 @@
+# tests/cases/pkg/pkg_cli.vel -- package, workspace, manifest, lock and layout
+# conformance. Runs the `build/vela.exe` CLI (which delegates package commands
+# to `vela-pkg.exe`) against the fixtures under tests/fixtures/pkg/.
+#
+# The harness is a normal `run` case: the runner executes it compiled and
+# interpreted, so it uses only builtins and prints one deterministic summary
+# line. Captured CLI output is inspected in-process; on a mismatch the failing
+# check prints its diagnostics and the summary differs from the golden.
+
+struct Tally {
+    mut npass: int
+    mut nfail: int
+}
+
+def q(s: str) -> str {
+    return concat("\"", concat(s, "\""))
+}
+
+def shell(c: str) -> str {
+    if len(env("OS")) > 0 {
+        return concat("\"", concat(c, "\""))
+    }
+    return c
+}
+
+def has(s: str, needle: str) -> bool {
+    n: int = len(needle)
+    if n == 0 { return True }
+    mut i: int = 0
+    while i + n <= len(s) {
+        if substr(s, i, i + n) == needle { return True }
+        i += 1
+    }
+    return False
+}
+
+def cli() -> str {
+    s: str = env("VELA_SELF")
+    if len(s) == 0 {
+        panic("VELA_SELF must name the compiler under test")
+    }
+    return s
+}
+
+def cli_cmd(args: str) -> str {
+    return concat(q(cli()), concat(" ", args))
+}
+
+def cap_out(name: str) -> str {
+    return concat("tests\\.work\\pkg\\cap\\", concat(name, ".out"))
+}
+
+def cap_err(name: str) -> str {
+    return concat("tests\\.work\\pkg\\cap\\", concat(name, ".err"))
+}
+
+def run_capture(name: str, cmd: str) -> int {
+    outp: str = cap_out(name)
+    errp: str = cap_err(name)
+    mut c: str = cmd
+    c = concat(c, concat(" > ", concat(q(outp), concat(" 2> ", q(errp)))))
+    return run_command(shell(c))
+}
+
+def expect4(mut t: Tally, name: str, cmd: str, want_rc: int,
+            o1: str, o2: str, o3: str, o4: str, ep: str) -> None {
+    rc: int = run_capture(name, cmd)
+    gotout: str = read_text(cap_out(name))
+    goterr: str = read_text(cap_err(name))
+    mut ok: int = 1
+    mut why: str = ""
+    if rc != want_rc {
+        ok = 0
+        why = f"exit {rc}, want {want_rc}; stdout=[{gotout}]; stderr=[{goterr}]"
+    }
+    if ok == 1 and len(o1) > 0 and not has(gotout, o1) {
+        ok = 0
+        why = f"stdout missing [{o1}]; stdout=[{gotout}]; stderr=[{goterr}]"
+    }
+    if ok == 1 and len(o2) > 0 and not has(gotout, o2) {
+        ok = 0
+        why = f"stdout missing [{o2}]; stdout=[{gotout}]; stderr=[{goterr}]"
+    }
+    if ok == 1 and len(o3) > 0 and not has(gotout, o3) {
+        ok = 0
+        why = f"stdout missing [{o3}]; stdout=[{gotout}]; stderr=[{goterr}]"
+    }
+    if ok == 1 and len(o4) > 0 and not has(gotout, o4) {
+        ok = 0
+        why = f"stdout missing [{o4}]; stdout=[{gotout}]; stderr=[{goterr}]"
+    }
+    if ok == 1 and len(ep) > 0 and not has(goterr, ep) {
+        ok = 0
+        why = f"stderr missing [{ep}]; stderr=[{goterr}]; stdout=[{gotout}]"
+    }
+    if ok == 1 {
+        t.npass += 1
+    } else {
+        t.nfail += 1
+        emit_str(f"FAIL {name}: {why}\n")
+    }
+}
+
+def expect(mut t: Tally, name: str, cmd: str, want_rc: int, out_pat: str, err_pat: str) -> None {
+    expect4(t, name, cmd, want_rc, out_pat, "", "", "", err_pat)
+}
+
+def expect_file(mut t: Tally, name: str, path: str) -> None {
+    if len(read_text(path)) == 0 {
+        t.nfail += 1
+        emit_str(f"FAIL {name}: missing or empty file {path}\n")
+    } else {
+        t.npass += 1
+    }
+}
+
+def fixture_hello(extra: str) -> str {
+    return concat("tests/fixtures/pkg/hello", extra)
+}
+
+def main() -> None {
+    run_command("rmdir /s /q \"tests\\.work\\pkg\" >nul 2>&1")
+    run_command("mkdir \"tests\\.work\\pkg\\cap\" >nul 2>&1")
+    mut t: Tally = Tally(0, 0)
+
+    # ------------------------------------------------ standalone package: hello
+    expect4(t, "hello_manifest_head", cli_cmd("manifest tests/fixtures/pkg/hello"), 0,
+            "package hello 0.1.0 edition 2026 path .",
+            "dependency util",
+            "target lib hello src/lib.vel",
+            "target bin hello src/main.vel", "")
+    expect4(t, "hello_manifest_discovered", cli_cmd("manifest tests/fixtures/pkg/hello"), 0,
+            "target test smoke tests/smoke.vel",
+            "target example args examples/args.vel",
+            "target example demo examples/demo.vel",
+            "package util 0.1.0 edition 2026 path ../util", "")
+    expect(t, "hello_lock_check", cli_cmd("lock tests/fixtures/pkg/hello --check"), 0,
+           "is up to date", "")
+    expect4(t, "hello_check_a",
+            cli_cmd("check tests/fixtures/pkg/hello --locked --target-dir tests/.work/pkg/t_hello"), 0,
+            "checked hello lib hello",
+            "checked hello bin hello",
+            "checked hello test smoke",
+            "checked hello example args", "")
+    expect4(t, "hello_check_b",
+            cli_cmd("check tests/fixtures/pkg/hello --locked --target-dir tests/.work/pkg/t_hello"), 0,
+            "checked hello example demo",
+            "checked util lib util",
+            "ok", "", "")
+    expect4(t, "hello_build",
+            cli_cmd("build tests/fixtures/pkg/hello --locked --target-dir tests/.work/pkg/t_hello"), 0,
+            "checked hello lib hello",
+            "built ",
+            "hello.exe  (LLVM in-process",
+            "", "")
+    expect4(t, "hello_build_exe", q("tests\\.work\\pkg\\t_hello\\hello\\hello.exe"), 0,
+            "hello from hello-local and extra", "42", "6", "", "")
+    expect4(t, "hello_run",
+            cli_cmd("run tests/fixtures/pkg/hello --locked --target-dir tests/.work/pkg/t_hello"), 0,
+            "built ",
+            "hello from hello-local and extra", "42", "6", "")
+    expect(t, "hello_run_example",
+           cli_cmd("run tests/fixtures/pkg/hello --target demo --locked --target-dir tests/.work/pkg/t_hello"),
+           0, "demo: 42", "")
+    expect4(t, "hello_run_args",
+            cli_cmd("run tests/fixtures/pkg/hello --target args --locked --target-dir tests/.work/pkg/t_hello -- one \"two words\""),
+            0, "built ", "argc=3", "arg1=one", "arg2=two words", "")
+    expect4(t, "hello_test",
+            cli_cmd("test tests/fixtures/pkg/hello --locked --target-dir tests/.work/pkg/t_hello"), 0,
+            "test hello::smoke ... ok",
+            "test result: ok. 1 passed; 0 failed",
+            "", "", "")
+    expect(t, "hello_run_test_target",
+           cli_cmd("run tests/fixtures/pkg/hello --target smoke --locked --target-dir tests/.work/pkg/t_hello"),
+           2, "", "is a test; run it with `vela test --target smoke`")
+    expect(t, "hello_test_missing",
+           cli_cmd("test tests/fixtures/pkg/hello --target nope --locked --target-dir tests/.work/pkg/t_hello"),
+           2, "", "no test target named 'nope'")
+    expect(t, "hello_build_missing",
+           cli_cmd("build tests/fixtures/pkg/hello --target nope --locked --target-dir tests/.work/pkg/t_hello"),
+           2, "", "no bin or example target named 'nope'")
+    expect(t, "hello_unknown_option",
+           cli_cmd("build tests/fixtures/pkg/hello --bogus --locked"), 2, "",
+           "unknown option '--bogus'")
+    expect(t, "hello_unknown_package",
+           cli_cmd("build tests/fixtures/pkg/hello --package nope --locked"), 2, "",
+           "unknown package 'nope'")
+    expect(t, "hello_extra_arg",
+           cli_cmd("build tests/fixtures/pkg/hello extra --locked"), 2, "",
+           "unexpected extra argument 'extra'")
+
+    # ------------------------------------------------------------- workspace ws
+    expect4(t, "ws_manifest_a", cli_cmd("manifest tests/fixtures/pkg/ws"), 0,
+            "package app 0.3.0 edition 2026 path packages/app",
+            "package core 0.2.0 edition 2026 path packages/core",
+            "package util 0.1.0 edition 2026 path ../util",
+            "dependency core", "")
+    expect4(t, "ws_manifest_b", cli_cmd("manifest tests/fixtures/pkg/ws"), 0,
+            "dependency util",
+            "target lib app src/lib.vel",
+            "target bin app src/main.vel",
+            "target test app_smoke tests/app_smoke.vel", "")
+    expect4(t, "ws_manifest_c", cli_cmd("manifest tests/fixtures/pkg/ws"), 0,
+            "target example app_demo examples/app_demo.vel",
+            "target test core_smoke tests/core_smoke.vel",
+            "target example core_demo examples/core_demo.vel",
+            "target lib util src/lib.vel", "")
+    expect(t, "ws_lock_check", cli_cmd("lock tests/fixtures/pkg/ws --check"), 0,
+           "is up to date", "")
+    expect4(t, "ws_check_a",
+            cli_cmd("check tests/fixtures/pkg/ws --locked --target-dir tests/.work/pkg/t_ws"), 0,
+            "checked app lib app",
+            "checked app bin app",
+            "checked app test app_smoke",
+            "checked app example app_demo", "")
+    expect4(t, "ws_check_b",
+            cli_cmd("check tests/fixtures/pkg/ws --locked --target-dir tests/.work/pkg/t_ws"), 0,
+            "checked core lib core",
+            "checked core test core_smoke",
+            "checked core example core_demo",
+            "checked util lib util", "")
+    expect(t, "ws_check_ok",
+           cli_cmd("check tests/fixtures/pkg/ws --locked --target-dir tests/.work/pkg/t_ws"),
+           0, "ok", "")
+    expect4(t, "ws_build",
+            cli_cmd("build tests/fixtures/pkg/ws --locked --target-dir tests/.work/pkg/t_ws"), 0,
+            "checked app lib app",
+            "checked core lib core",
+            "checked util lib util",
+            "built ", "")
+    expect4(t, "ws_build_exe", q("tests\\.work\\pkg\\t_ws\\app\\app.exe"), 0,
+            "24", "ws-local", "", "", "")
+    expect4(t, "ws_run",
+            cli_cmd("run tests/fixtures/pkg/ws --locked --target-dir tests/.work/pkg/t_ws"), 0,
+            "built ", "24", "ws-local", "", "")
+    expect(t, "ws_run_example",
+           cli_cmd("run tests/fixtures/pkg/ws --target app_demo --locked --target-dir tests/.work/pkg/t_ws"),
+           0, "app demo: 6", "")
+    expect4(t, "ws_test",
+            cli_cmd("test tests/fixtures/pkg/ws --locked --target-dir tests/.work/pkg/t_ws"), 0,
+            "test app::app_smoke ... ok",
+            "test core::core_smoke ... ok",
+            "test result: ok. 2 passed; 0 failed",
+            "", "")
+    expect4(t, "ws_test_filter",
+            cli_cmd("test tests/fixtures/pkg/ws --filter core --locked --target-dir tests/.work/pkg/t_ws"), 0,
+            "test core::core_smoke ... ok",
+            "test result: ok. 1 passed; 0 failed",
+            "", "", "")
+    expect(t, "ws_test_missing",
+           cli_cmd("test tests/fixtures/pkg/ws --target nope --locked --target-dir tests/.work/pkg/t_ws"),
+           2, "", "no test target named 'nope'")
+
+    # ------------------------------------------------------------ new projects
+    expect(t, "new_demo", cli_cmd("new tests/.work/pkg/gen_demo"), 0,
+           "created package gen_demo at ", "")
+    expect_file(t, "new_demo_src_lib", "tests/.work/pkg/gen_demo/src/lib.vel")
+    expect_file(t, "new_demo_src_main", "tests/.work/pkg/gen_demo/src/main.vel")
+    expect_file(t, "new_demo_test", "tests/.work/pkg/gen_demo/tests/smoke.vel")
+    expect_file(t, "new_demo_example", "tests/.work/pkg/gen_demo/examples/demo.vel")
+    expect_file(t, "new_demo_docs", "tests/.work/pkg/gen_demo/docs/README.md")
+    expect_file(t, "new_demo_stdlib", "tests/.work/pkg/gen_demo/stdlib/README.md")
+    expect_file(t, "new_demo_tools", "tests/.work/pkg/gen_demo/tools/README.md")
+    expect4(t, "new_demo_manifest", cli_cmd("manifest tests/.work/pkg/gen_demo"), 0,
+            "target lib gen_demo src/lib.vel",
+            "target bin gen_demo src/main.vel",
+            "target test smoke tests/smoke.vel",
+            "target example demo examples/demo.vel", "")
+    expect(t, "new_demo_run", cli_cmd("run tests/.work/pkg/gen_demo --target-dir tests/.work/pkg/t_gen"),
+           0, "hello from gen_demo", "")
+    expect(t, "new_demo_lock_check", cli_cmd("lock tests/.work/pkg/gen_demo --check"), 0,
+           "is up to date", "")
+    expect4(t, "new_demo_test", cli_cmd("test tests/.work/pkg/gen_demo --target-dir tests/.work/pkg/t_gen"), 0,
+            "test gen_demo::smoke ... ok",
+            "test result: ok. 1 passed; 0 failed",
+            "", "", "")
+    expect(t, "new_lib", cli_cmd("new tests/.work/pkg/gen_lib --lib"), 0,
+           "created package gen_lib at ", "")
+    expect4(t, "new_lib_manifest", cli_cmd("manifest tests/.work/pkg/gen_lib"), 0,
+            "target lib gen_lib src/lib.vel",
+            "target test smoke tests/smoke.vel",
+            "target example demo examples/demo.vel",
+            "", "")
+    expect(t, "new_lib_run", cli_cmd("run tests/.work/pkg/gen_lib --target-dir tests/.work/pkg/t_genlib"),
+           2, "", "no bin target in the selected packages")
+    expect(t, "new_lib_build", cli_cmd("build tests/.work/pkg/gen_lib --target-dir tests/.work/pkg/t_genlib"),
+           0, "checked gen_lib lib gen_lib", "")
+
+    # ----------------------------------------------------- negative manifests
+    expect(t, "bad_unknown_key", cli_cmd("manifest tests/fixtures/pkg/bad/unknown_key"), 2,
+           "", "unknown key 'licence' in [package]")
+    expect(t, "bad_version", cli_cmd("manifest tests/fixtures/pkg/bad/bad_version"), 2,
+           "", "invalid package version '1.0'")
+    expect(t, "bad_edition", cli_cmd("manifest tests/fixtures/pkg/bad/bad_edition"), 2,
+           "", "unsupported edition '2020'")
+    expect(t, "bad_name", cli_cmd("manifest tests/fixtures/pkg/bad/bad_name"), 2,
+           "", "invalid package name 'Hello'")
+    expect(t, "missing_format", cli_cmd("manifest tests/fixtures/pkg/bad/missing_format"), 2,
+           "", "missing required top-level `format = 1`")
+    expect(t, "syntax_string", cli_cmd("manifest tests/fixtures/pkg/bad/syntax_string"), 2,
+           "", "unterminated quoted string for package version")
+    expect(t, "bad_target_path", cli_cmd("manifest tests/fixtures/pkg/bad/bad_target_path"), 2,
+           "", "invalid [lib] path 'lib.vel'")
+    expect(t, "no_targets", cli_cmd("manifest tests/fixtures/pkg/bad/no_targets"), 2,
+           "", "must declare at least one target")
+    expect(t, "duplicate_bin", cli_cmd("manifest tests/fixtures/pkg/bad/duplicate_bin"), 2,
+           "", "duplicate target name 'tool'")
+    expect(t, "dep_missing", cli_cmd("manifest tests/fixtures/pkg/bad/dep_missing"), 2,
+           "", "cannot read manifest")
+    expect(t, "dep_version", cli_cmd("manifest tests/fixtures/pkg/bad/dep_version"), 2,
+           "", "requires version 9.9.9")
+    expect(t, "dep_nolib", cli_cmd("manifest tests/fixtures/pkg/bad/dep_nolib"), 2,
+           "", "has no [lib] target")
+    expect(t, "dep_cycle", cli_cmd("manifest tests/fixtures/pkg/bad/cycle_a"), 2,
+           "", "dependency cycle: cycle_a -> cycle_b -> cycle_a")
+    expect(t, "ws_bad_member", cli_cmd("manifest tests/fixtures/pkg/bad/ws_bad_member"), 2,
+           "", "cannot read manifest")
+    expect(t, "ws_outside_member", cli_cmd("manifest tests/fixtures/pkg/bad/ws_outside_member"), 2,
+           "", "invalid workspace member path '../outside'")
+    expect(t, "ws_pkg_mix", cli_cmd("manifest tests/fixtures/pkg/bad/ws_pkg_mix"), 2,
+           "", "cannot combine [package] and [workspace]")
+    expect(t, "lock_stale", cli_cmd("lock tests/fixtures/pkg/bad/lock_stale --check"), 2,
+           "", "is out of date; run `vela lock`")
+    expect(t, "lock_missing", cli_cmd("lock tests/fixtures/pkg/bad/lock_missing --check"), 2,
+           "", "is missing; run `vela lock`")
+    expect(t, "undeclared_dep",
+           cli_cmd("check tests/fixtures/pkg/bad/undeclared_ws --locked --target-dir tests/.work/pkg/t_bad"),
+           2, "", "is not a declared dependency of package 'app'")
+
+    # ----------------------------------------------------- failing test target
+    expect4(t, "failtest_line",
+            cli_cmd("test tests/fixtures/pkg/failtest --locked --target-dir tests/.work/pkg/t_fail"), 1,
+            "test failtest::fail_case ... FAILED (exit 2)",
+            "--- stdout ---",
+            "boom out",
+            "--- stderr ---", "")
+    expect(t, "failtest_summary",
+           cli_cmd("test tests/fixtures/pkg/failtest --locked --target-dir tests/.work/pkg/t_fail"), 1,
+           "test result: FAILED. 0 passed; 1 failed", "")
+
+    emit_str(f"pkg_cli: {t.npass} passed, {t.nfail} failed\n")
+    if t.nfail > 0 {
+        panic("package conformance failed")
+    }
+}

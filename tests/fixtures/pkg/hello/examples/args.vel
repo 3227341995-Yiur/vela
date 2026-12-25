@@ -1,0 +1,8 @@
+def main() -> None {
+    print(f"argc={argc()}")
+    mut i: int = 1
+    while i < argc() {
+        print(f"arg{i}={arg(i)}")
+        i += 1
+    }
+}

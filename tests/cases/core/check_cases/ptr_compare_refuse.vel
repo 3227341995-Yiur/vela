@@ -1,0 +1,3 @@
+unsafe def same(p: *mut int, q: *mut int) -> bool {
+    return p == q
+}

@@ -1,0 +1,4 @@
+def main() -> None {
+    print("boom out")
+    panic("bad test")
+}

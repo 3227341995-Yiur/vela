@@ -1,0 +1,7 @@
+import app
+import core
+
+def main() -> None {
+    print(app.score(4))
+    print(core.env_name())
+}

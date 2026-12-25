@@ -1,0 +1,9 @@
+import std.tag as tag
+
+pub def triple(x: int) -> int {
+    return x * 3
+}
+
+pub def env_name() -> str {
+    return tag.name()
+}
