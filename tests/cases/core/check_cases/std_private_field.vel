@@ -1,0 +1,6 @@
+import std.bytes as bytes
+
+def main() -> None {
+    mut b: bytes.Buffer = bytes.buffer(0)
+    print(b.size)
+}

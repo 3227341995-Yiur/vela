@@ -1,0 +1,2 @@
+vela: type error: private field 'size' is not accessible outside its declaring module
+  at tests/cases/core/check_cases/std_private_field.vel:5

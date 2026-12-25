@@ -34,7 +34,7 @@ runtime/
   vela_llvm_shim.c/.h  编译器使用的 libLLVM 标量 C 接口
 library/std/src/
   <module>/mod.vel     Vela 标准库包（std.*；bytes、encoding、fs、io、math、
-                       mem、net、path、str、test、thread、time）；只放库代码
+                       mem、net、path、str、sync、test、thread、time）；只放库代码
 examples/              可运行示例（标准库演示与独立程序，不再嵌套在库目录）
 benchmarks/            运行时基准、C++ 对照与驱动
 tests/

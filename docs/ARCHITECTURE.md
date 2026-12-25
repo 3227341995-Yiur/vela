@@ -27,7 +27,7 @@ compiler/bootstrap/      bootstrap compiler snapshot
 runtime/                 C runtime, native-program object, libLLVM shim interface
 library/std/src/         standard-library packages, one directory per module:
                          <module>/mod.vel (bytes, encoding, fs, io, math, mem,
-                         net, path, str, test, thread, time); namespace std.*
+                         net, path, str, sync, test, thread, time); namespace std.*
 examples/                runnable examples; never nested inside the library
 benchmarks/             runtime benchmark sources, C++ twins, harness
 tests/                   manifest, Vela test runner, cases/, golden/

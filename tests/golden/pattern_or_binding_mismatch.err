@@ -1,0 +1,2 @@
+vela: type error: or-pattern alternatives must bind the same names: 'y' is not bound by the first alternative
+  at tests/cases/core/pattern_or_binding_mismatch.vel:13

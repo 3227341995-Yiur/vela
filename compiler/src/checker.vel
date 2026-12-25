@@ -1423,51 +1423,439 @@ def ck_row_of(nd: Array[int, 1310720], mem: Array[int, 3741696], vm: VM,
     return -1
 }
 
-# Does this match cover the enum it is over?  An `else` arm always does; without
-# one, every variant must have an arm, and since `ck_match` has already refused a
-# duplicate arm and an arm naming a variant of some *other* enum, counting is
-# enough.
+# Does this match cover the enum it is over?  `else`/`_` always does; without a
+# wildcard arm every variant must be covered, and a variant with payload is only
+# covered when its payload patterns are themselves exhaustive.  Guarded arms do
+# not count: a guard can be false, so it cannot close a case.  The check is a
+# small pattern-matrix algorithm (`ck_cov`) over rows of pattern columns: a
+# column whose type is an enum is split by its variants, a wildcard/binding row
+# covers whatever the other rows leave, and anything else is not covered.
 def ck_match_complete(nd: Array[int, 1310720], mem: Array[int, 3741696], vm: VM,
                       s: int) -> bool {
     eid: int = enum_of_row(mem, vm, ck_row_of(nd, mem, vm, nd[s * 10 + 1]))
     if eid < 0 {
         return False
     }
+    mut rows: Array[int, 4096]
+    nrows: int = ck_match_rows_build(nd, mem, s, rows)
+    mut types: Array[int, 32]
+    types[0] = pack_kind(K_ENUM(), enb_get(mem, eid, ENB_SID()))
+    return ck_cov(nd, mem, vm, rows, nrows, 1, types)
+}
+
+# The one predicate the matrix code uses for "matches anything": a wildcard
+# node, or a kind-49 node the resolver decided is a binding.  A variant
+# constructor is the only refutable pattern Vela has (there are no literal
+# patterns), so a column with no constructor is either covered by a wildcard
+# row or not covered at all.
+def ck_pat_wild(nd: Array[int, 1310720], mem: Array[int, 3741696],
+                p: int) -> bool {
+    if p <= 0 {
+        return True
+    }
+    k: int = nd_kind(nd, p)
+    if k == 47 {
+        return True
+    }
+    if k == 49 {
+        if nt_get(mem, p, NT_SYM()) != SYM_VARIANT() {
+            return True
+        }
+    }
+    return False
+}
+
+def ck_first_alt(nd: Array[int, 1310720], root: int) -> int {
+    if nd_kind(nd, root) == 50 {
+        return nd[root * 10 + 1]
+    }
+    return root
+}
+
+# The rows of a match that contribute coverage: every alternative of every
+# unguarded arm, with a wildcard/binding row written as -1.
+def ck_match_rows_build(nd: Array[int, 1310720], mem: Array[int, 3741696],
+                        s: int, mut rows: Array[int, 4096]) -> int {
+    mut nrows: int = 0
     mut a: int = nd[s * 10 + 2]
     while a > 0 {
-        if nd[a * 10 + 1] < 0 {
-            return True
+        if nd[a * 10 + 2] < 0 {
+            mut alt: int = ck_first_alt(nd, nd[a * 10 + 1])
+            while alt > 0 {
+                if nrows < 128 {
+                    if ck_pat_wild(nd, mem, alt) {
+                        rows[nrows * 32] = -1
+                    } else {
+                        rows[nrows * 32] = alt
+                    }
+                    nrows += 1
+                }
+                alt = nd_nx(nd, alt)
+            }
         }
         a = nd_nx(nd, a)
     }
-    return nd[s * 10 + 3] >= enb_get(mem, eid, ENB_NVAR())
+    return nrows
 }
 
-def ck_arm_covers(nd: Array[int, 1310720], s: int, name: int) -> bool {
+# Is every tuple of values of the column types matched by some row?
+#
+# A row whose columns are all wildcards covers everything.  Otherwise pick the
+# first column where some row is a constructor, split by that enum's variants,
+# and recurse on the specialised rows: a wildcard row expands to wildcards for
+# the variant's payload fields, a row with the same constructor replaces the
+# column by the constructor's subpatterns, and rows with another constructor
+# drop out.  This is the standard algorithm for a single-column match over
+# algebraic data types, with wildcard/binding as the only irrefutable pattern.
+def ck_cov(nd: Array[int, 1310720], mem: Array[int, 3741696], vm: VM,
+           rows: Array[int, 4096], nrows: int, ncols: int,
+           types: Array[int, 32]) -> bool {
+    mut r: int = 0
+    while r < nrows {
+        mut allw: int = 1
+        mut c: int = 0
+        while c < ncols {
+            if not ck_pat_wild(nd, mem, rows[r * 32 + c]) {
+                allw = 0
+            }
+            c += 1
+        }
+        if allw == 1 {
+            return True
+        }
+        r += 1
+    }
+    mut pc: int = -1
+    mut c2: int = 0
+    while c2 < ncols and pc < 0 {
+        mut r2: int = 0
+        while r2 < nrows and pc < 0 {
+            if not ck_pat_wild(nd, mem, rows[r2 * 32 + c2]) {
+                pc = c2
+            }
+            r2 += 1
+        }
+        c2 += 1
+    }
+    if pc < 0 {
+        return False
+    }
+    t: int = types[pc]
+    if unpack_kind(t) != K_ENUM() {
+        return False
+    }
+    eid: int = enum_of_row(mem, vm, unpack_len(t))
+    if eid < 0 {
+        return False
+    }
+    mut types2: Array[int, 32]
+    mut rows2: Array[int, 4096]
+    mut v: int = 0
+    while v < enb_get(mem, eid, ENB_NVAR()) {
+        vi: int = enb_get(mem, eid, ENB_VOFF()) + v
+        k: int = vrb_get(mem, vi, VRB_NFIELD())
+        nc2: int = ncols - 1 + k
+        if nc2 > 32 {
+            return False
+        }
+        mut cc: int = 0
+        while cc < pc {
+            types2[cc] = types[cc]
+            cc += 1
+        }
+        foff: int = vrb_get(mem, vi, VRB_FOFF())
+        mut ff: int = 0
+        while ff < k {
+            types2[pc + ff] = vfl_get(mem, foff + ff * 2 + 1)
+            ff += 1
+        }
+        mut j: int = pc + 1
+        while j < ncols {
+            types2[j - 1 + k] = types[j]
+            j += 1
+        }
+        mut nr2: int = 0
+        mut rr: int = 0
+        while rr < nrows {
+            val: int = rows[rr * 32 + pc]
+            mut keep: int = 1
+            if not ck_pat_wild(nd, mem, val) {
+                if nt_get(mem, val, NT_VAL()) != vi {
+                    keep = 0
+                }
+            }
+            if keep == 1 {
+                if nr2 >= 128 {
+                    return False
+                }
+                mut cc2: int = 0
+                while cc2 < pc {
+                    rows2[nr2 * 32 + cc2] = rows[rr * 32 + cc2]
+                    cc2 += 1
+                }
+                if ck_pat_wild(nd, mem, val) {
+                    mut ww: int = 0
+                    while ww < k {
+                        rows2[nr2 * 32 + pc + ww] = -1
+                        ww += 1
+                    }
+                } else {
+                    mut ch: int = nd[val * 10 + 2]
+                    mut ww2: int = 0
+                    while ww2 < k {
+                        if ch > 0 {
+                            rows2[nr2 * 32 + pc + ww2] = ch
+                            ch = nd_nx(nd, ch)
+                        } else {
+                            rows2[nr2 * 32 + pc + ww2] = -1
+                        }
+                        ww2 += 1
+                    }
+                }
+                mut cc3: int = pc + 1
+                while cc3 < ncols {
+                    rows2[nr2 * 32 + cc3 - 1 + k] = rows[rr * 32 + cc3]
+                    cc3 += 1
+                }
+                nr2 += 1
+            }
+            rr += 1
+        }
+        if not ck_cov(nd, mem, vm, rows2, nr2, nc2, types2) {
+            return False
+        }
+        v += 1
+    }
+    return True
+}
+
+# Is there a value that matches the candidate row `q` and no row of `rows`?
+# With a wildcard candidate that is exactly "the rows do not cover everything";
+# with a constructor in some column, specialise both sides on it and recurse.
+# This is what makes `Wrap(_)` after `Wrap(A)` and `Wrap(B)` unreachable, while
+# `Wrap(A)` after `Wrap(B)` stays reachable.
+def ck_useful(nd: Array[int, 1310720], mem: Array[int, 3741696], vm: VM,
+              rows: Array[int, 4096], nrows: int, ncols: int,
+              types: Array[int, 32], q: Array[int, 32]) -> bool {
+    mut pc: int = -1
+    mut c: int = 0
+    while c < ncols and pc < 0 {
+        if not ck_pat_wild(nd, mem, q[c]) {
+            pc = c
+        }
+        c += 1
+    }
+    if pc < 0 {
+        return not ck_cov(nd, mem, vm, rows, nrows, ncols, types)
+    }
+    t: int = types[pc]
+    if unpack_kind(t) != K_ENUM() {
+        return True
+    }
+    vi: int = nt_get(mem, q[pc], NT_VAL())
+    k: int = vrb_get(mem, vi, VRB_NFIELD())
+    nc2: int = ncols - 1 + k
+    if nc2 > 32 {
+        return True
+    }
+    mut types2: Array[int, 32]
+    mut q2: Array[int, 32]
+    mut rows2: Array[int, 4096]
+    mut cc: int = 0
+    while cc < pc {
+        types2[cc] = types[cc]
+        q2[cc] = q[cc]
+        cc += 1
+    }
+    foff: int = vrb_get(mem, vi, VRB_FOFF())
+    mut ff: int = 0
+    while ff < k {
+        types2[pc + ff] = vfl_get(mem, foff + ff * 2 + 1)
+        ff += 1
+    }
+    mut ch: int = nd[q[pc] * 10 + 2]
+    mut ww: int = 0
+    while ww < k {
+        if ch > 0 {
+            q2[pc + ww] = ch
+            ch = nd_nx(nd, ch)
+        } else {
+            q2[pc + ww] = -1
+        }
+        ww += 1
+    }
+    mut j: int = pc + 1
+    while j < ncols {
+        types2[j - 1 + k] = types[j]
+        q2[j - 1 + k] = q[j]
+        j += 1
+    }
+    mut nr2: int = 0
+    mut rr: int = 0
+    while rr < nrows {
+        val: int = rows[rr * 32 + pc]
+        mut keep: int = 1
+        if not ck_pat_wild(nd, mem, val) {
+            if nt_get(mem, val, NT_VAL()) != vi {
+                keep = 0
+            }
+        }
+        if keep == 1 {
+            if nr2 >= 128 {
+                return True
+            }
+            mut cc2: int = 0
+            while cc2 < pc {
+                rows2[nr2 * 32 + cc2] = rows[rr * 32 + cc2]
+                cc2 += 1
+            }
+            if ck_pat_wild(nd, mem, val) {
+                mut ww2: int = 0
+                while ww2 < k {
+                    rows2[nr2 * 32 + pc + ww2] = -1
+                    ww2 += 1
+                }
+            } else {
+                mut ch2: int = nd[val * 10 + 2]
+                mut ww3: int = 0
+                while ww3 < k {
+                    if ch2 > 0 {
+                        rows2[nr2 * 32 + pc + ww3] = ch2
+                        ch2 = nd_nx(nd, ch2)
+                    } else {
+                        rows2[nr2 * 32 + pc + ww3] = -1
+                    }
+                    ww3 += 1
+                }
+            }
+            mut cc3: int = pc + 1
+            while cc3 < ncols {
+                rows2[nr2 * 32 + cc3 - 1 + k] = rows[rr * 32 + cc3]
+                cc3 += 1
+            }
+            nr2 += 1
+        }
+        rr += 1
+    }
+    return ck_useful(nd, mem, vm, rows2, nr2, nc2, types2, q2)
+}
+
+def ck_arm_names_variant(nd: Array[int, 1310720], mem: Array[int, 3741696],
+                          s: int, vi: int) -> bool {
     mut a: int = nd[s * 10 + 2]
     while a > 0 {
-        if nd[a * 10 + 1] == name {
-            return True
+        mut alt: int = ck_first_alt(nd, nd[a * 10 + 1])
+        while alt > 0 {
+            if nd_kind(nd, alt) == 49 and nt_get(mem, alt, NT_SYM()) == SYM_VARIANT() {
+                if nt_get(mem, alt, NT_VAL()) == vi {
+                    return True
+                }
+            }
+            alt = nd_nx(nd, alt)
         }
         a = nd_nx(nd, a)
     }
     return False
 }
 
-# One arm's binding node becomes a checker-scope local for the arm's body, the
-# same way a declaration does; the resolver has already given it a frame slot, a
-# packed kind and a shape, because it had to -- the interpreter reads the slot and
-# the back ends read the kind.
+def ck_arm_irref_variant(nd: Array[int, 1310720], mem: Array[int, 3741696],
+                         p: int) -> bool {
+    if nd_kind(nd, p) != 49 {
+        return False
+    }
+    if nt_get(mem, p, NT_SYM()) != SYM_VARIANT() {
+        return False
+    }
+    mut ch: int = nd[p * 10 + 2]
+    while ch > 0 {
+        if not ck_pat_wild(nd, mem, ch) {
+            return False
+        }
+        ch = nd_nx(nd, ch)
+    }
+    return True
+}
+
+# The old duplicate-arm sentence, kept for the shape it was written about: an arm
+# that is one variant pattern with nothing refutable below it, for a variant an
+# earlier unguarded arm already covers the same way.
+def ck_arm_duplicate(nd: Array[int, 1310720], mem: Array[int, 3741696],
+                     s: int, a: int) -> bool {
+    root: int = nd[a * 10 + 1]
+    if nd_kind(nd, root) != 49 {
+        return False
+    }
+    if not ck_arm_irref_variant(nd, mem, root) {
+        return False
+    }
+    vi: int = nt_get(mem, root, NT_VAL())
+    mut p: int = nd[s * 10 + 2]
+    while p > 0 and p != a {
+        if nd[p * 10 + 2] < 0 {
+            mut alt: int = ck_first_alt(nd, nd[p * 10 + 1])
+            while alt > 0 {
+                if nd_kind(nd, alt) == 49 and nt_get(mem, alt, NT_SYM()) == SYM_VARIANT() {
+                    if nt_get(mem, alt, NT_VAL()) == vi and ck_arm_irref_variant(nd, mem, alt) {
+                        return True
+                    }
+                }
+                alt = nd_nx(nd, alt)
+            }
+        }
+        p = nd_nx(nd, p)
+    }
+    return False
+}
+
+# Walk a pattern tree and push every binding node it contains as a checker-scope
+# local.  An or-pattern's alternatives may repeat a name; each repetition was
+# given the same slot, kind and row by the resolver, so pushing both is harmless
+# (the innermost lookup finds the same binding).
+def ck_push_pat_bindings(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
+                         mut vm: VM, p: int) -> None {
+    k: int = nd_kind(nd, p)
+    if k == 50 {
+        mut a: int = nd[p * 10 + 1]
+        while a > 0 {
+            ck_push_pat_bindings(nd, mem, vm, a)
+            a = nd_nx(nd, a)
+        }
+        return
+    }
+    if k == 49 {
+        if nt_get(mem, p, NT_SYM()) == SYM_VARIANT() {
+            mut ch: int = nd[p * 10 + 2]
+            while ch > 0 {
+                ck_push_pat_bindings(nd, mem, vm, ch)
+                ch = nd_nx(nd, ch)
+            }
+        } else {
+            ck_push(mem, vm, nd[p * 10 + 1], nt_get(mem, p, NT_LIT()), False,
+                    nt_get(mem, p, NT_ROW()))
+        }
+    }
+}
+
+# One arm's binding nodes become checker-scope locals for the arm's guard and
+# body, the same way a declaration does; the resolver has already given each a
+# frame slot, a packed kind and a shape, because it had to -- the interpreter
+# reads the slot and the back ends read the kind.
 def ck_match_arms(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
                   path: str, mut vm: VM, s: int) -> None {
     mut a: int = nd[s * 10 + 2]
     while a > 0 {
         mark: int = vm.scn
-        mut b: int = nd[a * 10 + 2]
-        while b > 0 {
-            ck_push(mem, vm, nd[b * 10 + 1], nt_get(mem, b, NT_LIT()), False,
-                    nt_get(mem, b, NT_ROW()))
-            b = nd_nx(nd, b)
+        ck_push_pat_bindings(nd, mem, vm, nd[a * 10 + 1])
+        g: int = nd[a * 10 + 2]
+        if g > 0 {
+            ck_expr(nd, mem, path, vm, g)
+            gk: int = ck_cond_kind(nd, mem, vm, g)
+            if gk != K_BAD() and gk != K_BOOL() {
+                ck_type(path, nd_line(nd, g),
+                        f"{"a match guard must be bool, got "}{ck_kind_name(gk)}{""}")
+                vm.scn = mark
+                return
+            }
         }
         ck_block(nd, mem, path, vm, nd[a * 10 + 4])
         vm.scn = mark
@@ -1485,58 +1873,101 @@ def ck_match(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
                 "the subject of a match must be an enum value, and this one is not")
         return
     }
-    mut has_else: int = 0
+    mut rows: Array[int, 4096]
+    mut nrows: int = 0
+    mut types: Array[int, 32]
+    types[0] = pack_kind(K_ENUM(), enb_get(mem, eid, ENB_SID()))
+    mut q: Array[int, 32]
     mut a: int = nd[s * 10 + 2]
     while a > 0 {
-        pat: int = nd[a * 10 + 1]
-        nxt: int = nd_nx(nd, a)
-        if pat < 0 {
-            if has_else == 1 {
-                ck_type(path, nd_line(nd, a),
-                        "this match already has an else arm")
-                return
-            }
-            if nxt > 0 {
+        root: int = nd[a * 10 + 1]
+        # `else` stays a last-arm escape hatch; `_` may appear anywhere and the
+        # reachability rule below says what its later siblings are.
+        if nd_kind(nd, root) == 47 and (nd[root * 10 + 6] & 1) == 1 {
+            if nd_nx(nd, a) > 0 {
                 ck_type(path, nd_line(nd, a),
                         "an else arm must be the last arm of a match")
                 return
             }
-            has_else = 1
-        } else {
-            vi: int = find_variant(mem, vm, pat)
-            if vi < 0 {
-                ck_type(path, nd_line(nd, a),
-                        ck_quoted("no variant named '", pat, "'"))
-                return
-            }
-            if vrb_get(mem, vi, VRB_ENUM()) != eid {
-                ck_type(path, nd_line(nd, a),
-                        f"{"variant '"}{ck_public_name(pat)}{"' belongs to enum '"}{ck_public_name(enb_get(mem, vrb_get(mem, vi, VRB_ENUM()), ENB_NAME()))}{"', and the subject of this match is '"}{ck_public_name(enb_get(mem, eid, ENB_NAME()))}{"'"}")
-                return
-            }
-            mut p2: int = nd[s * 10 + 2]
-            while p2 != a {
-                if nd[p2 * 10 + 1] == pat {
-                    ck_type(path, nd_line(nd, a),
-                            f"{"variant '"}{ck_public_name(pat)}{"' already has an arm in this match"}")
+        }
+        mut alt: int = ck_first_alt(nd, root)
+        while alt > 0 {
+            if nd_kind(nd, alt) == 49 {
+                if nt_get(mem, alt, NT_SYM()) != SYM_VARIANT() {
+                    ck_type(path, nd_line(nd, alt),
+                            "a match arm's pattern must name a variant, bind names inside a variant, or be '_'")
                     return
                 }
-                p2 = nd_nx(nd, p2)
+                avi: int = nt_get(mem, alt, NT_VAL())
+                if vrb_get(mem, avi, VRB_ENUM()) != eid {
+                    ck_type(path, nd_line(nd, alt),
+                            f"{"variant '"}{ck_public_name(nd[alt * 10 + 1])}{"' belongs to enum '"}{ck_public_name(enb_get(mem, vrb_get(mem, avi, VRB_ENUM()), ENB_NAME()))}{"', and the subject of this match is '"}{ck_public_name(enb_get(mem, eid, ENB_NAME()))}{"'"}")
+                    return
+                }
+            }
+            alt = nd_nx(nd, alt)
+        }
+        # Reachability: an arm is useful when at least one of its alternatives
+        # matches a value no earlier unguarded arm matches.  A guard does not
+        # make its arm cover anything for later arms.
+        mut useful: int = 0
+        alt = ck_first_alt(nd, root)
+        while alt > 0 and useful == 0 {
+            if ck_pat_wild(nd, mem, alt) {
+                q[0] = -1
+            } else {
+                q[0] = alt
+            }
+            if ck_useful(nd, mem, vm, rows, nrows, 1, types, q) {
+                useful = 1
+            }
+            alt = nd_nx(nd, alt)
+        }
+        if useful == 0 {
+            if ck_arm_duplicate(nd, mem, s, a) {
+                ck_type(path, nd_line(nd, a),
+                        f"{"variant '"}{ck_public_name(nd[nd[a * 10 + 1] * 10 + 1])}{"' already has an arm in this match"}")
+            } else {
+                ck_type(path, nd_line(nd, a),
+                        "this match arm is unreachable: earlier arms already handle every value it matches")
+            }
+            return
+        }
+        if nd[a * 10 + 2] < 0 {
+            alt = ck_first_alt(nd, root)
+            while alt > 0 {
+                if nrows < 128 {
+                    if ck_pat_wild(nd, mem, alt) {
+                        rows[nrows * 32] = -1
+                    } else {
+                        rows[nrows * 32] = alt
+                    }
+                    nrows += 1
+                }
+                alt = nd_nx(nd, alt)
             }
         }
-        a = nxt
+        a = nd_nx(nd, a)
     }
-    if has_else == 0 {
+    nrows = ck_match_rows_build(nd, mem, s, rows)
+    if not ck_cov(nd, mem, vm, rows, nrows, 1, types) {
+        mut missing: int = -1
         mut i: int = 0
-        while i < enb_get(mem, eid, ENB_NVAR()) {
+        while i < enb_get(mem, eid, ENB_NVAR()) and missing < 0 {
             vi2: int = enb_get(mem, eid, ENB_VOFF()) + i
-            if not ck_arm_covers(nd, s, vrb_get(mem, vi2, VRB_NAME())) {
-                ck_type(path, nd_line(nd, s),
-                        f"{"this match does not handle variant '"}{ck_public_name(vrb_get(mem, vi2, VRB_NAME()))}{"' of enum '"}{ck_public_name(enb_get(mem, eid, ENB_NAME()))}{"': name it, or add an else arm"}")
-                return
+            if not ck_arm_names_variant(nd, mem, s, vi2) {
+                missing = vi2
             }
             i += 1
         }
+        if missing >= 0 {
+            ck_type(path, nd_line(nd, s),
+                    f"{"this match does not handle variant '"}{ck_public_name(vrb_get(mem, missing, VRB_NAME()))}{"' of enum '"}{ck_public_name(enb_get(mem, eid, ENB_NAME()))}{"': name it, or add an else arm"}")
+        } else {
+            ck_type(path, nd_line(nd, s),
+                    f"{"this match does not cover every value of enum '"}{ck_public_name(enb_get(mem, eid, ENB_NAME()))}{"': its unguarded patterns are not exhaustive"}")
+        }
+        return
     }
     ck_match_arms(nd, mem, path, vm, s)
 }
@@ -1732,6 +2163,14 @@ def ck_expr(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         return
     }
     k: int = nd_kind(nd, e)
+    if k == 48 {
+        # A lambda's body is checked as its own function record by
+        # `ck_function`; the expression itself is a function value with the
+        # signature the parser built, and has no subexpression of its own to
+        # walk here (walking the body here would check it twice and against the
+        # wrong return type).
+        return
+    }
     if k == 31 {
         ck_expr(nd, mem, path, vm, nd[e * 10 + 1])
         ck_expr(nd, mem, path, vm, nd[e * 10 + 2])
@@ -2528,6 +2967,31 @@ def ck_own_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
         return
     }
     k: int = nd_kind(nd, e)
+    if k == 48 {
+        # A lambda expression captures the enclosing bindings its body refers
+        # to, by value, at the moment the closure is created.  A Copy capture
+        # is a copy; a non-Copy capture (today an Array) takes the value -- the
+        # closure owns the handle -- so the source binding is moved.  The
+        # lambda's own body is a separate function record and is checked by
+        # `ck_own_function` like every other function.
+        lfn: int = nt_get(mem, e, NT_VAL())
+        mut c: int = ft_get(mem, lfn, FT_CAP())
+        while c > 0 {
+            srcslot: int = cap_get(mem, c, CAP_SRC())
+            if srcslot >= 0 and srcslot < nlocal {
+                if own_get(mem, srcslot) == 1 {
+                    ck_moved_use(path, nd_line(nd, e),
+                                 cap_get(mem, c, CAP_NAME()))
+                }
+                if not ck_is_copy_packed(mem, vm,
+                                         cap_get(mem, c, CAP_SRCP()), 0) {
+                    own_set(mem, srcslot, 1)
+                }
+            }
+            c = cap_get(mem, c, CAP_NEXT())
+        }
+        return
+    }
     if k == 25 {
         if nt_get(mem, e, NT_SYM()) == SYM_LOCAL() {
             slot: int = nt_get(mem, e, NT_VAL())
@@ -2614,6 +3078,37 @@ def ck_own_body(nd: Array[int, 1310720], ty: Array[int, 262144],
     while s > 0 {
         ck_own_stmt(nd, ty, mem, path, vm, s, nlocal)
         s = nd_nx(nd, s)
+    }
+}
+
+# Every binding node a pattern introduces is a frame slot of the arm's body, and
+# the arm starts with each of them live.  The tree is the same one the resolver
+# gave slots to: an or-pattern (50) has alternatives, a variant pattern (49 with
+# SYM_VARIANT) has subpatterns, and any other kind-49 node is a binding.
+def ck_own_pat_bindings(nd: Array[int, 1310720], mem: Array[int, 3741696],
+                        p: int, nlocal: int) -> None {
+    k: int = nd_kind(nd, p)
+    if k == 50 {
+        mut a: int = nd[p * 10 + 1]
+        while a > 0 {
+            ck_own_pat_bindings(nd, mem, a, nlocal)
+            a = nd_nx(nd, a)
+        }
+        return
+    }
+    if k == 49 {
+        if nt_get(mem, p, NT_SYM()) == SYM_VARIANT() {
+            mut ch: int = nd[p * 10 + 2]
+            while ch > 0 {
+                ck_own_pat_bindings(nd, mem, ch, nlocal)
+                ch = nd_nx(nd, ch)
+            }
+        } else {
+            slot: int = nt_get(mem, p, NT_SLOT())
+            if slot >= 0 and slot < nlocal {
+                own_set(mem, slot, 0)
+            }
+        }
     }
 }
 
@@ -2742,15 +3237,15 @@ def ck_own_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
         mut a: int = nd[s * 10 + 2]
         while a > 0 {
             own_restore(mem, nlocal, base1)
-            mut b: int = nd[a * 10 + 2]
-            while b > 0 {
-                slotb: int = nt_get(mem, b, NT_SLOT())
-                if slotb >= 0 and slotb < nlocal {
-                    own_set(mem, slotb, 0)
-                }
-                b = nd_nx(nd, b)
+            # main's arm record (kind 38): a = pattern root, b = guard (-1 when
+            # none), c = first binding node (after resolve), d = body first.
+            # The binding nodes are the pattern tree the resolver gave slots to.
+            ck_own_pat_bindings(nd, mem, nd[a * 10 + 1], nlocal)
+            g: int = nd[a * 10 + 2]
+            if g > 0 {
+                ck_own_expr(nd, ty, mem, path, vm, g, nlocal, 0)
             }
-            ck_own_body(nd, ty, mem, path, vm, nd[a * 10 + 3], nlocal)
+            ck_own_body(nd, ty, mem, path, vm, nd[a * 10 + 4], nlocal)
             own_union(mem, nlocal, baseu)
             a = nd_nx(nd, a)
         }
@@ -2795,7 +3290,14 @@ def ck_own_function(nd: Array[int, 1310720], ty: Array[int, 262144],
         mem[MEM_OWN() + OWN_STATE() + i] = 0
         i += 1
     }
-    ck_own_body(nd, ty, mem, path, vm, ft_get(mem, f, FT_BODY()), nlocal)
+    d: int = ft_get(mem, f, FT_DEF())
+    if nd_kind(nd, d) == 48 and lam_is_expr(nd, d) {
+        # an expression-bodied lambda's body is an expression node, not a
+        # statement chain (the same distinction `ck_function` makes)
+        ck_own_expr(nd, ty, mem, path, vm, ft_get(mem, f, FT_BODY()), nlocal, 0)
+    } else {
+        ck_own_body(nd, ty, mem, path, vm, ft_get(mem, f, FT_BODY()), nlocal)
+    }
 }
 
 # ------------------------------------------------------------------- bodies
@@ -3424,11 +3926,31 @@ def ck_function(nd: Array[int, 1310720], ty: Array[int, 262144],
         p = nd_nx(nd, p)
     }
     body: int = ft_get(mem, f, FT_BODY())
+    # A lambda's captured bindings are hidden locals of its frame.  They are
+    # immutable snapshots, so the checker pushes them as non-mut locals before
+    # the body: an assignment to a captured name is refused with the ordinary
+    # "read-only" sentence, and reads know the captured kind.
+    if ft_get(mem, f, FT_OWNER()) == -2 {
+        mut lcap: int = ft_get(mem, f, FT_CAP())
+        while lcap > 0 {
+            cp: int = cap_get(mem, lcap, CAP_DSTP())
+            ck_push(mem, vm, cap_get(mem, lcap, CAP_NAME()), cp, False,
+                    row_of_packed(cp))
+            lcap = cap_get(mem, lcap, CAP_NEXT())
+        }
+    }
     if not ext {
-        ck_block(nd, mem, path, vm, body)
+        if nd_kind(nd, d) == 48 and lam_is_expr(nd, d) {
+            ck_expr(nd, mem, path, vm, body)
+        } else {
+            ck_block(nd, mem, path, vm, body)
+        }
     }
     if unpack_kind(retp) != K_NONE() and not ext {
-        if not ck_always_returns(nd, mem, vm, body) {
+        if nd_kind(nd, d) == 48 and lam_is_expr(nd, d) {
+            # an expression-bodied lambda returns its expression; there is no
+            # `return` statement in its body to find
+        } else if not ck_always_returns(nd, mem, vm, body) {
             ck_type(path, nd_line(nd, d),
                     ck_quoted("function '", nd[d * 10 + 1],
                               f"{"' may finish without returning "}{ck_spell_ck(retp)}"))

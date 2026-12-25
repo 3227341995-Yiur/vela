@@ -11,11 +11,11 @@ pub enum DecodeResult {
     Invalid(reason: str)
 }
 
-pub def hex_digit(n: int) -> str {
+def hex_digit(n: int) -> str {
     return substr("0123456789abcdef", n, n + 1)
 }
 
-pub def hex_value(ch: str) -> int {
+def hex_value(ch: str) -> int {
     if len(ch) != 1 {
         return -1
     }
@@ -61,7 +61,7 @@ pub def hex_decode(text: str) -> DecodeResult {
     return Decoded(out)
 }
 
-pub def b64_value(ch: str) -> int {
+def b64_value(ch: str) -> int {
     if len(ch) != 1 {
         return -1
     }
@@ -191,74 +191,153 @@ pub def error_of(r: DecodeResult) -> str {
 # have the right shape.  Count counts scalar values only on valid input (-1 is
 # the invalid-input sentinel); encode accepts scalar values only.
 
-pub def utf8_cont(b: int) -> bool {
+def utf8_cont(b: int) -> bool {
     return b >= 128 and b <= 191
 }
 
-pub def utf8_fail(i: int, what: str) -> DecodeResult {
-    return Invalid(f"{what} at byte {i}")
+# The result of reading one Unicode scalar at a byte position, without
+# allocating: `Scalar` carries the value and the half-open [start, next) byte
+# range it came from; `ScalarEnd` means the position reached len(text);
+# `ScalarInvalid` names the first malformed byte.  Errors never become U+FFFD
+# or vanish silently.
+pub enum ScalarResult {
+    Scalar(value: int, start: int, next: int)
+    ScalarEnd
+    ScalarInvalid(reason: str)
 }
 
+def scan_scalar(text: str, i: int) -> ScalarResult {
+    n: int = len(text)
+    if i >= n {
+        return ScalarEnd
+    }
+    b: int = bytes_at(text, i)
+    if b <= 127 {
+        return Scalar(b, i, i + 1)
+    }
+    if b >= 194 and b <= 223 {
+        if i + 1 >= n {
+            return ScalarInvalid(f"truncated UTF-8 sequence at byte {i}")
+        }
+        c1: int = bytes_at(text, i + 1)
+        if not utf8_cont(c1) {
+            return ScalarInvalid(f"invalid UTF-8 continuation byte at byte {i + 1}")
+        }
+        return Scalar(((b & 31) << 6) | (c1 & 63), i, i + 2)
+    }
+    if b >= 224 and b <= 239 {
+        if i + 2 >= n {
+            return ScalarInvalid(f"truncated UTF-8 sequence at byte {i}")
+        }
+        c1: int = bytes_at(text, i + 1)
+        if b == 224 {
+            if c1 < 160 or c1 > 191 {
+                return ScalarInvalid(f"invalid UTF-8 continuation byte at byte {i + 1}")
+            }
+        } else {
+            if b == 237 {
+                if c1 < 128 or c1 > 159 {
+                    return ScalarInvalid(f"invalid UTF-8 continuation byte at byte {i + 1}")
+                }
+            } else {
+                if not utf8_cont(c1) {
+                    return ScalarInvalid(f"invalid UTF-8 continuation byte at byte {i + 1}")
+                }
+            }
+        }
+        c2: int = bytes_at(text, i + 2)
+        if not utf8_cont(c2) {
+            return ScalarInvalid(f"invalid UTF-8 continuation byte at byte {i + 2}")
+        }
+        return Scalar(((b & 15) << 12) | ((c1 & 63) << 6) | (c2 & 63), i, i + 3)
+    }
+    if b >= 240 and b <= 244 {
+        if i + 3 >= n {
+            return ScalarInvalid(f"truncated UTF-8 sequence at byte {i}")
+        }
+        c1: int = bytes_at(text, i + 1)
+        if b == 240 {
+            if c1 < 144 or c1 > 191 {
+                return ScalarInvalid(f"invalid UTF-8 continuation byte at byte {i + 1}")
+            }
+        } else {
+            if b == 244 {
+                if c1 < 128 or c1 > 143 {
+                    return ScalarInvalid(f"invalid UTF-8 continuation byte at byte {i + 1}")
+                }
+            } else {
+                if not utf8_cont(c1) {
+                    return ScalarInvalid(f"invalid UTF-8 continuation byte at byte {i + 1}")
+                }
+            }
+        }
+        c2: int = bytes_at(text, i + 2)
+        if not utf8_cont(c2) {
+            return ScalarInvalid(f"invalid UTF-8 continuation byte at byte {i + 2}")
+        }
+        c3: int = bytes_at(text, i + 3)
+        if not utf8_cont(c3) {
+            return ScalarInvalid(f"invalid UTF-8 continuation byte at byte {i + 3}")
+        }
+        return Scalar(((b & 7) << 18) | ((c1 & 63) << 12) | ((c2 & 63) << 6) | (c3 & 63), i, i + 4)
+    }
+    return ScalarInvalid(f"invalid UTF-8 lead byte at byte {i}")
+}
+
+# Strict scalar-by-scalar cursor over a `str`.  `next` answers the scalar at
+# the current position and advances only on success; `ScalarEnd` arrives after
+# the last byte; on `ScalarInvalid` the cursor does not move, so calling `next`
+# again reports the same bad byte instead of skipping over it.
+pub struct Utf8Decoder {
+    text: str
+    offset: int
+
+    pub def next(mut self: Utf8Decoder) -> ScalarResult {
+        r: ScalarResult = scan_scalar(self.text, self.offset)
+        match r {
+            Scalar(value, start, next) {
+                self.offset = next
+            }
+            ScalarEnd {
+                pass
+            }
+            ScalarInvalid(reason) {
+                pass
+            }
+        }
+        return r
+    }
+
+    pub def position(self: Utf8Decoder) -> int {
+        return self.offset
+    }
+
+    pub def reset(mut self: Utf8Decoder) -> None {
+        self.offset = 0
+    }
+}
+
+pub def utf8_decoder(text: str) -> Utf8Decoder {
+    return Utf8Decoder(text, 0)
+}
+
+# Validation reads through the same `scan_scalar` as `Utf8Decoder`, so the
+# strict rules and error sentences have one implementation.
 pub def utf8_validate(text: str) -> DecodeResult {
     n: int = len(text)
     mut i: int = 0
     while i < n {
-        b: int = bytes_at(text, i)
-        if b <= 127 {
-            i += 1
-        } else if b >= 194 and b <= 223 {
-            if i + 1 >= n {
-                return utf8_fail(i, "truncated UTF-8 sequence")
+        r: ScalarResult = scan_scalar(text, i)
+        match r {
+            Scalar(value, start, next) {
+                i = next
             }
-            if not utf8_cont(bytes_at(text, i + 1)) {
-                return utf8_fail(i + 1, "invalid UTF-8 continuation byte")
+            ScalarEnd {
+                return Decoded(text)
             }
-            i += 2
-        } else if b >= 224 and b <= 239 {
-            if i + 2 >= n {
-                return utf8_fail(i, "truncated UTF-8 sequence")
+            ScalarInvalid(reason) {
+                return Invalid(reason)
             }
-            b2: int = bytes_at(text, i + 1)
-            if b == 224 {
-                if b2 < 160 or b2 > 191 {
-                    return utf8_fail(i + 1, "invalid UTF-8 continuation byte")
-                }
-            } else if b == 237 {
-                if b2 < 128 or b2 > 159 {
-                    return utf8_fail(i + 1, "invalid UTF-8 continuation byte")
-                }
-            } else if not utf8_cont(b2) {
-                return utf8_fail(i + 1, "invalid UTF-8 continuation byte")
-            }
-            if not utf8_cont(bytes_at(text, i + 2)) {
-                return utf8_fail(i + 2, "invalid UTF-8 continuation byte")
-            }
-            i += 3
-        } else if b >= 240 and b <= 244 {
-            if i + 3 >= n {
-                return utf8_fail(i, "truncated UTF-8 sequence")
-            }
-            b2b: int = bytes_at(text, i + 1)
-            if b == 240 {
-                if b2b < 144 or b2b > 191 {
-                    return utf8_fail(i + 1, "invalid UTF-8 continuation byte")
-                }
-            } else if b == 244 {
-                if b2b < 128 or b2b > 143 {
-                    return utf8_fail(i + 1, "invalid UTF-8 continuation byte")
-                }
-            } else if not utf8_cont(b2b) {
-                return utf8_fail(i + 1, "invalid UTF-8 continuation byte")
-            }
-            if not utf8_cont(bytes_at(text, i + 2)) {
-                return utf8_fail(i + 2, "invalid UTF-8 continuation byte")
-            }
-            if not utf8_cont(bytes_at(text, i + 3)) {
-                return utf8_fail(i + 3, "invalid UTF-8 continuation byte")
-            }
-            i += 4
-        } else {
-            return utf8_fail(i, "invalid UTF-8 lead byte")
         }
     }
     return Decoded(text)
@@ -269,28 +348,22 @@ pub def utf8_valid(text: str) -> bool {
 }
 
 pub def utf8_codepoint_count(text: str) -> int {
-    mut answer: int = -1
-    result: DecodeResult = utf8_validate(text)
-    match result {
-        Decoded(value) {
-            answer = 0
-            mut i: int = 0
-            while i < len(value) {
-                b: int = bytes_at(value, i)
-                if b < 128 {
-                    i += 1
-                } else if b < 224 {
-                    i += 2
-                } else if b < 240 {
-                    i += 3
-                } else {
-                    i += 4
-                }
+    n: int = len(text)
+    mut i: int = 0
+    mut answer: int = 0
+    while i < n {
+        r: ScalarResult = scan_scalar(text, i)
+        match r {
+            Scalar(value, start, next) {
                 answer += 1
+                i = next
             }
-        }
-        Invalid(why) {
-            answer = -1
+            ScalarEnd {
+                return answer
+            }
+            ScalarInvalid(reason) {
+                return -1
+            }
         }
     }
     return answer
@@ -319,7 +392,7 @@ pub def utf8_encode_codepoint(cp: int) -> DecodeResult {
 # counts, truncated pairs, unpaired low surrogates and bad pairs with the byte
 # offset of the problem.  These functions work on byte strings, so `len` is a
 # byte count, not a code-unit or scalar count.
-pub def utf8_width(first: int) -> int {
+def utf8_width(first: int) -> int {
     if first < 128 {
         return 1
     }
@@ -333,7 +406,7 @@ pub def utf8_width(first: int) -> int {
 }
 
 # Only called after `utf8_validate`; the inputs here are well-formed sequences.
-pub def utf8_decode_at(text: str, i: int) -> int {
+def utf8_decode_at(text: str, i: int) -> int {
     b: int = bytes_at(text, i)
     if b < 128 {
         return b
@@ -349,7 +422,7 @@ pub def utf8_decode_at(text: str, i: int) -> int {
     return ((b & 7) << 18) | tail2
 }
 
-pub def utf16_read_unit(data: str, i: int, big: bool) -> int {
+def utf16_read_unit(data: str, i: int, big: bool) -> int {
     a: int = bytes_at(data, i)
     b: int = bytes_at(data, i + 1)
     if big {
@@ -358,14 +431,14 @@ pub def utf16_read_unit(data: str, i: int, big: bool) -> int {
     return (b << 8) | a
 }
 
-pub def utf16_unit(unit: int, big: bool) -> str {
+def utf16_unit(unit: int, big: bool) -> str {
     if big {
         return f"{str.byte_of((unit >> 8) & 255)}{str.byte_of(unit & 255)}"
     }
     return f"{str.byte_of(unit & 255)}{str.byte_of((unit >> 8) & 255)}"
 }
 
-pub def utf16_scalar_utf8(cp: int) -> str {
+def utf16_scalar_utf8(cp: int) -> str {
     if cp <= 127 {
         return str.byte_of(cp)
     }
@@ -459,7 +532,7 @@ pub def utf16be_decode(data: str) -> DecodeResult {
 # UTF-8 source first; decoding rejects a byte length that is not a multiple of
 # four, code points above U+10FFFF and UTF-16 surrogate code points, naming the
 # byte offset of the bad unit.
-pub def utf32_read_unit(data: str, i: int, big: bool) -> int {
+def utf32_read_unit(data: str, i: int, big: bool) -> int {
     a: int = bytes_at(data, i)
     b: int = bytes_at(data, i + 1)
     c: int = bytes_at(data, i + 2)
@@ -470,7 +543,7 @@ pub def utf32_read_unit(data: str, i: int, big: bool) -> int {
     return (d << 24) | (c << 16) | (b << 8) | a
 }
 
-pub def utf32_unit(cp: int, big: bool) -> str {
+def utf32_unit(cp: int, big: bool) -> str {
     if big {
         return f"{str.byte_of((cp >> 24) & 255)}{str.byte_of((cp >> 16) & 255)}{str.byte_of((cp >> 8) & 255)}{str.byte_of(cp & 255)}"
     }
@@ -542,11 +615,11 @@ pub def utf32be_decode(data: str) -> DecodeResult {
 # uppercase hex.  '+' is not space here: that is form encoding, a different
 # layer.  Decoding accepts literal bytes and %HH only; malformed escapes name
 # the byte offset where the escape started.
-pub def percent_hex(n: int) -> str {
+def percent_hex(n: int) -> str {
     return substr("0123456789ABCDEF", n, n + 1)
 }
 
-pub def percent_unreserved(b: int) -> bool {
+def percent_unreserved(b: int) -> bool {
     if b >= 48 and b <= 57 {
         return True
     }
@@ -644,4 +717,164 @@ pub def base64url_decode(text: str) -> DecodeResult {
         normal = f"{normal}="
     }
     return base64_decode(normal)
+}
+
+# ------------------------------------------------------------ BOM and decoding
+#
+# Unicode byte-order marks are metadata, not text.  `bom_kind` names a leading
+# BOM without decoding it, and `decode_unicode` strips it, decodes the payload
+# strictly by that encoding, and reports which encoding it found.  No BOM means
+# UTF-8 (the Unicode default); UTF-16 and UTF-32 without a BOM are not guessed
+# at.  UTF-32's little-endian BOM starts with UTF-16LE's bytes, so the four-byte
+# forms are tested first.  Decoded text is UTF-8 like every Vela `str`; error
+# byte offsets in the reason are relative to the payload after the BOM.
+pub enum BomKind {
+    NoBom
+    BomUtf8
+    BomUtf16Le
+    BomUtf16Be
+    BomUtf32Le
+    BomUtf32Be
+}
+
+pub enum UnicodeResult {
+    UnicodeUtf8(text: str)
+    UnicodeUtf16Le(text: str)
+    UnicodeUtf16Be(text: str)
+    UnicodeUtf32Le(text: str)
+    UnicodeUtf32Be(text: str)
+    UnicodeInvalid(reason: str)
+}
+
+pub def bom_kind(data: str) -> BomKind {
+    n: int = len(data)
+    if n >= 3 {
+        if bytes_at(data, 0) == 239 and bytes_at(data, 1) == 187 and bytes_at(data, 2) == 191 {
+            return BomUtf8
+        }
+    }
+    if n >= 4 {
+        if bytes_at(data, 0) == 0 and bytes_at(data, 1) == 0 and bytes_at(data, 2) == 254 and bytes_at(data, 3) == 255 {
+            return BomUtf32Be
+        }
+        if bytes_at(data, 0) == 255 and bytes_at(data, 1) == 254 and bytes_at(data, 2) == 0 and bytes_at(data, 3) == 0 {
+            return BomUtf32Le
+        }
+    }
+    if n >= 2 {
+        if bytes_at(data, 0) == 254 and bytes_at(data, 1) == 255 {
+            return BomUtf16Be
+        }
+        if bytes_at(data, 0) == 255 and bytes_at(data, 1) == 254 {
+            return BomUtf16Le
+        }
+    }
+    return NoBom
+}
+
+pub def decode_unicode(data: str) -> UnicodeResult {
+    kind: BomKind = bom_kind(data)
+    mut body: str = data
+    mut tag: int = 0
+    match kind {
+        NoBom {
+            pass
+        }
+        BomUtf8 {
+            body = substr(data, 3, len(data))
+            tag = 1
+        }
+        BomUtf16Le {
+            body = substr(data, 2, len(data))
+            tag = 2
+        }
+        BomUtf16Be {
+            body = substr(data, 2, len(data))
+            tag = 3
+        }
+        BomUtf32Le {
+            body = substr(data, 4, len(data))
+            tag = 4
+        }
+        BomUtf32Be {
+            body = substr(data, 4, len(data))
+            tag = 5
+        }
+    }
+    if tag == 1 {
+        r8: DecodeResult = utf8_validate(body)
+        mut a8: UnicodeResult = UnicodeInvalid("")
+        match r8 {
+            Decoded(value) {
+                a8 = UnicodeUtf8(value)
+            }
+            Invalid(why) {
+                a8 = UnicodeInvalid(why)
+            }
+        }
+        return a8
+    }
+    if tag == 2 {
+        r16l: DecodeResult = utf16le_decode(body)
+        mut a16l: UnicodeResult = UnicodeInvalid("")
+        match r16l {
+            Decoded(value) {
+                a16l = UnicodeUtf16Le(value)
+            }
+            Invalid(why) {
+                a16l = UnicodeInvalid(why)
+            }
+        }
+        return a16l
+    }
+    if tag == 3 {
+        r16b: DecodeResult = utf16be_decode(body)
+        mut a16b: UnicodeResult = UnicodeInvalid("")
+        match r16b {
+            Decoded(value) {
+                a16b = UnicodeUtf16Be(value)
+            }
+            Invalid(why) {
+                a16b = UnicodeInvalid(why)
+            }
+        }
+        return a16b
+    }
+    if tag == 4 {
+        r32l: DecodeResult = utf32le_decode(body)
+        mut a32l: UnicodeResult = UnicodeInvalid("")
+        match r32l {
+            Decoded(value) {
+                a32l = UnicodeUtf32Le(value)
+            }
+            Invalid(why) {
+                a32l = UnicodeInvalid(why)
+            }
+        }
+        return a32l
+    }
+    if tag == 5 {
+        r32b: DecodeResult = utf32be_decode(body)
+        mut a32b: UnicodeResult = UnicodeInvalid("")
+        match r32b {
+            Decoded(value) {
+                a32b = UnicodeUtf32Be(value)
+            }
+            Invalid(why) {
+                a32b = UnicodeInvalid(why)
+            }
+        }
+        return a32b
+    }
+    r0: DecodeResult = utf8_validate(data)
+    mut a0: UnicodeResult = UnicodeInvalid("")
+    match r0 {
+        Decoded(value) {
+            a0 = UnicodeUtf8(value)
+        }
+        Invalid(why) {
+            a0 = UnicodeInvalid(why)
+        }
+    }
+    return a0
 }

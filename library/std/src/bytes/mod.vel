@@ -1,37 +1,59 @@
-# library/std/src/bytes/mod.vel -- borrowed byte regions and their text spelling.
+# library/std/src/bytes/mod.vel -- borrowed byte regions, their text spelling, and an owned
+# growable byte buffer.
 #
-# A `str` is an immutable byte sequence and an `Array` cannot be returned or
-# resized, so protocols use an explicit region: `address` and `capacity` from
-# `mem.block`.  These helpers are the one place that turns a region into text
-# for printing or parsing, and text into a region for a socket or file format.
-# The region is borrowed: the caller keeps ownership and releases it.
+# A `str` is an immutable byte sequence and an `Array` cannot be returned or resized, so two
+# shapes cover binary data at this baseline:
+#
+#   * A **borrowed region** (`address` + `capacity` from `mem.block`): `text_at`,
+#     `store_text`, `load_u8` and `store_u8` turn it into text or copy text into it.  The
+#     region is borrowed: the caller keeps ownership and releases it.
+#   * `Buffer`: an **owned** growable byte buffer for programs compiled to native code.
+#     It allocates through `mem.block`, grows by doubling with a floor of 8 bytes, and
+#     materialises text with `text_at`.  A `Buffer` owns its block until `release` or
+#     `finish` consumes it; see the ownership note on the struct.
+#
+# The interpreter has no raw memory primitives, so every helper that reads or writes a
+# region -- `text_at`, `store_text`, `load_u8`, `store_u8` and all of `Buffer` -- is
+# compiled-only, like `mem` itself.
 import std.mem as mem
 import std.str as str
+
+# ---------------------------------------------------------------- borrowed regions
+
+# Small leaves of `text_at`: at most 16 bytes are joined with f-strings.  The old
+# implementation concatenated 64-byte pieces into one growing prefix, which copied O(n^2)
+# bytes for a large region; the balanced split below copies each level once.
+def text_at_small(address: int, count: int) -> str {
+    mut out: str = ""
+    mut i: int = 0
+    while i < count {
+        out = f"{out}{str.byte_of(mem.load_byte(address, i))}"
+        i += 1
+    }
+    return out
+}
+
+def text_at_split(address: int, offset: int, count: int) -> str {
+    if count <= 16 {
+        return text_at_small(address + offset, count)
+    }
+    half: int = count // 2
+    left: str = text_at_split(address, offset, half)
+    right: str = text_at_split(address, offset + half, count - half)
+    return f"{left}{right}"
+}
 
 # The bytes in [0, count) as a Vela string.  The caller promises that the
 # region really holds `count` bytes; a block from `mem.block` establishes that
 # for the length the caller passed.  A zero address or non-positive count is
-# the empty string, matching the other no-result boundaries.
+# the empty string, matching the other no-result boundaries.  Materialising is
+# O(n log n) bytes copied: the region is split in half until the leaves reach
+# 16 bytes, so no growing prefix is re-copied for every chunk.
 pub def text_at(address: int, count: int) -> str {
     if address == 0 or count <= 0 {
         return ""
     }
-    mut out: str = ""
-    mut i: int = 0
-    while i < count {
-        # Build in small pieces so one short message does not concatenate a
-        # fresh copy for every byte.  The final concatenation still copies the
-        # prefix; a builder type is the next step for large payloads.
-        mut part: str = ""
-        mut j: int = 0
-        while j < 64 and i + j < count {
-            part = f"{part}{str.byte_of(mem.load_byte(address, i + j))}"
-            j += 1
-        }
-        out = f"{out}{part}"
-        i += j
-    }
-    return out
+    return text_at_split(address, 0, count)
 }
 
 # Copy the prefix of text into `address`, up to `capacity` bytes.  The return
@@ -68,4 +90,242 @@ pub def load_u8(address: int, index: int) -> int {
 
 pub def store_u8(address: int, index: int, value: int) -> bool {
     return mem.store_byte(address, index, value)
+}
+
+# ---------------------------------------------------------------- owned byte buffer
+
+# The largest single buffer this module will grow to (1 GiB).  `reserve` refuses a
+# request above it instead of relying on the allocator to fail late, and the
+# doubling policy below is bounded by the same number so `cap * 2` cannot overflow.
+# 1073741824 is 2^30; int is 64-bit, so the check is a policy limit, not a type limit.
+#
+# OWNERSHIP: a Buffer is the single owner of its `storage` block.  `release` and `finish`
+# free the block and reset the fields; `text` copies the bytes out and leaves the buffer
+# usable.  Vela structs copy by value on assignment and the language has no move or
+# destructor yet, so copying a Buffer value copies the raw address too: two copies then
+# alias one block and only one of them may be released.  Pass a Buffer as `mut self` or
+# through a `mut` parameter instead of copying it.  This mirrors the handle discipline of
+# `std.thread` and `std.net`, and it is stated here rather than hidden behind a GC-shaped
+# API that does not exist.
+pub struct Buffer {
+    storage: int
+    size: int
+    cap: int
+
+    pub def length(self: Buffer) -> int {
+        return self.size
+    }
+
+    pub def capacity(self: Buffer) -> int {
+        return self.cap
+    }
+
+    pub def is_empty(self: Buffer) -> bool {
+        return self.size == 0
+    }
+
+    # Ensure room for `additional` more bytes.  Zero is a no-op success; a negative
+    # request or one that would take the buffer past the 1 GiB policy limit is refused.
+    # On a growing reserve the new block is allocated and the old bytes copied *before*
+    # the old block is released, so an allocation failure leaves the buffer intact.
+    pub def reserve(mut self: Buffer, additional: int) -> bool {
+        if additional < 0 {
+            return False
+        }
+        if additional == 0 {
+            return True
+        }
+        if self.size > 1073741824 - additional {
+            return False
+        }
+        need: int = self.size + additional
+        if need <= self.cap {
+            return True
+        }
+        target: int = grow_target(self.cap, need)
+        fresh: int = mem.block(target)
+        if fresh == 0 {
+            return False
+        }
+        if self.size > 0 {
+            if mem.copy(fresh, self.storage, self.size) == 0 {
+                mem.release(fresh)
+                return False
+            }
+        }
+        if self.storage != 0 {
+            mem.release(self.storage)
+        }
+        self.storage = fresh
+        self.cap = target
+        return True
+    }
+
+    # Append one byte (0..255).  Out-of-range values are refused, never truncated.
+    pub def push(mut self: Buffer, byte: int) -> bool {
+        if byte < 0 or byte > 255 {
+            return False
+        }
+        if not self.reserve(1) {
+            return False
+        }
+        if not mem.store_byte(self.storage, self.size, byte) {
+            return False
+        }
+        self.size += 1
+        return True
+    }
+
+    # Append every byte of `text`, including embedded NUL bytes.  Empty text is a
+    # no-op success even on an empty buffer (it allocates nothing).
+    pub def append_text(mut self: Buffer, text: str) -> bool {
+        n: int = len(text)
+        if n == 0 {
+            return True
+        }
+        if not self.reserve(n) {
+            return False
+        }
+        mut i: int = 0
+        while i < n {
+            if not mem.store_byte(self.storage, self.size + i, bytes_at(text, i)) {
+                return False
+            }
+            i += 1
+        }
+        self.size += n
+        return True
+    }
+
+    # Append `count` bytes from a borrowed region.  A zero count is a no-op success.
+    # The source may not overlap this buffer's own owned block (the append could
+    # reallocate and free that block); such a call answers False without writing.
+    pub def append_bytes(mut self: Buffer, address: int, count: int) -> bool {
+        if count < 0 {
+            return False
+        }
+        if count == 0 {
+            return True
+        }
+        if address == 0 {
+            return False
+        }
+        if self.storage != 0 {
+            if address >= self.storage {
+                if address < self.storage + self.cap {
+                    return False
+                }
+            } else {
+                if count > self.storage - address {
+                    return False
+                }
+            }
+        }
+        if not self.reserve(count) {
+            return False
+        }
+        if mem.copy(self.storage + self.size, address, count) == 0 {
+            return False
+        }
+        self.size += count
+        return True
+    }
+
+    # The byte at `index`, or -1 when the index is outside [0, length).
+    pub def byte_at(self: Buffer, index: int) -> int {
+        if index < 0 or index >= self.size {
+            return -1
+        }
+        return mem.load_byte(self.storage, index)
+    }
+
+    # Replace the byte at `index`; False for an out-of-range index or byte.
+    pub def set_byte(mut self: Buffer, index: int, byte: int) -> bool {
+        if byte < 0 or byte > 255 {
+            return False
+        }
+        if index < 0 or index >= self.size {
+            return False
+        }
+        return mem.store_byte(self.storage, index, byte)
+    }
+
+    # Forget the bytes while keeping the allocated capacity for reuse.
+    pub def clear(mut self: Buffer) -> None {
+        self.size = 0
+    }
+
+    # Shrink the length to `new_size` (0..length); capacity and bytes below
+    # `new_size` stay as they were.  Growing through truncate is refused: use push
+    # or append to add bytes.
+    pub def truncate(mut self: Buffer, new_size: int) -> bool {
+        if new_size < 0 or new_size > self.size {
+            return False
+        }
+        self.size = new_size
+        return True
+    }
+
+    # Copy the current bytes out as a `str` (a byte-preserving copy, not a UTF-8
+    # validation) and leave the buffer, and its storage, usable.
+    pub def text(self: Buffer) -> str {
+        return text_at(self.storage, self.size)
+    }
+
+    # Materialise the bytes as a `str`, then release the storage and reset to empty.
+    # This is the consuming form for a builder: `finish` is the last call on it.
+    pub def finish(mut self: Buffer) -> str {
+        out: str = text_at(self.storage, self.size)
+        self.release()
+        return out
+    }
+
+    # Free the owned block and reset to an empty, allocation-free buffer.  True when a
+    # block was freed; False when the buffer was already empty (so a second release
+    # reports that it did nothing instead of calling free twice on this binding).
+    pub def release(mut self: Buffer) -> bool {
+        if self.storage == 0 {
+            self.size = 0
+            self.cap = 0
+            return False
+        }
+        mem.release(self.storage)
+        self.storage = 0
+        self.size = 0
+        self.cap = 0
+        return True
+    }
+}
+
+# Capacity policy: grow from a floor of 8 bytes by doubling until `need` fits.  The
+# caller has already bounded `need` to 1 GiB; a target above the limit falls back to
+# exactly `need` rather than overshooting it.
+def grow_target(current: int, need: int) -> int {
+    mut c: int = current
+    if c < 8 {
+        c = 8
+    }
+    while c < need {
+        c = c * 2
+    }
+    if c > 1073741824 {
+        return need
+    }
+    return c
+}
+
+# A new empty buffer with `capacity` bytes reserved up front, or with no allocation
+# when `capacity` is zero, negative or above the 1 GiB limit.  Allocation is lazy for
+# zero: the first push or append allocates.  An allocation failure during construction
+# also yields an empty buffer (capacity() answers 0); later pushes and appends report
+# allocation failure by returning False.
+pub def buffer(capacity: int) -> Buffer {
+    if capacity <= 0 or capacity > 1073741824 {
+        return Buffer(0, 0, 0)
+    }
+    p: int = mem.block(capacity)
+    if p == 0 {
+        return Buffer(0, 0, 0)
+    }
+    return Buffer(p, 0, capacity)
 }

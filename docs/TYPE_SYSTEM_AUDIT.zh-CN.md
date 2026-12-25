@@ -9,7 +9,9 @@ generics、closures、Result/错误传播、模式完备性、所有权/生命�
 - 顶层有函数、struct、enum 与模块可见性；
 - 数组长度是类型的一部分（`Array[T, N]`）；整数/浮点宽度是显式类型；
 - struct 有字段和方法，enum 有带 payload 的变体；
-- match 当前只绑定单层名字，没有嵌套模式，也没有同名词的 enum 类型消歧；
+- match 现在支持嵌套 enum payload 模式、顶层 or 模式、guard 与递归的穷尽/
+  可达性检查（见 PATTERN_MATCHING.zh-CN.md）；仍没有同名词的 enum 类型
+  消歧、struct 模式或字面量模式；
 - 内存仍由编译器/C runtime 管理；所有权/可变性的**第一切片**已经实现（见
   [OWNERSHIP.zh-CN.md](OWNERSHIP.zh-CN.md)）：结构性 Copy 分类、`Array` 的
   move 与 use-after-move 拒绝、调用参数的共享/可变借用与别名限制、根绑定的
@@ -29,8 +31,9 @@ generics、closures、Result/错误传播、模式完备性、所有权/生命�
 
 - 闭包有明确的参数/返回类型和捕获方式（值、可变引用、独占）；
 - 迭代器协议要能驱动 for-in，而不是只靠 range/slice 的下标循环；
-- match 需要嵌套模式、枚举限定、or 模式、guard，并在类型层检查覆盖与
-  不可达分支；非穷尽 match 是类型错误。
+- match 已支持嵌套 enum payload 模式、顶层 or 模式、guard 与穷尽/可达性
+  检查；仍缺按类型消歧的同名 variant、struct 模式与字面量模式；非穷尽
+  match 是类型错误。
 
 ### Result、空值与错误传播
 
@@ -76,6 +79,12 @@ generics、closures、Result/错误传播、模式完备性、所有权/生命�
 - 不安全的 C ABI 调用集中在显式的 extern 边界，普通代码不可隐式降级
   到 C 语义；
 - 自研 C runtime 删除到只剩 OS/链接 ABI 适配，并独立审计每个导出符号。
+
+当前切片只落地显式同步原语：`std.sync` 的互斥锁、条件变量和有界 word 通道
+有真实等待/通知语义，但句柄仍是可复制的 `int`，`mem` 仍能绕过锁访问地址，
+编译器也尚未实现 `Send`/`Sync`、显式 `unsafe` 能力或通用函数回调检查。因此
+上述并发/FFI 条款仍没有完成；实现说明见
+[CONCURRENCY_MODEL.zh-CN.md](CONCURRENCY_MODEL.zh-CN.md)。
 
 ## 3. 实施顺序
 

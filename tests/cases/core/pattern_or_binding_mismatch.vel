@@ -1,0 +1,24 @@
+# Refuse-case.  `A(x) | B(y)` must bind the same names in both alternatives:
+# the body cannot name a binding that one alternative does not bind.  `y` is
+# the name introduced only by the second alternative.
+
+enum Kind {
+    A(n: int)
+    B(n: int)
+    C
+}
+
+def f(k: Kind) -> int {
+    match k {
+        A(x) | B(y) {
+            return x
+        }
+        C {
+            return 0
+        }
+    }
+}
+
+def main() -> None {
+    print(f(C))
+}
