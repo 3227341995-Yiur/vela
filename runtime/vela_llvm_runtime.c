@@ -265,6 +265,49 @@ int64_t vela_release(int64_t p)
     return 0;
 }
 
+/* Typed raw-pointer slice: these are the C ABI side of *mut T / *const T.
+ * `std.mem` declares them with pointer types, so the call itself is the
+ * typed-pointer ABI evidence: LLVM emits a real `ptr` parameter/return and
+ * the C side receives the same machine pointer.  Sizes use the scalar layout
+ * this slice documents (int 8, u8 1, i32 4, float 8). */
+int64_t *vela_ptr_alloc_int(int64_t n)
+{
+    if (n <= 0) return (int64_t *)0;
+    return (int64_t *)(intptr_t)vela_alloc(n * 8);
+}
+
+uint8_t *vela_ptr_alloc_u8(int64_t n)
+{
+    if (n <= 0) return (uint8_t *)0;
+    return (uint8_t *)(intptr_t)vela_alloc(n);
+}
+
+int32_t *vela_ptr_alloc_i32(int64_t n)
+{
+    if (n <= 0) return (int32_t *)0;
+    return (int32_t *)(intptr_t)vela_alloc(n * 4);
+}
+
+double *vela_ptr_alloc_float(int64_t n)
+{
+    if (n <= 0) return (double *)0;
+    return (double *)(intptr_t)vela_alloc(n * 8);
+}
+
+int64_t *vela_ptr_null_int(void) { return (int64_t *)0; }
+uint8_t *vela_ptr_null_u8(void) { return (uint8_t *)0; }
+int32_t *vela_ptr_null_i32(void) { return (int32_t *)0; }
+double *vela_ptr_null_float(void) { return (double *)0; }
+
+/* A read through a typed pointer parameter, used by the FFI ABI case. */
+int64_t vela_ptr_sum_i64(const int64_t *p, int64_t n)
+{
+    int64_t i, s = 0;
+    if (p == 0 || n <= 0) return 0;
+    for (i = 0; i < n; i++) s += p[i];
+    return s;
+}
+
 int64_t vela_load_i64(int64_t p)
 {
     if (p == 0) return 0;

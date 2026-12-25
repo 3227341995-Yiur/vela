@@ -1,0 +1,3 @@
+unsafe def write_it(p: *const int) -> None {
+    ptr_store(p, 7)
+}

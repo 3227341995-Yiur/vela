@@ -1,0 +1,60 @@
+# Typed raw-pointer slice: allocation through typed std.mem wrappers, load/store,
+# pointer arithmetic, null/equality, alignment/size, addr_of a local, and a
+# foreign C read through a typed pointer ABI.  The whole file is native-only by
+# contract (the interpreter refuses `ptr_*` primitives by name).
+import std.mem as mem
+
+extern c def vela_ptr_sum_i64(p: *mut int, n: int) -> int
+
+unsafe def sum_at(p: *const int, n: int) -> int {
+    mut s: int = 0
+    mut i: int = 0
+    while i < n {
+        s += ptr_load(ptr_offset(p, i))
+        i += 1
+    }
+    return s
+}
+
+unsafe def main() -> None {
+    mut p: *mut int = mem.alloc_int(4)
+    print(ptr_is_null(p))
+    mut i: int = 0
+    while i < 4 {
+        ptr_store(ptr_offset(p, i), i * 3 + 1)
+        i += 1
+    }
+    print(ptr_load(p))
+    print(ptr_load(ptr_offset(p, 3)))
+    print(sum_at(p, 4))
+    print(vela_ptr_sum_i64(p, 4))
+    print(ptr_eq(p, ptr_offset(p, 4)))
+    print(ptr_eq(p, ptr_offset(p, 0)))
+    print(ptr_size_of(p))
+    print(ptr_align_of(p))
+    print(ptr_to_int(p) != 0)
+    print(ptr_is_null(mem.null_int()))
+    mem.release(ptr_to_int(p))
+
+    mut b: *mut u8 = mem.alloc_u8(3)
+    ptr_store(ptr_offset(b, 1), 200)
+    print(ptr_load(ptr_offset(b, 1)))
+    mem.release(ptr_to_int(b))
+
+    mut q: *mut i32 = mem.alloc_i32(2)
+    ptr_store(ptr_offset(q, 1), 0 - 7)
+    print(ptr_load(ptr_offset(q, 1)))
+    mem.release(ptr_to_int(q))
+
+    mut f: *mut float = mem.alloc_float(2)
+    ptr_store(ptr_offset(f, 1), 1.5)
+    print(ptr_load(ptr_offset(f, 1)))
+    mem.release(ptr_to_int(f))
+
+    mut x: int = 41
+    mut qx: *mut int = ptr_addr_of_mut(x)
+    ptr_store(qx, ptr_load(qx) + 1)
+    print(x)
+    print(ptr_load(ptr_addr_of(x)))
+    print(ptr_is_null(mem.alloc_int(0)))
+}

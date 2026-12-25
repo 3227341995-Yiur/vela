@@ -1,0 +1,175 @@
+# Vela 内存与指针模型（typed raw pointers 切片）
+
+本文描述**当前提交已经实现**的切片，以及完整内存模型的目标边界。它不是完整模型：
+尚未实现的借用的引用（`&T`/`&mut T`）、智能指针、对象引用、GC 或带运行时 provenance
+的指针都在第 7 节逐条列出。本次有意先交付一个可编译、可测试、能自举的纵向切片，
+而不是把 `std.mem` 的整数地址换个名字。
+
+## 1. 为什么不是 `int` 包装
+
+`std.mem` 现有的 `block/load_i64/store_i64` 把地址当 `int`：任何整数都能进入
+`load_i64`，`p + 1` 是整数加法而不是按元素步长，函数签名也看不出“这是 `int` 的
+指针”。本切片新增语言级的**类型化原始指针类型**：
+
+```vela
+*mut int        # 可写，指向 int
+*const int      # 只读，指向 int
+*mut u8         # 字节缓冲
+*const u8
+*mut i32 / *const i32
+*mut float / *const float
+```
+
+指针是独立类型，不能与 `int` 互相赋值，算术/比较运算符对指针在**检查器**直接拒绝；
+释放或转成整数必须显式写 `ptr_to_int`，而 deref/write/offset 必须写在 `unsafe def`
+里。这样安全函数可以持有、传递、返回指针（它们只是不透明句柄），却无法读、写或
+移动指针指向的内存。
+
+参考对象与取舍：
+
+- **Rust** References / Raw Pointers：`*const T`/`*mut T` 的拼写、`unsafe` 边界、
+  “deref 是 unsafe 契约、指针算术按元素步长、在同一分配内才合法”的规则。切片没有
+  照搬 Rust 的 lifetime 语法（未实现）。
+- **C / C++ ABI**：指针是一个机器字；`extern c` 的参数/返回值可以是 `*const T`/
+  `*mut T`，与 C 的 `const T*`/`T*` 在同一寄存器/栈槽上传递；未定义行为（越界、
+  空指针解引用、释放后使用）不作为 Vela 的安全保证，而是 `unsafe` 调用者的合同。
+- **Python 的 ctypes / memoryview**：借鉴“原始地址 + 显式长度 + 元素类型”分开
+  表达的思路（本切片用单独长度参数，不把长度塞进指针）；Vela 不采用 Python 的
+  动态类型/对象引用，因为语言已有所有权与静态类型。
+- 句柄/对齐/空指针的规则按 C ABI 与 Rust `align_of`/`is_null` 的常识，不引入未
+  验证的新语义。
+
+## 2. 类型表示（编译器的实现事实）
+
+- 类型表仍为 8-word 记录。指针类型是 `kind=1`、`base=intern("*const"|"*mut")`，
+  **word 5 存 pointee 的 type 索引**；word 2 保持 -1，所以现有数组代码不会把指针
+  误认成 `Array`。
+- 打包 kind：`K_PTR`（22）在低 8 位；bits 8..39 为 `pointee_packed * 2 + mut`。
+  `pack_kind/unpack_len` 原样复用；`ptr_elem_pk(packed)` 取回 pointee 的 packed
+  kind，`ptr_is_mut(packed)` 取 mut 位。指针类型相等比较整个 payload
+  （`ck_same_type` 对 `K_PTR` 比较 `unpack_len`），所以 `*mut int` 与 `*const int`
+  或 `*mut u8` 都不是同一个类型。
+- 运行值：指针是机器字标量。解释器 cell 与 LLVM slot 都按标量装载/复制；
+  LLVM 的 `ll_type_of(K_PTR)` 是 `ptr`，`ll_esize(K_PTR)` 为 8。
+- 本切片的 pointee 只允许标量：`int`（8 字节）、`float`（8）、`i32`（4）、
+  `u8`（1）。`ptr_load/store/offset/size_of/align_of` 会对其他 pointee（struct、
+  array、str、嵌套指针）给出具名拒绝；指针类型本身可出现在参数/返回值/`extern c`
+  声明中。`bool`/`f32` pointee 暂未列入（见第 7 节）。
+
+## 3. `unsafe def` 与安全边界
+
+顶层函数可以写：
+
+```vela
+unsafe def touch(p: *mut int) -> None {
+    ptr_store(p, 7)
+}
+```
+
+解析器把 `unsafe` 作为顶层 contextual 前缀接受，设置 def 节点 flag `256`
+（`FLAG_UNSAFE`）。检查器进入该函数 body 时把 `vm.ckunsafe = 1`，离开时清零。
+以下**编译器原语**只能在 `unsafe def` 内调用，否则是类型错误：
+
+> `ptr_load`、`ptr_store`、`ptr_offset`、`ptr_eq`、`ptr_is_null`、`ptr_to_int`、
+> `ptr_size_of`、`ptr_align_of`、`ptr_addr_of`、`ptr_addr_of_mut`
+
+（`ptr_size_of`/`ptr_align_of` 是静态可算的常量，但保留在 unsafe 集合里，语义上
+它们描述的是原始指针的布局契约。）
+
+安全代码仍可：
+- 声明/传递/返回指针类型变量与参数；
+- 调用 `std.mem` 的分配/空指针包装（它们只取得/释放一个地址，不解引用），
+  例如 `mem.alloc_int(4)`、`mem.null_int()`；
+- 调用普通 Vela 函数，即使那个函数内部是 `unsafe def`——当前切片没有对
+  “安全调用者调用 unsafe 函数必须再写 unsafe”做跨函数传播，调用者必须自己阅读
+  API 的契约（这是本切片的已知限制，见第 7 节）。
+
+## 4. 原语语义
+
+| 原语 | 类型规则 | 语义 / 契约 |
+|---|---|---|
+| `ptr_load(p)` | `p: *const T` 或 `*mut T`，返回 `T` | 读一个 `T`；`u8` 零扩展、`i32` 符号扩展到 `int` 值 |
+| `ptr_store(p, v)` | `p: *mut T`，`v: T`；返回 None | 写一个 `T`；`*const T` 被拒绝（`needs a *mut T pointer`） |
+| `ptr_offset(p, n)` | `p: *const T`/`*mut T`，`n: int`；返回同 mut 的指针 | 按**元素**偏移 `n`（步长 `sizeof(T)`），不是字节偏移；等价 LLVM GEP |
+| `ptr_eq(a, b)` | 两个相同的指针类型；返回 bool | 地址相等（同一对象/同一偏移）；不同类型拒绝 |
+| `ptr_is_null(p)` | 任意指针；返回 bool | 与空指针比较 |
+| `ptr_to_int(p)` | 任意指针；返回 int | 地址的数值形式；只用于日志/`mem.release` 等 |
+| `ptr_size_of(p)` | 标量 pointee；返回 int | `sizeof(T)`（8/8/4/1） |
+| `ptr_align_of(p)` | 标量 pointee；返回 int | 本切片 `alignof(T) == sizeof(T)`（malloc 返回的块至少 16 对齐） |
+| `ptr_addr_of(x)` | `x` 是标量变量名；返回 `*const T` | 该变量槽的地址（`*const`） |
+| `ptr_addr_of_mut(x)` | 同上；返回 `*mut T` | 可写槽地址 |
+
+`ptr_offset` 的边界、`ptr_load/store` 的空指针/越界/悬垂、`ptr_addr_of` 返回地址
+在变量离开作用域后的使用、释放后使用、重复释放都是 **unsafe 合同**：native 程序
+可能崩溃或读到垃圾，这不是类型系统的承诺；测试只运行合同内程序。对照测试见
+`tests/cases/core/ptr_basic.vel` 与 `check_cases/ptr_*_refuse.vel`。
+
+指针算术不通过 `+`/`-`/`==` 运算符表达：`*mut int + 1`、`p == q`、`*p` 这些写法
+在检查器会被拒绝（错误信息指向 `ptr_offset`/`ptr_eq`/`ptr_load`），避免“安全
+语法里偷偷做指针运算”。
+
+## 5. 分配、空指针与 FFI typed ABI
+
+`library/std/src/mem/mod.vel` 新增（全部是普通 `pub def`，不解引用）：
+`alloc_int/alloc_u8/alloc_i32/alloc_float` 返回 `*mut T`，
+`null_int/null_u8/null_i32/null_float` 返回 `*const T`。实现是 C 运行时
+`vela_ptr_alloc_*`/`vela_ptr_null_*`（`runtime/vela_llvm_runtime.c`），
+Vela 侧 `extern c def` 的参数/返回类型就是 `*mut T`/`*const T`——LLVM 生成真正的
+`ptr` 类型签名，C 侧收到/返回同样的机器指针，这就是 **FFI typed pointer ABI** 的
+实现与测试面（`ptr_basic` 中的 `vela_ptr_sum_i64(p: *mut int, n: int)`）。
+
+分配失败/`n <= 0` 返回空指针；释放用 `mem.release(ptr_to_int(p))`（`ptr_to_int`
+是 unsafe 原语）。`ptr_alloc` 不初始化内存，`ptr_load` 未写入的块是未定义值——
+测试只读取自己写过的位置。
+
+## 6. 执行路径
+
+- **LLVM（native）**：`ptr_load/store/offset` 直接构建 LLVM `load/store` 和
+  `getelementptr`；`ptr_eq/ptr_is_null` 是 `icmp eq`；`ptr_to_int` 是 `ptrtoint`；
+  `ptr_addr_of` 取变量槽的 alloca 地址；`ptr_offset` 的步长来自 packed pointee
+  kind 的 LLVM 类型。结果经 `default<O2>`，没有运行时包装开销（零成本目标）。
+- **解释器**：本切片明确 **native-only**：`do_builtin` 对这些 id 统一 trap
+  “raw-pointer operations are native-only in this slice...”，因为解释器的数组/堆
+  是自身池，没有可暴露的宿主地址空间（与现有 `addr` 的解释器拒绝同一理由）。
+  这不是用后端差异规避语义：所有安全/类型/unsafe 规则都在共享检查器中；需要运行
+  指针程序的路径由语言规范明确限定为 native。
+- 测试模式：`ptr_basic` 是 manifest 的 `native` 用例；refuse 用例在共享检查器
+  `check` 即失败。
+
+## 7. 明确的缺口（不能声称完整模型）
+
+1. **安全借用引用 `&T`/`&mut T` 尚未实现**：没有借用语法、生命周期标注/推断、
+   NLL、独占别名（aliasing）分析、禁止悬垂引用的类型规则；现有所有权仍是
+   参数按值/数组 Move/单次调用的借用掩码（`docs/OWNERSHIP.zh-CN.md`），不能
+   替代借用检查器。
+2. **没有带运行时 provenance/边界的指针**：没有分配表、边界检查、tagged pointer、
+   指针 provenance 传播或 Miri 式动态别名/UB 检测；越界/悬垂/双重释放是 UB 合同。
+3. **pointee 只支持标量**：不支持 `*mut struct`、`*mut Array[T,N]`、`*mut str`、
+   `*const *const T`（类型可写但原语会具名拒绝）；没有 `bool`/`f32` pointee。
+4. **unsafe 只约束原语调用**：没有 `unsafe {}` 块；安全函数调用 `unsafe def`
+   不会在调用点被拒绝（仅文档约定）；`extern c` 本身不要求 unsafe。
+5. **缺少的 API**：typed `realloc`、`memcpy`/`memmove`/`slice`/`bytes view`/typed
+   `free`（用 `ptr_to_int`+`mem.release` 代替）、`ptr_cast`/类型间转换、
+   `null_mut`、`ptr_is_aligned`、对数组/切片视图的 typed pointer。
+6. **generic 交互**：`*const T` 不能出现在泛型类型参数替换/单态化中（`gen_ty_key`/
+   `gen_subst_type` 未处理指针记录；compile-time 可能报未知键/误配）；`unsafe def`
+   是自由函数限定层面的普通 def，没有 trait 的 unsafe 方法。
+7. **`addr_of` 只接受变量名**（局部/参数槽），不接受字段、数组元素或临时值；
+   `ptr_addr_of` 的借用生命周期检查不存在。
+8. **std.mem 旧整数 API 仍在**：`block/load_i64/...` 保留给旧代码，没有迁移到
+   typed API；新代码应使用 `alloc_*`/原语。
+
+## 8. 测试
+
+- `tests/cases/core/ptr_basic.vel`（`native`）：分配、空指针、`ptr_load/store`、
+   逐元素 offset、`ptr_eq`、size/align、`ptr_to_int`、u8/i32 窄化宽化、float、
+   `ptr_addr_of`/`ptr_addr_of_mut`、零大小分配返回 null、以及 typed FFI
+   指针参数（`vela_ptr_sum_i64`）。
+- `tests/cases/core/check_cases/ptr_safe_refuse.vel`：安全函数中调用 `ptr_load`。
+- `.../ptr_mut_refuse.vel`：通过 `*const int` 写。
+- `.../ptr_value_refuse.vel`：`ptr_store` 值类型与 pointee 不匹配。
+- `.../ptr_arith_refuse.vel`：`p + 1` 被拒绝。
+- `.../ptr_compare_refuse.vel`：`p == q` 被拒绝，要求 `ptr_eq`。
+
+实现位置：`compiler/src/{parser,resolver,checker,state,interpreter,llvm_backend}.vel`、
+`runtime/vela_llvm_runtime.c`、`library/std/src/mem/mod.vel`、`tests/manifest.txt`。

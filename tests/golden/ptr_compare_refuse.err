@@ -1,0 +1,2 @@
+vela: type error: raw pointers cannot be compared with operators: use `ptr_eq(a, b)` or `ptr_is_null(p)`
+  at tests/cases/core/check_cases/ptr_compare_refuse.vel:2

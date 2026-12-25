@@ -1,0 +1,2 @@
+vela: type error: `ptr_load` is a raw-pointer operation; it may only be called inside an `unsafe def`
+  at tests/cases/core/check_cases/ptr_safe_refuse.vel:2
