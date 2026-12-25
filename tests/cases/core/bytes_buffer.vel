@@ -1,0 +1,151 @@
+# bytes.Buffer: an owned, growable byte buffer built on mem blocks.
+#
+# Every check runs in the compiled program (the interpreter has no raw memory
+# primitives).  The payloads cross the growth boundaries 0, 3, 4, 8, 16, 32,
+# 64, 128, 256, 512, 1024; the borrow paths test borrowed regions and NUL
+# bytes; the lifecycle lines check clear/truncate/finish/release and that a
+# released buffer can be reused without retaining the old block.
+import std.bytes as bytes
+import std.mem as mem
+
+def check_region(region: int, count: int) -> bool {
+    text: str = bytes.text_at(region, count)
+    if len(text) != count {
+        return False
+    }
+    mut i: int = 0
+    while i < count {
+        if bytes_at(text, i) != (i % 26) + 65 {
+            return False
+        }
+        i += 1
+    }
+    return True
+}
+
+def main() -> None {
+    mut e: bytes.Buffer = bytes.buffer(0)
+    print(f"empty {e.length()} {e.capacity()} {e.is_empty()} [{e.text()}]")
+    print(f"empty_finish [{e.finish()}] len {e.length()} cap {e.capacity()}")
+
+    mut given: bytes.Buffer = bytes.buffer(3)
+    print(f"given {given.length()} {given.capacity()} {given.is_empty()}")
+    a: bool = given.push(97)
+    b: bool = given.push(98)
+    c: bool = given.push(99)
+    print(f"pushabc {a} {b} {c} {given.length()} {given.capacity()}")
+    d: bool = given.push(100)
+    print(f"grow {d} {given.length()} {given.capacity()}")
+    print(f"bytes {given.byte_at(0)} {given.byte_at(3)} {given.byte_at(-1)} {given.byte_at(4)}")
+    s1: bool = given.set_byte(1, 66)
+    s2: bool = given.set_byte(4, 99)
+    s3: bool = given.set_byte(0, 256)
+    s4: bool = given.set_byte(0, -1)
+    print(f"set {s1} {s2} {s3} {s4} [{given.text()}]")
+    bad1: bool = given.push(-1)
+    bad2: bool = given.push(256)
+    print(f"badpush {bad1} {bad2} {given.length()}")
+    print(f"append {given.append_text("efgh")} {given.length()} {given.capacity()} [{given.text()}]")
+    print(f"append2 {given.append_text("ijklmnopqrstuvwxyz")} {given.length()} {given.capacity()} [{given.text()}]")
+
+    p: int = mem.block(4)
+    if p == 0 {
+        panic("buffer test allocation failed")
+    }
+    mem.store_byte(p, 0, 0)
+    mem.store_byte(p, 1, 128)
+    mem.store_byte(p, 2, 255)
+    mem.store_byte(p, 3, 65)
+    print(f"appbytes {given.append_bytes(p, 4)} {given.length()} {given.capacity()} {given.byte_at(26)} {given.byte_at(27)} {given.byte_at(28)} {given.byte_at(29)}")
+    print(f"appbad {given.append_bytes(0, 1)} {given.append_bytes(p, -1)} {given.append_bytes(0, 0)} {given.length()}")
+    print(f"apppart {given.append_bytes(p + 1, 2)} {given.length()} {given.byte_at(30)} {given.byte_at(31)}")
+    print(f"region_release {mem.release(p)}")
+
+    t1: bool = given.truncate(30)
+    t2: bool = given.truncate(29)
+    t3: bool = given.truncate(31)
+    t4: bool = given.truncate(-1)
+    print(f"trunc {t1} {t2} {t3} {t4} {given.length()} {given.byte_at(28)} {given.capacity()}")
+    given.clear()
+    print(f"cleared {given.length()} {given.capacity()} {given.is_empty()} [{given.text()}]")
+    print(f"reuse {given.append_text("XY")} {given.length()} {given.capacity()} [{given.text()}]")
+    print(f"finish [{given.finish()}] {given.length()} {given.capacity()} {given.is_empty()}")
+    r1: bool = given.release()
+    print(f"released_after_finish {r1} [{given.text()}]")
+    pa: bool = given.push(65)
+    print(f"push_after_release {pa} {given.length()} [{given.text()}]")
+    rr1: bool = given.release()
+    rr2: bool = given.release()
+    print(f"release_twice {rr1} {rr2} {given.is_empty()}")
+
+    mut r: bytes.Buffer = bytes.buffer(0)
+    print(f"reserve0 {r.reserve(0)} {r.capacity()} {r.length()}")
+    print(f"reserve_neg {r.reserve(-1)}")
+    print(f"reserve3 {r.reserve(3)} {r.capacity()}")
+    print(f"reserve5 {r.reserve(5)} {r.capacity()}")
+    print(f"reserve9 {r.reserve(9)} {r.capacity()}")
+    print(f"reserve_huge {r.reserve(1073741825)} {r.capacity()}")
+    print(f"r_release {r.release()} {r.capacity()} {r.length()}")
+
+    mut g: bytes.Buffer = bytes.buffer(0)
+    mut i: int = 0
+    mut total: int = 0
+    while i < 70 {
+        v: int = (i * 7 + 3) % 256
+        g.push(v)
+        if i == 0 or i == 7 or i == 8 or i == 15 or i == 16 or i == 31 or i == 32 or i == 63 or i == 64 {
+            print(f"growth at {g.length()} cap {g.capacity()} last {g.byte_at(g.length() - 1)}")
+        }
+        total += v
+        i += 1
+    }
+    print(f"growth total {g.length()} {g.capacity()} {total} {g.byte_at(0)} {g.byte_at(69)}")
+    print(f"g_release {g.release()}")
+
+    mut q: bytes.Buffer = bytes.buffer(4)
+    q1: bool = q.push(0)
+    q2: bool = q.push(1)
+    q3: bool = q.push(127)
+    q4: bool = q.push(255)
+    print(f"binpush {q1} {q2} {q3} {q4} {q.length()} {q.capacity()}")
+    q5: bool = q.push(128)
+    print(f"binpush_grow {q5} {q.length()} {q.capacity()} {q.is_empty()}")
+    bin: str = q.finish()
+    print(f"bintext len {len(bin)} {bytes_at(bin, 0)} {bytes_at(bin, 1)} {bytes_at(bin, 2)} {bytes_at(bin, 3)} {bytes_at(bin, 4)}")
+    print(f"bin_after {q.length()} {q.capacity()}")
+
+    mut pat: bytes.Buffer = bytes.buffer(0)
+    mut k: int = 0
+    while k < 20 {
+        pat.append_text("0123456789")
+        k += 1
+    }
+    pattern: str = pat.finish()
+    print(f"pattern {len(pattern)} {bytes_at(pattern, 0)} {bytes_at(pattern, 199)}")
+
+    mut big: bytes.Buffer = bytes.buffer(0)
+    b1: bool = big.append_text(pattern)
+    print(f"big1 {b1} {big.length()} {big.capacity()}")
+    b2: bool = big.append_text(pattern)
+    print(f"big2 {b2} {big.length()} {big.capacity()}")
+    b3: bool = big.append_text(pattern)
+    print(f"big3 {b3} {big.length()} {big.capacity()}")
+    bigtext: str = big.finish()
+    print(f"bigtext {len(bigtext)} [{substr(bigtext, 0, 10)}] [{substr(bigtext, 195, 205)}] [{substr(bigtext, 590, 600)}] {big.length()} {big.capacity()}")
+
+    region: int = mem.block(100)
+    if region == 0 {
+        panic("buffer test region allocation failed")
+    }
+    mut j: int = 0
+    while j < 100 {
+        mem.store_byte(region, j, (j % 26) + 65)
+        j += 1
+    }
+    print(f"region0 {check_region(region, 0)}")
+    print(f"region1 {check_region(region, 1)} {check_region(region, 2)} {check_region(region, 15)} {check_region(region, 16)}")
+    print(f"region2 {check_region(region, 17)} {check_region(region, 31)} {check_region(region, 32)} {check_region(region, 33)}")
+    print(f"region3 {check_region(region, 63)} {check_region(region, 64)} {check_region(region, 65)} {check_region(region, 100)}")
+    print(f"region_edge {bytes.text_at(0, 10) == ""} {bytes.text_at(region, -1) == ""} {bytes_at(bytes.text_at(region, 100), 0)} {bytes_at(bytes.text_at(region, 100), 99)}")
+    print(f"region_release {mem.release(region)}")
+}

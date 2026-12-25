@@ -100,6 +100,7 @@ run           while_with_narrowing                     tests/cases/core/while_wi
 native        addr_of_element                          tests/cases/core/addr_of_element.vel
 native        async_await                              tests/cases/core/async_await.vel
 native        bytes_basic                              tests/cases/core/bytes_basic.vel
+native        bytes_buffer                             tests/cases/core/bytes_buffer.vel
 native        extern_c_probe                           tests/cases/core/extern/extern_c_probe.vel
 native        extern_calls_as_declared                 tests/cases/probes/extern_calls_as_declared.vel
 native        extern_constant_fits_declared_kind       tests/cases/probes/extern_constant_fits_declared_kind.vel
@@ -293,6 +294,8 @@ native        net_tcp_timeout                         tests/cases/core/net_tcp_t
 native        net_dns_local                          tests/cases/core/net_dns_local.vel
 
 run           encoding_utf16                           tests/cases/core/encoding_utf16.vel
+run           encoding_utf8_decoder                    tests/cases/core/encoding_utf8_decoder.vel
+run           encoding_unicode                         tests/cases/core/encoding_unicode.vel
 
 run           else_block_nested_if                   tests/cases/core/else_block_nested_if.vel
 
@@ -301,6 +304,9 @@ run           encoding_url                             tests/cases/core/encoding
 run           time_utc                               tests/cases/core/time_utc.vel
 
 refuse        std_module_missing                      tests/cases/core/check_cases/std_module_missing.vel
+refuse        std_private_fn                           tests/cases/core/check_cases/std_private_fn.vel
+refuse        std_private_field                          tests/cases/core/check_cases/std_private_field.vel
+refuse        std_private_ctor                           tests/cases/core/check_cases/std_private_ctor.vel
 
 run           match_call_subject                      tests/cases/core/match_call_subject.vel
 

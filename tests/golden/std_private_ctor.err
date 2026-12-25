@@ -1,0 +1,2 @@
+vela: type error: cannot construct struct 'Buffer' outside its declaring module: it has private fields
+  at tests/cases/core/check_cases/std_private_ctor.vel:4

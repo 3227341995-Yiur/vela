@@ -1,0 +1,2 @@
+vela: type error: cannot access private function 'utf8_cont': it is not exported by the imported module
+  at tests/cases/core/check_cases/std_private_fn.vel:4

@@ -1,0 +1,158 @@
+# encoding.Utf8Decoder: strict scalar-by-scalar decoding over a str, shared with
+# utf8_validate.  Runs interpreted and compiled (pure Vela, no memory blocks).
+import std.encoding as encoding
+import std.str as str
+
+def b2(a: int, b: int) -> str {
+    return f"{str.byte_of(a)}{str.byte_of(b)}"
+}
+
+def b3(a: int, b: int, c: int) -> str {
+    return f"{str.byte_of(a)}{str.byte_of(b)}{str.byte_of(c)}"
+}
+
+def b4(a: int, b: int, c: int, d: int) -> str {
+    return f"{str.byte_of(a)}{str.byte_of(b)}{str.byte_of(c)}{str.byte_of(d)}"
+}
+
+def describe(r: encoding.ScalarResult) -> str {
+    mut out: str = ""
+    match r {
+        encoding.Scalar(value, start, next) {
+            out = f"scalar {value} {start}->{next}"
+        }
+        encoding.ScalarEnd {
+            out = "end"
+        }
+        encoding.ScalarInvalid(reason) {
+            out = f"error {reason}"
+        }
+    }
+    return out
+}
+
+def validate_text(text: str) -> str {
+    mut out: str = ""
+    r: encoding.DecodeResult = encoding.utf8_validate(text)
+    match r {
+        encoding.Decoded(value) {
+            out = "decoded"
+        }
+        encoding.Invalid(reason) {
+            out = f"invalid {reason}"
+        }
+    }
+    return out
+}
+
+def same_error(text: str) -> bool {
+    mut d: encoding.Utf8Decoder = encoding.utf8_decoder(text)
+    r: encoding.ScalarResult = d.next()
+    mut a: str = ""
+    match r {
+        encoding.Scalar(value, start, next) {
+            a = "scalar"
+        }
+        encoding.ScalarEnd {
+            a = "end"
+        }
+        encoding.ScalarInvalid(reason) {
+            a = reason
+        }
+    }
+    v: encoding.DecodeResult = encoding.utf8_validate(text)
+    mut b: str = ""
+    match v {
+        encoding.Decoded(value) {
+            b = "decoded"
+        }
+        encoding.Invalid(reason) {
+            b = reason
+        }
+    }
+    return a == b and len(a) > 0
+}
+
+def first(text: str) -> str {
+    mut d: encoding.Utf8Decoder = encoding.utf8_decoder(text)
+    r: encoding.ScalarResult = d.next()
+    return f"{describe(r)} pos {d.position()} valid {encoding.utf8_valid(text)} count {encoding.utf8_codepoint_count(text)} validate {validate_text(text)} same {same_error(text)}"
+}
+
+def main() -> None {
+    # A: 0..1, U+0080 1..3, U+07FF 3..5, U+0800 5..8, U+D7FF 8..11,
+    # U+E000 11..14, U+FFFF 14..17, U+10000 17..21, U+10FFFF 21..25,
+    # NUL 25..26, 'z' 26..27.
+    valid: str = f"{str.byte_of(65)}{b2(194, 128)}{b2(223, 191)}{b3(224, 160, 128)}{b3(237, 159, 191)}{b3(238, 128, 128)}{b3(239, 191, 191)}{b4(240, 144, 128, 128)}{b4(244, 143, 191, 191)}{str.byte_of(0)}{str.byte_of(122)}"
+    print(f"valid len {len(valid)} bytes {encoding.utf8_valid(valid)} count {encoding.utf8_codepoint_count(valid)}")
+    print(f"valid_validate {validate_text(valid)}")
+    mut d: encoding.Utf8Decoder = encoding.utf8_decoder(valid)
+    print(f"pos0 {d.position()}")
+    r1: encoding.ScalarResult = d.next()
+    print(f"1 {describe(r1)} pos {d.position()}")
+    r2: encoding.ScalarResult = d.next()
+    print(f"2 {describe(r2)} pos {d.position()}")
+    r3: encoding.ScalarResult = d.next()
+    print(f"3 {describe(r3)} pos {d.position()}")
+    r4: encoding.ScalarResult = d.next()
+    print(f"4 {describe(r4)} pos {d.position()}")
+    r5: encoding.ScalarResult = d.next()
+    print(f"5 {describe(r5)} pos {d.position()}")
+    r6: encoding.ScalarResult = d.next()
+    print(f"6 {describe(r6)} pos {d.position()}")
+    r7: encoding.ScalarResult = d.next()
+    print(f"7 {describe(r7)} pos {d.position()}")
+    r8: encoding.ScalarResult = d.next()
+    print(f"8 {describe(r8)} pos {d.position()}")
+    r9: encoding.ScalarResult = d.next()
+    print(f"9 {describe(r9)} pos {d.position()}")
+    r10: encoding.ScalarResult = d.next()
+    print(f"10 {describe(r10)} pos {d.position()}")
+    r11: encoding.ScalarResult = d.next()
+    print(f"11 {describe(r11)} pos {d.position()}")
+    r12: encoding.ScalarResult = d.next()
+    print(f"12 {describe(r12)} pos {d.position()}")
+    r13: encoding.ScalarResult = d.next()
+    print(f"13 {describe(r13)} pos {d.position()}")
+    d.reset()
+    print(f"reset {d.position()}")
+    again: encoding.ScalarResult = d.next()
+    print(f"again {describe(again)} pos {d.position()}")
+
+    print(f"empty {first("")}")
+    print(f"ascii {first("A")}")
+    print(f"nul {first(str.byte_of(0))}")
+
+    # Every malformed shape is refused with the byte where it starts, and the
+    # decoder and utf8_validate agree on the sentence.
+    print(f"overlong2 {first(b2(192, 175))}")
+    print(f"overlong3 {first(b3(224, 128, 128))}")
+    print(f"surrogate {first(b3(237, 160, 128))}")
+    print(f"above {first(b4(244, 144, 128, 128))}")
+    print(f"badlead {first(b2(245, 128))}")
+    print(f"straycont {first(b2(128, 128))}")
+    print(f"trunc2 {first(str.byte_of(194))}")
+    print(f"trunc3 {first(b2(226, 130))}")
+    print(f"trunc3b {first(b2(224, 160))}")
+    print(f"trunc4 {first(b3(240, 159, 152))}")
+    print(f"trunc4b {first(b3(240, 144, 128))}")
+    print(f"badcont2 {first(b2(194, 65))}")
+    print(f"badcont3b {first(b3(224, 159, 128))}")
+    print(f"badcont3c {first(b3(226, 130, 65))}")
+    print(f"badcont4 {first(b4(240, 144, 128, 65))}")
+
+    # An invalid byte after a valid scalar does not consume the valid one or
+    # advance past the error: next returns the same error at the same offset.
+    badtail: str = f"{str.byte_of(65)}{b2(194, 66)}"
+    mut t: encoding.Utf8Decoder = encoding.utf8_decoder(badtail)
+    t1: encoding.ScalarResult = t.next()
+    print(f"tail1 {describe(t1)} pos {t.position()}")
+    t2: encoding.ScalarResult = t.next()
+    print(f"tail2 {describe(t2)} pos {t.position()}")
+    t3: encoding.ScalarResult = t.next()
+    print(f"tail3 {describe(t3)} pos {t.position()}")
+    print(f"tail_validate {validate_text(badtail)}")
+    t.reset()
+    t4: encoding.ScalarResult = t.next()
+    print(f"tail_reset {describe(t4)} pos {t.position()}")
+}

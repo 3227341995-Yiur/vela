@@ -1,0 +1,146 @@
+# encoding.bom_kind / decode_unicode: BOM detection order and strict decoding
+# of UTF-8 (also the no-BOM default), UTF-16LE/BE and UTF-32LE/BE BOM payloads.
+# Runs interpreted and compiled.
+import std.encoding as encoding
+import std.str as str
+
+def b2(a: int, b: int) -> str {
+    return f"{str.byte_of(a)}{str.byte_of(b)}"
+}
+
+def b3(a: int, b: int, c: int) -> str {
+    return f"{str.byte_of(a)}{str.byte_of(b)}{str.byte_of(c)}"
+}
+
+def b4(a: int, b: int, c: int, d: int) -> str {
+    return f"{str.byte_of(a)}{str.byte_of(b)}{str.byte_of(c)}{str.byte_of(d)}"
+}
+
+def describe_kind(k: encoding.BomKind) -> str {
+    mut out: str = ""
+    match k {
+        encoding.NoBom {
+            out = "none"
+        }
+        encoding.BomUtf8 {
+            out = "utf8"
+        }
+        encoding.BomUtf16Le {
+            out = "utf16le"
+        }
+        encoding.BomUtf16Be {
+            out = "utf16be"
+        }
+        encoding.BomUtf32Le {
+            out = "utf32le"
+        }
+        encoding.BomUtf32Be {
+            out = "utf32be"
+        }
+    }
+    return out
+}
+
+def describe_result(r: encoding.UnicodeResult) -> str {
+    mut out: str = ""
+    match r {
+        encoding.UnicodeUtf8(text) {
+            out = f"utf8:{encoding.hex_encode(text)}"
+        }
+        encoding.UnicodeUtf16Le(text) {
+            out = f"utf16le:{encoding.hex_encode(text)}"
+        }
+        encoding.UnicodeUtf16Be(text) {
+            out = f"utf16be:{encoding.hex_encode(text)}"
+        }
+        encoding.UnicodeUtf32Le(text) {
+            out = f"utf32le:{encoding.hex_encode(text)}"
+        }
+        encoding.UnicodeUtf32Be(text) {
+            out = f"utf32be:{encoding.hex_encode(text)}"
+        }
+        encoding.UnicodeInvalid(reason) {
+            out = f"error:{reason}"
+        }
+    }
+    return out
+}
+
+def show_kind(label: str, data: str) -> None {
+    k: encoding.BomKind = encoding.bom_kind(data)
+    print(f"{label} {describe_kind(k)}")
+}
+
+def show(label: str, r: encoding.UnicodeResult) -> None {
+    print(f"{label} {describe_result(r)}")
+}
+
+def main() -> None {
+    bom8: str = b3(239, 187, 191)
+    bom16le: str = b2(255, 254)
+    bom16be: str = b2(254, 255)
+    bom32le: str = b4(255, 254, 0, 0)
+    bom32be: str = b4(0, 0, 254, 255)
+
+    show_kind("kind_none", "")
+    show_kind("kind_text", "hello")
+    show_kind("kind_utf8", f"{bom8}hi")
+    show_kind("kind_utf8_short", b2(239, 187))
+    show_kind("kind_16le", bom16le)
+    show_kind("kind_16le_payload", f"{bom16le}ignored")
+    show_kind("kind_16be", bom16be)
+    show_kind("kind_16be_payload", f"{bom16be}ignored")
+    show_kind("kind_32le", bom32le)
+    show_kind("kind_32be", bom32be)
+    show_kind("kind_32le_payload", f"{bom32le}ABCD")
+    show_kind("kind_32be_payload", f"{bom32be}ABCD")
+    show_kind("kind_32_vs_16", b4(255, 254, 0, 1))
+    show_kind("kind_16_prefix_of_32be", b3(0, 0, 254))
+    show_kind("kind_ff_prefix", b3(255, 254, 65))
+
+    # No BOM means UTF-8; UTF-16/32 without a BOM are not guessed at.
+    show("plain", encoding.decode_unicode("hello"))
+    show("plain_empty", encoding.decode_unicode(""))
+    show("plain_invalid", encoding.decode_unicode(b2(192, 175)))
+    show("no_bom_utf16le_bytes", encoding.decode_unicode(b2(65, 0)))
+
+    # UTF-8 BOM: stripped, payload validated.  Errors after a BOM are relative
+    # to the payload (the payload's byte 0, not the BOM's byte 3).
+    accent: str = f"{str.byte_of(65)}{b2(195, 169)}"
+    show("utf8_bom", encoding.decode_unicode(f"{bom8}{accent}"))
+    show("utf8_bom_only", encoding.decode_unicode(bom8))
+    show("utf8_bom_invalid", encoding.decode_unicode(f"{bom8}{b2(192, 175)}"))
+    show("utf8_bom_trunc", encoding.decode_unicode(f"{bom8}{str.byte_of(65)}{str.byte_of(194)}"))
+
+    # UTF-16LE: "A", U+20AC euro, U+1F600 grinning face (surrogate pair).
+    le16: str = f"{b2(65, 0)}{b2(172, 32)}{b4(61, 216, 0, 222)}"
+    show("utf16le", encoding.decode_unicode(f"{bom16le}{le16}"))
+    show("utf16le_only", encoding.decode_unicode(bom16le))
+    show("utf16le_odd", encoding.decode_unicode(f"{bom16le}{str.byte_of(65)}"))
+    show("utf16le_trunc_pair", encoding.decode_unicode(f"{bom16le}{b2(61, 216)}"))
+    show("utf16le_lone_low", encoding.decode_unicode(f"{bom16le}{b2(0, 222)}"))
+    show("utf16le_bad_pair", encoding.decode_unicode(f"{bom16le}{b2(61, 216)}{b2(65, 0)}"))
+
+    # UTF-16BE: the same three scalars in big-endian code units.
+    be16: str = f"{b2(0, 65)}{b2(32, 172)}{b4(216, 61, 222, 0)}"
+    show("utf16be", encoding.decode_unicode(f"{bom16be}{be16}"))
+    show("utf16be_only", encoding.decode_unicode(bom16be))
+    show("utf16be_odd", encoding.decode_unicode(f"{bom16be}{str.byte_of(65)}"))
+    show("utf16be_trunc_pair", encoding.decode_unicode(f"{bom16be}{b2(216, 61)}"))
+
+    # UTF-32LE: A, euro, grinning face; then malformed units.
+    le32: str = f"{b4(65, 0, 0, 0)}{b4(172, 32, 0, 0)}{b4(0, 246, 1, 0)}"
+    show("utf32le", encoding.decode_unicode(f"{bom32le}{le32}"))
+    show("utf32le_only", encoding.decode_unicode(bom32le))
+    show("utf32le_badlen", encoding.decode_unicode(f"{bom32le}{b2(65, 0)}"))
+    show("utf32le_surrogate", encoding.decode_unicode(f"{bom32le}{b4(0, 216, 0, 0)}"))
+    show("utf32le_above", encoding.decode_unicode(f"{bom32le}{b4(0, 0, 17, 0)}"))
+
+    # UTF-32BE.
+    be32: str = f"{b4(0, 0, 0, 65)}{b4(0, 0, 32, 172)}{b4(0, 1, 246, 0)}"
+    show("utf32be", encoding.decode_unicode(f"{bom32be}{be32}"))
+    show("utf32be_only", encoding.decode_unicode(bom32be))
+    show("utf32be_badlen", encoding.decode_unicode(f"{bom32be}{b3(0, 0, 65)}"))
+    show("utf32be_surrogate", encoding.decode_unicode(f"{bom32be}{b4(0, 0, 216, 0)}"))
+    show("utf32be_above", encoding.decode_unicode(f"{bom32be}{b4(0, 17, 0, 0)}"))
+}
