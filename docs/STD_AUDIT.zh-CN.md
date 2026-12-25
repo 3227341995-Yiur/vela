@@ -8,7 +8,8 @@
 迭代/格式化层；网络有 IPv4 TCP/UDP、主机名首个 IPv4 解析、纯 Vela IPv4 文本严格解析/格式化
 和 socket 收发超时的阻塞起步，
 编码有 UTF-8/UTF-16/UTF-32/percent/URL-safe Base64，时间有 UTC 公历转换与严格
-YYYY-MM-DDTHH:MM:SSZ 子集；哈希、压缩、进程、同步、时区和泛型容器等域仍大面积缺失。
+YYYY-MM-DDTHH:MM:SSZ 子集；同步已有真实互斥锁、条件变量和有界 word 通道，
+但线程安全类型、超时/取消、原子以及其余时区、哈希、压缩、进程和泛型容器仍缺失。
 
 ## 当前真实清单
 
@@ -27,7 +28,7 @@ YYYY-MM-DDTHH:MM:SSZ 子集；哈希、压缩、进程、同步、时区和泛�
 | 进程/环境 | `io` 的 getenv/env_or/shell、内置 arg | 没有 argv 结构化封装、stdin/stdout/stderr 分离、捕获与管道、退出码/信号语义、超时、子进程生命周期 |
 | I/O 与序列化 | 上述整文件/打印/行 split；只读单层字符串键对象的玩具 JSON 模块已删除 | 没有 Reader/Writer/trait/缓冲流；没有 JSON 解析/写回，等真实类型化解析器设计后再补，不为对齐名义保留假 JSON 模块 |
 | 网络 | 新增纯 Vela `library/std/src/net/mod.vel`：IPv4 的阻塞 TCP 与 UDP（`startup`/`shutdown`；TCP listen/connect/accept/send_text/recv_text；UDP udp_bind/udp_send_to/udp_recv_from 带来源 IPv4/端口、支持零长度数据报；`resolve_ipv4` 经 OS getaddrinfo 取第一个 IPv4 结果，`tcp_connect_host` 解析后连接；临时端口读取、close；`set_recv_timeout`/`set_send_timeout` 设 socket SO_RCVTIMEO/SO_SNDTIMEO；`Ipv4ParseResult` 的 `parse_ipv4` 严格解析 dotted-quad 为 32-bit 值（拒绝非数字、空段、越界、前导零、段数错误并带字节位置），`format_ipv4` 反向格式化；多个 Result 枚举携带 Winsock 错误码） | 仍只有 Windows `ws2_32` ABI 上的 IPv4 TCP/UDP 起步；没有地址列表/多个结果、IPv6、非阻塞/连接超时/取消、地址抽象、TLS、HTTP；`resolve_ipv4` 只保留 OS 解析的首个 IPv4，不是完整 DNS 客户端。socket 收发超时已测 recv 定时返回 WSAETIMEDOUT，不代表连接超时或取消能力。没有新增 C runtime wrapper 或 `vela_llvm_*` 导出，网络逻辑在 Vela 源码里，OS socket ABI 由 `extern c` 直接声明；仍不把它叫作成熟网络库 |
-| 并发/同步 | `thread` 的 OS 线程和互斥锁；`async`/`await` 是编译器语法但仍受限于 int/None；`std.async` 试验库（用 thread+mem 拼出的 Future/线程池）已删除 | 没有通道、任务作用域、取消/超时、select、条件变量、读写锁、原子、Future 组合子；异步状态与类型化返回值还未统一；不再用标准库模块冒充 async 运行时 |
+| 并发/同步 | `std.thread` 提供真实 OS 线程、等待/释放句柄的 `join`（入口 `(int) -> None`、无返回值）和 CPU 数；`std.sync` 提供真实互斥锁、可在互斥量上等待的条件变量，以及纯 Vela 有界多生产者/多消费者 word 通道（`channel_new/send/recv/try_send/try_recv/close`、可区分关闭/空/满的枚举结果，close 后先排空再 `RecvClosed`）。条件变量要求谓词循环，通道队列和等待策略在 Vela 中，C 只适配 Win32 OS 原语。`examples/thread.vel` 用新互斥量跑 8 线程共享计数。`async`/`await` 仍是受限 int/None 原型；`std.async` 试验库已删除。 | 没有泛型/强类型通道（消息只是一个 64 位词）、`Send`/`Sync` 静态隔离、所有权/生命周期或线性句柄；无任务作用域、取消/超时、select、读写锁、原子、Future 组合子、poisoning；锁/条件变量/通道 API 是 Windows-only 阻塞原语且要求调用者遵守释放契约；异步状态与类型化返回值还未统一；不再用标准库模块冒充 async 运行时 |
 | 随机/哈希/加密 | 无 | 无 PRNG/密码学随机、哈希、HMAC、摘要、密码学原语；不是“以后加几个函数”，需要成熟安全边界 |
 | 压缩/归档 | 无 | 无 zlib/deflate、gzip、zip/tar 等 |
 | 测试/日志/诊断 | `test` 的少量断言、`print`/`panic` | 无结构化断言失败信息、参数化/过滤/benchmark harness、日志级别/结构/目的地、可观测性 |

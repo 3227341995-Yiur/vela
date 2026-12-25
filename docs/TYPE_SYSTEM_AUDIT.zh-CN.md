@@ -54,6 +54,12 @@ generics、closures、Result/错误传播、模式完备性、所有权/生命�
   到 C 语义；
 - 自研 C runtime 删除到只剩 OS/链接 ABI 适配，并独立审计每个导出符号。
 
+当前切片只落地显式同步原语：`std.sync` 的互斥锁、条件变量和有界 word 通道
+有真实等待/通知语义，但句柄仍是可复制的 `int`，`mem` 仍能绕过锁访问地址，
+编译器也尚未实现 `Send`/`Sync`、显式 `unsafe` 能力或通用函数回调检查。因此
+上述并发/FFI 条款仍没有完成；实现说明见
+[CONCURRENCY_MODEL.zh-CN.md](CONCURRENCY_MODEL.zh-CN.md)。
+
 ## 3. 实施顺序
 
 1. 先完成并验证模块语义，清除旧语义的隐式全局解析；

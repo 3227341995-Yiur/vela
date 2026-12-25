@@ -1,0 +1,117 @@
+# Real bounded multi-producer / multi-consumer channel test.
+#
+# Three consumers start first and block for work.  Three producers send 200
+# unique words each through a channel with capacity 3, so both the full and the
+# empty edges are exercised repeatedly under real contention.  Main joins every
+# producer before closing; close then wakes the consumers after they drain the
+# last queued words.  Exactly 600 words must be accepted, received and summed.
+
+import std.thread as thread
+import std.sync as sync
+import std.mem as mem
+
+def mpmc_producer(rec: int) -> None {
+    ch: int = mem.load_i64(rec, 0)
+    id: int = mem.load_i64(rec, 8)
+    mut sent: int = 0
+    mut i: int = 0
+    while i < 200 {
+        result: sync.SendResult = sync.channel_send(ch, id * 1000 + i)
+        match result {
+            sync.Sent {
+                sent += 1
+            }
+            else {
+            }
+        }
+        i += 1
+    }
+    mem.store_i64(rec, 16, sent)
+}
+
+def mpmc_consumer(rec: int) -> None {
+    ch: int = mem.load_i64(rec, 0)
+    mut sum: int = 0
+    mut count: int = 0
+    mut running: bool = True
+    while running {
+        result: sync.RecvResult = sync.channel_recv(ch)
+        match result {
+            sync.Received(value) {
+                sum += value
+                count += 1
+            }
+            else {
+                running = False
+            }
+        }
+    }
+    mem.store_i64(rec, 8, sum)
+    mem.store_i64(rec, 16, count)
+}
+
+def main() -> None {
+    ch: int = sync.channel_new(3)
+    mut precs: Array[int, 3]
+    mut phs: Array[int, 3]
+    mut crecs: Array[int, 3]
+    mut chs: Array[int, 3]
+
+    mut i: int = 0
+    while i < 3 {
+        crecs[i] = mem.block(24)
+        mem.store_i64(crecs[i], 0, ch)
+        mem.store_i64(crecs[i], 8, 0)
+        mem.store_i64(crecs[i], 16, 0)
+        chs[i] = thread.spawn(mpmc_consumer, crecs[i])
+        i += 1
+    }
+
+    mut j: int = 0
+    while j < 3 {
+        precs[j] = mem.block(24)
+        mem.store_i64(precs[j], 0, ch)
+        mem.store_i64(precs[j], 8, j)
+        mem.store_i64(precs[j], 16, 0)
+        phs[j] = thread.spawn(mpmc_producer, precs[j])
+        j += 1
+    }
+
+    mut joined: int = 0
+    mut accepted: int = 0
+    mut p: int = 0
+    while p < 3 {
+        if thread.join(phs[p]) {
+            joined += 1
+        }
+        accepted += mem.load_i64(precs[p], 16)
+        p += 1
+    }
+
+    sync.channel_close(ch)
+
+    mut received: int = 0
+    mut sum: int = 0
+    mut c: int = 0
+    while c < 3 {
+        if thread.join(chs[c]) {
+            joined += 1
+        }
+        received += mem.load_i64(crecs[c], 16)
+        sum += mem.load_i64(crecs[c], 8)
+        c += 1
+    }
+
+    print("joined", joined)
+    print("accepted", accepted)
+    print("received", received)
+    print("sum", sum)
+
+    sync.channel_free(ch)
+    mut k: int = 0
+    while k < 3 {
+        mem.release(precs[k])
+        mem.release(crecs[k])
+        k += 1
+    }
+}

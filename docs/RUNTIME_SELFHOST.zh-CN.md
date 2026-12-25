@@ -217,11 +217,24 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   只在导入者同目录查找。34 个文件（标准库模块、examples、tests）迁成
   `import std.xxx as xxx`，保留调用点 `xxx.foo()` 不变；ARCHITECTURE 同步。
   定向回归包括 module 18 项、encoding 2 项和 net_ 4 项，全部通过。
+- **并发同步 Vela 化切片**：新增 `std.sync`，把互斥锁与条件变量句柄移到
+  `std.thread` 之外的独立同步模块，并在 Vela 中实现有界多生产者/多消费者
+  word 通道、谓词等待循环、关闭后排空和资源释放。C 侧只新增
+  `vela_cond_new/free/wait/wake_one/wake_all` 五个 Win32 条件变量 ABI 适配
+  符号（分别映射到 `InitializeConditionVariable`、`free`、`SleepConditionVariableCS`、
+  `WakeConditionVariable`、`WakeAllConditionVariable`），没有在 C 中实现队列
+  或调度策略。`examples/thread.vel` 已迁移到 `std.sync.mutex_*`；新增
+  `sync_condvar`、`sync_channel_mpmc`、`sync_channel_close` 三个原生线程测试，
+  覆盖四等待者 `wake_all`、3×3 生产者/消费者 600 条消息、满队列阻塞发送者
+  在 close 后全部唤醒并 join。详细语义、调用者义务和尚未完成的 Send/Sync/
+  所有权隔离见 `CONCURRENCY_MODEL.zh-CN.md`。
 
 ## 配套事实
 
-- 当前 C 运行时规模：`vela_runtime.h` 1488 行、`vela_llvm_runtime.c` 380 行、
-  实际 C 导出 27 个（包括指针返回的 arena_alloc；此前统计漏算两个指针符号）；
+- 当前 C 运行时规模：`vela_runtime.h` 1554 行、`vela_llvm_runtime.c` 394 行；
+  按源文件顶层函数定义计，后者有 54 个外部函数定义（25 个 `vela_llvm_*`
+  宿主包装和 29 个无前缀的内存/线程/同步/异步辅助函数）。本轮新增的 5 个都在
+  无前缀同步辅助中，且只做平台 ABI 适配；旧文档的“27 个导出”口径已过时。
   `vela_llvm_shim.c`/`.h` 约 3465 行；bootstrap seed 是约 136 万字节的 C 快照。
 - 这轮**没有**完成 C 运行时移除，也没有提交网络实现；已提交的 `bytes`/
   `encoding`/`path` 是 Vela 源码基础模块，仍调用现有内建，不能当作运行时自举
@@ -229,8 +242,9 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   字节/字符索引、边界/窄化检查、checked add/sub/mul、整数幂、str→C 串转换、
   字面量/切片/拼接、整数文本、runtime unescape 十四个迁移点、panic(str) 与带
   file/line 的通用 panic 的文本输出/退出（改用 warn_* + libc `exit(2)`），并删掉
-  三个死导出。当前剩余 27 个导出中，arena_alloc 与宿主边界（args/env/now/
-  文件/命令/print/emit/warn/runtime_init）属于仍需隔离的 ABI；interning 尚未迁移。
+  三个死导出。当前仍存在的外部函数包括 arena_alloc 与宿主边界（args/env/now/
+  文件/命令/print/emit/warn/runtime_init），也有尚未迁走的语言语义辅助和本轮
+  新增的五个 OS 条件变量适配；interning 尚未迁移。
   字符串分配/拼接/切片/字节索引/整数文本已经迁到 Vela 后端，不再
-  列为待办。网络只有数值 IPv4 的阻塞 TCP 起步，成熟容器、日期时间、同步/错误
-  体系等标准库缺口仍远未补齐。
+  列为待办。网络只有数值 IPv4 的阻塞 TCP 起步，同步已有真实原语但无类型级
+  Send/Sync 或所有权；成熟容器、日期时间、错误体系等标准库缺口仍远未补齐。

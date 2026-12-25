@@ -1,0 +1,223 @@
+# Channel state-machine and close/wakeup test.
+#
+# The first half fixes the single-thread edge semantics: empty/full are
+# distinguishable from closed, sends after close do not block, and buffered
+# words are drained before RecvClosed.
+#
+# The second half fills a capacity-1 channel, starts four senders, waits at a
+# mutex/condvar gate until all four have entered, gives them 50 ms to block on
+# the full channel, and closes it.  Every sender must return SendClosed and
+# join; a missing wake_all/wake_one would leave one of them asleep.
+
+import std.thread as thread
+import std.sync as sync
+import std.time as time
+import std.mem as mem
+
+# sender rec: +0 channel   +8 gate block   +16 result code
+# gate block: +0 mutex     +8 ready condvar +16 senders past the gate
+def close_sender(rec: int) -> None {
+    ch: int = mem.load_i64(rec, 0)
+    gate: int = mem.load_i64(rec, 8)
+    gm: int = mem.load_i64(gate, 0)
+    gcv: int = mem.load_i64(gate, 8)
+    sync.mutex_lock(gm)
+    mem.store_i64(gate, 16, mem.load_i64(gate, 16) + 1)
+    sync.condvar_wake_one(gcv)
+    sync.mutex_unlock(gm)
+
+    result: sync.SendResult = sync.channel_send(ch, 9001)
+    mut code: int = 0
+    match result {
+        sync.Sent {
+            code = 1
+        }
+        sync.SendFull {
+            code = 3
+        }
+        sync.SendClosed {
+            code = 2
+        }
+        sync.SendInvalid {
+            code = 4
+        }
+    }
+    mem.store_i64(rec, 16, code)
+}
+
+def main() -> None {
+    ch: int = sync.channel_new(2)
+
+    match sync.channel_try_recv(ch) {
+        sync.RecvEmpty {
+            print("empty")
+        }
+        else {
+            print("bad empty")
+        }
+    }
+    match sync.channel_try_send(ch, 10) {
+        sync.Sent {
+            print("sent 10")
+        }
+        else {
+            print("bad send 10")
+        }
+    }
+    match sync.channel_try_send(ch, 20) {
+        sync.Sent {
+            print("sent 20")
+        }
+        else {
+            print("bad send 20")
+        }
+    }
+    print("full", sync.channel_len(ch))
+    match sync.channel_try_send(ch, 30) {
+        sync.SendFull {
+            print("full send refused")
+        }
+        else {
+            print("bad full send")
+        }
+    }
+    match sync.channel_try_recv(ch) {
+        sync.Received(value) {
+            print("got", value)
+        }
+        else {
+            print("bad first recv")
+        }
+    }
+    match sync.channel_try_send(ch, 30) {
+        sync.Sent {
+            print("queued 30")
+        }
+        else {
+            print("bad send 30")
+        }
+    }
+    if sync.channel_close(ch) {
+        print("close accepted")
+    }
+    if sync.channel_is_closed(ch) {
+        print("closed true")
+    }
+    match sync.channel_send(ch, 40) {
+        sync.SendClosed {
+            print("blocking send closed")
+        }
+        else {
+            print("bad closed send")
+        }
+    }
+    match sync.channel_recv(ch) {
+        sync.Received(value) {
+            print("got", value)
+        }
+        else {
+            print("bad drain 1")
+        }
+    }
+    match sync.channel_recv(ch) {
+        sync.Received(value) {
+            print("got", value)
+        }
+        else {
+            print("bad drain 2")
+        }
+    }
+    match sync.channel_try_recv(ch) {
+        sync.RecvClosed {
+            print("recv closed")
+        }
+        else {
+            print("bad recv closed")
+        }
+    }
+    if sync.channel_close(ch) {
+        print("close again accepted")
+    }
+    print("drained len", sync.channel_len(ch))
+    sync.channel_free(ch)
+
+    # --- close wakes senders blocked behind a full slot -------------------
+    full: int = sync.channel_new(1)
+    match sync.channel_send(full, 777) {
+        sync.Sent {
+            print("filled one")
+        }
+        else {
+            print("bad fill")
+        }
+    }
+    gate: int = mem.block(24)
+    gm: int = sync.mutex_new()
+    gcv: int = sync.condvar_new()
+    mem.store_i64(gate, 0, gm)
+    mem.store_i64(gate, 8, gcv)
+    mem.store_i64(gate, 16, 0)
+
+    mut recs: Array[int, 4]
+    mut hs: Array[int, 4]
+    mut i: int = 0
+    while i < 4 {
+        recs[i] = mem.block(24)
+        mem.store_i64(recs[i], 0, full)
+        mem.store_i64(recs[i], 8, gate)
+        mem.store_i64(recs[i], 16, 0)
+        hs[i] = thread.spawn(close_sender, recs[i])
+        i += 1
+    }
+
+    sync.mutex_lock(gm)
+    while mem.load_i64(gate, 16) < 4 {
+        sync.condvar_wait(gcv, gm)
+    }
+    sync.mutex_unlock(gm)
+
+    deadline: float = time.now_seconds() + 0.05
+    while time.now_seconds() < deadline {
+    }
+    sync.channel_close(full)
+
+    mut joined: int = 0
+    mut closed_senders: int = 0
+    mut j: int = 0
+    while j < 4 {
+        if thread.join(hs[j]) {
+            joined += 1
+        }
+        if mem.load_i64(recs[j], 16) == 2 {
+            closed_senders += 1
+        }
+        j += 1
+    }
+    print("blocked senders closed", closed_senders, "joined", joined)
+    match sync.channel_try_recv(full) {
+        sync.Received(value) {
+            print("buffered", value)
+        }
+        else {
+            print("bad buffered")
+        }
+    }
+    match sync.channel_try_recv(full) {
+        sync.RecvClosed {
+            print("buffer drained")
+        }
+        else {
+            print("bad buffer drained")
+        }
+    }
+    sync.channel_close(full)
+    sync.channel_free(full)
+    sync.condvar_free(gcv)
+    sync.mutex_free(gm)
+    mem.release(gate)
+    mut k: int = 0
+    while k < 4 {
+        mem.release(recs[k])
+        k += 1
+    }
+}
