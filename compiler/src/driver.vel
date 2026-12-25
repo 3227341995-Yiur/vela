@@ -1191,12 +1191,13 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
             }
             target: str = module_path(mem, path, lit)
             if len(target) == 0 {
-                mut m2: str = concat("no module named '", lit)
-                m2 = concat(m2, "': looked for '")
-                m2 = concat(m2, concat(lit, ".vel"))
-                m2 = concat(m2, "' beside '")
-                m2 = concat(m2, path)
-                m2 = concat(m2, "' and under 'library/std/src/' beside the program")
+                mut m2: str = ""
+                if len(lit) > 4 and substr(lit, 0, 4) == "std." {
+                    missing: str = substr(lit, 4, len(lit))
+                    m2 = f"no module named '{lit}': looked for '{missing}.vel' under the standard library root (library/std/src/ or VELA_STD)"
+                } else {
+                    m2 = f"no module named '{lit}': looked for '{lit}.vel' beside '{path}'"
+                }
                 load_fail(path, nd_line(nd, s), m2)
             }
             tname: int = intern(target)

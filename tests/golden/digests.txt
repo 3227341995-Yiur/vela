@@ -40,8 +40,8 @@ lex struct_value_semantics 355865368
 parse struct_value_semantics 338708065
 lex vela_lexer 119190447
 parse vela_lexer 38560069
-lex vm 170340728
-parse vm 135130351
+lex vm 519336054
+parse vm 473333019
 lex while_with_narrowing 238209595
 parse while_with_narrowing 92227595
 lex zero_div_runtime 527504479
@@ -51,12 +51,12 @@ lex dump 830533031
 lex eval 486260560
 lex parser 504181605
 lex resolve 33077479
-lex vm_main 50076561
+lex vm_main 903229232
 lex vm_state 833908825
 parse check 20006542
 parse dump 402452819
 parse eval 914428581
 parse parser 362703323
 parse resolve 378197351
-parse vm_main 298981108
+parse vm_main 886950927
 parse vm_state 158296680

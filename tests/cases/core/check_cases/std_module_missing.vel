@@ -1,0 +1,5 @@
+import std.nosuchmodule
+
+def main() -> None {
+    print("unreachable")
+}

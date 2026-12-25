@@ -1,0 +1,2 @@
+vela: type error: no module named 'std.nosuchmodule': looked for 'nosuchmodule.vel' under the standard library root (library/std/src/ or VELA_STD)
+  at tests/cases/core/check_cases/std_module_missing.vel:1

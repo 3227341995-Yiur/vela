@@ -302,3 +302,5 @@ run           else_block_nested_if                   tests/cases/core/else_block
 run           encoding_url                             tests/cases/core/encoding_url.vel
 
 run           time_utc                               tests/cases/core/time_utc.vel
+
+refuse        std_module_missing                      tests/cases/core/check_cases/std_module_missing.vel
