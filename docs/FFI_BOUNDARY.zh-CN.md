@@ -19,7 +19,7 @@
   `library/std/src/{mem,thread,sync,net,fs}` 的 39 个 extern 声明是
   `unsafe extern c def`，它们的公开包装函数是 safe 的（`unsafe { ... }` 留在内部），
   编译器自己的 `compiler/src/llvm_shim.vel`（88 个声明）与 `llvm_backend.vel`
-  （119 个调用函数）也在 unsafe 块里调用 shim。
+  （130 个调用函数，合并 main 的 async 等之后）也在 unsafe 块里调用 shim。
 - 规则是**静态**的、只有语法上的上下文：写不出 unsafe 上下文，就调用不到外部函数。
 
 ## 1. 表面语法
@@ -101,9 +101,9 @@ golden 不变）。
 ## 3. 编译器与标准库的迁移
 
 - `compiler/src/llvm_shim.vel`：88 个 `extern c def` → `unsafe extern c def`。
-- `compiler/src/llvm_backend.vel`：119 个调用 `vshim_*` 的顶层函数，整个函数体包进
-  `unsafe { ... }`（每行缩进 +4；`unsafe` 在函数体的第一层）。其余 66 个不调用 shim
-  的函数不动。
+- `compiler/src/llvm_backend.vel`：130 个调用 `vshim_*` 的顶层函数（合并 main 的
+  async、字符串等之后），整个函数体包进 `unsafe { ... }`（每行缩进 +4；`unsafe` 在
+  函数体的第一层）。其余 71 个不调用 shim 的函数不动。
 - `library/std/src/mem/mod.vel`（7 个声明 + 7 个包装函数）、`thread`（3+3）、
   `sync`（9+9）、`net`（18 个声明、18 个包装函数）、`fs`（2+2）：声明改成
   `unsafe extern c def`，公开包装函数内部把 extern 调用放进 `unsafe { ... }`。
@@ -134,33 +134,34 @@ golden 不变）。
 - 因此 `unsafe_block_ok` / `unsafe_def_ok` 是 `run` 模式（解释器与编译都跑），
   而 `unsafe_ffi_ok` 是 `native`（解释器不能调 C）。
 
-## 5. 自举：分成两步（为什么）
+## 5. 自举：原生种子与两阶段过渡
 
-`compiler/bootstrap/vela.c` 是已检入的 C 引导种子，由一个旧编译器（`build/old-emitter.exe`）
-从链接后的编译器源码 `emit-c` 得到；`tools/build.ps1` 用它编出 seed，再用 seed 检查/
-自编译当前源码，比较两代 LLVM IR（fixpoint），并把 stage2 提升为 `build/vela.exe`。
-旧编译器读不懂 `unsafe` 关键字 —— 所以把整个变更分成两段提交：
+main `81ef816` 已经把引导从“生成的 C 编译器种子”换成**原生二进制种子**
+`compiler/bootstrap/vela-seed.exe.gz`（本仓库 LLVM 后端口从 Vela 编译器源码编出的
+可执行文件）。`tools/build.ps1` 的流程是：inflate 种子到 `build/vela.exe` →
+用 seed 编 `tools/link-compiler.vel` → 链接 `compiler/src` 成 `build/compiler.vel` →
+seed 检查并自编译它 → 比较两代对同一份链接源码发出的 LLVM IR（fixpoint）→ 把
+stage2 提升为 `build/vela.exe`；`-RegenerateSeed` 把这份已验证的 stage2 重新打包为
+下一个种子。task-13 的分两步提交（`ffc47e9` stage A / `035a9e2` stage B）是在旧的
+C 种子（old-emitter + `compiler/bootstrap/vela.c`）下做的；合并 main 之后 `vela.c`
+按 main 的删除作废，引导改为下面的原生种子过渡：
 
-- **stage A（`ffc47e9`）**：给编译器加 `unsafe` 语法与状态（lexer 关键字、parser
-  `parse_unsafe_stmt`、kind 62 在所有 walker/back end 的臂、`FLAG_UNSAFE`、`VM.unsd`），
-  但**强制规则还没打开**（`ck_unsafe_call` 未挂到调用点），而且编译器源码/标准库/测试
-  仍用旧文法写（`extern c def` 也仍被接受）——旧种子能编它。用
-  `old-emitter emit-c` 重建 `compiler/bootstrap/vela.c`；build RESULT ok，
-  IR fixpoint 40,696,448 字节一致；完整套件 419 passed / 0 failed。
-- **stage B（本次提交）**：把编译器自己的 vshim 迁移到 `unsafe extern c def` + unsafe
-  块，打开调用点检查与函数值拒绝，parser 拒绝裸 `extern c def`，标准库/测试按 stage A
-  已迁移的 unsafe 写法。**引导 C 不重新生成**：沿用 stage A 的 bootstrap C（它是能读
-  `unsafe` 语法、但还没有强制规则的上一阶段编译器）。build.ps1 的 seed = 它，seed
-  检查/自编译 stage-B 源码（它读得懂 unsafe ⇒ 通过），stage2 = 由 stage-B 源码编出的
-  编译器（带强制规则），两代对同一份 stage-B 源码发出的 LLVM IR 逐字节一致
-  （fixpoint 40,712,606 字节）。提升后的 `build/vela.exe` 就是带规则的编译器。
-  **注意**：检入的 bootstrap seed 仍是 stage-A 编译器（知道 unsafe 语法、不强制）；
-  它是旧代种子，正如旧文档所说“引导快照只负责冷启动”。等下一次从新编译器重新生成
-  bootstrap 资产时，强制规则随源码进入新一轮种子。
+1. **过渡源 S_A**（临时，不提交）：合并后的源码，但把 unsafe 的强制关掉、文法回到
+   旧写法 —— parser 接受裸 `extern c def`，checker 不挂 `ck_unsafe_call`/函数值拒绝，
+   `llvm_shim.vel` 仍是 `extern c def`，`llvm_backend.vel` 不包 unsafe 块（只保留
+   变量改名与 kind 62 两处臂）。用 main 的种子（`81ef816` 的
+   `vela-seed.exe.gz`）编译它：`tools/build.ps1` 走完 seed → stage2 → fixpoint，
+   **fixpoint 43,678,671 字节一致**；`build/vela.exe` 得到的 stage2_A 是“会读
+   `unsafe` 语法、但还不强制”的编译器。把它 gzip 成过渡种子（2,260,509 字节）。
+2. **真正的合并源码 S_B**（提交树）：stage B 的 unsafe 写法 + 强制。用过渡种子编译：
+   seed（stage2_A）能读 `unsafe`（它来自 S_A 的 parser）→ check/self-compile 通过 →
+   stage2_B 是由 S_B 编出的**带强制**的编译器；两代对 S_B 的 LLVM IR 逐字节一致
+   （**fixpoint 43,696,671 字节**），`-RegenerateSeed` 把 stage2_B 打包为最终
+   `compiler/bootstrap/vela-seed.exe.gz`（2,261,398 字节）。随后再用这个最终种子
+   构建一遍：fixpoint 仍是 43,696,671 字节一致（见 `build/build-report*.txt`）。
 
-如果在这种自举约束下硬要“重新生成一遍带规则的 bootstrap C”，需要先有能读 `unsafe`
-的 C 生成器（当前编译器已经不带 C 后端，`emit-c` 只在 old-emitter 里有）；这就是
-为什么 stage B 不重新 emit-c。
+提交里只有最终种子（`vela-seed.exe.gz`）；过渡种子只在本地临时使用。原来的
+`compiler/bootstrap/vela.c` 随 main 的删除而删除（它是旧 C 种子，已不在树上）。
 
 ## 6. 测试（新增 10 个）
 
