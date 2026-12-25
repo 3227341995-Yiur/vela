@@ -1757,13 +1757,6 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
     # declaration is the two-argument shape `concat` has minus the second string.
     ps[0] = lg.t_ptr
     ps[1] = lg.t_i64
-    # A constant C-string message plus this generic panic entry replace the
-    # checked helpers for abs/shift; the message and branch are Vela-generated.
-    ps[0] = lg.t_ptr
-    ps[1] = lg.t_ptr
-    ps[2] = lg.t_i32
-    lg.f_panic = ll_declare(lg, "vela_llvm_panic", lg.t_void, ps, 3,
-                            "declaring vela_llvm_panic")
     ps[0] = lg.t_ptr
     ps[1] = lg.t_ptr
     ps[2] = lg.t_i64
@@ -2855,16 +2848,37 @@ def ll_streq(mut lg: LG, res: int, a: int, b: int) -> int {
                  vshim_build_load(lg.m, lg.t_i1, res))
 }
 
-# A constant C-string message passed to the one generic panic entry.  The
-# message bytes are a compiler-owned `.c<id>` global (NUL-terminated because the
-# C ABI takes `const char *`); the file/line arguments are the source location.
-def ll_panic_const(mut lg: LG, text: str, id: int, path: str, line: int) -> None {
-    if not ll_buf(text) {
-        ll_fail(lg, "handing a panic message constant to the shim")
+# Emit the exact panic block through the host text sink and exit.  The path
+# bytes come from the same `ll_pfile` pointer the old C entry received; its
+# length is known at compile time from the same `path_for_line` text.
+def ll_panic_emit(mut lg: LG, msg: int, path: str, line: int) -> None {
+    mut loc_text: str = path
+    if has_newline(path) {
+        loc_text = path_for_line(path, line)
     }
-    mp: int = ll_ck(lg, "a panic message constant",
-                    vshim_cstring_constant_buf(lg.m, id))
-    ll_call3(lg, lg.f_panic, mp, ll_pfile(lg, path, line), const_i32(lg, line))
+    loc: int = ll_str_temp(lg, "the panic location path")
+    lptr: int = ll_pfile(lg, path, line)
+    llen: int = ll_ck(lg, "the panic location length",
+                     vshim_const_i64(lg.m, len(loc_text)))
+    ll_set_str_slice(lg, loc, lptr, llen)
+    prefix: int = ll_const_slot(lg, "\nvela: panic: ", 20, "the panic prefix")
+    at: int = ll_const_slot(lg, "\n  at ", 21, "the panic location prefix")
+    colon: int = ll_const_slot(lg, ":", 22, "the panic location colon")
+    ll_call1(lg, lg.f_warn_str, prefix)
+    ll_call1(lg, lg.f_warn_str, msg)
+    ll_call1(lg, lg.f_warn_str, at)
+    ll_call1(lg, lg.f_warn_str, loc)
+    ll_call1(lg, lg.f_warn_str, colon)
+    ll_call1(lg, lg.f_warn_int, const_i64(lg, line))
+    ll_call0(lg, lg.f_warn_nl)
+    ll_call1(lg, lg.f_exit, const_i32(lg, 2))
+}
+
+# A constant message passed through ll_panic_emit.  The message bytes are a
+# compiler-owned `.t<id>` global, the same constant pool the other diagnostics use.
+def ll_panic_const(mut lg: LG, text: str, id: int, path: str, line: int) -> None {
+    msg: int = ll_const_slot(lg, text, id, "a panic message constant")
+    ll_panic_emit(lg, msg, path, line)
 }
 
 # Slots used only while assembling an error message.  They are allocated in the
@@ -3357,8 +3371,7 @@ def ll_unescape_into(mut lg: LG, dst: int, s: int) -> None {
 }
 
 def ll_panic_dynamic(mut lg: LG, slot: int, path: str, line: int) -> None {
-    cp: int = ll_ck(lg, "a panic message C string", ll_cstr_copy(lg, slot))
-    ll_call3(lg, lg.f_panic, cp, ll_pfile(lg, path, line), const_i32(lg, line))
+    ll_panic_emit(lg, slot, path, line)
 }
 
 # `"<value> does not fit in <u8|i32>"`.

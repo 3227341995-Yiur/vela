@@ -189,11 +189,6 @@ int64_t vela_llvm_argc(void)
 
 /* -------------------------------------------------------------------- panic */
 
-void vela_llvm_panic(const char *msg, const char *file, int line)
-{
-    vela_panic(msg, file, line);
-}
-
 /* ------------------------------------------------------------------ arrays
  *
  * `vela_arena_alloc` is `static` in `runtime/vela_runtime.h` (`vela_runtime.h:125`),
