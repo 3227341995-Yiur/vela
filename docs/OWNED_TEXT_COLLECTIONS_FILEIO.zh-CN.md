@@ -1,9 +1,12 @@
 # Owned text, growable collections and typed buffered file IO (task-21)
 
-状态：**已在 `team/strings` 完成并验证的切片**。分支以 `c926cf3` WIP 为起点，合并了
-main `ccd86b8`（显式 `unsafe` FFI 边界、typed raw pointer、AST 139264 与包 manifest），
-保留 main 的 unsafe 门禁/指针语义，同时合入 move-only `token` kind、runtime 句柄表、
-owned 文本、Codec 约束泛型集合与缓冲文件 IO。原生 bootstrap seed 已重新生成。
+状态：**已在 `team/strings` 完成并验证的切片**。分支以 `c926cf3` WIP 为起点，先后合并了
+main `ccd86b8`（显式 `unsafe` FFI 边界、typed raw pointer、AST 139264 与包 manifest）
+与后续 main `bb4c471`（含 `4fcf168`：typed-pointer `vl$ptr_*` helper 改为 LLVM 后端
+生成并移除 9 个 `vela_ptr_*` C 导出；以及 `b4fccab`/`d96bb27`：Windows 默认 arena
+改为镜像 BSS 支撑）。保留 main 的 unsafe 门禁、typed raw pointer/生成的 helper 与
+BSS 默认 arena，同时在同一次合并里保留 move-only `token` kind、runtime 句柄表、
+owned 文本、Codec 约束泛型集合与缓冲文件 IO。原生 bootstrap seed 已按新基线重新生成。
 这里记录的是本轮真实交付与明确限制，不是“标准库已成熟”的声明。
 
 ## 1. 编译器 / runtime 基元
@@ -128,17 +131,19 @@ owned 文本、Codec 约束泛型集合与缓冲文件 IO。原生 bootstrap see
   `std_private_owned`（私有 raw helper 不可跨模块）、`list_refuse_no_codec`
   （类型实参缺 `Codec` 约束）。
 
-合并 main `ccd86b8` 的 bootstrap 记录：阶段 A（seed=main `ccd86b8`）LLVM IR
-fixpoint **46,503,615 字节 identical**；随后提升阶段 A 为 interim seed、恢复完整
+合并 main `bb4c471` 的 bootstrap 记录：阶段 A（seed=main `bb4c471`）LLVM IR
+fixpoint **46,562,009 字节 identical**；随后提升阶段 A 为 interim seed、恢复完整
 interpreter 分支并以 `tools/build.ps1 -RegenerateSeed` 生成最终 seed：fixpoint
-**46,727,098 字节 identical**（bootstrap/stage2 两份 SHA-256 相同），最终
-`compiler/bootstrap/vela-seed.exe.gz` 2,405,557 字节。runtime C clone 修复后又
-重跑 `-RegenerateSeed`（build C 退出 0，IR 仍 46,727,098 identical，seed 重打包）。
-`tests/run.ps1 -UpdateDigests` 已重录 62 个 digest；最终完整套件结果：
+**46,785,482 字节 identical**（bootstrap/stage2 两份 SHA-256 相同，前缀
+`117A4F9ADFAF04D2`），最终 `compiler/bootstrap/vela-seed.exe.gz` **2,407,649 字节**。
+此前合并 `ccd86b8` 时的 bootstrap（46,503,615 → 46,727,098、seed 2,405,557、runtime C
+clone 修复后的 build C）已被这次新基线重建取代；clone 修复本身保留在 runtime C 中。
+`tests/run.ps1 -UpdateDigests` 重录 digest 后运行最终完整套件：
 **460 passed, 0 failed（460 checks，868 captures；含 `run_tests_accepted`、
-`vm_accepted`、`selfhost_fixpoint` generation 2 IR 逐字节一致）**。
-`tools/check-repository.ps1`：`RESULT: ok`（暂存后：`check-repository: 1004
-tracked files, limit 5 MB, no generated or non-language artifacts`）。
+`vm_accepted`、`selfhost_fixpoint` generation 2 IR 逐字节一致）**，以及 62 个
+digest 锁重录后的 `run_tests_accepted`/`vm_accepted` 通过。
+`tools/check-repository.ps1`：`RESULT: ok`（暂存后：`check-repository: 1017 tracked
+files, limit 5 MB, no generated or non-language artifacts`）。
 
 ## 6. 真实限制（不可误读为成熟标准库）
 
@@ -155,9 +160,9 @@ tracked files, limit 5 MB, no generated or non-language artifacts`）。
    内循环调用返回 `Result` 的方法约 2000+ 次（阈值非单调，例如 2000 失败、3000
    通过、4000 失败、5000 失败）后，随后的结构体方法调用可能报
    `only a struct has methods`；compiled 路径正确。`owned_text` 的 5000 字节增长
-   块已置于测试末尾以保持双引擎输出一致；合并 main `ccd86b8` 后尚未重新定位/修复
-   此解释器堆/栈生命周期问题，是明确的鲁棒性风险。`collections_grow` 的 300/200
-   次循环在合并后通过。
+   块已置于测试末尾以保持双引擎输出一致；合并 main `ccd86b8` / `bb4c471` 后尚未
+   重新定位/修复此解释器堆/栈生命周期问题，是明确的鲁棒性风险。`collections_grow`
+   的 300/200 次循环在合并后通过。
 4. `Map` O(n) 线性扫描、无哈希、无 remove、无 tombstone；更新保留旧 value 垃圾。
    `List` 无 for-in 迭代器协议（泛型 Step enum 尚缺）；元素类型必须可按值传递且
    实现 `Codec`（非 Copy 元素不支持）。无 Set/Deque/Heap；`Codec` 无派生/通用

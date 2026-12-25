@@ -1,0 +1,10 @@
+﻿Vela toolchain build
+  repository : C:\Users\Administrator\Downloads\vela-team-perf-clean
+  started    : 2026-12-26 06:09:33
+  LLVM       : C:\Users\Administrator\Downloads\llvm\clang+llvm-23.1.1-x86_64-pc-windows-msvc
+  vcvars64   : C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat
+[ ok ] inflate native bootstrap seed (Vela/LLVM-built compiler binary)
+[ ok ] LLVM IR fixpoint (46338812 bytes identical)
+[ ok ] regenerated native bootstrap seed (2387656 bytes)
+  finished   : 2026-12-26 06:14:51
+RESULT: ok

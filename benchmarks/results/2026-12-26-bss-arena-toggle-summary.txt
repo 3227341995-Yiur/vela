@@ -1,0 +1,25 @@
+Same-binary attribution experiment (experiment-only build, NOT the shipped code path).
+One temporary runtime object in which vela_arena_init took the VirtualAlloc path only when
+VELA_ARENA_LEGACY=1 was set in the environment; the same binary ran both ways.
+21 interleaved rounds, 4 variants (bss_new, legacy_toggle, baseline_old, current_prev),
+order reversed on odd rounds; every sample validated its answer.
+
+bench   variant           n       best     median      worst         q1         q3
+matmul  bss_new          21   0.287039   0.306764   0.336261   0.297760   0.312537
+matmul  legacy_toggle    21   0.381024   0.530388   1.437058   0.475666   0.883584
+matmul  baseline_old     21   0.418042   0.522344   1.572127   0.465930   0.712003
+matmul  current_prev     21   0.279909   0.304789   0.340018   0.292732   0.320959
+sieve   bss_new          21   0.121756   0.131540   0.182473   0.128137   0.141839
+sieve   legacy_toggle    21   0.119549   0.132374   0.156047   0.128837   0.138696
+sieve   baseline_old     21   0.123888   0.132018   0.151036   0.128296   0.137402
+sieve   current_prev     21   0.120847   0.133769   0.153345   0.128150   0.138040
+
+paired per-round ratios (a / b; >1 means a is slower, <1 means a is faster):
+matmul  legacy_toggle   / bss_new         median 1.7381  IQR 1.5026 .. 3.0463  min..max 1.1331 .. 4.5579
+matmul  baseline_old    / bss_new         median 1.6907  IQR 1.5061 .. 2.2788  min..max 1.3917 .. 4.9663
+matmul  current_prev    / bss_new         median 0.9854  IQR 0.9740 .. 1.0262  min..max 0.8866 .. 1.1341
+matmul  legacy_toggle   / baseline_old    median 0.9527  IQR 0.8216 .. 1.3531  min..max 0.3026 .. 3.2751
+sieve   legacy_toggle   / bss_new         median 1.0063  IQR 0.9327 .. 1.0525  min..max 0.6721 .. 1.1360
+sieve   baseline_old    / bss_new         median 1.0012  IQR 0.9084 .. 1.0480  min..max 0.7623 .. 1.1573
+sieve   current_prev    / bss_new         median 0.9912  IQR 0.9328 .. 1.0250  min..max 0.7561 .. 1.1750
+sieve   legacy_toggle   / baseline_old    median 1.0166  IQR 0.9603 .. 1.0452  min..max 0.8747 .. 1.1820

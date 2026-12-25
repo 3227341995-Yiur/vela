@@ -1,0 +1,22 @@
+
+== matmul 512x512 f64 ==
+  variant                          n       best     median      worst         q1         q3
+  C++ serial                      21   0.392045   0.486157   0.572513   0.456511   0.516340
+  C++ restrict                    21   0.410856   0.493223   0.578530   0.441581   0.518317
+  Vela baseline serial            21   0.404453   0.497486   1.482284   0.425038   0.715394
+  Vela current serial             21   0.276560   0.308242   0.344762   0.299637   0.322107
+  paired per-round ratios (a / b; >1 means a is slower, <1 means a is faster):
+  C++ restrict / C++ serial      median 1.010510  IQR 0.953212 .. 1.080726  min..max 0.768021 .. 1.142381
+  Vela baseline / C++ serial     median 1.027717  IQR 0.908182 .. 1.476117  min..max 0.798034 .. 2.948205
+  Vela current / C++ serial      median 0.618596  IQR 0.605817 .. 0.681779  min..max 0.569645 .. 0.873775
+  Vela current / Vela baseline   median 0.630187  IQR 0.435874 .. 0.719667  min..max 0.205947 .. 0.775150
+
+== sieve n = 20e6 ==
+  variant                          n       best     median      worst         q1         q3
+  C++ unchecked ints              21   0.098454   0.113547   0.142930   0.109388   0.120054
+  Vela baseline checked ints      21   0.106686   0.124147   0.143070   0.117679   0.133038
+  Vela current checked ints       21   0.115478   0.128514   0.151827   0.121042   0.134066
+  paired per-round ratios (a / b; >1 means a is slower, <1 means a is faster):
+  Vela baseline / C++ unchecked  median 1.054312  IQR 1.035005 .. 1.114683  min..max 0.923853 .. 1.338046
+  Vela current / C++ unchecked   median 1.142630  IQR 1.029087 .. 1.164783  min..max 0.905831 .. 1.542111
+  Vela current / Vela baseline   median 1.025071  IQR 0.974754 .. 1.102911  min..max 0.836661 .. 1.209244

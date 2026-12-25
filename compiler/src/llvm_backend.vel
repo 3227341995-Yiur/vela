@@ -278,6 +278,16 @@ struct LG {
     f_rtnew: int
     f_rtint: int
     f_rttext: int
+    # Typed raw-pointer helpers (appended; `ll_zero` counts them).  The C runtime
+    # exports vela_ptr_alloc_int/u8/i32/float, vela_ptr_null_int/u8/i32/float and
+    # vela_ptr_sum_i64 are replaced by internal helpers generated here; only the
+    # UCRT `malloc` remains external.
+    f_ptr_alloc_int: int
+    f_ptr_alloc_u8: int
+    f_ptr_alloc_i32: int
+    f_ptr_alloc_float: int
+    f_ptr_null: int
+    f_ptr_sum_i64: int
 }
 
 def ll_zero() -> LG {
@@ -285,8 +295,7 @@ def ll_zero() -> LG {
               0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
               0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
               0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-}
+              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)}
 
 # The frame-slot table this back end can address.  A slot is the resolver's own
 # frame slot (`NT_SLOT`, resolve.vel:502); `CELL_STACK_MAX` says a function may
@@ -2097,6 +2106,25 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
         ps[2] = lg.t_i64
         lg.f_mem_copy = ll_declare(lg, "vl$mem_copy", lg.t_i64, ps, 3,
                                    "declaring the generated memory copy helper")
+        # Typed raw-pointer family: the nine C exports vela_ptr_alloc_int/u8/i32/
+        # float, vela_ptr_null_int/u8/i32/float and vela_ptr_sum_i64 become the
+        # internal helpers vl$ptr_alloc_int/u8/i32/float, vl$ptr_null and
+        # vl$ptr_sum_i64.  `ll_call_expr` redirects the old symbol spellings.
+        ps[0] = lg.t_i64
+        lg.f_ptr_alloc_int = ll_declare(lg, "vl$ptr_alloc_int", lg.t_ptr, ps, 1,
+                                        "declaring the generated int pointer allocation helper")
+        lg.f_ptr_alloc_u8 = ll_declare(lg, "vl$ptr_alloc_u8", lg.t_ptr, ps, 1,
+                                       "declaring the generated u8 pointer allocation helper")
+        lg.f_ptr_alloc_i32 = ll_declare(lg, "vl$ptr_alloc_i32", lg.t_ptr, ps, 1,
+                                        "declaring the generated i32 pointer allocation helper")
+        lg.f_ptr_alloc_float = ll_declare(lg, "vl$ptr_alloc_float", lg.t_ptr, ps, 1,
+                                          "declaring the generated float pointer allocation helper")
+        lg.f_ptr_null = ll_declare(lg, "vl$ptr_null", lg.t_ptr, ps, 0,
+                                   "declaring the generated null pointer helper")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        lg.f_ptr_sum_i64 = ll_declare(lg, "vl$ptr_sum_i64", lg.t_i64, ps, 2,
+                                      "declaring the generated typed pointer sum helper")
         lg.pfile = ll_path_global(lg, path)
     }
 }
@@ -4193,6 +4221,174 @@ def ll_emit_mem_helpers(mut lg: LG) -> None {
     ll_mem_helper_body(lg, lg.f_mem_copy, 6)
 }
 
+# --------------------------------------------- generated typed raw-pointer helpers
+#
+# `library/std/src/mem/mod.vel` (and `tests/cases/core/ptr_basic.vel` for the
+# sum) declare nine `unsafe extern c` helpers: vela_ptr_alloc_int/u8/i32/float,
+# vela_ptr_null_int/u8/i32/float and vela_ptr_sum_i64.  They used to be C runtime
+# exports; the LLVM back end now generates them as internal helpers:
+#   * `vl$ptr_alloc_*`: n <= 0 answers a null pointer, otherwise malloc(n * size)
+#     with the scalar layout int 8, u8 1, i32 4, float 8 bytes.
+#   * `vl$ptr_null`: the null pointer (inttoptr i64 0), shared by the four null
+#     spellings.
+#   * `vl$ptr_sum_i64`: p == null or n <= 0 answers 0, otherwise the signed sum
+#     of p[0..n) read as i64 words (the C wrapper's loop, unchanged).
+# Only the UCRT malloc call remains external.
+def ll_ptr_alloc_body(mut lg: LG, fh: int, scale: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_PTR(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making a generated typed allocation helper internal",
+                vshim_fn_set_internal(fh))
+        eb: int = ll_new(lg, "ptr-alloc-entry")
+        nb: int = ll_new(lg, "ptr-alloc-null")
+        ab: int = ll_new(lg, "ptr-alloc-block")
+        ll_at(lg, eb, "positioning the builder in a typed allocation helper's entry block")
+        zero: int = const_i64(lg, 0)
+        n: int = ll_ck(lg, "a typed allocation element count", vshim_fn_param(fh, 0))
+        bad: int = ll_ck(lg, "a non-positive typed allocation count test",
+                         vshim_build_icmp(lg.m, 3, n, zero))
+        ll_cbr(lg, bad, nb, ab)
+        ll_at(lg, nb, "positioning the builder in a typed allocation helper's null block")
+        np: int = ll_ck(lg, "a null typed pointer",
+                        vshim_build_inttoptr(lg.m, lg.t_ptr, zero))
+        ll_ret(lg, np)
+        ll_at(lg, ab, "positioning the builder in a typed allocation helper's alloc block")
+        sz: int = const_i64(lg, scale)
+        bytes: int = ll_ck(lg, "a typed allocation byte count",
+                           vshim_build_mul(lg.m, n, sz))
+        mp: int = ll_call1(lg, lg.f_malloc, bytes)
+        ll_ret(lg, mp)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_ptr_null_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_PTR(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated null pointer helper internal",
+                vshim_fn_set_internal(fh))
+        ll_new(lg, "ptr-null-entry")
+        zero: int = const_i64(lg, 0)
+        np: int = ll_ck(lg, "a null typed pointer",
+                        vshim_build_inttoptr(lg.m, lg.t_ptr, zero))
+        ll_ret(lg, np)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_ptr_sum_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_INT(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated typed pointer sum helper internal",
+                vshim_fn_set_internal(fh))
+        eb: int = ll_new(lg, "ptr-sum-entry")
+        lb: int = ll_new(lg, "ptr-sum-loop")
+        bb: int = ll_new(lg, "ptr-sum-body")
+        xb: int = ll_new(lg, "ptr-sum-exit")
+        ll_at(lg, eb, "positioning the builder in the typed sum helper's entry block")
+        zero: int = const_i64(lg, 0)
+        one: int = const_i64(lg, 1)
+        p: int = ll_ck(lg, "a typed pointer argument", vshim_fn_param(fh, 0))
+        n: int = ll_ck(lg, "a typed pointer element count", vshim_fn_param(fh, 1))
+        islot: int = ll_ck(lg, "the typed sum index slot",
+                           vshim_build_entry_alloca(lg.m, lg.t_i64, 8))
+        sslot: int = ll_ck(lg, "the typed sum accumulator slot",
+                           vshim_build_entry_alloca(lg.m, lg.t_i64, 8))
+        ll_ckst(lg, "initialising the typed sum index",
+                vshim_build_store(lg.m, zero, islot))
+        ll_ckst(lg, "initialising the typed sum accumulator",
+                vshim_build_store(lg.m, zero, sslot))
+        pi: int = ll_ck(lg, "the typed sum pointer as an integer",
+                        vshim_build_ptrtoint(lg.m, lg.t_i64, p))
+        pnull: int = ll_ck(lg, "a null typed sum pointer test",
+                           vshim_build_icmp(lg.m, 0, pi, zero))
+        nneg: int = ll_ck(lg, "a non-positive typed sum count test",
+                          vshim_build_icmp(lg.m, 3, n, zero))
+        bad: int = ll_ck(lg, "a refused typed sum test", vshim_build_or(lg.m, pnull, nneg))
+        ll_cbr(lg, bad, xb, lb)
+        ll_at(lg, lb, "positioning the builder in the typed sum helper's loop block")
+        i: int = ll_ck(lg, "the typed sum index", vshim_build_load(lg.m, lg.t_i64, islot))
+        more: int = ll_ck(lg, "a typed sum loop test", vshim_build_icmp(lg.m, 2, i, n))
+        ll_cbr(lg, more, bb, xb)
+        ll_at(lg, bb, "positioning the builder in the typed sum helper's body block")
+        addr: int = ll_ck(lg, "a typed sum element address",
+                          vshim_build_gep(lg.m, lg.t_i64, p, i))
+        v: int = ll_ck(lg, "a typed sum element", vshim_build_load(lg.m, lg.t_i64, addr))
+        s: int = ll_ck(lg, "the typed sum accumulator",
+                       vshim_build_load(lg.m, lg.t_i64, sslot))
+        ns: int = ll_ck(lg, "the next typed sum accumulator", vshim_build_add(lg.m, s, v))
+        ll_ckst(lg, "storing the typed sum accumulator",
+                vshim_build_store(lg.m, ns, sslot))
+        ni: int = ll_ck(lg, "the next typed sum index", vshim_build_add(lg.m, i, one))
+        ll_ckst(lg, "storing the typed sum index", vshim_build_store(lg.m, ni, islot))
+        ll_br(lg, lb)
+        ll_at(lg, xb, "positioning the builder in the typed sum helper's exit block")
+        res: int = ll_ck(lg, "the typed pointer sum", vshim_build_load(lg.m, lg.t_i64, sslot))
+        ll_ret(lg, res)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_emit_ptr_helpers(mut lg: LG) -> None {
+    ll_ptr_alloc_body(lg, lg.f_ptr_alloc_int, 8)
+    ll_ptr_alloc_body(lg, lg.f_ptr_alloc_u8, 1)
+    ll_ptr_alloc_body(lg, lg.f_ptr_alloc_i32, 4)
+    ll_ptr_alloc_body(lg, lg.f_ptr_alloc_float, 8)
+    ll_ptr_null_body(lg, lg.f_ptr_null)
+    ll_ptr_sum_body(lg, lg.f_ptr_sum_i64)
+}
+
 def ll_raw_byte_load(mut lg: LG, data: int, i: int) -> int {
     unsafe {
         p: int = ll_ck(lg, "a raw byte address",
@@ -6164,6 +6360,18 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1392640], ty: Array[int, 1048576],
                 callfn = lg.f_mem_store_u8
             } else if sym == "vela_copy" {
                 callfn = lg.f_mem_copy
+            } else if sym == "vela_ptr_alloc_int" {
+                callfn = lg.f_ptr_alloc_int
+            } else if sym == "vela_ptr_alloc_u8" {
+                callfn = lg.f_ptr_alloc_u8
+            } else if sym == "vela_ptr_alloc_i32" {
+                callfn = lg.f_ptr_alloc_i32
+            } else if sym == "vela_ptr_alloc_float" {
+                callfn = lg.f_ptr_alloc_float
+            } else if sym == "vela_ptr_null_int" or sym == "vela_ptr_null_u8" or sym == "vela_ptr_null_i32" or sym == "vela_ptr_null_float" {
+                callfn = lg.f_ptr_null
+            } else if sym == "vela_ptr_sum_i64" {
+                callfn = lg.f_ptr_sum_i64
             }
         }
         if is_async_fn(nd, mem, f) {
@@ -8638,6 +8846,7 @@ def ll_program(mut lg: LG, nd: Array[int, 1392640], ty: Array[int, 1048576],
     ll_int_text_body(lg)
     ll_emit_output_helpers(lg)
     ll_emit_mem_helpers(lg)
+    ll_emit_ptr_helpers(lg)
     midx: int = find_main(mem, vm, nd)
     if midx < 0 {
         fail(path, 1, "this program has no `def main() -> None` to compile")
