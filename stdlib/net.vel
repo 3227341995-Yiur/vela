@@ -6,9 +6,10 @@
 # and no C state: `startup` hands back a WSAData block as an explicit context,
 # and the caller passes it back to `shutdown`.
 #
-# Scope, honestly: numeric IPv4 addresses only, blocking calls, no DNS, no TLS,
-# no timeout/cancellation, no errno-like global beyond `last_error`.  Each call
-# returns an explicit `...Result` enum with a Winsock error code on failure.
+# Scope, honestly: numeric IPv4 addresses only, TCP and UDP, blocking calls, no
+# DNS, no TLS, no timeout/cancellation, no errno-like global beyond
+# `last_error`.  Each call returns an explicit `...Result` enum with a Winsock
+# error code on failure.
 #
 # The Windows x64 ABI passes SOCKET as 64 bits; `int` is Vela's 64-bit int, so
 # socket handles and raw addresses are `int`.  C `int` parameters are `i32`,
@@ -28,6 +29,8 @@ extern c def getsockname(s: int, name: int, name_len: int) -> i32
 extern c def closesocket(s: int) -> i32
 extern c def send(s: int, buf: str, length: i32, flags: i32) -> i32
 extern c def recv(s: int, buf: int, length: i32, flags: i32) -> i32
+extern c def sendto(s: int, buf: str, length: i32, flags: i32, to: int, to_len: i32) -> i32
+extern c def recvfrom(s: int, buf: int, length: i32, flags: i32, from: int, from_len: int) -> i32
 extern c def inet_pton(family: i32, text: str, out: int) -> i32
 
 enum StartupResult {
@@ -49,6 +52,11 @@ enum RecvResult {
     Received(text: str)
     PeerClosed
     RecvFailed(code: i32)
+}
+
+enum UdpRecvResult {
+    UdpReceived(text: str, host: str, port: int)
+    UdpReceiveFailed(code: i32)
 }
 
 def last_error() -> int {
@@ -256,6 +264,124 @@ def recv_text(s: int, capacity: int) -> RecvResult {
     text: str = bytes.text_at(buf, n)
     mem.release(buf)
     return Received(text)
+}
+
+# SOCK_DGRAM = 2, IPPROTO_UDP = 17.
+def make_udp_socket() -> int {
+    return socket(2, 2, 17)
+}
+
+# Bind a UDP socket to a numeric IPv4 address.  Port 0 asks for an ephemeral
+# port; `local_port(socket)` reads it back.
+def udp_bind(address: str, port: int) -> SocketResult {
+    if port < 0 or port > 65535 {
+        return SocketFailed(10022)
+    }
+    addr: int = mem.block(16)
+    if addr == 0 {
+        return SocketFailed(-1)
+    }
+    if not prepare_addr(addr, address, port) {
+        mem.release(addr)
+        return SocketFailed(10022)
+    }
+    s: int = make_udp_socket()
+    if s == -1 {
+        err: i32 = WSAGetLastError()
+        mem.release(addr)
+        return SocketFailed(err)
+    }
+    name_len: i32 = 16
+    if bind(s, addr, name_len) != 0 {
+        err: i32 = WSAGetLastError()
+        closesocket(s)
+        mem.release(addr)
+        return SocketFailed(err)
+    }
+    mem.release(addr)
+    return Opened(s)
+}
+
+def udp_send_to(s: int, text: str, address: str, port: int) -> SendResult {
+    total: int = len(text)
+    if s == -1 or port < 0 or port > 65535 or total > 2147483647 {
+        return SendFailed(10022)
+    }
+    addr: int = mem.block(16)
+    if addr == 0 {
+        return SendFailed(-1)
+    }
+    if not prepare_addr(addr, address, port) {
+        mem.release(addr)
+        return SendFailed(10022)
+    }
+    mut n32: i32 = total
+    to_len: i32 = 16
+    rc: i32 = sendto(s, text, n32, 0, addr, to_len)
+    if rc < 0 {
+        err: i32 = WSAGetLastError()
+        mem.release(addr)
+        return SendFailed(err)
+    }
+    mem.release(addr)
+    return Sent(to_int(rc))
+}
+
+def ipv4_text(p: int) -> str {
+    a: str = to_str(mem.load_byte(p, 0))
+    b: str = to_str(mem.load_byte(p, 1))
+    c: str = to_str(mem.load_byte(p, 2))
+    d: str = to_str(mem.load_byte(p, 3))
+    return concat(concat(a, "."), concat(concat(b, "."),
+                  concat(concat(c, "."), d)))
+}
+
+# Receives one UDP datagram and reports the sender's dotted IPv4 and port, so a
+# caller can reply with `udp_send_to(s, reply, host, port)`.  A zero-length
+# datagram is valid and returns UdpReceived("", host, port); only a negative
+# recvfrom result is an error.
+def udp_recv_from(s: int, capacity: int) -> UdpRecvResult {
+    if s == -1 or capacity <= 0 or capacity > 2147483647 {
+        return UdpReceiveFailed(10022)
+    }
+    buf: int = mem.block(capacity)
+    from: int = mem.block(16)
+    lenp: int = mem.block(8)
+    if buf == 0 or from == 0 or lenp == 0 {
+        if buf != 0 {
+            mem.release(buf)
+        }
+        if from != 0 {
+            mem.release(from)
+        }
+        if lenp != 0 {
+            mem.release(lenp)
+        }
+        return UdpReceiveFailed(-1)
+    }
+    if not mem.store_i64(lenp, 0, 16) {
+        mem.release(buf)
+        mem.release(from)
+        mem.release(lenp)
+        return UdpReceiveFailed(-1)
+    }
+    mut cap32: i32 = capacity
+    got: i32 = recvfrom(s, buf, cap32, 0, from, lenp)
+    if got < 0 {
+        err: i32 = WSAGetLastError()
+        mem.release(buf)
+        mem.release(from)
+        mem.release(lenp)
+        return UdpReceiveFailed(err)
+    }
+    n: int = to_int(got)
+    text: str = bytes.text_at(buf, n)
+    host: str = ipv4_text(from + 4)
+    port: int = (mem.load_byte(from, 2) << 8) | mem.load_byte(from, 3)
+    mem.release(buf)
+    mem.release(from)
+    mem.release(lenp)
+    return UdpReceived(text, host, port)
 }
 
 def close_socket(s: int) -> int {

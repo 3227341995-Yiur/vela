@@ -186,15 +186,18 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   context 返回，`shutdown(ctx)` 负责 WSACleanup/释放；实现数值 IPv4 的
   tcp_listen/tcp_connect/tcp_accept/local_port/send_text/recv_text/
   close_socket/last_error，错误用不同 Result 枚举的独立变体携带 Winsock 错误码。
+  随后同一模块补 UDP：udp_bind/udp_send_to/udp_recv_from（返回数据文本、来源
+  IPv4、来源端口，支持向来源回包与零长度数据报，不当成关闭）。
   driver 只在 Windows 的 lld-link 参数里加 `ws2_32.lib`（import library 无引用
   即不导入）。同时修了 LLVM 后端的 `ll_fit`：i32→i32 等窄源赋值先
   `ll_wide(srck,v)` 成 i64 再做 U8/I32 范围比较，否则
   `err: i32 = WSAGetLastError()` 会报“比较两边类型不同”。新增 native
   `net_tcp_loopback` 完成同线程回环：绑定 127.0.0.1:0 → local_port →
-  connect/accept → 双向 ping/pong → 非法地址失败 → 四个资源清理与 shutdown。
-  完整 Fast：**285 passed / 0 failed（286 checks）**，Fast 仅 skip
+  connect/accept → 双向 ping/pong → 非法地址失败 → 四个资源清理与 shutdown；
+  新增 native `net_udp_loopback` 覆盖临时端口、ping/pong 来源地址回包、源端口
+  匹配、零长度数据报与坏地址失败。完整 Fast：**286 passed / 0 failed（287 checks）**，Fast 仅 skip
   selfhost_fixpoint，同构建另行单跑通过；构建 IR fixpoint **40,497,331 字节一致**。
-  网络仍明确局限：Windows-only、阻塞、数值 IPv4，无 DNS/UDP/IPv6/超时/取消/
+  网络仍明确局限：Windows-only、阻塞、数值 IPv4，无 DNS/IPv6/超时/取消/
   TLS/HTTP，不是成熟网络库。
 
 ## 配套事实

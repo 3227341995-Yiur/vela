@@ -293,3 +293,5 @@ run           encoding_utf8                           tests/cases/core/encoding_
 run           unescape_runtime                         tests/cases/core/unescape_runtime.vel
 
 native        net_tcp_loopback                        tests/cases/core/net_tcp_loopback.vel
+
+native        net_udp_loopback                        tests/cases/core/net_udp_loopback.vel

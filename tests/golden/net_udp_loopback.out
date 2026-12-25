@@ -1,0 +1,12 @@
+started
+ports positive True
+sender sent 4
+receiver got ping
+source host 127.0.0.1
+source port matches True
+replied 4
+sender got pong
+zero sent 0
+zero got 0
+bad target failed
+stopped
