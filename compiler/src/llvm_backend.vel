@@ -259,13 +259,20 @@ struct LG {
     f_recover: int
     f_block_on: int
     g_intern_count: int
+    # task-18 structured cancellation / TaskGroup runtime calls.  Appended
+    # after the positional zero-builder's old last field.
+    f_cancel: int
+    f_group_new: int
+    f_group_adopt: int
+    f_group_cancel: int
+    f_group_wait: int
 }
 
 def ll_zero() -> LG {
     return LG(0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
               0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
               0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 }
 
 # The frame-slot table this back end can address.  A slot is the resolver's own
@@ -714,7 +721,7 @@ def ll_type_of(lg: LG, k: int) -> int {
         # declarator syntax would have cost a second name-aware type printer.
         return lg.t_ptr
     }
-    if k == K_FUTURE() or k == K_ERROR() {
+    if k == K_FUTURE() or k == K_ERROR() or k == K_GROUP() {
         # handles are opaque i64 words; the shared Promise runtime owns what
         # they point at
         return lg.t_i64
@@ -1888,6 +1895,24 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
     ps[1] = lg.t_ptr
     lg.f_block_on = ll_declare(lg, "vela_block_on", lg.t_void, ps, 2,
                                "declaring vela_block_on")
+    ps[0] = lg.t_i64
+    ps[1] = lg.t_i64
+    lg.f_cancel = ll_declare(lg, "vela_cancel", lg.t_i1, ps, 2,
+                             "declaring vela_cancel")
+    ps[0] = lg.t_i64
+    lg.f_group_new = ll_declare(lg, "vela_group_new", lg.t_i64, ps, 0,
+                                "declaring vela_group_new")
+    ps[0] = lg.t_i64
+    ps[1] = lg.t_i64
+    lg.f_group_adopt = ll_declare(lg, "vela_group_adopt", lg.t_void, ps, 2,
+                                  "declaring vela_group_adopt")
+    ps[0] = lg.t_i64
+    ps[1] = lg.t_i64
+    lg.f_group_cancel = ll_declare(lg, "vela_group_cancel", lg.t_i1, ps, 2,
+                                   "declaring vela_group_cancel")
+    ps[0] = lg.t_i64
+    lg.f_group_wait = ll_declare(lg, "vela_group_wait", lg.t_void, ps, 1,
+                                 "declaring vela_group_wait")
     ps[0] = lg.t_ptr
     ps[1] = lg.t_ptr
     lg.f_writetext = ll_declare(lg, "vela_llvm_write_text", lg.t_i1, ps, 2,
@@ -5185,6 +5210,34 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
             ll_call2(lg, lg.f_error_message, ev, dstm)
             return dstm
         }
+        if b == B_CANCEL() {
+            pv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                              slotkind, lit, fns, nd[e * 10 + 2])
+            return ll_call2(lg, lg.f_cancel, pv, const_i64(lg, nd_line(nd, e)))
+        }
+        if b == B_GROUP_NEW() {
+            return ll_call0(lg, lg.f_group_new)
+        }
+        if b == B_GROUP_ADOPT() {
+            gv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                              slotkind, lit, fns, nd[e * 10 + 2])
+            a2: int = nd_nx(nd, nd[e * 10 + 2])
+            pv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                              slotkind, lit, fns, a2)
+            ll_call2(lg, lg.f_group_adopt, gv, pv)
+            return const_i64(lg, 0)
+        }
+        if b == B_GROUP_CANCEL() {
+            gv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                              slotkind, lit, fns, nd[e * 10 + 2])
+            return ll_call2(lg, lg.f_group_cancel, gv, const_i64(lg, nd_line(nd, e)))
+        }
+        if b == B_GROUP_WAIT() {
+            gv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                              slotkind, lit, fns, nd[e * 10 + 2])
+            ll_call1(lg, lg.f_group_wait, gv)
+            return const_i64(lg, 0)
+        }
         if b == B_LEN() {
             # `len(array)` is a compile-time constant: the length is in the packed
             # kind, exactly as it is for the C back end's `len`
@@ -5712,7 +5765,7 @@ def ll_capture_env_word(mut lg: LG, ty: Array[int, 1048576],
     if k == K_INT() {
         return v
     }
-    if k == K_FUTURE() or k == K_ERROR() {
+    if k == K_FUTURE() or k == K_ERROR() or k == K_GROUP() {
         return v
     }
     if k == K_FN() {
@@ -5796,7 +5849,7 @@ def ll_capture_store_slot(mut lg: LG, ty: Array[int, 1048576],
         ll_ckst(lg, "restoring an int capture", vshim_build_store(lg.m, word, h))
         return
     }
-    if k == K_FUTURE() or k == K_ERROR() {
+    if k == K_FUTURE() or k == K_ERROR() or k == K_GROUP() {
         ll_ckst(lg, "restoring a handle capture", vshim_build_store(lg.m, word, h))
         return
     }
@@ -8112,7 +8165,7 @@ def ll_a_value_word(mut lg: LG, ty: Array[int, 1048576],
                     lit: Array[int, 132096], path: str, line: int,
                     packed: int, av: int) -> int {
     k: int = unpack_kind(packed)
-    if k == K_INT() or k == K_FUTURE() or k == K_ERROR() {
+    if k == K_INT() or k == K_FUTURE() or k == K_ERROR() or k == K_GROUP() {
         return av
     }
     if k == K_FLT() {
