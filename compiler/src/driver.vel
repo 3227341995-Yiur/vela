@@ -537,7 +537,7 @@ def link_llvm(vcv: str, lld: str, obj: str, rtobj: str, exe: str,
     # the operating system's desktop entry points (import libraries: nothing is
     # imported unless a symbol in them is referenced)
     if on_windows() {
-        c = concat(c, " user32.lib gdi32.lib winmm.lib")
+        c = concat(c, " user32.lib gdi32.lib winmm.lib ws2_32.lib")
     }
     log: str = concat(tag, "_lld_cmd.txt")
     warn_str("vela: link: ")

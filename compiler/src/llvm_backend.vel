@@ -1436,11 +1436,11 @@ def ll_adaptable(dstk: int, srck: int) -> bool {
 def ll_fit(mut lg: LG, dstk: int, srck: int, v: int, path: str,
            line: int) -> int {
     if dstk == K_U8() and (srck == K_INT() or ll_iso_wide(srck)) {
-        r: int = ll_fit_check(lg, v, False, path, line)
+        r: int = ll_fit_check(lg, ll_wide(lg, srck, v), False, path, line)
         return ll_narrow(lg, dstk, r)
     }
     if dstk == K_I32() and (srck == K_INT() or ll_iso_wide(srck)) {
-        r2: int = ll_fit_check(lg, v, True, path, line)
+        r2: int = ll_fit_check(lg, ll_wide(lg, srck, v), True, path, line)
         return ll_narrow(lg, dstk, r2)
     }
     return ll_adapt(lg, dstk, srck, v)

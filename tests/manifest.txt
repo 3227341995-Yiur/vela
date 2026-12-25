@@ -291,3 +291,5 @@ run           to_str_extremes                            tests/cases/core/to_str
 run           encoding_utf8                           tests/cases/core/encoding_utf8.vel
 
 run           unescape_runtime                         tests/cases/core/unescape_runtime.vel
+
+native        net_tcp_loopback                        tests/cases/core/net_tcp_loopback.vel

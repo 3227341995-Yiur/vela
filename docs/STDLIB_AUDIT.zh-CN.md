@@ -5,7 +5,8 @@
 
 结论：当前标准库是原型级，不是成熟标准库。它的主要问题不是“少几个函数”，而是
 错误模型会吞掉失败、容器是固定容量的一种元素、字符串只有字节原语、没有通用
-迭代/格式化层，以及网络、时间日期、编码、哈希、压缩、进程和同步等域大面积缺失。
+迭代/格式化层；网络只有数值 IPv4 的阻塞 TCP 起步，时间日期、完整编码、哈希、
+压缩、进程和同步等域仍大面积缺失。
 
 ## 当前真实清单
 
@@ -23,7 +24,7 @@
 | 文件系统 | `io` 整文件读写、`fs` 删除/重命名/通过 shell + 临时文件列举 | 缺失文件与空文件都是空串；没有流式读写、追加原子性、元数据、目录遍历、权限、符号链接、原子替换；列举依赖子进程和 scratch 文件 |
 | 进程/环境 | `io` 的 getenv/env_or/shell、内置 arg | 没有 argv 结构化封装、stdin/stdout/stderr 分离、捕获与管道、退出码/信号语义、超时、子进程生命周期 |
 | I/O 与序列化 | 上述整文件/打印/固定行 split | 没有 Reader/Writer/trait/缓冲流；JSON 只读一个平面的字符串键对象，数组/嵌套/写回/数字精度/转义完整性都不够，更无流式 JSON |
-| 网络 | 当前 `stdlib/` 没有网络模块 | 没有 TCP、UDP、DNS、TLS、HTTP、地址类型、连接/监听生命周期、超时/取消。**不能**用 C runtime 的新 Winsock 包装来冒充 Vela 网络库；那会扩大 C 运行时依赖，已撤掉 |
+| 网络 | 新增纯 Vela `stdlib/net.vel`：数值 IPv4 的阻塞 TCP（`startup`/`shutdown`、listen/connect/accept、临时端口读取、send_text/recv_text、close；多个 Result 枚举携带 Winsock 错误码） | 仍只有 Windows `ws2_32` ABI 上的 IPv4 TCP 起步；没有 DNS、UDP、IPv6、非阻塞/超时/取消、地址抽象、TLS、HTTP。没有新增 C runtime wrapper 或 `vela_llvm_*` 导出，网络逻辑在 Vela 源码里，OS socket ABI 由 `extern c` 直接声明；仍不把它叫作成熟网络库 |
 | 并发/同步 | `thread` 的 OS 线程和互斥锁；`async`/`await` 仍是受限于 int/None 的原型 | 没有通道、任务作用域、取消/超时、select、条件变量、读写锁、原子、Future 组合子；异步状态与类型化返回值还未统一 |
 | 随机/哈希/加密 | 无 | 无 PRNG/密码学随机、哈希、HMAC、摘要、密码学原语；不是“以后加几个函数”，需要成熟安全边界 |
 | 压缩/归档 | 无 | 无 zlib/deflate、gzip、zip/tar 等 |

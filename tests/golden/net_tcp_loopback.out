@@ -1,0 +1,12 @@
+started
+port positive True
+client sent 4
+server got ping
+server sent 4
+client got pong
+bad address failed
+close client 0
+close server 0
+close listener 0
+shutdown 0
+stopped
