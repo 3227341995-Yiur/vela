@@ -1,0 +1,2 @@
+vela: type error: 'Option.None' is a constructor of the built-in Option/Result types and is only valid where an expected type can resolve it: bind it with a declared type, return it, or pass it where such a type is expected
+  at tests/cases/core/option_none_no_expected.vel:5

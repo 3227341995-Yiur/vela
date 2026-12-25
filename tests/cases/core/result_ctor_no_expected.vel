@@ -1,0 +1,6 @@
+# Refuse-case.  Claim: a prelude constructor whose instantiation cannot be
+# inferred from an expected type is refused (Result.Ok has no error type here).
+
+def main() -> None {
+    print(Result.Ok(5))
+}

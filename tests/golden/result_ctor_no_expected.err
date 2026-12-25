@@ -1,0 +1,2 @@
+vela: type error: the type of 'Result.Ok' cannot be inferred here: give it an expected Option[T] or Result[T, E] type -- a declaration annotation, a parameter, a return type or a field
+  at tests/cases/core/result_ctor_no_expected.vel:5

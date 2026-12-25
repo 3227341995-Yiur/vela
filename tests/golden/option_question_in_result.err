@@ -1,0 +1,2 @@
+vela: type error: `?` on an Option[T] needs a function that returns Option[...], not Result[...]
+  at tests/cases/core/option_question_in_result.vel:10

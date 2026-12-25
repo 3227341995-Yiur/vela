@@ -1,0 +1,80 @@
+# Option[T] / Result[T, E] conformance: the two built-in generic enums are
+# ordinary payload-bearing enums after instantiation, so qualified
+# constructors, payload bindings and match work in both executors.  Claim:
+#   - Option.Some / Option.None and Result.Ok / Result.Err build real values;
+#   - a payload can be a scalar, a str or a struct;
+#   - match on an Option/Result is exhaustive like any enum, and an else arm is
+#     the escape hatch;
+#   - the type can be spelled at a declaration, a parameter and a return.
+# The golden is checked twice: interpreted and compiled.
+
+struct Point {
+    x: int
+    y: int
+}
+
+enum Color {
+    Red
+    Blue
+}
+
+def maybe_int(n: int) -> Option[int] {
+    if n > 0 {
+        return Option.Some(n + 1)
+    }
+    return Option.None
+}
+
+def maybe_point(n: int) -> Option[Point] {
+    if n > 0 {
+        return Option.Some(Point(n, n + 2))
+    }
+    return Option.None
+}
+
+def divide(a: int, b: int) -> Result[int, str] {
+    if b == 0 {
+        return Result.Err("zero divisor")
+    }
+    return Result.Ok(a // b)
+}
+
+def main() -> None {
+    o: Option[int] = maybe_int(4)
+    match o {
+        Option.Some(v) { print("some", v) }
+        Option.None { print("none") }
+    }
+    o2: Option[int] = maybe_int(0)
+    match o2 {
+        Option.Some(v) { print("some", v) }
+        Option.None { print("none") }
+    }
+    r: Result[int, str] = divide(20, 4)
+    match r {
+        Result.Ok(v) { print("ok", v) }
+        Result.Err(e) { print("err", e) }
+    }
+    r2: Result[int, str] = divide(20, 0)
+    match r2 {
+        Result.Ok(v) { print("ok", v) }
+        Result.Err(e) { print("err", e) }
+    }
+    # `match` on a call result: the subject's enum comes from the callee.
+    match divide(9, 3) {
+        Result.Ok(v) { print(v) }
+        Result.Err(e) { print(e) }
+    }
+    # struct payload
+    p: Option[Point] = maybe_point(5)
+    match p {
+        Option.Some(q) { print(q.x, q.y) }
+        Option.None { print("none") }
+    }
+    # an `else` arm covers every remaining variant
+    c: Color = Blue
+    match c {
+        Red { print("red") }
+        else { print("other colour") }
+    }
+}
