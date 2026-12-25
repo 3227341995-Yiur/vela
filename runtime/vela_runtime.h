@@ -131,6 +131,20 @@ static int vela_arena_commit(vela_arena *a, size_t need)
 #endif
 }
 
+#if defined(VELA_LAZY_REGIONS)
+/* The default arena is backed by the image's own BSS (256 MB, demand-zero)
+ * instead of a fresh VirtualAlloc reservation.  Both cost only the pages a
+ * program touches, but they do not perform alike on Windows: the C++ twins in
+ * benchmarks/ use static arrays, which live in BSS.  With the arena in BSS the
+ * same benchmark sources run measurably faster in paired, interleaved rounds
+ * (see docs/PERFORMANCE_ARENA_BASELINE.md); a request above this region
+ * (VELA_ARENA_MB > 256) still takes the lazily committed reservation below.
+ * Nothing about the arena's contract changes: 16-byte alignment, zeroed
+ * storage, bounds/exhaustion panics and VELA_ARENA_MB all still apply. */
+#define VELA_BSS_ARENA_BYTES ((size_t)256 << 20)
+static uint8_t vela_bss_arena[VELA_BSS_ARENA_BYTES];
+#endif
+
 static vela_arena vela_global_arena;
 static int        vela_arena_ready = 0;
 
@@ -144,6 +158,17 @@ static void vela_arena_init(size_t cap)
         cap = (size_t)mb << 20;
     }
 #if defined(VELA_LAZY_REGIONS)
+    if (cap <= sizeof vela_bss_arena) {
+        /* The loader maps the image's BSS as demand-zero pages, so nothing
+         * below `cap` needs reserving or committing and `vela_arena_commit`
+         * has no work to do. */
+        vela_global_arena.base = vela_bss_arena;
+        vela_global_arena.cap = cap;
+        vela_global_arena.used = 0;
+        vela_global_arena.committed = cap;
+        vela_arena_ready = 1;
+        return;
+    }
     vela_global_arena.base = (uint8_t *)VirtualAlloc(NULL, cap, MEM_RESERVE,
                                                      PAGE_NOACCESS);
 #else
