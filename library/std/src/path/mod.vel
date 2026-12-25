@@ -9,7 +9,7 @@
 # OS to resolve links, normalize `..`, or check that a path exists.
 import std.str as str
 
-pub def is_separator(ch: str) -> bool {
+def is_separator(ch: str) -> bool {
     return ch == "\\" or ch == "/"
 }
 
@@ -34,7 +34,7 @@ pub def separator() -> str {
 
 # Removes trailing separators for the lexical operations below, while keeping
 # a root such as "/" or "C:\\" intact.
-pub def without_trailing(p: str) -> str {
+def without_trailing(p: str) -> str {
     mut n: int = len(p)
     while n > 1 {
         if not is_separator(str.char_at(p, n - 1)) {

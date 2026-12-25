@@ -79,13 +79,13 @@ pub def last_error() -> int {
 }
 
 # AF_INET = 2, SOCK_STREAM = 1, IPPROTO_TCP = 6.
-pub def make_socket() -> int {
+def make_socket() -> int {
     return socket(2, 1, 6)
 }
 
 # Fills a 16-byte `sockaddr_in` in host memory: family (little endian), port
 # (network byte order), then inet_pton writes the four IPv4 bytes.
-pub def prepare_addr(p: int, address: str, port: int) -> bool {
+def prepare_addr(p: int, address: str, port: int) -> bool {
     if p == 0 or port < 0 or port > 65535 {
         return False
     }
@@ -282,7 +282,7 @@ pub def recv_text(s: int, capacity: int) -> RecvResult {
 }
 
 # SOCK_DGRAM = 2, IPPROTO_UDP = 17.
-pub def make_udp_socket() -> int {
+def make_udp_socket() -> int {
     return socket(2, 2, 17)
 }
 
@@ -342,7 +342,7 @@ pub def udp_send_to(s: int, text: str, address: str, port: int) -> SendResult {
     return Sent(to_int(rc))
 }
 
-pub def ipv4_text(p: int) -> str {
+def ipv4_text(p: int) -> str {
     a: str = to_str(mem.load_byte(p, 0))
     b: str = to_str(mem.load_byte(p, 1))
     c: str = to_str(mem.load_byte(p, 2))
@@ -388,10 +388,11 @@ pub def parse_ipv4(text: str) -> Ipv4ParseResult {
             digits = 0
             i += 1
         } else {
-            if not str.is_digit(bytes_at(text, i)) {
+            d: int = bytes_at(text, i)
+            if d < 48 or d > 57 {
                 return Invalid(f"invalid character in IPv4 address at byte {i}")
             }
-            part = part * 10 + bytes_at(text, i) - 48
+            part = part * 10 + d - 48
             digits += 1
             if part > 255 {
                 return Invalid(f"IPv4 octet out of range at byte {i}")
@@ -467,7 +468,7 @@ pub def udp_recv_from(s: int, capacity: int) -> UdpRecvResult {
 # SOL_SOCKET = 0xffff, SO_RCVTIMEO = 0x1006, SO_SNDTIMEO = 0x1005; the option
 # value is a DWORD of milliseconds.  This is a per-socket timeout, not a
 # cancellation token and not a connect timeout; 0 disables it.
-pub def set_timeout_option(s: int, ms: int, optname: i32) -> TimeoutResult {
+def set_timeout_option(s: int, ms: int, optname: i32) -> TimeoutResult {
     if s == -1 or ms < 0 or ms > 2147483647 {
         return TimeoutFailed(10022)
     }

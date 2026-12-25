@@ -1,9 +1,25 @@
 import std.time as time
 
+def utc_text(r: time.UtcResult) -> str {
+    mut out: str = ""
+    match r {
+        time.UtcText(text) {
+            out = text
+        }
+        time.UtcError(reason) {
+            out = f"error {reason}"
+        }
+        time.UtcTimestamp(value) {
+            out = "unexpected timestamp"
+        }
+    }
+    return out
+}
+
 def main() -> None {
-    print(time.two_digits(0))
-    print(time.two_digits(7))
-    print(time.two_digits(42))
+    print(utc_text(time.format_utc(0)))
+    print(utc_text(time.format_utc(951827696)))
+    print(utc_text(time.format_utc(-1)))
     print(time.hms(0))
     print(time.hms(59))
     print(time.hms(3599))

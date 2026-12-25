@@ -32,7 +32,7 @@ pub def whole_seconds(d: float) -> int {
     return to_int(d)
 }
 
-pub def two_digits(v: int) -> str {
+def two_digits(v: int) -> str {
     if v < 0 {
         return "00"
     }
@@ -135,7 +135,7 @@ pub def weekday_from_days(days: int) -> int {
     return (days + 4) % 7
 }
 
-pub def four_digits(v: int) -> str {
+def four_digits(v: int) -> str {
     if v < 0 {
         return "0000"
     }
@@ -164,7 +164,7 @@ pub def format_utc(seconds: int) -> UtcResult {
     return UtcText(f"{four_digits(date.year)}-{two_digits(date.month)}-{two_digits(date.day)}T{two_digits(hour)}:{two_digits(minute)}:{two_digits(second)}Z")
 }
 
-pub def parse_digits(text: str, start: int, count: int) -> int {
+def parse_digits(text: str, start: int, count: int) -> int {
     mut value: int = 0
     mut i: int = 0
     while i < count {

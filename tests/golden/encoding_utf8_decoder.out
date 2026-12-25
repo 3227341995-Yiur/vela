@@ -1,0 +1,41 @@
+valid len 27 bytes True count 11
+valid_validate decoded
+pos0 0
+1 scalar 65 0->1 pos 1
+2 scalar 128 1->3 pos 3
+3 scalar 2047 3->5 pos 5
+4 scalar 2048 5->8 pos 8
+5 scalar 55295 8->11 pos 11
+6 scalar 57344 11->14 pos 14
+7 scalar 65535 14->17 pos 17
+8 scalar 65536 17->21 pos 21
+9 scalar 1114111 21->25 pos 25
+10 scalar 0 25->26 pos 26
+11 scalar 122 26->27 pos 27
+12 end pos 27
+13 end pos 27
+reset 0
+again scalar 65 0->1 pos 1
+empty end pos 0 valid True count 0 validate decoded same False
+ascii scalar 65 0->1 pos 1 valid True count 1 validate decoded same False
+nul scalar 0 0->1 pos 1 valid True count 1 validate decoded same False
+overlong2 error invalid UTF-8 lead byte at byte 0 pos 0 valid False count -1 validate invalid invalid UTF-8 lead byte at byte 0 same True
+overlong3 error invalid UTF-8 continuation byte at byte 1 pos 0 valid False count -1 validate invalid invalid UTF-8 continuation byte at byte 1 same True
+surrogate error invalid UTF-8 continuation byte at byte 1 pos 0 valid False count -1 validate invalid invalid UTF-8 continuation byte at byte 1 same True
+above error invalid UTF-8 continuation byte at byte 1 pos 0 valid False count -1 validate invalid invalid UTF-8 continuation byte at byte 1 same True
+badlead error invalid UTF-8 lead byte at byte 0 pos 0 valid False count -1 validate invalid invalid UTF-8 lead byte at byte 0 same True
+straycont error invalid UTF-8 lead byte at byte 0 pos 0 valid False count -1 validate invalid invalid UTF-8 lead byte at byte 0 same True
+trunc2 error truncated UTF-8 sequence at byte 0 pos 0 valid False count -1 validate invalid truncated UTF-8 sequence at byte 0 same True
+trunc3 error truncated UTF-8 sequence at byte 0 pos 0 valid False count -1 validate invalid truncated UTF-8 sequence at byte 0 same True
+trunc3b error truncated UTF-8 sequence at byte 0 pos 0 valid False count -1 validate invalid truncated UTF-8 sequence at byte 0 same True
+trunc4 error truncated UTF-8 sequence at byte 0 pos 0 valid False count -1 validate invalid truncated UTF-8 sequence at byte 0 same True
+trunc4b error truncated UTF-8 sequence at byte 0 pos 0 valid False count -1 validate invalid truncated UTF-8 sequence at byte 0 same True
+badcont2 error invalid UTF-8 continuation byte at byte 1 pos 0 valid False count -1 validate invalid invalid UTF-8 continuation byte at byte 1 same True
+badcont3b error invalid UTF-8 continuation byte at byte 1 pos 0 valid False count -1 validate invalid invalid UTF-8 continuation byte at byte 1 same True
+badcont3c error invalid UTF-8 continuation byte at byte 2 pos 0 valid False count -1 validate invalid invalid UTF-8 continuation byte at byte 2 same True
+badcont4 error invalid UTF-8 continuation byte at byte 3 pos 0 valid False count -1 validate invalid invalid UTF-8 continuation byte at byte 3 same True
+tail1 scalar 65 0->1 pos 1
+tail2 error invalid UTF-8 continuation byte at byte 2 pos 1
+tail3 error invalid UTF-8 continuation byte at byte 2 pos 1
+tail_validate invalid invalid UTF-8 continuation byte at byte 2
+tail_reset scalar 65 0->1 pos 1
