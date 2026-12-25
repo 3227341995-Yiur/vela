@@ -11,9 +11,9 @@ Vela 写、由 Vela 编译器自编译；程序每次运行、每个用户标准
 | `compiler/src/*.vel` | Vela | 词法、语法、模块、检查器、LLVM IR 生成、驱动 | 是（编译器实现） |
 | `library/std/src/*.vel` | Vela | 可见 API 和库逻辑 | 部分；其下大量基础操作仍调用 C 内建，不能单独算 |
 | `compiler/bootstrap/vela.c` | C | 由旧编译器生成的引导快照 | 只允许作 bootstrap seed；它是 C，不能当生产后端或运行时 |
-| `runtime/vela_runtime.h` | C（1490 行） | 字符串、内存区域、数组、I/O、线程、panic 等语言语义 | **否，核心缺口** |
-| `runtime/vela_llvm_runtime.c` | C（373 行） | 把头文件实现导出给 LLVM 生成码，LLVM 入口/参数/运行时符号 | **否，核心缺口**（已删去 bool 文本、字符串比较、abs/移位、floor 除法取余、字节/字符索引、边界/窄化检查、range 加/减/乘、幂运算、str→C 串转换、字面量/切片/拼接、整数十进制文本、转义解析 export、panic(str) 与带位置的通用 panic export、三个死导出和 intern/interned 两个导出，见下） |
-| `runtime/vela_llvm_shim.c/.h` | C（合计 3688 行） | LLVM-C API 的 C ABI 绑定和编译器调用适配 | 属于 LLVM 后端的 FFI 薄边界，但应最小化、不得实现 Vela 语义 |
+| `runtime/vela_runtime.h` | C（1556 行） | 字符串、内存区域、数组、I/O、线程、panic 等语言语义 | **否，核心缺口** |
+| `runtime/vela_llvm_runtime.c` | C（380 行） | 把头文件实现导出给 LLVM 生成码，LLVM 入口/参数/运行时符号 | **否，核心缺口**（已删去 bool 文本、字符串比较、abs/移位、floor 除法取余、字节/字符索引、边界/窄化检查、range 加/减/乘、幂运算、str→C 串转换、字面量/切片/拼接、整数十进制文本、转义解析 export、panic(str) 与带位置的通用 panic export、三个死导出、intern/interned 两个导出以及七个整数/布尔/分隔符输出导出，见下） |
+| `runtime/vela_llvm_shim.c/.h` | C（合计 3709 行） | LLVM-C API 的 C ABI 绑定和编译器调用适配 | 属于 LLVM 后端的 FFI 薄边界，但应最小化、不得实现 Vela 语义 |
 | 系统库（UCRT、Windows API、`ws2_32` 等） | OS/C ABI | 内核/平台能力 | 任何原生语言都有这层外部边界，必须隔离，不算语言运行时实现 |
 
 编译器自己生成的 LLVM IR 调用 `vela_llvm_*` 运行时符号；bootstrap seed 也是 C。
@@ -239,25 +239,45 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   仍走基线的 static intern，不是生产 LLVM 路径的运行时依赖。新增
   `intern_runtime`、`interned_out_of_range`、`intern_capacity_full` 测试。
 
+- **整数/布尔/分隔符输出迁入 LLVM 生成码（本轮 task-12 切片）**：删除
+  `runtime/vela_llvm_runtime.c` 的 `vela_llvm_emit_int`、`vela_llvm_emit_nl`、
+  `vela_llvm_warn_int`、`vela_llvm_print_i64`、`vela_llvm_print_bool`、
+  `vela_llvm_print_sep`、`vela_llvm_print_nl` 七个 C 导出。LLVM 后端为每个模块
+  生成一份 internal `void @"vl$int_text"(ptr sret(%str), i64)`，统一供
+  `to_str(int)`、`print(int)`、`emit_int`、`warn_int` 和 panic 行号使用（替换
+  各调用点内联的整数格式化）；`to_str(bool)`/`print(bool)` 共用生成的
+  `True`/`False` 分支；`print` 的分隔空格/换行以及 `emit_nl` 由后端常量字符串经
+  `print_str`/`emit_str` 输出。C 侧只剩 raw byte sink（`emit_str`/`warn_str`/
+  `print_str`）、`warn_nl` 与浮点格式化（`print_f64`/`emit_float`）。bootstrap
+  seed 仍通过 `runtime/vela_runtime.h` 的 static `vela_print_*`/`vela_emit_*`/
+  `vela_warn_*` 编译，这些 C 语义并未因导出删除而消失。移除后
+  `vela_llvm_*` 导出从 25 降至 **18**；stage2 IR 中七个旧符号为 0，
+  `vl$int_text` 仅有一份 `define internal`，本轮 fixpoint
+  **58,183,655 字节一致**。定向 `to_str_extremes` 通过；临时 probe 覆盖
+  `print` 多参数/布尔/`INT64_MIN`、`emit_int`/`emit_nl`、`warn_int` 的准确字节输出。
+  最终完整套件 **326 passed / 0 failed**（326 checks，608 captures，包含
+  `selfhost_fixpoint`）；本轮用 `tests/run.ps1 -UpdateDigests` 刷新了
+  `lex vm` / `parse vm` 两个摘要锁。
+
 ## 配套事实
 
-- C 运行时仍包含 `vela_llvm_*` 宿主边界/arena_alloc 等以及 raw memory/thread/
-  future/lock/args/dispatch 等 `vela_*` 导出；本轮删除 `vela_llvm_intern`/
-  `vela_llvm_interned`，并发切片新增 `vela_cond_new/free/wait/wake_one/wake_all`
-  五个 Win32 条件变量 ABI 适配，只做平台映射。合并后的具体行数与导出数量以本轮
-  重建后的 `llvm-nm --defined-only --extern-only` 结果为准，不再沿用旧文档的
-  “27 个导出”口径。
+- 本轮重建后 `runtime/vela_llvm_runtime.c` 380 行、`vela_llvm_*` 导出 18 个
+  （`llvm-nm --defined-only --extern-only build/vela_llvm_runtime.obj` 验证）。
+  另有 29 个 raw `vela_*` 导出：memory（alloc/release/load/store/copy）、
+  thread/lock/cond/future/args/dispatch；其中 5 个 `vela_cond_*` 只做 Win32
+  条件变量 ABI 映射。`runtime/vela_runtime.h` 1556 行，
+  `vela_llvm_shim.c/.h` 合计 3709 行，bootstrap seed 1,404,944 字节。
 - 这轮**没有**完成 C 运行时移除，也没有提交网络实现；已提交的 `bytes`/
   `encoding`/`path` 是 Vela 源码基础模块，仍调用现有内建，不能当作运行时自举
   完成。去 C 导出目前完成 bool 文本、字符串相等、abs/移位、floor 除法取余、
   字节/字符索引、边界/窄化检查、checked add/sub/mul、整数幂、str→C 串转换、
   字面量/切片/拼接、整数文本、runtime unescape 十四个迁移点、panic(str) 与带
   file/line 的通用 panic 的文本输出/退出（改用 warn_* + libc `exit(2)`），并删掉
-  三个死导出；本轮再迁移 `intern`/`interned` 两个导出。当前剩余的 `vela_llvm_*`
-  导出中，arena_alloc 与宿主边界（args/env/now/文件/命令/print/emit/warn/
-  runtime_init）属于仍需隔离的 ABI；另有 raw memory/thread/future/lock 等
-  `vela_*` 导出。本轮新增的五个条件变量适配只做 Win32 ABI 映射。字符串分配/
-  拼接/切片/字节索引/整数文本已经迁到 Vela 后端，不再列为待办。网络只有数值
-  IPv4 的阻塞 TCP 起步，同步已有互斥锁/条件变量/有界 word 通道；但没有静态
-  Send/Sync、类型化通道与所有权；成熟容器、日期时间、错误体系等 stdlib 缺口
-  仍远未补齐。
+  三个死导出；此前迁移 `intern`/`interned` 两个导出，本轮再删掉七个整数/布尔/
+  分隔符输出导出。当前剩余 18 个 `vela_llvm_*` 导出中，arena_alloc、runtime_init、
+  set_args、args/env/now、文件读写/命令/删除/改名、raw byte sink、warn_nl 和
+  浮点输出属于仍需隔离的 ABI；另有 29 个 raw 导出。本轮新增的五个条件变量适配
+  只做 Win32 ABI 映射。字符串分配/拼接/切片/字节索引/整数文本已经迁到 Vela
+  后端，不再列为待办。网络只有数值 IPv4 的阻塞 TCP 起步，同步已有互斥锁/
+  条件变量/有界 word 通道；但没有静态 Send/Sync、类型化通道与所有权；成熟
+  容器、日期时间、错误体系等 stdlib 缺口仍远未补齐。
