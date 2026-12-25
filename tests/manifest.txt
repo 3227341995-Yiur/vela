@@ -53,10 +53,7 @@ run           hello                                    examples/hello.vel
 run           host_roundtrip                           tests/cases/probes/host_roundtrip.vel
 run           int_width_literals                       tests/cases/core/int_width_literals.vel
 run           io_module                                examples/io.vel
-run           json_library                             examples/json.vel
-run           list_library                             examples/list.vel
 run           loop_shadows_local                       tests/cases/core/loop_shadows_local.vel
-run           map_library                              examples/map.vel
 run           math_library                             examples/math.vel
 run           module_dup_name                          tests/cases/core/modules/dup_name.vel
 run           module_from_alias                        tests/cases/core/modules/from_alias.vel

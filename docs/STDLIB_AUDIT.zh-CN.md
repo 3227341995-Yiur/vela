@@ -4,7 +4,7 @@
 `library/std/src/`、编译器内建和运行时边界，不把演示程序或单个封装算作覆盖。
 
 结论：当前标准库是原型级，不是成熟标准库。它的主要问题不是“少几个函数”，而是
-错误模型会吞掉失败、容器是固定容量的一种元素、字符串只有字节原语、没有通用
+错误模型会吞掉失败、没有泛型容器（固定 64 槽的 list/map 玩具已删除）、字符串只有字节原语、没有通用
 迭代/格式化层；网络有 IPv4 TCP/UDP、主机名首个 IPv4 解析和 socket 收发超时的阻塞起步，
 编码有 UTF-8/UTF-16/percent/URL-safe Base64，时间有 UTC 公历转换与严格
 YYYY-MM-DDTHH:MM:SSZ 子集；哈希、压缩、进程、同步、时区和泛型容器等域仍大面积缺失。
@@ -17,14 +17,14 @@ YYYY-MM-DDTHH:MM:SSZ 子集；哈希、压缩、进程、同步、时区和泛�
 |---|---|---|
 | 字符串 | `str` 的字节索引、截取、查找、大小写 ASCII、split/join 固定 64 槽、格式化 int/float | 没有 Unicode 标量/字素处理、规范化、大小写折叠；不可变 `str` 的拼接可能反复复制；没有 builder/rope。`f"..."` 已支持任意表达式和 `{{`/`}}`，但还没有格式说明符，也没有把格式化统一委托给类型 |
 | 字节/编码 | 新增的 `bytes`（借用 `mem` 区域与文本互转）、`encoding`（hex、标准 Base64；UTF-8 严格校验/码点计数/单 Unicode scalar 编码；UTF-16LE/BE 显式端序编码与解码，含代理对，拒绝奇数字节、截断代理对、孤立低代理和坏代理对；percent-encoding 按 RFC 3986 unreserved/%HH 语义，`+` 不当空格，畸形 escape 带字节位置；URL-safe Base64 无 padding，解码拒绝 `+`/`/`/`=` 和长度余数 1；失败返回 `Decoded`/`Invalid` 并带字节位置） | 仍只有字节与基础编码层；UTF-16 没有 BOM 自动识别或流式转码；没有 UTF-32、完整 UTF-8 解码/码点迭代器、URL/CSV/TOML/YAML 编解码 |
-| 容器/算法 | `list`、`map` 的函数和固定 64 槽的 int/str 原型 | 容量固定、元素类型单一、没有 Slice/Vec/Set/Deque/Heap、迭代器、范围、排序、二分、稳定梯度；也没有泛型 |
+| 容器/算法 | 固定 64 槽、int/str 专用的玩具 `list`/`map` 已删除；没有容器实现 | 等泛型和所有权/迭代协议后再提供真正的 Vec/Map/Set/Deque/Heap；不拿固定槽数组冒充泛型容器 |
 | 错误处理 | 各域 API 自带带载荷的错误枚举（如 `DecodeResult`、`StartupResult`、`SocketResult`）配合穷尽 `match` 和 `errdefer` 语法；固定 `Ok(int)`/`Err(str)` 的玩具 `result` 模块已删除 | 没有通用 `Result<T,E>`、错误来源/链，不能统一表达 IO/网络/DNS 错误；`io` 仍用 bool 和空串报告失败。通用 Result 要等泛型，不再用固定 int/str 的假 Result 冒充 |
 | 数学/数值 | `math`、int/float 基本运算、部分 `sqrt/pow` 等 | 没有随机数（更无 CSPRNG）、统计、矩阵、复数、大整数、常量集合；浮点转换和格式化语义不统一 |
 | 时间 | `time` 的秒/毫秒、hms/mss；UTC 时间戳与 proleptic Gregorian 日历互转（days_from_civil/civil_from_days、weekday_from_days、闰年/月长）；严格 format_utc/parse_utc（YYYY-MM-DDTHH:MM:SSZ，0000–9999）返回域专用 UtcResult | 仅 UTC 与公历，无本地时区/DST、时区数据库、Instant/Duration 分离、单调时钟保证、亚秒/闰秒、宽松解析、本地化格式；`now_seconds` 仍过 float，精度/范围未成熟 |
 | 路径 | 新增纯 Vela 的 `path`（basename/dirname/extension/stem/combine/is_absolute，均为词法操作） | 没有规范化/相对路径/glob/大小写规则/链接解析；`combine` 暂不能叫 `join`，因为模块限定调用与 `str.join` 冲突时当前解析器不能区分 |
 | 文件系统 | `io` 整文件读写、`fs` 删除/重命名/通过 shell + 临时文件列举 | 缺失文件与空文件都是空串；没有流式读写、追加原子性、元数据、目录遍历、权限、符号链接、原子替换；列举依赖子进程和 scratch 文件 |
 | 进程/环境 | `io` 的 getenv/env_or/shell、内置 arg | 没有 argv 结构化封装、stdin/stdout/stderr 分离、捕获与管道、退出码/信号语义、超时、子进程生命周期 |
-| I/O 与序列化 | 上述整文件/打印/固定行 split | 没有 Reader/Writer/trait/缓冲流；JSON 只读一个平面的字符串键对象，数组/嵌套/写回/数字精度/转义完整性都不够，更无流式 JSON |
+| I/O 与序列化 | 上述整文件/打印/行 split；只读单层字符串键对象的玩具 JSON 模块已删除 | 没有 Reader/Writer/trait/缓冲流；没有 JSON 解析/写回，等真实类型化解析器设计后再补，不为对齐名义保留假 JSON 模块 |
 | 网络 | 新增纯 Vela `library/std/src/net.vel`：IPv4 的阻塞 TCP 与 UDP（`startup`/`shutdown`；TCP listen/connect/accept/send_text/recv_text；UDP udp_bind/udp_send_to/udp_recv_from 带来源 IPv4/端口、支持零长度数据报；`resolve_ipv4` 经 OS getaddrinfo 取第一个 IPv4 结果，`tcp_connect_host` 解析后连接；临时端口读取、close；`set_recv_timeout`/`set_send_timeout` 设 socket SO_RCVTIMEO/SO_SNDTIMEO；多个 Result 枚举携带 Winsock 错误码） | 仍只有 Windows `ws2_32` ABI 上的 IPv4 TCP/UDP 起步；没有地址列表/多个结果、IPv6、非阻塞/连接超时/取消、地址抽象、TLS、HTTP；`resolve_ipv4` 只保留 OS 解析的首个 IPv4，不是完整 DNS 客户端。socket 收发超时已测 recv 定时返回 WSAETIMEDOUT，不代表连接超时或取消能力。没有新增 C runtime wrapper 或 `vela_llvm_*` 导出，网络逻辑在 Vela 源码里，OS socket ABI 由 `extern c` 直接声明；仍不把它叫作成熟网络库 |
 | 并发/同步 | `thread` 的 OS 线程和互斥锁；`async`/`await` 仍是受限于 int/None 的原型 | 没有通道、任务作用域、取消/超时、select、条件变量、读写锁、原子、Future 组合子；异步状态与类型化返回值还未统一 |
 | 随机/哈希/加密 | 无 | 无 PRNG/密码学随机、哈希、HMAC、摘要、密码学原语；不是“以后加几个函数”，需要成熟安全边界 |
