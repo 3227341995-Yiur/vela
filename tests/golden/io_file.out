@@ -1,0 +1,32 @@
+missing_read err:file not found: tests/.work/fileio_missing_20.bin
+missing_open file not found: tests/.work/fileio_missing_20.bin
+empty_write ok:0
+empty_read ok:0
+empty_pull end True
+empty_close True False
+w1 ok:5 pending 5
+w2 ok:3000 pending 3005
+w3 ok:6000 pending 6000
+w4 ok:4 pending 6004
+wclose ok:True
+data_read 9009 True 9009
+pull0 chunk:4:48454144
+pull1 chunk:100:0a616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261
+pull2 8088
+pull3 817
+pull_bad error:read size must be positive
+pull_eof end
+data_close True False
+read_all 9009 True
+copy_read ok:9009 count 9009
+copy_write ok:11
+copy_close ok:True
+copy_content [copied-body] 11
+trait_write ok:11 pending 11
+trait_close ok:True
+trait_content [trait-write]
+append_write ok:5
+append_close ok:True
+append_content [copied-body+MORE] 16
+dir_read permission denied: tests/.work
+dir_write permission denied: tests/.work

@@ -477,6 +477,8 @@ run           async_pipeline                          examples/async_pipeline.ve
 run           str_library                             examples/str.vel
 refuse        fmt_refuse_no_display                   tests/cases/core/check_cases/fmt_refuse_no_display.vel
 refuse        std_private_text                        tests/cases/core/check_cases/std_private_text.vel
+run           owned_text                              tests/cases/core/owned_text.vel
+run           io_file                                 tests/cases/core/io_file.vel
 # --- typed raw pointers (unsafe, native-only slice; docs/MEMORY_MODEL.zh-CN.md) ---
 native        ptr_basic                                tests/cases/core/ptr_basic.vel
 refuse        ptr_safe_refuse                         tests/cases/core/check_cases/ptr_safe_refuse.vel
@@ -496,3 +498,8 @@ refuse        unsafe_def_value                          tests/cases/core/check_c
 refuse        unsafe_old_extern_decl                    tests/cases/core/check_cases/unsafe_old_extern_decl.vel
 refuse        unsafe_def_method                         tests/cases/core/check_cases/unsafe_def_method.vel
 refuse        unsafe_lambda_body                        tests/cases/core/check_cases/unsafe_lambda_body.vel
+run           collections_grow                        tests/cases/core/collections_grow.vel
+refuse        own_string_copy                         tests/cases/core/check_cases/own_string_copy.vel
+refuse        std_private_owned                       tests/cases/core/check_cases/std_private_owned.vel
+refuse        list_refuse_no_codec                    tests/cases/core/check_cases/list_refuse_no_codec.vel
+run           runtime_handle_growth                  tests/cases/core/runtime_handle_growth.vel

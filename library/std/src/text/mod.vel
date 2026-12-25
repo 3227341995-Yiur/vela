@@ -16,8 +16,8 @@
 # Scope and honest gaps: this layer iterates Unicode scalars, not grapheme
 # clusters; it has no normalization, case folding or locale collation, and
 # widths in `std.fmt` count scalars, not terminal display columns.  There is no
-# owned growable string here because no interpreter-visible owned heap value
-# exists yet (`bytes.Buffer` is compiled-only raw memory).
+# owned growable strings below (`String`, `TextBuilder`) use the move-only
+# `token` guard and runtime byte buffers available identically on both engines.
 import std.encoding as encoding
 from std.encoding import Utf8Decoder, ScalarResult, Scalar, ScalarEnd, ScalarInvalid
 import std.str as str
@@ -29,6 +29,7 @@ pub enum TextError {
     NotBoundary(index: int)
     Range(start: int, end: int)
     EmptySeparator
+    AllocationFailed
 }
 
 # A printable sentence for a typed error; the structured variant remains
@@ -50,6 +51,9 @@ pub def error_text(e: TextError) -> str {
         }
         EmptySeparator {
             out = "separator must not be empty"
+        }
+        AllocationFailed {
+            out = "allocation failed"
         }
     }
     return out
@@ -158,6 +162,353 @@ pub def chars(s: str) -> Result[CharSeq, TextError] {
         }
     }
     return answer
+}
+
+# --------------------------------------------------------------- owned text
+#
+# Low-level runtime operations (private).  A handle is an int token validated by
+# the runtime table; wrappers add `token` so ordinary copies are rejected as
+# moves.  Calls on a released handle fail safely instead of touching memory.
+def raw_new(cap: int) -> int {
+    return rt_new(1, cap, 0, "")
+}
+
+def raw_len(h: int) -> int {
+    return rt_int(1, h, 0, 0, "")
+}
+
+def raw_cap(h: int) -> int {
+    return rt_int(2, h, 0, 0, "")
+}
+
+def raw_append_byte(h: int, b: int) -> bool {
+    return rt_int(3, h, b, 0, "") == 1
+}
+
+def raw_append_text(h: int, s: str) -> bool {
+    return rt_int(4, h, 0, 0, s) == 1
+}
+
+def raw_get(h: int, i: int) -> int {
+    return rt_int(5, h, i, 0, "")
+}
+
+def raw_set(h: int, i: int, b: int) -> bool {
+    return rt_int(6, h, i, b, "") == 1
+}
+
+def raw_truncate(h: int, n: int) -> bool {
+    return rt_int(7, h, n, 0, "") == 1
+}
+
+def raw_clear(h: int) -> bool {
+    return rt_int(8, h, 0, 0, "") == 1
+}
+
+def raw_reserve(h: int, cap: int) -> bool {
+    return rt_int(9, h, cap, 0, "") == 1
+}
+
+def raw_clone(h: int) -> int {
+    return rt_int(10, h, 0, 0, "")
+}
+
+def raw_release(h: int) -> bool {
+    return rt_int(11, h, 0, 0, "") == 1
+}
+
+def raw_write(h: int, off: int, s: str) -> bool {
+    return rt_int(12, h, off, 0, s) == 1
+}
+
+def raw_text(h: int) -> str {
+    return rt_text(1, h, 0, 0, "")
+}
+
+def raw_slice(h: int, start: int, end: int) -> str {
+    return rt_text(2, h, start, end, "")
+}
+
+# An owned, growable UTF-8 string.  The `token` field makes it non-Copy, so
+# assignment and argument passing obey move/borrow rules; `clone` is explicit.
+# Every mutating entry point on `String` validates appended scalars, so the
+# stored bytes stay valid UTF-8.  No automatic destructor exists yet: call
+# `finish` or `release` (or leak until exit).
+pub struct String {
+    h: int
+    _owned: token
+
+    pub def byte_len(self: String) -> int {
+        return raw_len(self.h)
+    }
+
+    pub def capacity(self: String) -> int {
+        return raw_cap(self.h)
+    }
+
+    pub def is_empty(self: String) -> bool {
+        return raw_len(self.h) == 0
+    }
+
+    pub def len(self: String) -> int {
+        txt: str = raw_text(self.h)
+        match char_count(txt) {
+            Result.Ok(n) {
+                return n
+            }
+            Result.Err(e) {
+                return -1
+            }
+        }
+    }
+
+    # Copy the current bytes out as an ordinary immutable `str`.  Borrowed
+    # views into an owned buffer are not exposed while the buffer can grow.
+    pub def to_str(self: String) -> str {
+        return raw_text(self.h)
+    }
+
+    pub def to_str_copy(self: String) -> str {
+        return raw_text(self.h)
+    }
+
+    pub def push_str(mut self: String, s: str) -> Result[bool, TextError] {
+        n: int = validated_count(s)?
+        if raw_len(self.h) < 0 {
+            return Result.Err(AllocationFailed)
+        }
+        if raw_append_text(self.h, s) {
+            return Result.Ok(True)
+        }
+        return Result.Err(AllocationFailed)
+    }
+
+    pub def push_scalar(mut self: String, s: str) -> Result[bool, TextError] {
+        n: int = char_count(s)?
+        if n != 1 {
+            return Result.Err(InvalidUtf8("push_scalar expects exactly one Unicode scalar"))
+        }
+        if raw_len(self.h) < 0 {
+            return Result.Err(AllocationFailed)
+        }
+        if raw_append_text(self.h, s) {
+            return Result.Ok(True)
+        }
+        return Result.Err(AllocationFailed)
+    }
+
+    pub def push_ascii_byte(mut self: String, b: int) -> Result[bool, TextError] {
+        if b < 0 or b > 127 {
+            return Result.Err(InvalidUtf8("push_ascii_byte accepts 0..127; use push_scalar for non-ASCII"))
+        }
+        if raw_len(self.h) < 0 {
+            return Result.Err(AllocationFailed)
+        }
+        if raw_append_byte(self.h, b) {
+            return Result.Ok(True)
+        }
+        return Result.Err(AllocationFailed)
+    }
+
+    pub def clear(mut self: String) -> bool {
+        return raw_clear(self.h)
+    }
+
+    pub def reserve(mut self: String, cap: int) -> bool {
+        if cap < 0 {
+            return False
+        }
+        return raw_reserve(self.h, cap)
+    }
+
+    pub def truncate_bytes(mut self: String, n: int) -> Result[bool, TextError] {
+        cur: int = raw_len(self.h)
+        if cur < 0 {
+            return Result.Err(AllocationFailed)
+        }
+        if n < 0 or n > cur {
+            return Result.Err(OutOfRange(n))
+        }
+        if n == cur {
+            return Result.Ok(True)
+        }
+        prefix: str = raw_slice(self.h, 0, n)
+        match char_count(prefix) {
+            Result.Ok(k) {
+                if raw_truncate(self.h, n) {
+                    return Result.Ok(True)
+                }
+                return Result.Err(AllocationFailed)
+            }
+            Result.Err(e) {
+                return Result.Err(e)
+            }
+        }
+    }
+
+    pub def clone(self: String) -> Result[String, TextError] {
+        nh: int = raw_clone(self.h)
+        if nh <= 0 {
+            return Result.Err(AllocationFailed)
+        }
+        return Result.Ok(String(nh, token_new()))
+    }
+
+    # Consume the text as an ordinary persistent `str` and release the buffer.
+    pub def finish(self: String) -> str {
+        if raw_len(self.h) < 0 {
+            return ""
+        }
+        txt: str = raw_text(self.h)
+        raw_release(self.h)
+        return txt
+    }
+
+    pub def release(self: String) -> bool {
+        return raw_release(self.h)
+    }
+}
+
+# A raw growable UTF-8 byte sink: bytes may be appended in any order while
+# assembling, and `finish` validates the complete byte string as strict UTF-8.
+pub struct TextBuilder {
+    h: int
+    _owned: token
+
+    pub def byte_len(self: TextBuilder) -> int {
+        return raw_len(self.h)
+    }
+
+    pub def capacity(self: TextBuilder) -> int {
+        return raw_cap(self.h)
+    }
+
+    pub def is_empty(self: TextBuilder) -> bool {
+        return raw_len(self.h) == 0
+    }
+
+    pub def append_byte(mut self: TextBuilder, b: int) -> bool {
+        return raw_append_byte(self.h, b)
+    }
+
+    pub def append_str(mut self: TextBuilder, s: str) -> bool {
+        return raw_append_text(self.h, s)
+    }
+
+    pub def append_text(mut self: TextBuilder, s: str) -> Result[bool, TextError] {
+        n: int = validated_count(s)?
+        if raw_len(self.h) < 0 {
+            return Result.Err(AllocationFailed)
+        }
+        if raw_append_text(self.h, s) {
+            return Result.Ok(True)
+        }
+        return Result.Err(AllocationFailed)
+    }
+
+    pub def append_scalar(mut self: TextBuilder, s: str) -> Result[bool, TextError] {
+        n: int = char_count(s)?
+        if n != 1 {
+            return Result.Err(InvalidUtf8("append_scalar expects exactly one Unicode scalar"))
+        }
+        if raw_len(self.h) < 0 {
+            return Result.Err(AllocationFailed)
+        }
+        if raw_append_text(self.h, s) {
+            return Result.Ok(True)
+        }
+        return Result.Err(AllocationFailed)
+    }
+
+    pub def clear(mut self: TextBuilder) -> bool {
+        return raw_clear(self.h)
+    }
+
+    pub def reserve(mut self: TextBuilder, cap: int) -> bool {
+        if cap < 0 {
+            return False
+        }
+        return raw_reserve(self.h, cap)
+    }
+
+    pub def truncate(mut self: TextBuilder, n: int) -> bool {
+        return raw_truncate(self.h, n)
+    }
+
+    # Copy of the raw bytes; the builder may hold an incomplete encoding.
+    pub def bytes_copy(self: TextBuilder) -> str {
+        return raw_text(self.h)
+    }
+
+    pub def clone(self: TextBuilder) -> Result[TextBuilder, TextError] {
+        nh: int = raw_clone(self.h)
+        if nh <= 0 {
+            return Result.Err(AllocationFailed)
+        }
+        return Result.Ok(TextBuilder(nh, token_new()))
+    }
+
+    # Validate the entire accumulated byte string and release the buffer.
+    pub def finish(self: TextBuilder) -> Result[str, TextError] {
+        if raw_len(self.h) < 0 {
+            return Result.Err(AllocationFailed)
+        }
+        txt: str = raw_text(self.h)
+        raw_release(self.h)
+        c: int = validated_count(txt)?
+        return Result.Ok(txt)
+    }
+
+    pub def release(self: TextBuilder) -> bool {
+        return raw_release(self.h)
+    }
+}
+
+pub def string_new() -> Result[String, TextError] {
+    h: int = raw_new(0)
+    if h <= 0 {
+        return Result.Err(AllocationFailed)
+    }
+    return Result.Ok(String(h, token_new()))
+}
+
+pub def string_with_capacity(cap: int) -> Result[String, TextError] {
+    h: int = raw_new(cap)
+    if h <= 0 {
+        return Result.Err(AllocationFailed)
+    }
+    return Result.Ok(String(h, token_new()))
+}
+
+pub def string_from(s: str) -> Result[String, TextError] {
+    n: int = validated_count(s)?
+    h: int = raw_new(0)
+    if h <= 0 {
+        return Result.Err(AllocationFailed)
+    }
+    if len(s) > 0 {
+        if not raw_append_text(h, s) {
+            raw_release(h)
+            return Result.Err(AllocationFailed)
+        }
+    }
+    return Result.Ok(String(h, token_new()))
+}
+
+pub def text_builder() -> Result[TextBuilder, TextError] {
+    h: int = raw_new(0)
+    if h <= 0 {
+        return Result.Err(AllocationFailed)
+    }
+    return Result.Ok(TextBuilder(h, token_new()))
+}
+
+pub def text_builder_with_capacity(cap: int) -> Result[TextBuilder, TextError] {
+    h: int = raw_new(cap)
+    if h <= 0 {
+        return Result.Err(AllocationFailed)
+    }
+    return Result.Ok(TextBuilder(h, token_new()))
 }
 
 # Strict line iterator over CRLF/LF text (same line rules as `str.lines`):

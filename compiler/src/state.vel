@@ -105,6 +105,7 @@ def K_FUTURE() -> int { return 20 }
 # this kind carries an error-record id in A.  Futures and errors are handles, not
 # values that arithmetic or comparison can look inside.
 def K_ERROR() -> int { return 21 }
+def K_TOKEN() -> int { return 24 }
 
 # `K_GROUP()` is 22: the opaque handle of a structured TaskGroup scope.  A
 # group owns adopted Futures and records their first failure/cancellation; it is
@@ -648,6 +649,14 @@ def B_FAIL() -> int { return 48 }
 def B_ERROR_KIND() -> int { return 49 }
 def B_ERROR_LINE() -> int { return 50 }
 def B_ERROR_MESSAGE() -> int { return 51 }
+# Structured cancellation / TaskGroup (task-18).  `cancel(p)` is a synchronous
+# cooperative request; the group builtins are explicit Swift-style scope
+# operations.  `group_wait` is only legal in an async task body.
+def B_CANCEL() -> int { return 52 }
+def B_GROUP_NEW() -> int { return 53 }
+def B_GROUP_ADOPT() -> int { return 54 }
+def B_GROUP_CANCEL() -> int { return 55 }
+def B_GROUP_WAIT() -> int { return 56 }
 def B_PTR_LOAD() -> int { return 57 }
 def B_PTR_STORE() -> int { return 58 }
 def B_PTR_OFFSET() -> int { return 59 }
@@ -658,15 +667,10 @@ def B_PTR_SIZE_OF() -> int { return 63 }
 def B_PTR_ALIGN_OF() -> int { return 64 }
 def B_PTR_ADDR_OF() -> int { return 65 }
 def B_PTR_ADDR_OF_MUT() -> int { return 66 }
-
-# Structured cancellation / TaskGroup (task-18).  `cancel(p)` is a synchronous
-# cooperative request; the group builtins are explicit Swift-style scope
-# operations.  `group_wait` is only legal in an async task body.
-def B_CANCEL() -> int { return 52 }
-def B_GROUP_NEW() -> int { return 53 }
-def B_GROUP_ADOPT() -> int { return 54 }
-def B_GROUP_CANCEL() -> int { return 55 }
-def B_GROUP_WAIT() -> int { return 56 }
+def B_TOKEN_NEW() -> int { return 67 }
+def B_RT_NEW() -> int { return 68 }
+def B_RT_INT() -> int { return 69 }
+def B_RT_TEXT() -> int { return 70 }
 
 
 # The element kind of an Array record decides which pool holds its elements.

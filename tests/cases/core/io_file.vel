@@ -1,0 +1,231 @@
+# Typed buffered file IO: missing vs empty via Result, FileReader prefetch,
+# FileWriter buffering/auto-flush, append/copy through Reader/Writer traits,
+# close/release and OS error mapping.  Runs interpreted and compiled.
+import std.encoding as encoding
+import std.io as io
+import std.str as str
+from std.io import Reader, Writer
+
+def pull[R: Reader](mut r: R, max_bytes: int) -> io.ReadOutcome {
+    return R.read(r, max_bytes)
+}
+
+def show_io(r: Result[int, io.IoError]) -> str {
+    mut out: str = ""
+    match r {
+        Result.Ok(v) { out = f"ok:{v}" }
+        Result.Err(e) { out = f"err:{io.error_text(e)}" }
+    }
+    return out
+}
+
+def show_io_bool(r: Result[bool, io.IoError]) -> str {
+    mut out: str = ""
+    match r {
+        Result.Ok(v) { out = f"ok:{v}" }
+        Result.Err(e) { out = f"err:{io.error_text(e)}" }
+    }
+    return out
+}
+
+def show_text(r: Result[str, io.IoError]) -> str {
+    mut out: str = ""
+    match r {
+        Result.Ok(v) { out = f"ok:{len(v)}" }
+        Result.Err(e) { out = f"err:{io.error_text(e)}" }
+    }
+    return out
+}
+
+def describe(o: io.ReadOutcome) -> str {
+    mut out: str = ""
+    match o {
+        io.ChunkData(t) { out = f"chunk:{len(t)}:{encoding.hex_encode(t)}" }
+        io.StreamEnd { out = "end" }
+        io.ReadError(reason) { out = f"error:{reason}" }
+    }
+    return out
+}
+
+def main() -> None {
+    missing: str = "tests/.work/fileio_missing_20.bin"
+    empty_path: str = "tests/.work/fileio_empty_20.bin"
+    data_path: str = "tests/.work/fileio_data_20.bin"
+    copy_path: str = "tests/.work/fileio_copy_20.bin"
+    tra_path: str = "tests/.work/fileio_trait_20.bin"
+
+    # Missing is an error; an existing empty file opens and reads Ok("").
+    mr: Result[str, io.IoError] = io.try_read_file(missing)
+    print(f"missing_read {show_text(mr)}")
+    er: Result[io.FileReader, io.IoError] = io.open_reader(missing)
+    match er {
+        Result.Ok(v) { print("missing_open_ok") }
+        Result.Err(e) { print(f"missing_open {io.error_text(e)}") }
+    }
+    ew: Result[int, io.IoError] = io.write_entire_file(empty_path, "")
+    print(f"empty_write {show_io(ew)}")
+    ewr: Result[str, io.IoError] = io.try_read_file(empty_path)
+    match ewr {
+        Result.Ok(v) { print(f"empty_read ok:{len(v)}") }
+        Result.Err(e) { print(f"empty_read err:{io.error_text(e)}") }
+    }
+    eo: Result[io.FileReader, io.IoError] = io.open_reader(empty_path)
+    match eo {
+        Result.Ok(v) {
+            mut fr: io.FileReader = v
+            print(f"empty_pull {describe(pull[io.FileReader](fr, 16))} {fr.is_eof()}")
+            print(f"empty_close {fr.close()} {fr.close()}")
+        }
+        Result.Err(e) { print(f"empty_open_err {io.error_text(e)}") }
+    }
+
+    # Buffered writer: 5 + 3000 + 6000 bytes forces a flush at the 8 KiB
+    # threshold; TAIL stays pending until close.  Total 9009 bytes.
+    big_a: str = str.repeat("ab", 1500)
+    big_b: str = str.repeat("XY", 3000)
+    expected: str = f"HEAD\n{big_a}{big_b}TAIL"
+    cw: Result[io.FileWriter, io.IoError] = io.create_writer(data_path)
+    match cw {
+        Result.Ok(v) {
+            mut w: io.FileWriter = v
+            w1: Result[int, io.IoError] = w.write_text("HEAD\n")
+            print(f"w1 {show_io(w1)} pending {w.pending_bytes()}")
+            w2: Result[int, io.IoError] = w.write_text(big_a)
+            print(f"w2 {show_io(w2)} pending {w.pending_bytes()}")
+            w3: Result[int, io.IoError] = w.write_text(big_b)
+            print(f"w3 {show_io(w3)} pending {w.pending_bytes()}")
+            w4: Result[int, io.IoError] = w.write_text("TAIL")
+            print(f"w4 {show_io(w4)} pending {w.pending_bytes()}")
+            wc: Result[bool, io.IoError] = w.close()
+            print(f"wclose {show_io_bool(wc)}")
+        }
+        Result.Err(e) { print(f"create_err {io.error_text(e)}") }
+    }
+    dr: Result[str, io.IoError] = io.try_read_file(data_path)
+    match dr {
+        Result.Ok(v) {
+            print(f"data_read {len(v)} {v == expected} {len(expected)}")
+        }
+        Result.Err(e) { print(f"data_read_err {io.error_text(e)}") }
+    }
+
+    # FileReader prefetches 8 KiB, then serves smaller requests from memory;
+    # requests larger than what remains in the buffer get a short chunk.
+    orr: Result[io.FileReader, io.IoError] = io.open_reader(data_path)
+    match orr {
+        Result.Ok(v) {
+            mut fr: io.FileReader = v
+            print(f"pull0 {describe(pull[io.FileReader](fr, 4))}")
+            o2: io.ReadOutcome = pull[io.FileReader](fr, 100)
+            print(f"pull1 {describe(o2)}")
+            o3: io.ReadOutcome = pull[io.FileReader](fr, 20000)
+            match o3 {
+                io.ChunkData(t) { print(f"pull2 {len(t)}") }
+                io.StreamEnd { print("pull2 end") }
+                io.ReadError(reason) { print(f"pull2 error:{reason}") }
+            }
+            o4: io.ReadOutcome = pull[io.FileReader](fr, 20000)
+            match o4 {
+                io.ChunkData(t) { print(f"pull3 {len(t)}") }
+                io.StreamEnd { print("pull3 end") }
+                io.ReadError(reason) { print(f"pull3 error:{reason}") }
+            }
+            print(f"pull_bad {describe(pull[io.FileReader](fr, 0))}")
+            print(f"pull_eof {describe(pull[io.FileReader](fr, 10))}")
+            print(f"data_close {fr.close()} {fr.close()}")
+        }
+        Result.Err(e) { print(f"open_data_err {io.error_text(e)}") }
+    }
+
+    # read_all over FileReader reproduces the full 9009 bytes.
+    ar: Result[io.FileReader, io.IoError] = io.open_reader(data_path)
+    match ar {
+        Result.Ok(v) {
+            mut afr: io.FileReader = v
+            all: Result[str, io.IoError] = io.read_all[io.FileReader](afr)
+            match all {
+                Result.Ok(t) { print(f"read_all {len(t)} {t == expected}") }
+                Result.Err(e) { print(f"read_all_err {io.error_text(e)}") }
+            }
+            afr.close()
+        }
+        Result.Err(e) { print(f"open_all_err {io.error_text(e)}") }
+    }
+
+    # Generic copy FileReader -> CountingWriter and StrReader -> FileWriter.
+    mut cwcount: io.CountingWriter = io.counting_writer()
+    cr: Result[io.FileReader, io.IoError] = io.open_reader(data_path)
+    match cr {
+        Result.Ok(v) {
+            mut cfr: io.FileReader = v
+            cp: Result[int, io.IoError] = io.copy[io.FileReader, io.CountingWriter](cfr, cwcount)
+            print(f"copy_read {show_io(cp)} count {cwcount.count()}")
+            cfr.close()
+        }
+        Result.Err(e) { print(f"copy_open_err {io.error_text(e)}") }
+    }
+    cwf: Result[io.FileWriter, io.IoError] = io.create_writer(copy_path)
+    match cwf {
+        Result.Ok(v) {
+            mut wf: io.FileWriter = v
+            cp2: Result[int, io.IoError] = io.copy[io.StrReader, io.FileWriter](io.str_reader("copied-body"), wf)
+            print(f"copy_write {show_io(cp2)}")
+            c2: Result[bool, io.IoError] = wf.close()
+            print(f"copy_close {show_io_bool(c2)}")
+        }
+        Result.Err(e) { print(f"copy_create_err {io.error_text(e)}") }
+    }
+    copyr: Result[str, io.IoError] = io.try_read_file(copy_path)
+    match copyr {
+        Result.Ok(v) { print(f"copy_content [{v}] {len(v)}") }
+        Result.Err(e) { print(f"copy_content_err {io.error_text(e)}") }
+    }
+
+    # write_all_to through the Writer trait on a FileWriter.
+    tw: Result[io.FileWriter, io.IoError] = io.create_writer(tra_path)
+    match tw {
+        Result.Ok(v) {
+            mut w3: io.FileWriter = v
+            wa: Result[int, io.IoError] = io.write_all_to[io.FileWriter](w3, "trait-write")
+            print(f"trait_write {show_io(wa)} pending {w3.pending_bytes()}")
+            tc: Result[bool, io.IoError] = w3.close()
+            print(f"trait_close {show_io_bool(tc)}")
+        }
+        Result.Err(e) { print(f"trait_create_err {io.error_text(e)}") }
+    }
+    trr: Result[str, io.IoError] = io.try_read_file(tra_path)
+    match trr {
+        Result.Ok(v) { print(f"trait_content [{v}]") }
+        Result.Err(e) { print(f"trait_content_err {io.error_text(e)}") }
+    }
+
+    # Append a writer appends to the existing file instead of truncating it.
+    aw: Result[io.FileWriter, io.IoError] = io.append_writer(copy_path)
+    match aw {
+        Result.Ok(v) {
+            mut wa2: io.FileWriter = v
+            awr: Result[int, io.IoError] = wa2.write_text("+MORE")
+            print(f"append_write {show_io(awr)}")
+            ac: Result[bool, io.IoError] = wa2.close()
+            print(f"append_close {show_io_bool(ac)}")
+        }
+        Result.Err(e) { print(f"append_open_err {io.error_text(e)}") }
+    }
+    apprr: Result[str, io.IoError] = io.try_read_file(copy_path)
+    match apprr {
+        Result.Ok(v) { print(f"append_content [{v}] {len(v)}") }
+        Result.Err(e) { print(f"append_content_err {io.error_text(e)}") }
+    }
+
+    # Opening a directory for reading/writing fails, not silently empty.
+    dir_r: Result[io.FileReader, io.IoError] = io.open_reader("tests/.work")
+    match dir_r {
+        Result.Ok(v) { print("dir_open_ok") }
+        Result.Err(e) { print(f"dir_read {io.error_text(e)}") }
+    }
+    dir_w: Result[io.FileWriter, io.IoError] = io.create_writer("tests/.work")
+    match dir_w {
+        Result.Ok(v) { print("dir_create_ok") }
+        Result.Err(e) { print(f"dir_write {io.error_text(e)}") }
+    }
+}

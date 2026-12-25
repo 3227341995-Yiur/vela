@@ -1,0 +1,2 @@
+vela: type error: cannot access private function 'raw_new': it is not exported by the imported module
+  at tests/cases/core/check_cases/std_private_owned.vel:4

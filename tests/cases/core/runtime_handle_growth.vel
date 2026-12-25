@@ -1,0 +1,47 @@
+# Runtime handle table growth / generation reuse regression (raw low-level
+# builtins).  Allocates exactly 64 live byte-buffer handles (the initial table
+# capacity), then clones one: the clone allocates a slot while the table is
+# full, forcing the table to realloc.  The clone must remain correct, releases
+# must free, stale handles must be rejected, and a reused slot must carry a
+# new generation.  Runs identically interpreted and compiled.
+import std.encoding as encoding
+
+def main() -> None {
+    mut hs: Array[int, 64] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    mut i: int = 0
+    while i < 64 {
+        h: int = rt_new(1, 4, 0, "")
+        ok: int = rt_int(4, h, 0, 0, "v")
+        if ok != 1 {
+            print(f"alloc_fail {i}")
+        }
+        hs[i] = h
+        i += 1
+    }
+    print(f"first {hs[0] > 0} {rt_int(1, hs[0], 0, 0, "")}")
+
+    # Table is full here.  Clone allocates a new slot and reallocs the table.
+    cl: int = rt_int(10, hs[0], 0, 0, "")
+    print(f"clone {cl > 0} {rt_int(1, cl, 0, 0, "")} {encoding.hex_encode(rt_text(1, cl, 0, 0, ""))}")
+    print(f"clone_append {rt_int(4, cl, 0, 0, "more")} {rt_int(1, cl, 0, 0, "")} {rt_int(1, hs[0], 0, 0, "")}")
+    print(f"orig_text {encoding.hex_encode(rt_text(1, hs[0], 0, 0, ""))}")
+
+    # Release everything; double release must fail without touching memory.
+    mut rel_ok: int = 1
+    i = 0
+    while i < 64 {
+        r: int = rt_int(11, hs[i], 0, 0, "")
+        if r != 1 {
+            rel_ok = 0
+        }
+        i += 1
+    }
+    print(f"released {rel_ok} {rt_int(11, hs[0], 0, 0, "")} {rt_int(1, hs[0], 0, 0, "")} [{rt_text(1, hs[0], 0, 0, "")}]")
+    print(f"release_clone {rt_int(11, cl, 0, 0, "")} {rt_int(11, cl, 0, 0, "")}")
+
+    # Reusing a released slot gives a different generation-tagged handle.
+    h2: int = rt_new(1, 0, 0, "")
+    print(f"reused {h2 > 0} {h2 != hs[0]} {rt_int(11, h2, 0, 0, "")}")
+    # Invalid ids never dereference: 0, -1 and a stale handle are rejected.
+    print(f"invalid {rt_int(1, 0, 0, 0, "")} {rt_int(11, 0, 0, 0, "")} {rt_int(11, 0 - 1, 0, 0, "")} {rt_int(1, hs[63], 0, 0, "")}")
+}

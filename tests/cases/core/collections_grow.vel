@@ -1,0 +1,261 @@
+# Growable generic collections: List[T: Codec], Map[K: Codec, V: Codec].
+# Exercises growth/reallocation past small capacities, variable-length str
+# records, clone independence, clear/pop/release, stale-handle safety, and a
+# user struct implementing Codec.
+import std.encoding as encoding
+import std.str as str
+import std.collections as coll
+from std.collections import Codec
+
+struct Id {
+    value: int
+}
+
+impl Codec for Id {
+    def encode(self: Id) -> str {
+        return str.int_text(self.value)
+    }
+
+    def decode(self: Id, data: str) -> Id {
+        return Id(str.parse_int(data))
+    }
+
+    def same(self: Id, other: Id) -> bool {
+        return self.value == other.value
+    }
+}
+
+def show_push(r: Result[bool, coll.CollectionError]) -> str {
+    mut out: str = ""
+    match r {
+        Result.Ok(v) {
+            if v {
+                out = "new"
+            } else {
+                out = "updated"
+            }
+        }
+        Result.Err(e) {
+            out = f"err:{coll.error_text(e)}"
+        }
+    }
+    return out
+}
+
+def main() -> None {
+    eacute: str = f"{str.byte_of(195)}{str.byte_of(169)}"
+
+    # ---- List[int]: growth 0 -> 300, indexing, pop, clone, clear, release.
+    mut li: coll.List[int] = coll.list_new[int](0)
+    print(f"li_empty {li.len()} {li.is_empty()}")
+    mut i: int = 0
+    while i < 300 {
+        r: Result[bool, coll.CollectionError] = li.push(i * 3)
+        i += 1
+    }
+    print(f"li_len {li.len()} {li.is_empty()}")
+    match li.get(0) {
+        Option.Some(v) { print(f"li_get0 {v}") }
+        Option.None { print("li_get0 none") }
+    }
+    match li.get(299) {
+        Option.Some(v) { print(f"li_get299 {v}") }
+        Option.None { print("li_get299 none") }
+    }
+    match li.get(300) {
+        Option.Some(v) { print(f"li_get300 {v}") }
+        Option.None { print("li_get300 none") }
+    }
+    match li.get(-1) {
+        Option.Some(v) { print(f"li_getneg {v}") }
+        Option.None { print("li_getneg none") }
+    }
+    clr: Result[coll.List[int], coll.CollectionError] = li.clone()
+    match clr {
+        Result.Ok(v) {
+            mut lc: coll.List[int] = v
+            lc.push(9001)
+            mut orig300: int = 0 - 1
+            mut clone300: int = 0 - 2
+            match li.get(300) {
+                Option.Some(x) { orig300 = x }
+                Option.None { orig300 = 0 - 1 }
+            }
+            match lc.get(300) {
+                Option.Some(x) { clone300 = x }
+                Option.None { clone300 = 0 - 2 }
+            }
+            print(f"li_clone {li.len()} {lc.len()} {orig300} {clone300}")
+            lc.release()
+        }
+        Result.Err(e) { print(f"li_clone_err {coll.error_text(e)}") }
+    }
+    mut pops: int = 0
+    mut more: bool = True
+    while more {
+        match li.pop() {
+            Option.Some(v) { pops += 1 }
+            Option.None { more = False }
+        }
+    }
+    print(f"li_popped {pops} {li.len()} {li.is_empty()}")
+    li.push(7)
+    print(f"li_clear {li.clear()} {li.len()}")
+    print(f"li_release {li.release()} {li.release()}")
+    after: Result[bool, coll.CollectionError] = li.push(9)
+    match after {
+        Result.Ok(v) { print("li_after_release_ok") }
+        Result.Err(e) { print(f"li_after_release {coll.error_text(e)}") }
+    }
+
+    # ---- List[str]: empty strings and multi-byte bytes round-trip exactly.
+    mut ls: coll.List[str] = coll.list_new[str]("sample")
+    ls.push("alpha")
+    ls.push("")
+    ls.push(eacute)
+    long: str = str.repeat("xy", 100)
+    ls.push(long)
+    print(f"ls_len {ls.len()}")
+    mut si: int = 0
+    while si < ls.len() {
+        match ls.get(si) {
+            Option.Some(v) { print(f"ls[{si}] {len(v)} {encoding.hex_encode(v)}") }
+            Option.None { print(f"ls[{si}] none") }
+        }
+        si += 1
+    }
+    match ls.pop() {
+        Option.Some(v) { print(f"ls_pop {len(v)} {ls.len()}") }
+        Option.None { print("ls_pop none") }
+    }
+    ls.release()
+
+    # ---- List[bool].
+    mut lb: coll.List[bool] = coll.list_new[bool](False)
+    lb.push(True)
+    lb.push(False)
+    lb.push(True)
+    print(f"lb {lb.len()}")
+    match lb.get(0) {
+        Option.Some(v) { print(f"lb0 {v}") }
+        Option.None { print("lb0 none") }
+    }
+    match lb.get(99) {
+        Option.Some(v) { print(f"lb99 {v}") }
+        Option.None { print("lb99 none") }
+    }
+    lb.release()
+
+    # ---- User struct implementing Codec.
+    mut lids: coll.List[Id] = coll.list_new[Id](Id(0))
+    lids.push(Id(5))
+    lids.push(Id(-9))
+    lids.push(Id(12345))
+    match lids.get(0) {
+        Option.Some(id) { print(f"id0 {id.value}") }
+        Option.None { print("id0 none") }
+    }
+    match lids.get(1) {
+        Option.Some(id) { print(f"id1 {id.value}") }
+        Option.None { print("id1 none") }
+    }
+    match lids.get(2) {
+        Option.Some(id) { print(f"id2 {id.value}") }
+        Option.None { print("id2 none") }
+    }
+    match lids.get(3) {
+        Option.Some(id) { print(f"id3 {id.value}") }
+        Option.None { print("id3 none") }
+    }
+    lids.release()
+
+    # ---- Map[str,int]: insert, update in place, lookup miss, growth.
+    mut m: coll.Map[str, int] = coll.map_new[str, int]("", 0)
+    print(f"m .  {show_push(m.put("a", 1))} {show_push(m.put("b", 2))} {show_push(m.put("a", 3))}")
+    print(f"m_base {m.len()} {m.contains_key("a")} {m.contains_key("b")} {m.contains_key("z")}")
+    match m.get("a") {
+        Option.Some(v) { print(f"m_get_a {v}") }
+        Option.None { print("m_get_a none") }
+    }
+    match m.get("z") {
+        Option.Some(v) { print(f"m_get_z {v}") }
+        Option.None { print("m_get_z none") }
+    }
+    mut mi: int = 0
+    while mi < 100 {
+        key: str = f"k{mi}"
+        m.put(key, mi)
+        mi += 1
+    }
+    print(f"m_grow {m.len()}")
+    match m.get("k0") {
+        Option.Some(v) { print(f"m_k0 {v}") }
+        Option.None { print("m_k0 none") }
+    }
+    match m.get("k99") {
+        Option.Some(v) { print(f"m_k99 {v}") }
+        Option.None { print("m_k99 none") }
+    }
+    print(f"m_update {show_push(m.put("k50", 5000))} {m.len()}")
+    match m.get("k50") {
+        Option.Some(v) { print(f"m_k50 {v}") }
+        Option.None { print("m_k50 none") }
+    }
+    m.clear()
+    print(f"m_cleared {m.len()} {m.contains_key("a")}")
+    print(f"m_release {m.release()} {m.release()}")
+    mr: Result[bool, coll.CollectionError] = m.put("x", 1)
+    match mr {
+        Result.Ok(v) { print("m_after_release_ok") }
+        Result.Err(e) { print(f"m_after_release {coll.error_text(e)}") }
+    }
+
+    # ---- Map[int,str] and Map[Id,int] exercise other key codecs.
+    mut ms: coll.Map[int, str] = coll.map_new[int, str](0, "")
+    ms.put(-5, "neg")
+    ms.put(0, "zero")
+    ms.put(42, "forty-two")
+    ms.put(42, "answer")
+    print(f"mint_len {ms.len()}")
+    match ms.get(-5) {
+        Option.Some(v) { print(f"mint_neg [{v}]") }
+        Option.None { print("mint_neg none") }
+    }
+    match ms.get(42) {
+        Option.Some(v) { print(f"mint_42 [{v}]") }
+        Option.None { print("mint_42 none") }
+    }
+    match ms.get(7) {
+        Option.Some(v) { print(f"mint_7 [{v}]") }
+        Option.None { print("mint_7 none") }
+    }
+    ms.release()
+
+    mut mid: coll.Map[Id, int] = coll.map_new[Id, int](Id(0), 0)
+    mid.put(Id(7), 70)
+    mid.put(Id(8), 80)
+    print(f"mid_len {mid.len()} {mid.contains_key(Id(7))} {mid.contains_key(Id(9))}")
+    match mid.get(Id(8)) {
+        Option.Some(v) { print(f"mid_get8 {v}") }
+        Option.None { print("mid_get8 none") }
+    }
+    mid.release()
+
+    # ---- Handle churn reuses runtime slots with fresh generations; stale
+    # handles from released containers never touch freed memory.
+    mut ok: bool = True
+    mut ci: int = 0
+    while ci < 200 {
+        mut c: coll.List[int] = coll.list_new[int](0)
+        c.push(ci)
+        c.push(ci + 1)
+        if c.len() != 2 {
+            ok = False
+        }
+        if not c.release() {
+            ok = False
+        }
+        ci += 1
+    }
+    print(f"churn {ok}")
+}

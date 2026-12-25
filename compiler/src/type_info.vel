@@ -333,6 +333,10 @@ def builtin_kind(b: int) -> int {
     if b == B_GROUP_ADOPT() { return K_NONE() }
     if b == B_GROUP_CANCEL() { return K_BOOL() }
     if b == B_GROUP_WAIT() { return K_NONE() }
+    if b == B_TOKEN_NEW() { return K_TOKEN() }
+    if b == B_RT_NEW() { return K_INT() }
+    if b == B_RT_INT() { return K_INT() }
+    if b == B_RT_TEXT() { return K_STR() }
     return K_NONE()
 }
 
