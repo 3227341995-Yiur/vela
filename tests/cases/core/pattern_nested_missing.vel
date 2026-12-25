@@ -1,0 +1,29 @@
+# Refuse-case.  All variants of Outer have an arm, and `Wrap(Small(n))`
+# covers one value of the payload enum, but `Wrap(Zero)` is not handled: a
+# top-level variant being named is not enough when its payload pattern leaves
+# values unmatched.
+
+enum Inner {
+    Small(n: int)
+    Zero
+}
+
+enum Outer {
+    Wrap(inner: Inner)
+    Nothing
+}
+
+def f(o: Outer) -> int {
+    match o {
+        Wrap(Small(n)) {
+            return n
+        }
+        Nothing {
+            return 0
+        }
+    }
+}
+
+def main() -> None {
+    print(f(Nothing))
+}

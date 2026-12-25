@@ -1,0 +1,26 @@
+# Refuse-case.  A guard must be a bool.  `if 1` is refused by the checker even
+# though the guard is not needed for exhaustiveness here (`Red` has an
+# unguarded arm as well).
+
+enum Color {
+    Red
+    Green
+}
+
+def f(c: Color) -> int {
+    match c {
+        Red if 1 {
+            return 1
+        }
+        Red {
+            return 2
+        }
+        Green {
+            return 3
+        }
+    }
+}
+
+def main() -> None {
+    print(f(Red))
+}

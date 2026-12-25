@@ -1,0 +1,36 @@
+# Refuse-case.  `Wrap(Small(n))` and `Wrap(Zero)` together cover every value of
+# `Wrap`, so the later `Wrap(_)` arm is unreachable.  Reachability is
+# recursive: a top-level variant appearing again is not by itself an error
+# (that is how payload patterns split one variant), only an arm that no value
+# can reach.
+
+enum Inner {
+    Small(n: int)
+    Zero
+}
+
+enum Outer {
+    Wrap(inner: Inner)
+    Nothing
+}
+
+def f(o: Outer) -> int {
+    match o {
+        Wrap(Small(n)) {
+            return n
+        }
+        Wrap(Zero) {
+            return 0
+        }
+        Wrap(_) {
+            return 1
+        }
+        Nothing {
+            return 2
+        }
+    }
+}
+
+def main() -> None {
+    print(f(Nothing))
+}

@@ -1,0 +1,23 @@
+# Refuse-case.  `A(x) | B` binds `x` in the first alternative but not the
+# second, so `x` is not available in the body for `B`.
+
+enum Kind {
+    A(n: int)
+    B
+    C
+}
+
+def f(k: Kind) -> int {
+    match k {
+        A(x) | B {
+            return x
+        }
+        C {
+            return 0
+        }
+    }
+}
+
+def main() -> None {
+    print(f(C))
+}
