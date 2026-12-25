@@ -312,3 +312,5 @@ run           match_method_subject                     tests/cases/core/match_me
 panic         panic_string                             tests/cases/core/panic_string.vel
 
 run           match_subject_shapes                     tests/cases/core/match_subject_shapes.vel
+
+run           match_chained_method_subject               tests/cases/core/match_chained_method_subject.vel

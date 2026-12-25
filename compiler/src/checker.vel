@@ -1021,6 +1021,28 @@ def ck_recv_ck(nd: Array[int, 1310720], mem: Array[int, 3741696], vm: VM,
                 }
             }
         }
+        if nd_kind(nd, callee) == 32 {
+            rc: int = ck_recv_ck(nd, mem, vm, nd[callee * 10 + 1])
+            if rc > 0 and unpack_kind(rc) == K_ST() {
+                sid: int = unpack_len(rc)
+                mi: int = find_method(mem, sid, nd[callee * 10 + 2])
+                if mi >= 0 {
+                    fn: int = met_get(mem, mi, MET_FN())
+                    pk: int = nt_get(mem, ft_get(mem, fn, FT_DEF()), NT_TY())
+                    rk: int = unpack_kind(pk)
+                    if rk == K_ST() {
+                        rname: int = stb_get(mem, unpack_len(pk), STB_NAME())
+                        rsid: int = find_struct(mem, vm, rname)
+                        if rsid >= 0 {
+                            return pack_kind(K_ST(), rsid)
+                        }
+                    }
+                    if rk == K_ST() or rk == K_ENUM() {
+                        return pk
+                    }
+                }
+            }
+        }
     }
     return 0
 }

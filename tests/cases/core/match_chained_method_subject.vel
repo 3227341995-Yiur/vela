@@ -1,0 +1,26 @@
+enum Choice {
+    One
+    Two(v: int)
+}
+struct Picker {
+    base: int
+    def pick(self: Picker, n: int) -> Choice {
+        if n == self.base {
+            return One
+        }
+        return Two(n)
+    }
+}
+struct Factory {
+    base: int
+    def make(self: Factory) -> Picker {
+        return Picker(self.base)
+    }
+}
+def main() -> None {
+    f: Factory = Factory(5)
+    match f.make().pick(5) {
+        One { print("one") }
+        Two(v) { print(f"two {v}") }
+    }
+}

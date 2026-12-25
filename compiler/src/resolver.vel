@@ -467,6 +467,7 @@ def add_struct(nd: Array[int, 1310720], ty: Array[int, 262144],
                 }
             }
             stb_put(mem, sid, STB_NMETH(), n + 1)
+            vm.metn += 1
         } else {
             fail(path, nd_line(nd, m), "a struct body may hold fields and methods only")
         }
