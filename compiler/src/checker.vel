@@ -1009,6 +1009,19 @@ def ck_recv_ck(nd: Array[int, 1310720], mem: Array[int, 3741696], vm: VM,
         }
         return pack_kind(K_ST(), row)
     }
+    if k == 26 {
+        callee: int = nd[recv * 10 + 1]
+        if nd_kind(nd, callee) == 25 {
+            if nt_get(mem, callee, NT_SYM()) == SYM_FUNC() {
+                f: int = nt_get(mem, callee, NT_VAL())
+                pk: int = nt_get(mem, ft_get(mem, f, FT_DEF()), NT_TY())
+                rk: int = unpack_kind(pk)
+                if rk == K_ST() or rk == K_ENUM() {
+                    return pk
+                }
+            }
+        }
+    }
     return 0
 }
 

@@ -310,3 +310,5 @@ run           match_call_subject                      tests/cases/core/match_cal
 run           match_method_subject                     tests/cases/core/match_method_subject.vel
 
 panic         panic_string                             tests/cases/core/panic_string.vel
+
+run           match_subject_shapes                     tests/cases/core/match_subject_shapes.vel

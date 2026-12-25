@@ -1,0 +1,50 @@
+enum Choice {
+    One
+    Two(v: int)
+}
+struct Box {
+    c: Choice
+}
+struct Picker {
+    base: int
+    def pick(self: Picker, n: int) -> Choice {
+        if n == self.base {
+            return One
+        }
+        return Two(n)
+    }
+}
+def pick(n: int) -> Choice {
+    if n == 1 {
+        return One
+    }
+    return Two(n)
+}
+def make_picker(n: int) -> Picker {
+    return Picker(n)
+}
+def main() -> None {
+    p: Picker = Picker(5)
+    b: Box = Box(pick(2))
+    mut arr: Array[Choice, 2] = [pick(1), pick(2)]
+    match (pick(1)) {
+        One { print("paren one") }
+        Two(v) { print(f"paren two {v}") }
+    }
+    match arr[0] {
+        One { print("index one") }
+        Two(v) { print(f"index two {v}") }
+    }
+    match b.c {
+        One { print("field one") }
+        Two(v) { print(f"field two {v}") }
+    }
+    match p.pick(5) {
+        One { print("method one") }
+        Two(v) { print(f"method two {v}") }
+    }
+    match make_picker(5).pick(5) {
+        One { print("temp method one") }
+        Two(v) { print(f"temp method two {v}") }
+    }
+}
