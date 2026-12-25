@@ -276,8 +276,6 @@ def builtin_kind(b: int) -> int {
     if b == B_MAX_INT() { return K_INT() }
     if b == B_MIN_FLT() { return K_FLT() }
     if b == B_MAX_FLT() { return K_FLT() }
-    if b == B_FUTURE_START() { return K_INT() }
-    if b == B_FUTURE_WAIT() { return K_INT() }
     if b == B_BYTES_AT() { return K_INT() }
     if b == B_ADDR() { return K_INT() }
     if b == B_SUBSTR() { return K_STR() }

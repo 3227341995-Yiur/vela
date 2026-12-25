@@ -1,0 +1,22 @@
+# `block_on` is the explicit synchronous boundary; it drives the shared queue to
+# quiescence (including handlers queued after its future settles) before it
+# returns the value or reports a root rejection.
+async def answer(x: int) -> int {
+    print("work ", x, "\n")
+    return x * 2
+}
+
+async def boom() -> int {
+    fail("bad")
+    return 0
+}
+
+def main() -> None {
+    p: Future[int] = answer(5)
+    print("scheduled\n")
+    print("block ", block_on(p), "\n")
+    r: Future[int] = recover(boom(), lambda(e: Error) -> int: error_kind(e) * 10 + error_line(e))
+    print("rec ", block_on(r), "\n")
+    t: Future[str] = then(boom(), lambda(x: int) -> str: "ok", lambda(e: Error) -> str: error_message(e))
+    print("msg ", block_on(t), "\n")
+}

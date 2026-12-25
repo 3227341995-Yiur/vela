@@ -1,0 +1,10 @@
+# Refuse: `block_on` is the explicit boundary outside async tasks; inside an
+# async def it would re-enter the executor, so the typed async pass refuses it.
+async def work() -> int {
+    return 3
+}
+
+async def main() -> None {
+    p: Future[int] = work()
+    print(block_on(p))
+}

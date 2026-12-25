@@ -4794,7 +4794,7 @@ def as_cb_ret(nd: Array[int, 1310720], ty: Array[int, 262144],
     if k == 48 {
         sig: int = lam_sigty(nd, cb)
         if ty_farity(ty, sig) != 1 {
-            ck_type(path, line, f"{"{what} callback must take exactly one parameter; "}{what}")
+            ck_type(path, line, f"{what}{" callback must take exactly one parameter"}")
             return -1
         }
         pt = ty_fparam(ty, sig, 0)
@@ -4806,12 +4806,12 @@ def as_cb_ret(nd: Array[int, 1310720], ty: Array[int, 262144],
             f: int = nt_get(mem, cb, NT_VAL())
             if is_async_fn(nd, mem, f) {
                 ck_type(path, line,
-                        f"{"{what} callback cannot be an `async def`: an async call returns a Future, not the callback value; write a lambda that awaits or returns the Future"}")
+                        f"{what}{" callback cannot be an `async def`: an async call returns a Future, not the callback value; write a lambda that awaits or returns the Future"}")
                 return -1
             }
             if ft_get(mem, f, FT_NPARAM()) != 1 {
                 ck_type(path, line,
-                        f"{"{what} callback must take exactly one parameter; '"}{interned(nd[ft_get(mem, f, FT_DEF()) * 10 + 1])}{"' takes "}{ft_get(mem, f, FT_NPARAM())}")
+                        f"{what}{" callback must take exactly one parameter; '"}{interned(nd[ft_get(mem, f, FT_DEF()) * 10 + 1])}{"' takes "}{ft_get(mem, f, FT_NPARAM())}")
                 return -1
             }
             pn: int = ft_get(mem, f, FT_PARAM())
@@ -4824,7 +4824,7 @@ def as_cb_ret(nd: Array[int, 1310720], ty: Array[int, 262144],
                 sig: int = unpack_len(lit)
                 if ty_farity(ty, sig) != 1 {
                     ck_type(path, line,
-                            f"{"{what} callback must take exactly one parameter; this function value takes "}{ty_farity(ty, sig)}")
+                            f"{what}{" callback must take exactly one parameter; this function value takes "}{ty_farity(ty, sig)}")
                     return -1
                 }
                 pt = ty_fparam(ty, sig, 0)
@@ -4835,19 +4835,19 @@ def as_cb_ret(nd: Array[int, 1310720], ty: Array[int, 262144],
     }
     if not known {
         ck_type(path, line,
-                f"{"{what} callback must be a lambda, a typed function parameter/local, or a named def"}")
+                f"{what}{" callback must be a lambda, a typed function parameter/local, or a named def"}")
         return -1
     }
     if is_error == 1 {
         if type_kind(ty, pt, mem, vm) != K_ERROR() {
             ck_type(path, line,
-                    f"{"{what} callback must take (Error) -> U; its parameter is "}{as_type_name(ty, mem, vm, pt)}")
+                    f"{what}{" callback must take (Error) -> U; its parameter is "}{as_type_name(ty, mem, vm, pt)}")
             return -1
         }
     } else {
         if not as_same_type(ty, mem, vm, pt, exp) {
             ck_type(path, line,
-                    f"{"{what} callback parameter has type "}{as_type_name(ty, mem, vm, pt)}{", but the future carries "}{as_type_name(ty, mem, vm, exp)}")
+                    f"{what}{" callback parameter has type "}{as_type_name(ty, mem, vm, pt)}{", but the future carries "}{as_type_name(ty, mem, vm, exp)}")
             return -1
         }
     }
@@ -4908,7 +4908,7 @@ def as_check_bind(ty: Array[int, 262144], mem: Array[int, 3741696], vm: VM,
         dt = as_type_name(ty, mem, vm, unpack_len(dck))
     }
     ck_type(path, line,
-            f"{"{what} has type "}{vt}{", but "}{dt}{" is expected here"}")
+            f"{what}{" has type "}{vt}{", but "}{dt}{" is expected here"}")
 }
 
 def as_builtin_call(nd: Array[int, 1310720], ty: Array[int, 262144],
@@ -4968,7 +4968,7 @@ def as_builtin_call(nd: Array[int, 1310720], ty: Array[int, 262144],
                     f"{"`map` needs Future[T] with a concrete T; this future carries "}{as_type_name(ty, mem, vm, ti)}")
             return 0
         }
-        r: int = as_cb_ret(nd, ty, mem, path, vm, a2, ti, 0, line, "map callback")
+        r: int = as_cb_ret(nd, ty, mem, path, vm, a2, ti, 0, line, "map")
         if r < 0 {
             return 0
         }
@@ -4993,7 +4993,7 @@ def as_builtin_call(nd: Array[int, 1310720], ty: Array[int, 262144],
                     f"{"`flat_map` needs Future[T] with a concrete T; this future carries "}{as_type_name(ty, mem, vm, ti)}")
             return 0
         }
-        r: int = as_cb_ret(nd, ty, mem, path, vm, a2, ti, 0, line, "flat_map callback")
+        r: int = as_cb_ret(nd, ty, mem, path, vm, a2, ti, 0, line, "flat_map")
         if r < 0 {
             return 0
         }
@@ -5024,7 +5024,7 @@ def as_builtin_call(nd: Array[int, 1310720], ty: Array[int, 262144],
                     f"{"`recover` needs Future[T] with a concrete T; this future carries "}{as_type_name(ty, mem, vm, ti)}")
             return 0
         }
-        r: int = as_cb_ret(nd, ty, mem, path, vm, a2, 0, 1, line, "recover callback")
+        r: int = as_cb_ret(nd, ty, mem, path, vm, a2, 0, 1, line, "recover")
         if r < 0 {
             return 0
         }
@@ -5141,7 +5141,7 @@ def aw_call(nd: Array[int, 1310720], ty: Array[int, 262144],
                     ck_type(path, nd_line(nd, e),
                             f"{"argument to `async def "}{interned(nd[ft_get(mem, sv, FT_DEF()) * 10 + 1])}{"` has type "}{apn}{", but the parameter expects "}{ck_spell_ck(ppo)}")
                 }
-            } else if unpack_kind(apo) == K_FUTURE() or unpack_kind(ppo) == K_FUTURE() or unpack_kind(apo) == K_ERROR() or unpack_kind(ppo) == K_ERROR() or unpack_kind(apo) == K_FN() or unpack_kind(ppo) == K_FN() {
+            } else if unpack_kind(apo) == K_FUTURE() or unpack_kind(ppo) == K_FUTURE() or unpack_kind(apo) == K_ERROR() or unpack_kind(ppo) == K_ERROR() {
                 if not as_packed_ok(ty, mem, vm, apo, ppo) {
                     ck_type(path, nd_line(nd, e),
                             f"{"argument to '"}{interned(nd[callee * 10 + 1])}{"' has a different type from its parameter "}{interned(nd[p * 10 + 1])}")
@@ -5373,7 +5373,7 @@ def aw_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
         if v > 0 { aw_expr(nd, ty, mem, path, vm, v, inasync) }
         v = nd[s * 10 + 4]
         if v > 0 { aw_expr(nd, ty, mem, path, vm, v, inasync) }
-        aw_block(nd, ty, mem, path, vm, nd[s * 10 + 5], inasync, reti)
+        aw_block(nd, ty, mem, path, vm, nd[s * 10 + 8], inasync, reti)
         return
     }
     if k == 37 {

@@ -1,8 +1,11 @@
-# Vela Promise / async-await 设计（已批准方向；实现状态：仅设计）
+# Vela Promise / async-await 设计（已批准方向；实现状态：核心闭环已落地）
 
-状态：**设计文档，不是已实现能力的声明。** 本分支当前只有本设计提交；main 的旧
-`async`/`await` 玩具实现尚未替换，下面的 API/语义在实现落地前不可用。旧
-one-shot `then`/`wait_timeout`/256 线程 worker-pool 方案已丢弃，不保留在本分支历史。
+状态（2026-12-25）：第 1–3 节的共享 Promise / 单线程 FIFO 执行器、`Future[T]` /
+`Promise[T]` 类型、`Error` / `fail`、`then`/`map`/`flat_map`/`recover`、`block_on`
+与 `async def main` 根入口已在**解释器和 LLVM 编译路径同时实现**并通过 parity
+测试。旧 one-shot 线程/worker-pool 方案已从 `async` lowering 中移除；`wait_timeout` /
+`future_is_done` 轮询与具名回调约束均不存在。结构化取消 / `TaskGroup`、async 方法和
+`async lambda` 是第 3/6 节明确记录的后续 gap，不在本 commit 中冒充完成。
 
 ## 1. 模型：共享 Promise + FIFO job
 
@@ -63,31 +66,46 @@ one-shot `then`/`wait_timeout`/256 线程 worker-pool 方案已丢弃，不保�
 
 - `await` 仅 async def 体内；`block_on(p)` 只在非 async 代码中合法（checker +
   运行时均拒绝重入）。不提供 `wait_timeout`/`future_is_done` 轮询 API，也不设 join。
-- 支持 `async def` 方法：`self` 按值复制，`mut self` 因缺少所有权/Send 规则而拒绝。
-- 闭包/lambda 作为回调与普通函数值工作；`async lambda` 语法不支持（记为 gap）。
-- Promise 作为局部/参数/返回值/struct 字段；`Array[Promise[T], N]` 暂不支持（数组
-  元素 kind 仅限现有标量/struct/enum/str），记为 gap。
+- `async def` 参数在调用点按值捕获（`mut` 参数被 checker 拒绝）；异步方法是后续
+  gap，checker 以明确消息拒绝，不生成错误的 ABI。闭包/lambda 作为回调与普通函数值
+  工作；`async lambda` 语法不支持（记为 gap）。
+- `Future[T]` / `Error` 可作为局部/参数/返回值/struct 字段；`Array[Promise[T], N]`
+  暂不支持（数组元素 kind 仅限现有标量/struct/enum/str），记为 gap。
 
 ## 5. 执行器与 C runtime 债务（诚实说明）
 
-- 编译路径需要单线程 job 调度器与 Promise/observer/handler 状态机；当前规划放在
-  `runtime/vela_runtime.h` 的 C 代码中，新增约 10 个核心 `vela_*` 导出 + 2 个
-  panic 钩子（替换旧 13 个 worker-pool 导出；旧 legacy future/args/dispatch 导出
-  一并清理/报告实际剩余数）。这仍是 C runtime 语言语义债务，不声称 self-host 完成。
+- 编译路径的 job 调度器与 Promise/observer/handler 状态机在
+  `runtime/vela_llvm_runtime.c` 中，新增 13 个 `vela_*` 导出：
+  `promise_new`、`promise_fulfill`、`async_start`、`future_await`、`async_fail`、
+  `then`、`map`、`flat_map`、`recover`、`block_on`、`error_kind`/`error_line`/
+  `error_message`。LLVM 为每个 `async def` 生成 runner、为每个组合子注册点生成
+  closure-ABI handler trampoline；payload 在边界上按编译期字节大小复制，闭包仍是
+  普通 Vela 函数值。解释器有独立的 Vela 表实现（`af_*`），不依赖 C runtime。
+- 旧的 legacy future/args/dispatch **导出**（`vela_future_start`/`wait`、`vela_args_*`、
+  `vela_disp0..4`）已从 `runtime/vela_llvm_runtime.c` 的链接符号面移除，新的 async
+  lowering 不再调用它们。仍保留的 `vela_thread_*` / lock / cond 是同步 `std.thread`
+  特性而非 async 执行器。诚实债务：`runtime/vela_runtime.h` 中旧的
+  `vela_impl_future_*` / `vela_impl_args_*` / `vela_impl_disp*` 静态实现尚未物理删除
+  （已无导出、无调用者），属于后续 C runtime 清理，不声称 self-host 或零遗留完成。
 - 非阻塞仅指 await 不阻塞 OS 线程等待（它驱动同一线程上的 job 队列）；CPU/阻塞
   `std.sync` 调用仍阻塞整个执行器线程；没有并行、M:N、跨平台或 Send/Sync 检查。
 
-## 6. 实现前置条件与当前 blocker（2026-12-25）
+## 6. 已落地范围与诚实 gap（2026-12-25）
 
-1. **Checker 需要 ty 池以推导泛型结果 U。** 当前 `ck_expr`/`ck_stmt`/`ck_arg_kind`
-   不接收 `ty`（只有 `ck_function`/`ck_record_decls` 有）；`then/map` 的返回类型
-   取决于回调函数类型 `(T)->U` 的 U，必须把 `ty` threaded 到表达式检查或加入等价的
-   typed validation pass，之后才能拒绝错误回调签名并正确绑定 `Future[U]`。
-2. **解释器需要任务失败/取消的展开机制。** `interpreter.vel` 是递归树遍历求值器，
-   没有 continuation/fiber；旧 async 只是 compiled-only trap。要在解释器实现
-   `fail`/取消/拒绝 Promise 且与编译路径同序同值同错，需要为任务失败增加可恢复的
-   unwind 标志（在 eval_expr/eval_stmt/enter_call 边界检查）或等价机制，并实现
-   Promise/observer/job arena（含闭包回调调用、block_on、FIFO 调度）。
-3. 编译路径需要 job 调度器 + LLVM closure-ABI callback invoker + checker 类型规则
-   与解释器并行落地。以上为核心闭环必需工作；本分支目前仅提交本设计文档，未提交
-   未验证代码。
+- **已实现**：`async def`/`await`/`Future[T]`/`Promise[T]`；`then`/`map`/`flat_map`/
+  `recover`；`Error` + `error_kind`/`error_line`/`error_message`；`fail`；`block_on`；
+  `async def main` 根入口；lambda/闭包/具名 def/函数类型参数回调；多观察者共享
+  Promise；handler 始终由 FIFO 队列入队执行（即使源已结算）。
+- **类型范围**：T/U 支持具体标量、`str`、`struct`、`enum` 和 `None` 载荷；嵌套
+  `Future[Future[T]]`、把数组/函数类型作为异步载荷、`Array[Future[T], N]` 由
+  checker 拒绝或记录为 gap。函数类型的回调签名比较、`Future` 赋值/返回兼容性和
+  `block_on`/`fail` 的位置检查由 `checker.vel` 末尾的 typed async pass 完成，并把
+  推导出的 packed 结果写入调用节点 `NT_TY` 供两个后端读取。
+- **错误处理**：普通失败保留消息与行号；取消种类 1 已保留在 `Error`/runtime 协议
+  中但尚无取消 API。`block_on` 根拒绝打印诊断并以状态 2 结束；解释器经 `afail`
+  显式传播（与 `?` 的 `unwind` 分开），编译路径经 runtime `longjmp` 到当前任务
+  job frame，二者都让任务 Promise reject 而不是刺杀进程。
+- **未实现（后续 commit，不声称完成）**：`cancel(p)` / `TaskGroup` 结构化取消级联；
+  async 方法；`async lambda`；并行/M:N/跨线程 Send-Sync；`Array[Future[T], N]`；
+  self-host runtime。错误行号目前取 `fail(...)` 调用所在源行；取消级联和 TaskGroup
+  的完整契约仍以第 3 节为设计目标，而不是本 commit 的已宣称能力。

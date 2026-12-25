@@ -1594,13 +1594,6 @@ def do_builtin(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         trap(path, vm.line,
              "`addr` has no meaning in the interpreter: an address inside the interpreter's own array pools names nothing outside it, so a program that needs one is compiled (the corpus mode is `native`)")
     }
-    if b == B_FUTURE_START() or b == B_FUTURE_WAIT() {
-        # `async` / `await`: the interpreter has no threads at all, so it refuses the
-        # two builtins by name rather than pretending the work happened.  The corpus
-        # cases for them are `native`, the same deal `addr` and `Array[f32, N]` make.
-        trap(path, vm.line,
-             "the interpreter cannot start a thread: `async` and `await` are compiled-only (the corpus mode is `native`)")
-    }
     if b == B_BYTES_AT() {
         arg_cell(mem, fmem, path, vm, argbase, K_STR())
         arg_cell(mem, fmem, path, vm, argbase + 1, K_INT())
@@ -2193,6 +2186,7 @@ def call_builtin(nd: Array[int, 1310720], ty: Array[int, 262144],
                  mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
                  src: str, path: str, mut vm: VM, b: int, args: int,
                  dst: int) -> None {
+    call_line: int = vm.line
     mark: int = vm.sp
     argbase: int = vm.sp
     nargs: int = reserve_args(nd, vm, args)
@@ -2213,7 +2207,7 @@ def call_builtin(nd: Array[int, 1310720], ty: Array[int, 262144],
     vm.dst = dst
     if b == B_THEN() or b == B_MAP() or b == B_FLAT_MAP() or b == B_RECOVER() or b == B_BLOCK_ON() or b == B_FAIL() or b == B_ERROR_KIND() or b == B_ERROR_LINE() or b == B_ERROR_MESSAGE() {
         af_do_builtin(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
-                      vm, b, argbase, nargs, dst)
+                      vm, b, argbase, nargs, dst, call_line)
         vm.sp = mark
         return
     }
@@ -2886,10 +2880,44 @@ def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
         return C_NEXT()
     }
     if k == 8 {
+        v0: int = nd[s * 10 + 1]
+        # `print(...)` as a statement streams like the compiled path: separator
+        # first, then evaluate that argument, then write it.  Evaluating all
+        # arguments before writing any would reorder side effects (an awaited
+        # task, a callback, a panic) against the prefix already printed.
+        if nd_kind(nd, v0) == 26 {
+            ce: int = nd[v0 * 10 + 1]
+            if nd_kind(nd, ce) == 25 and nt_get(mem, ce, NT_SYM()) == SYM_BUILTIN() and nt_get(mem, ce, NT_VAL()) == B_PRINT() {
+                markp: int = vm.sp
+                mut ap: int = nd[v0 * 10 + 2]
+                mut idx: int = 0
+                while ap > 0 {
+                    if idx > 0 {
+                        emit_str(" ")
+                    }
+                    tmp: int = cell_alloc(vm)
+                    keep3: int = vm.dst
+                    vm.dst = tmp
+                    eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
+                              path, vm, ap)
+                    vm.dst = keep3
+                    if unwinding(vm) {
+                        vm.sp = markp
+                        return C_RET()
+                    }
+                    print_cell(mem, fmem, tmp, path, vm.line)
+                    ap = nd_nx(nd, ap)
+                    idx += 1
+                }
+                emit_nl()
+                vm.sp = markp
+                return C_NEXT()
+            }
+        }
         keep3: int = vm.dst
         vm.dst = keep3
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
-                  nd[s * 10 + 1])
+                  v0)
         vm.dst = keep3
         if unwinding(vm) {
             return C_RET()
@@ -4396,7 +4424,8 @@ def af_do_builtin(nd: Array[int, 1310720], ty: Array[int, 262144],
                   flt: Array[float, 262144], mut ipool: Array[int, 2097152],
                   mut fpool: Array[float, 1048576],
                   mut bpool: Array[u8, 33554432], src: str, path: str,
-                  mut vm: VM, b: int, argbase: int, nargs: int, dst: int) -> None {
+                  mut vm: VM, b: int, argbase: int, nargs: int, dst: int,
+                  call_line: int) -> None {
     if b == B_THEN() or b == B_MAP() or b == B_FLAT_MAP() or b == B_RECOVER() {
         if mem[argbase * 4 + 0] != K_FUTURE() {
             trap(path, vm.line, "this combinator needs a Future as its first argument")
@@ -4479,7 +4508,7 @@ def af_do_builtin(nd: Array[int, 1310720], ty: Array[int, 262144],
             return
         }
         msg_h: int = mem[argbase * 4 + 1]
-        eid: int = af_new_error(mem, vm, path, 0, vm.line, msg_h)
+        eid: int = af_new_error(mem, vm, path, 0, call_line, msg_h)
         vm.afail = eid
         return
     }

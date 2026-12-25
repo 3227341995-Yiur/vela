@@ -188,7 +188,6 @@ def builtin_arity(b: int) -> int {
     if b == B_MAX_FLT() { return 2 }
     if b == B_BYTES_AT() { return 2 }
     if b == B_ADDR() { return 2 }
-    if b == B_FUTURE_START() { return 2 }
     if b == B_THEN() { return 3 }
     if b == B_MAP() { return 2 }
     if b == B_FLAT_MAP() { return 2 }

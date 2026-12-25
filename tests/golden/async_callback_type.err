@@ -1,0 +1,2 @@
+vela: type error: map callback parameter has type str, but the future carries int
+  at tests/cases/core/check_cases/async_callback_type.vel:9
