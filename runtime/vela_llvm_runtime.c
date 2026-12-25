@@ -46,7 +46,6 @@
  */
 
 #define VELA_NO_LLVM_WRAPPERS
-#define VELA_NO_MEM_WRAPPERS
 #define VELA_NO_THREAD_WRAPPERS
 #include "vela_runtime.h"
 
@@ -247,56 +246,11 @@ int64_t vela_llvm_run_command(vela_str cmd)
  *     order shown at the top of this file.
  */
 
-/* The raw-memory wrappers, exported for the IR to call.  They are the header's own
- * functions under the same names -- the header compiles them out here (VELA_NO_MEM_WRAPPERS)
- * so this file is the one definition of each -- which is what keeps the C back end and the
- * LLVM back end from disagreeing about what a store means. */
-int64_t vela_alloc(int64_t n)
-{
-    void *p;
-    if (n <= 0) return 0;
-    p = malloc((size_t)n);
-    return (int64_t)(intptr_t)p;
-}
+/* The raw-memory primitives (vela_alloc, vela_release, vela_load_i64,
+ * vela_store_i64, vela_load_u8, vela_store_u8, vela_copy) are no longer exported
+ * here.  The LLVM back end generates them as internal `vl$mem_*` helpers
+ * (`ll_emit_mem_helpers`) calling only the UCRT's malloc/free/memmove. */
 
-int64_t vela_release(int64_t p)
-{
-    if (p != 0) free((void *)(intptr_t)p);
-    return 0;
-}
-
-int64_t vela_load_i64(int64_t p)
-{
-    if (p == 0) return 0;
-    return *(int64_t *)(intptr_t)p;
-}
-
-int64_t vela_store_i64(int64_t p, int64_t v)
-{
-    if (p == 0) return 0;
-    *(int64_t *)(intptr_t)p = v;
-    return 1;
-}
-
-int64_t vela_load_u8(int64_t p)
-{
-    if (p == 0) return 0;
-    return (int64_t)(*(unsigned char *)(intptr_t)p);
-}
-
-int64_t vela_store_u8(int64_t p, int64_t v)
-{
-    if (p == 0) return 0;
-    *(unsigned char *)(intptr_t)p = (unsigned char)(v & 0xFF);
-    return 1;
-}
-
-int64_t vela_copy(int64_t dst, int64_t src, int64_t n)
-{
-    if (dst == 0 || src == 0 || n <= 0) return 0;
-    memmove((void *)(intptr_t)dst, (void *)(intptr_t)src, (size_t)n);
-    return dst;
-}
 /* ---------------------------------------------------------------- threads */
 
 /* The header's thread block is `static` (one translation unit per program, and the
