@@ -241,9 +241,10 @@ struct LG {
     # `vela_str_at` under a name IR can call.  Appended here for the reason the
     # comment above `f_fit_u8` gives: `ll_zero` builds this record positionally.
     f_strat: int
-    # `to_str` on an int still calls the header's text helper.  `f_panic` is the
-    # generic C-ABI panic entry (formatted with `ll_panic_const` from generated
-    # control flow), at the same slot as the retired bool-text declaration.
+    # `f_inttext` is the generated shared integer formatter, used by `to_str`,
+    # `print`, `emit_int`, `warn_int` and panic line numbers.  The neighbouring
+    # `f_panic` slot is retired and stays zero; the positional zero-builder is
+    # kept stable while all generated helpers live in dedicated slots below.
     f_inttext: int
     f_panic: int
     # sync f(x) / wait h: the two runtime calls the builtins lower to
@@ -1712,19 +1713,9 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
     ps[0] = lg.t_ptr
     lg.f_pstr = ll_declare(lg, "vela_llvm_print_str", lg.t_void, ps, 1,
                            "declaring vela_llvm_print_str")
-    ps[0] = lg.t_i64
-    lg.f_pi64 = ll_declare(lg, "vela_llvm_print_i64", lg.t_void, ps, 1,
-                           "declaring vela_llvm_print_i64")
     ps[0] = lg.t_f64
     lg.f_pf64 = ll_declare(lg, "vela_llvm_print_f64", lg.t_void, ps, 1,
                            "declaring vela_llvm_print_f64")
-    ps[0] = lg.t_i1
-    lg.f_pbool = ll_declare(lg, "vela_llvm_print_bool", lg.t_void, ps, 1,
-                            "declaring vela_llvm_print_bool")
-    lg.f_sep = ll_declare(lg, "vela_llvm_print_sep", lg.t_void, ps, 0,
-                          "declaring vela_llvm_print_sep")
-    lg.f_nl = ll_declare(lg, "vela_llvm_print_nl", lg.t_void, ps, 0,
-                         "declaring vela_llvm_print_nl")
     # void (ptr sret(%vela_str), ptr, i64) -- the shape M1 measured, and the
     # reason `vshim_fn_sret_param` exists at all
     ps[0] = lg.t_ptr
@@ -1840,25 +1831,23 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
     ps[0] = lg.t_ptr
     lg.f_emit_str = ll_declare(lg, "vela_llvm_emit_str", lg.t_void, ps, 1,
                                "declaring vela_llvm_emit_str")
-    ps[0] = lg.t_i64
-    lg.f_emit_int = ll_declare(lg, "vela_llvm_emit_int", lg.t_void, ps, 1,
-                               "declaring vela_llvm_emit_int")
     ps[0] = lg.t_f64
     lg.f_emit_float = ll_declare(lg, "vela_llvm_emit_float", lg.t_void, ps, 1,
                                  "declaring vela_llvm_emit_float")
-    lg.f_emit_nl = ll_declare(lg, "vela_llvm_emit_nl", lg.t_void, ps, 0,
-                              "declaring vela_llvm_emit_nl")
     ps[0] = lg.t_ptr
     lg.f_warn_str = ll_declare(lg, "vela_llvm_warn_str", lg.t_void, ps, 1,
                                "declaring vela_llvm_warn_str")
-    ps[0] = lg.t_i64
-    lg.f_warn_int = ll_declare(lg, "vela_llvm_warn_int", lg.t_void, ps, 1,
-                               "declaring vela_llvm_warn_int")
     lg.f_warn_nl = ll_declare(lg, "vela_llvm_warn_nl", lg.t_void, ps, 0,
                               "declaring vela_llvm_warn_nl")
     ps[0] = lg.t_ptr
     lg.f_intern = ll_declare(lg, "vl$intern", lg.t_i64, ps, 1,
                              "declaring the generated intern helper")
+    ps[0] = lg.t_ptr
+    ps[1] = lg.t_i64
+    lg.f_inttext = ll_declare(lg, "vl$int_text", lg.t_void, ps, 2,
+                              "declaring the generated integer text helper")
+    ll_ckst(lg, "the sret on the generated integer text helper",
+            vshim_fn_sret_param(lg.f_inttext, 0, lg.t_str))
     ps[0] = lg.t_ptr
     ps[1] = lg.t_ptr
     ps[0] = lg.t_ptr
@@ -3140,7 +3129,9 @@ def ll_panic_emit(mut lg: LG, msg: int, path: str, line: int) -> None {
     ll_call1(lg, lg.f_warn_str, at)
     ll_call1(lg, lg.f_warn_str, loc)
     ll_call1(lg, lg.f_warn_str, colon)
-    ll_call1(lg, lg.f_warn_int, const_i64(lg, line))
+    lno: int = const_i64(lg, line)
+    lnt: int = ll_int_text_value(lg, lno)
+    ll_call1(lg, lg.f_warn_str, lnt)
     ll_call0(lg, lg.f_warn_nl)
     ll_call1(lg, lg.f_exit, const_i32(lg, 2))
 }
@@ -3361,6 +3352,72 @@ def ll_int_text_into(mut lg: LG, dst: int, v: int) -> None {
     ll_set_str_slice(lg, dst, ad, al)
     ll_br(lg, fin)
     ll_at(lg, fin, "positioning the builder after integer text formatting")
+}
+
+# The bool spelling used by both `to_str(bool)` and `print(bool)`.
+def ll_bool_text_into(mut lg: LG, dst: int, cond: int) -> None {
+    here: int = lg.cur
+    tb: int = ll_new(lg, "bool-true")
+    fb: int = ll_new(lg, "bool-false")
+    jb: int = ll_new(lg, "bool-text-join")
+    ll_at(lg, here, "positioning the builder at a boolean text test")
+    ll_cbr(lg, cond, tb, fb)
+    ll_at(lg, tb, "positioning the builder in the True text block")
+    ll_const_text_into(lg, dst, "True", 1)
+    ll_br(lg, jb)
+    ll_at(lg, fb, "positioning the builder in the False text block")
+    ll_const_text_into(lg, dst, "False", 2)
+    ll_br(lg, jb)
+    ll_at(lg, jb, "positioning the builder after boolean text")
+}
+
+# A display slot holding a compiler-owned constant, for output separators and
+# newlines.  The slot is reserved in the entry block so a loop reuses it.
+def ll_const_text_value(mut lg: LG, text: str, id: int, what: str) -> int {
+    s: int = ll_ck(lg, what, vshim_build_entry_alloca(lg.m, lg.t_str, 8))
+    ll_const_text_into(lg, s, text, id)
+    return s
+}
+
+# Format one integer through the generated helper into a fresh entry-block slot.
+def ll_int_text_value(mut lg: LG, v: int) -> int {
+    s: int = ll_ck(lg, "an integer text result slot",
+                   vshim_build_entry_alloca(lg.m, lg.t_str, 8))
+    ll_call2(lg, lg.f_inttext, s, v)
+    return s
+}
+
+# One shared copy of the integer formatter per module, instead of a copy inlined
+# at every `to_str(int)`, `print(int)`, `emit_int` and `warn_int` call site.
+def ll_int_text_body(mut lg: LG) -> None {
+    old_cur: int = lg.cur
+    old_fnn: int = lg.fnn
+    old_term: int = lg.term
+    old_retk: int = lg.retk
+    old_rslot: int = lg.rslot
+    old_exitb: int = lg.exitb
+    old_brkb: int = lg.brkb
+    old_contb: int = lg.contb
+    lg.fnn = lg.f_inttext
+    lg.retk = pack_kind(K_NONE(), 0)
+    lg.rslot = 0
+    ll_ckst(lg, "making the generated integer text helper internal",
+            vshim_fn_set_internal(lg.f_inttext))
+    ll_new(lg, "inttext-entry")
+    dst: int = ll_ck(lg, "the generated integer text result pointer",
+                     vshim_fn_param(lg.f_inttext, 0))
+    v: int = ll_ck(lg, "the generated integer text value",
+                   vshim_fn_param(lg.f_inttext, 1))
+    ll_int_text_into(lg, dst, v)
+    ll_ret_void(lg)
+    lg.cur = old_cur
+    lg.fnn = old_fnn
+    lg.term = old_term
+    lg.retk = old_retk
+    lg.rslot = old_rslot
+    lg.exitb = old_exitb
+    lg.brkb = old_brkb
+    lg.contb = old_contb
 }
 
 def ll_raw_byte_load(mut lg: LG, data: int, i: int) -> int {
@@ -4779,26 +4836,11 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                      "this `to_str` result was never given a slot in the entry block")
             }
             if ak2 == K_INT() {
-                ll_int_text_into(lg, se, v2)
+                ll_call2(lg, lg.f_inttext, se, v2)
                 return se
             }
             if ak2 == K_BOOL() {
-                # Vela writes `True` and `False` itself.  The two constant
-                # globals hold exactly those bytes; the only remaining runtime
-                # operation is the ordinary string-slot literal construction.
-                here: int = lg.cur
-                tb: int = ll_new(lg, "bool-true")
-                fb: int = ll_new(lg, "bool-false")
-                jb: int = ll_new(lg, "bool-text-join")
-                ll_at(lg, here, "positioning the builder at a boolean text test")
-                ll_cbr(lg, v2, tb, fb)
-                ll_at(lg, tb, "positioning the builder in the True text block")
-                ll_const_text_into(lg, se, "True", 1)
-                ll_br(lg, jb)
-                ll_at(lg, fb, "positioning the builder in the False text block")
-                ll_const_text_into(lg, se, "False", 2)
-                ll_br(lg, jb)
-                ll_at(lg, jb, "positioning the builder after boolean text")
+                ll_bool_text_into(lg, se, v2)
                 return se
             }
             trap(path, nd_line(nd, e),
@@ -4818,8 +4860,10 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
         if b == B_EMIT_INT() {
             v: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
                              lit, fns, nd[e * 10 + 2])
-            ll_call1(lg, lg.f_emit_int, ll_wide(lg, expr_kind(nd, ty, mem, vm,
-                                                             nd[e * 10 + 2]), v))
+            wk: int = expr_kind(nd, ty, mem, vm, nd[e * 10 + 2])
+            wv: int = ll_wide(lg, wk, v)
+            ts: int = ll_int_text_value(lg, wv)
+            ll_call1(lg, lg.f_emit_str, ts)
             return v
         }
         if b == B_EMIT_FLT() {
@@ -4829,7 +4873,9 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
             return v
         }
         if b == B_EMIT_NL() {
-            ll_call0(lg, lg.f_emit_nl)
+            ts2: int = ll_const_text_value(lg, "\n", 27,
+                                           "an emit newline text slot")
+            ll_call1(lg, lg.f_emit_str, ts2)
             return ll_ck(lg, "a zero", vshim_const_i64(lg.m, 0))
         }
         if b == B_WARN_STR() {
@@ -4841,8 +4887,10 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
         if b == B_WARN_INT() {
             v3: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
                               lit, fns, nd[e * 10 + 2])
-            ll_call1(lg, lg.f_warn_int, ll_wide(lg, expr_kind(nd, ty, mem, vm,
-                                                             nd[e * 10 + 2]), v3))
+            wk3: int = expr_kind(nd, ty, mem, vm, nd[e * 10 + 2])
+            wv3: int = ll_wide(lg, wk3, v3)
+            ts3: int = ll_int_text_value(lg, wv3)
+            ll_call1(lg, lg.f_warn_str, ts3)
             return v3
         }
         if b == B_WARN_NL() {
@@ -5826,11 +5874,13 @@ def ll_print(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
              mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
              slotkind: Array[int, 4096], lit: Array[int, 132096],
              fns: Array[int, 8192], e: int) -> None {
+    space: int = ll_const_text_value(lg, " ", 26, "a print separator text slot")
+    newline: int = ll_const_text_value(lg, "\n", 27, "a print newline text slot")
     mut a: int = nd[e * 10 + 2]
     mut n: int = 0
     while a > 0 {
         if n > 0 {
-            ll_call0(lg, lg.f_sep)
+            ll_call1(lg, lg.f_pstr, space)
         }
         k: int = expr_kind(nd, ty, mem, vm, a)
         if k == K_ENUM() {
@@ -5855,19 +5905,21 @@ def ll_print(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
         } else if k == K_FLT() {
             ll_call1(lg, lg.f_pf64, v)
         } else if k == K_BOOL() {
-            ll_call1(lg, lg.f_pbool, v)
+            btxt: int = ll_ck(lg, "a boolean print text slot",
+                              vshim_build_entry_alloca(lg.m, lg.t_str, 8))
+            ll_bool_text_into(lg, btxt, v)
+            ll_call1(lg, lg.f_pstr, btxt)
         } else {
-            # `vela_print_i64` takes an `int`, so a `u8` or `i32` is widened
-            # first -- which is what the C back end's `vela_print_i64(vl_b)` is,
-            # an implicit zero-extension of the byte for a `u8` and a
-            # sign-extension of the word for an `i32`.  Printing the raw i8 would
-            # print 200 as -56.
-            ll_call1(lg, lg.f_pi64, ll_wide(lg, k, v))
+            # `u8` and `i32` are widened first: printing the raw i8 would print
+            # 200 as -56, and an i32 is sign-extended, matching the C values.
+            wv: int = ll_wide(lg, k, v)
+            itxt: int = ll_int_text_value(lg, wv)
+            ll_call1(lg, lg.f_pstr, itxt)
         }
         a = nd_nx(nd, a)
         n += 1
     }
-    ll_call0(lg, lg.f_nl)
+    ll_call1(lg, lg.f_pstr, newline)
 }
 
 # ---------------------------------------------------------------- statements
@@ -7022,6 +7074,7 @@ def ll_program(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
         g += 1
     }
     ll_intern_body(lg)
+    ll_int_text_body(lg)
     midx: int = find_main(mem, vm, nd)
     if midx < 0 {
         fail(path, 1, "this program has no `def main() -> None` to compile")
