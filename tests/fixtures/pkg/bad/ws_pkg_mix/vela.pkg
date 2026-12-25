@@ -1,0 +1,12 @@
+format = 1
+
+[workspace]
+members = ["app"]
+
+[package]
+name = "ws_pkg_mix"
+version = "0.1.0"
+edition = "2026"
+
+[lib]
+path = "src/lib.vel"

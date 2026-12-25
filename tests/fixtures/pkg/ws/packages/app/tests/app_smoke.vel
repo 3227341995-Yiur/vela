@@ -1,0 +1,8 @@
+import app
+
+def main() -> None {
+    if app.score(2) != 12 {
+        panic("score")
+    }
+    print("app smoke ok")
+}

@@ -1,0 +1,11 @@
+import core
+
+def main() -> None {
+    if core.triple(3) != 9 {
+        panic("triple")
+    }
+    if core.env_name() != "ws-local" {
+        panic("stdlib")
+    }
+    print("core smoke ok")
+}

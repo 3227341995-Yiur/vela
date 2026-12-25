@@ -1,0 +1,3 @@
+pub def value() -> int {
+    return 7
+}

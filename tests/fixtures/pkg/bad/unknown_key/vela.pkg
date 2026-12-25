@@ -1,0 +1,10 @@
+format = 1
+
+[package]
+name = "unknown_key"
+version = "0.1.0"
+edition = "2026"
+licence = "MIT"
+
+[lib]
+path = "src/lib.vel"
