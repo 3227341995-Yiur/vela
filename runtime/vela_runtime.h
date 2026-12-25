@@ -1004,6 +1004,8 @@ static int64_t vela_run_command(vela_str cmd)
  *
  * The table is content-addressed, so equal strings share a handle and handle
  * equality is string equality.  Handles last for the life of the program. */
+/* The LLVM back end now emits its own table and lookup helper, so this C copy is
+ * used only by the bootstrap C snapshot (the old C back end), not by native code. */
 
 #define VELA_INTERN_CAP 8192
 static vela_str vela_intern_tab[VELA_INTERN_CAP];
