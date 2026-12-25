@@ -38,7 +38,7 @@ runtime/               生成程序的 C 运行时 + LLVM shim
 library/
   std/src/
     <module>/mod.vel   std.* 模块：bytes、encoding、fs、io、math、mem、net、
-                       path、str、test、thread、time；不放示例、演示或产物
+                       path、str、sync、test、thread、time；不放示例、演示或产物
 examples/              可运行示例：标准库演示与独立小程序
 benchmarks/            运行时基准程序与驱动
 tests/

@@ -4,7 +4,7 @@
 #
 #   1. threads really run: every thread writes its own id into a word only it can
 #      reach, and the sum of the eight words is checked (1+2+...+8 = 36);
-#   2. the lock is real: all eight threads add 2000 to *one shared* counter under it,
+#   2. the mutex is real: all eight threads add 2000 to *one shared* counter under it,
 #      and the total printed must be exactly 16000 -- without the lock this number is
 #      below 16000 on almost every run;
 #   3. joining really waits: every `join` answers True and the count is 8.
@@ -26,6 +26,7 @@
 #     threads 8 sum 36
 #     all joined
 import std.thread as thread
+import std.sync as sync
 import std.mem as mem
 
 def work(rec: int) -> None {
@@ -36,10 +37,10 @@ def work(rec: int) -> None {
     mut i: int = 0
     while i < target {
         # read-modify-write on one shared word, inside the lock
-        thread.lock_enter(lock)
+        sync.mutex_lock(lock)
         seen: int = mem.load_i64(counter, 0)
         mem.store_i64(counter, 0, seen + 1)
-        thread.lock_leave(lock)
+        sync.mutex_unlock(lock)
         i += 1
     }
     # one writer for this word, so it needs no lock
@@ -50,7 +51,7 @@ def main() -> None {
     if thread.cpus() >= 1 {
         print("cpus at least 1")
     }
-    lock: int = thread.lock_new()
+    lock: int = sync.mutex_new()
     counter: int = mem.block(8)
     mem.store_i64(counter, 0, 0)
     mut recs: Array[int, 8]
@@ -87,7 +88,7 @@ def main() -> None {
     if joined == 8 {
         print("all joined")
     }
-    thread.lock_free(lock)
+    sync.mutex_free(lock)
     mem.release(counter)
     mut w: int = 0
     while w < 8 {

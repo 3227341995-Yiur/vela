@@ -351,6 +351,20 @@ int64_t vela_lock_new(void) { return vela_impl_lock_new(); }
 int64_t vela_lock_enter(int64_t lock) { return vela_impl_lock_enter(lock); }
 int64_t vela_lock_leave(int64_t lock) { return vela_impl_lock_leave(lock); }
 int64_t vela_lock_free(int64_t lock) { return vela_impl_lock_free(lock); }
+int64_t vela_cond_new(void) { return vela_impl_cond_new(); }
+int64_t vela_cond_free(int64_t cond) { return vela_impl_cond_free(cond); }
+int64_t vela_cond_wait(int64_t cond, int64_t lock)
+{
+    return vela_impl_cond_wait(cond, lock);
+}
+int64_t vela_cond_wake_one(int64_t cond)
+{
+    return vela_impl_cond_wake_one(cond);
+}
+int64_t vela_cond_wake_all(int64_t cond)
+{
+    return vela_impl_cond_wake_all(cond);
+}
 int64_t vela_cpu_count(void) { return vela_impl_cpu_count(); }
 int64_t vela_future_start(int64_t fn, int64_t arg)
 {

@@ -112,6 +112,11 @@ native        fs_library                               examples/fs.vel
 native        mem_library                              examples/mem.vel
 native        thread_library                           examples/thread.vel
 
+# --- synchronization primitives (real OS threads; native only) ---
+native        sync_condvar                             tests/cases/core/sync_condvar.vel
+native        sync_channel_mpmc                        tests/cases/core/sync_channel_mpmc.vel
+native        sync_channel_close                       tests/cases/core/sync_channel_close.vel
+
 # --- interpret ---
 interpret     array_of_struct                          tests/cases/core/array_of_struct.vel
 
