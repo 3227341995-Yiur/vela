@@ -2414,23 +2414,16 @@ def ll_reserve_stmt(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
         return
     }
     if k == 10 {
-        mut e: int = s
-        while e > 0 {
-            ll_reserve_expr(lg, nd, ty, flt, src, path, mem, vm, slots, lit,
-                            nd[e * 10 + 1])
-            if nd_kind(nd, e) == 10 {
-                ll_reserve_body(lg, nd, ty, flt, src, path, mem, vm, slots,
-                                slotkind, lit, nd[e * 10 + 2])
-            }
-            e = nd[e * 10 + 4]
-            if e > 0 {
-                if nd_kind(nd, e) != 10 {
-                    ll_reserve_body(lg, nd, ty, flt, src, path, mem, vm, slots,
-                                    slotkind, lit, e)
-                    e = 0
-                }
-            }
-        }
+        ll_reserve_expr(lg, nd, ty, flt, src, path, mem, vm, slots, lit,
+                        nd[s * 10 + 1])
+        ll_reserve_body(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                        lit, nd[s * 10 + 2])
+        # The else branch is a statement chain just like the then body.  Its
+        # head may itself be an if (`else if` or `else { if ...; rest }`); always
+        # walking the chain keeps all sibling statements.  Following only the
+        # nested if's else pointer used to skip the rest of a braced block.
+        ll_reserve_body(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                        lit, nd[s * 10 + 4])
         return
     }
     if k == 11 {
@@ -5606,15 +5599,14 @@ def ll_if(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     ll_at(lg, elseb, "positioning the builder in the `else` block")
     e: int = nd[s * 10 + 4]
     if e > 0 {
-        if nd_kind(nd, e) == 10 {
-            # `else if` is a nested if node in Vela's AST, and it is emitted as
-            # one: the same shape the C back end produces
-            ll_if(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
-                  fns, e)
-        } else {
-            ll_body(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
-                    fns, e)
-        }
+        # The else body is a statement block even when its first statement is
+        # another `if`: `else { if (...) {...} rest }` must keep `rest`.
+        # Calling ll_if directly on such a head treated the block as an
+        # `else if` and dropped every sibling after it.  `ll_body` walks the
+        # statement chain; a syntactic `else if` is one nested if statement in
+        # that chain and is lowered by ll_stmt -> ll_if.
+        ll_body(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
+                fns, e)
     }
     if lg.term == 0 {
         ll_br(lg, join)

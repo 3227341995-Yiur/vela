@@ -300,3 +300,7 @@ native        net_tcp_timeout                         tests/cases/core/net_tcp_t
 native        net_dns_local                          tests/cases/core/net_dns_local.vel
 
 run           encoding_utf16                           tests/cases/core/encoding_utf16.vel
+
+run           else_block_nested_if                   tests/cases/core/else_block_nested_if.vel
+
+run           encoding_url                             tests/cases/core/encoding_url.vel

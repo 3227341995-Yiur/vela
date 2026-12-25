@@ -469,3 +469,113 @@ def utf16le_decode(data: str) -> DecodeResult {
 def utf16be_decode(data: str) -> DecodeResult {
     return utf16_decode(data, True)
 }
+# ------------------------------------------------------- URL component layers
+#
+# RFC 3986 unreserved octets stay literal; every other byte becomes %HH with
+# uppercase hex.  '+' is not space here: that is form encoding, a different
+# layer.  Decoding accepts literal bytes and %HH only; malformed escapes name
+# the byte offset where the escape started.
+def percent_hex(n: int) -> str {
+    return substr("0123456789ABCDEF", n, n + 1)
+}
+
+def percent_unreserved(b: int) -> bool {
+    if b >= 48 and b <= 57 {
+        return True
+    }
+    if b >= 65 and b <= 90 {
+        return True
+    }
+    if b >= 97 and b <= 122 {
+        return True
+    }
+    return b == 45 or b == 46 or b == 95 or b == 126
+}
+
+def percent_encode(text: str) -> str {
+    mut out: str = ""
+    mut i: int = 0
+    while i < len(text) {
+        b: int = bytes_at(text, i)
+        if percent_unreserved(b) {
+            out = concat(out, substr(text, i, i + 1))
+        } else {
+            out = concat(out, concat("%", concat(percent_hex((b >> 4) & 15),
+                                                  percent_hex(b & 15))))
+        }
+        i += 1
+    }
+    return out
+}
+
+def percent_decode(text: str) -> DecodeResult {
+    mut out: str = ""
+    mut i: int = 0
+    while i < len(text) {
+        ch: str = substr(text, i, i + 1)
+        if ch != "%" {
+            out = concat(out, ch)
+            i += 1
+        } else {
+            if i + 2 >= len(text) {
+                return Invalid(concat("truncated percent escape at byte ", to_str(i)))
+            }
+            hi: int = hex_value(substr(text, i + 1, i + 2))
+            lo: int = hex_value(substr(text, i + 2, i + 3))
+            if hi < 0 or lo < 0 {
+                return Invalid(concat("invalid percent escape at byte ", to_str(i)))
+            }
+            out = concat(out, str.byte_of(hi * 16 + lo))
+            i += 3
+        }
+    }
+    return Decoded(out)
+}
+
+# URL-safe Base64 is RFC 4648 base64url without padding: '-' '_' replace '+'
+# '/', and the decoder rejects '=' rather than guessing padding.  A one-byte
+# remainder (len % 4 == 1) can never encode a whole byte and is refused before
+# digit validation; every other length gets the ordinary base64 decoder with
+# padding restored, so error byte offsets keep their meaning.
+def base64url_encode(text: str) -> str {
+    mut out: str = base64_encode(text)
+    out = str.replace(out, "+", "-")
+    out = str.replace(out, "/", "_")
+    mut n: int = len(out)
+    while n > 0 and substr(out, n - 1, n) == "=" {
+        n -= 1
+    }
+    return substr(out, 0, n)
+}
+
+def base64url_decode(text: str) -> DecodeResult {
+    n: int = len(text)
+    if n % 4 == 1 {
+        return Invalid("base64url input has an invalid length remainder")
+    }
+    mut normal: str = ""
+    mut i: int = 0
+    while i < n {
+        ch: str = substr(text, i, i + 1)
+        if ch == "=" {
+            return Invalid("base64url input must be unpadded")
+        }
+        if ch == "+" or ch == "/" {
+            return Invalid(concat("invalid base64url digit at byte ", to_str(i)))
+        }
+        if ch == "-" {
+            normal = concat(normal, "+")
+        } else if ch == "_" {
+            normal = concat(normal, "/")
+        } else {
+            normal = concat(normal, ch)
+        }
+        i += 1
+    }
+    if n % 4 == 2 {
+        normal = concat(normal, "==")
+    } else if n % 4 == 3 {
+        normal = concat(normal, "=")
+    }
+    return base64_decode(normal)
+}

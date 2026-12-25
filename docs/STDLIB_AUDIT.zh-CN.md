@@ -15,7 +15,7 @@
 | 域 | 当前有什么 | 明确缺口 / 为什么还不成熟 |
 |---|---|---|
 | 字符串 | `str` 的字节索引、截取、查找、大小写 ASCII、split/join 固定 64 槽、格式化 int/float | 没有 Unicode 标量/字素处理、规范化、大小写折叠；不可变 `str` 的拼接可能反复复制；没有 builder/rope。`f"..."` 已支持任意表达式和 `{{`/`}}`，但还没有格式说明符，也没有把格式化统一委托给类型 |
-| 字节/编码 | 新增的 `bytes`（借用 `mem` 区域与文本互转）、`encoding`（hex、标准 Base64；UTF-8 严格校验/码点计数/单 Unicode scalar 编码；UTF-16LE/BE 显式端序编码与解码，含代理对，拒绝奇数字节、截断代理对、孤立低代理和坏代理对；失败返回 `Decoded`/`Invalid` 并带字节位置） | 仍只有字节与基础编码层；UTF-16 没有 BOM 自动识别或流式转码；没有 UTF-32、完整 UTF-8 解码/码点迭代器、URL-safe Base64、百分号编码、URL/CSV/TOML/YAML 编解码 |
+| 字节/编码 | 新增的 `bytes`（借用 `mem` 区域与文本互转）、`encoding`（hex、标准 Base64；UTF-8 严格校验/码点计数/单 Unicode scalar 编码；UTF-16LE/BE 显式端序编码与解码，含代理对，拒绝奇数字节、截断代理对、孤立低代理和坏代理对；percent-encoding 按 RFC 3986 unreserved/%HH 语义，`+` 不当空格，畸形 escape 带字节位置；URL-safe Base64 无 padding，解码拒绝 `+`/`/`/`=` 和长度余数 1；失败返回 `Decoded`/`Invalid` 并带字节位置） | 仍只有字节与基础编码层；UTF-16 没有 BOM 自动识别或流式转码；没有 UTF-32、完整 UTF-8 解码/码点迭代器、URL/CSV/TOML/YAML 编解码 |
 | 容器/算法 | `list`、`map` 的函数和固定 64 槽的 int/str 原型 | 容量固定、元素类型单一、没有 Slice/Vec/Set/Deque/Heap、迭代器、范围、排序、二分、稳定梯度；也没有泛型 |
 | 错误处理 | 各域 API 自带带载荷的错误枚举（如 `DecodeResult`、`StartupResult`、`SocketResult`）配合穷尽 `match` 和 `errdefer` 语法；固定 `Ok(int)`/`Err(str)` 的玩具 `result` 模块已删除 | 没有通用 `Result<T,E>`、错误来源/链，不能统一表达 IO/网络/DNS 错误；`io` 仍用 bool 和空串报告失败。通用 Result 要等泛型，不再用固定 int/str 的假 Result 冒充 |
 | 数学/数值 | `math`、int/float 基本运算、部分 `sqrt/pow` 等 | 没有随机数（更无 CSPRNG）、统计、矩阵、复数、大整数、常量集合；浮点转换和格式化语义不统一 |

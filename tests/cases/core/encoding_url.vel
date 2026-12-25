@@ -1,0 +1,48 @@
+import stdlib.encoding as encoding
+import stdlib.str as str
+
+def bytes_of(r: encoding.DecodeResult) -> str {
+    mut out: str = ""
+    match r {
+        Decoded(value) {
+            out = value
+        }
+        Invalid(why) {
+            out = ""
+        }
+    }
+    return out
+}
+
+def main() -> None {
+    sample: str = "a b/c?d=1&e~_.-"
+    plus: str = "a+b"
+    print(f"pct {encoding.percent_encode(sample)}")
+    print(f"pct plus {encoding.percent_encode(plus)}")
+    rt_ok: bool = bytes_of(encoding.percent_decode(encoding.percent_encode(sample))) == sample
+    print(f"pct roundtrip {rt_ok}")
+    bad: encoding.DecodeResult = encoding.percent_decode("%2G")
+    print(f"pct bad {encoding.error_of(bad)}")
+    trunc: encoding.DecodeResult = encoding.percent_decode("abc%2")
+    print(f"pct trunc {encoding.error_of(trunc)}")
+    print(f"pct plus kept {bytes_of(encoding.percent_decode(plus))}")
+    empty: str = ""
+    one: str = "f"
+    two: str = "fo"
+    three: str = "foo"
+    print(f"b64url empty [{encoding.base64url_encode(empty)}]")
+    print(f"b64url f {encoding.base64url_encode(one)}")
+    print(f"b64url fo {encoding.base64url_encode(two)}")
+    print(f"b64url foo {encoding.base64url_encode(three)}")
+    raw: str = bytes_of(encoding.hex_decode("fbff"))
+    enc64: str = encoding.base64url_encode(raw)
+    print(f"b64url bytes {enc64}")
+    roundtrip: str = encoding.hex_encode(bytes_of(encoding.base64url_decode(enc64)))
+    print(f"b64url roundtrip {roundtrip}")
+    badlen: encoding.DecodeResult = encoding.base64url_decode("A")
+    print(f"b64url len {encoding.error_of(badlen)}")
+    padded: encoding.DecodeResult = encoding.base64url_decode("Zg==")
+    print(f"b64url padded {encoding.error_of(padded)}")
+    badchar: encoding.DecodeResult = encoding.base64url_decode("a+")
+    print(f"b64url bad {encoding.error_of(badchar)}")
+}

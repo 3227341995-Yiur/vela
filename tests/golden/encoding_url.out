@@ -1,0 +1,15 @@
+pct a%20b%2Fc%3Fd%3D1%26e~_.-
+pct plus a%2Bb
+pct roundtrip True
+pct bad invalid percent escape at byte 0
+pct trunc truncated percent escape at byte 3
+pct plus kept a+b
+b64url empty []
+b64url f Zg
+b64url fo Zm8
+b64url foo Zm9v
+b64url bytes -_8
+b64url roundtrip fbff
+b64url len base64url input has an invalid length remainder
+b64url padded base64url input must be unpadded
+b64url bad invalid base64url digit at byte 1
