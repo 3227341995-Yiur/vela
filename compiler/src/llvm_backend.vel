@@ -2355,6 +2355,35 @@ def ll_reserve_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
             }
         }
     }
+    if k == 51 {
+        # `expr?`: the success path yields the payload, whose slot is the one
+        # `ll_enum_take` fills; the address of the slot is the value when the
+        # payload is a struct or a str, the loaded scalar otherwise.
+        pkq: int = nt_get(mem, e, NT_TY())
+        kq: int = unpack_kind(pkq)
+        if lit[e] == 0 {
+            if kq == K_ST() {
+                stq: int = ll_sty_of(lg, mem, vm, lit, unpack_len(pkq), path, nd_line(nd, e))
+                lit[e] = ll_ck(lg, "a slot for the try result struct",
+                               vshim_build_alloca(lg.m, stq, 8))
+            } else if kq == K_STR() {
+                lit[e] = ll_ck(lg, "a slot for the try result string",
+                               vshim_build_alloca(lg.m, lg.t_str, 8))
+            } else if kq == K_ENUM() {
+                etq: int = ll_enum_ty(lg, mem, vm, lit, unpack_len(pkq), path, nd_line(nd, e))
+                lit[e] = ll_ck(lg, "a slot for the try result enum",
+                               vshim_build_alloca(lg.m, etq, 8))
+            } else {
+                ttq: int = ll_type_of(lg, kq)
+                if ttq != 0 {
+                    lit[e] = ll_ck(lg, "a slot for the try result",
+                                   vshim_build_alloca(lg.m, ttq, 8))
+                }
+            }
+        }
+        ll_reserve_expr(lg, nd, ty, flt, src, path, mem, vm, slots, lit, nd[e * 10 + 1])
+        return
+    }
     # literals, booleans, `None` and names hold nothing that needs storage
 }
 
@@ -5705,12 +5734,94 @@ def ll_call_value(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     return res
 }
 
+# `expr?`: a tag test, an early `ret` that builds the function's result enum
+# from the failure payload, and a success path that extracts the payload.
+def ll_try_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+                flt: Array[float, 262144], src: str, path: str,
+                mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
+                slotkind: Array[int, 4096], lit: Array[int, 132096],
+                fns: Array[int, 8192], e: int) -> int {
+    line: int = nd_line(nd, e)
+    op: int = nd[e * 10 + 1]
+    opaddr: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                          lit, fns, op)
+    opck: int = expr_packed(nd, ty, mem, vm, op)
+    if unpack_kind(opck) != K_ENUM() {
+        trap(path, line, "`?` needs an Option or Result value")
+        return 0
+    }
+    sid: int = unpack_len(opck)
+    et: int = ll_enum_ty(lg, mem, vm, lit, sid, path, line)
+    okvi: int = nt_get(mem, e, NT_LIT())
+    retvi: int = nt_get(mem, e, NT_ROW())
+    retrow: int = unpack_len(lg.retk)
+    ret_eid: int = enum_of_row(mem, vm, retrow)
+    ert: int = ll_enum_ty(lg, mem, vm, lit, retrow, path, line)
+    tag: int = ll_ck(lg, "loading an Option/Result tag",
+                     vshim_build_load(lg.m, lg.t_i64,
+                                      ll_cell_addr(lg, et, opaddr, 0, path, line)))
+    here: int = lg.cur
+    okb: int = ll_new(lg, "try-ok")
+    badb: int = ll_new(lg, "try-return")
+    ll_at(lg, here, "positioning the builder at the try test")
+    cond: int = ll_ck(lg, "comparing the try tag",
+                      vshim_build_icmp(lg.m, 0, tag, const_i64(lg, okvi + 1)))
+    ll_cbr(lg, cond, okb, badb)
+    ll_at(lg, badb, "positioning the builder in the early return")
+    rslot: int = ll_ck(lg, "the hidden return pointer",
+                       vshim_build_load(lg.m, lg.t_ptr, lg.rslot))
+    ll_ckst(lg, "storing the early-return tag",
+            vshim_build_store(lg.m, const_i64(lg, retvi + 1),
+                              ll_cell_addr(lg, ert, rslot, 0, path, line)))
+    npay: int = ll_variant_cells(mem, vm, retvi, path, line)
+    ncells: int = 1 + ll_enum_cells(mem, vm, ret_eid, path, line)
+    mut ci: int = 1
+    while ci < ncells {
+        mut cellv: int = const_i64(lg, 0)
+        if ci <= npay {
+            cellv = ll_ck(lg, "loading an error payload cell",
+                          vshim_build_load(lg.m, lg.t_i64,
+                                           ll_cell_addr(lg, et, opaddr, ci, path, line)))
+        }
+        ll_ckst(lg, "storing an early-return cell",
+                vshim_build_store(lg.m, cellv,
+                                  ll_cell_addr(lg, ert, rslot, ci, path, line)))
+        ci += 1
+    }
+    ll_br(lg, lg.exitb)
+    ll_at(lg, okb, "positioning the builder in the try success")
+    dst: int = lit[e]
+    if dst == 0 {
+        trap(path, line, "this `?` result was never given a slot in the entry block")
+        return 0
+    }
+    payload: int = nt_get(mem, e, NT_TY())
+    ll_enum_take(lg, path, mem, vm, lit, et, opaddr, 1, payload, dst, line)
+    pk: int = unpack_kind(payload)
+    # A struct, a str and an enum value are all represented by the address of
+    # their cells in this backend (the reserve pass made `dst` an alloca of the
+    # payload's own type), so the slot the extraction just filled is the value.
+    if pk == K_ST() or pk == K_STR() or pk == K_ENUM() {
+        return dst
+    }
+    ft: int = ll_type_of(lg, pk)
+    if ft == 0 {
+        trap(path, line, "this `?` payload kind has no IR spelling in the LLVM back end")
+        return 0
+    }
+    return ll_ck(lg, "loading the try result", vshim_build_load(lg.m, ft, dst))
+}
+
 def ll_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
             flt: Array[float, 262144], src: str, path: str,
             mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
             slotkind: Array[int, 4096], lit: Array[int, 132096],
             fns: Array[int, 8192], e: int) -> int {
     k: int = nd_kind(nd, e)
+    if k == 51 {
+        return ll_try_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                           lit, fns, e)
+    }
     if k == 44 {
         # `await f(x)`: join the thread and answer its result -- one runtime call whose
         # machine type is `i64`, which is what the checker requires an async result to be.

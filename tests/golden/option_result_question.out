@@ -1,0 +1,20 @@
+ok 6
+err not positive
+ok 6
+err not positive
+ok 108
+err not positive
+ok 0
+ok 1
+err not positive
+noisy 1
+after first
+noisy 2
+after second
+ok 3
+noisy 1
+after first
+noisy -1
+err neg
+some 5
+none

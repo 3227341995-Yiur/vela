@@ -733,6 +733,14 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 262144],
         }
         return
     }
+    if k == 51 {
+        # `expr?`: postfix error propagation (parser.vel kind 51).
+        d_indent(depth)
+        emit_str("try")
+        emit_nl()
+        d_node(src, nd, ty, flt, nd[n * 10 + 1], depth + 1)
+        return
+    }
     if k == 48 {
         d_indent(depth)
         emit_str("lambda")

@@ -1,0 +1,2 @@
+vela: type error: this match does not handle variant 'Err' of enum 'Result<int, str>': name it, or add an else arm
+  at tests/cases/core/option_result_missing_arm.vel:13

@@ -1,0 +1,2 @@
+vela: type error: `?` cannot propagate an error of type str into a function returning Result<int, int>: the error types must match exactly
+  at tests/cases/core/result_question_error_type.vel:9

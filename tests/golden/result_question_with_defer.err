@@ -1,0 +1,2 @@
+vela: type error: `?` in a function with defer or errdefer is not implemented yet: the early return would skip the cleanup, so this function has to avoid one of the two
+  at tests/cases/core/result_question_with_defer.vel:11

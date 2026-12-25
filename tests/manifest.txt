@@ -362,6 +362,20 @@ refuse        module_visibility_type_private            tests/cases/core/modules
 run           module_types_namespace_ok                tests/cases/core/modules/types_namespace_ok.vel
 run           module_types_from_ok                     tests/cases/core/modules/types_from_ok.vel
 refuse        module_types_from_private                tests/cases/core/modules/types_from_private.vel
+
+# --- built-in Option[T] / Result[T, E], `?`, and exhaustive match over them ---
+run           option_result_basic                      tests/cases/core/option_result_basic.vel
+run           option_result_question                   tests/cases/core/option_result_question.vel
+run           option_result_nested                     tests/cases/core/option_result_nested.vel
+refuse        option_result_missing_arm               tests/cases/core/option_result_missing_arm.vel
+refuse        option_result_payload_type              tests/cases/core/option_result_payload_type.vel
+refuse        option_result_ctor_family               tests/cases/core/option_result_ctor_family.vel
+refuse        option_question_in_result               tests/cases/core/option_question_in_result.vel
+refuse        option_none_no_expected                 tests/cases/core/option_none_no_expected.vel
+refuse        result_question_error_type              tests/cases/core/result_question_error_type.vel
+refuse        result_question_in_none_fn              tests/cases/core/result_question_in_none_fn.vel
+refuse        result_question_with_defer              tests/cases/core/result_question_with_defer.vel
+refuse        result_ctor_no_expected                 tests/cases/core/result_ctor_no_expected.vel
 run           lambda_basic                             tests/cases/core/lambda_basic.vel
 run           lambda_capture                           tests/cases/core/lambda_capture.vel
 run           lambda_str                               tests/cases/core/lambda_str.vel
