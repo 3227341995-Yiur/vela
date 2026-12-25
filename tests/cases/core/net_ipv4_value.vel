@@ -1,0 +1,30 @@
+import std.net as net
+
+def show(r: net.Ipv4ParseResult) -> str {
+    mut out: str = ""
+    match r {
+        Parsed(value) {
+            out = f"parsed {value} text={net.format_ipv4(value)}"
+        }
+        Invalid(reason) {
+            out = f"invalid {reason}"
+        }
+    }
+    return out
+}
+
+def main() -> None {
+    print(f"loopback {show(net.parse_ipv4("127.0.0.1"))}")
+    print(f"all {show(net.parse_ipv4("255.255.255.255"))}")
+    print(f"zero {show(net.parse_ipv4("0.0.0.0"))}")
+    print(f"example {show(net.parse_ipv4("192.168.1.20"))}")
+    print(f"range {show(net.parse_ipv4("256.1.1.1"))}")
+    print(f"short {show(net.parse_ipv4("1.2.3"))}")
+    print(f"long {show(net.parse_ipv4("1.2.3.4.5"))}")
+    print(f"leadzero {show(net.parse_ipv4("01.2.3.4"))}")
+    print(f"emptyoctet {show(net.parse_ipv4("1..2.3"))}")
+    print(f"char {show(net.parse_ipv4("1.2.3.4 "))}")
+    print(f"empty {show(net.parse_ipv4(""))}")
+    print(f"formatlow=[{net.format_ipv4(-1)}]")
+    print(f"formathigh=[{net.format_ipv4(4294967296)}]")
+}

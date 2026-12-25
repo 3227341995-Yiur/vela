@@ -17,6 +17,7 @@
 # exactly as the header prototypes declare (see `extern c` in tests).
 import std.mem as mem
 import std.bytes as bytes
+import std.str as str
 
 extern c def WSAStartup(version: i32, data: int) -> i32
 extern c def WSACleanup() -> i32
@@ -346,6 +347,72 @@ def ipv4_text(p: int) -> str {
     b: str = to_str(mem.load_byte(p, 1))
     c: str = to_str(mem.load_byte(p, 2))
     d: str = to_str(mem.load_byte(p, 3))
+    return f"{a}.{b}.{c}.{d}"
+}
+
+enum Ipv4ParseResult {
+    Parsed(value: int)
+    Invalid(reason: str)
+}
+
+# Strict dotted-quad parser for the pure 32-bit IPv4 value, independent of
+# Winsock.  Each octet is decimal 0..255 with no sign, spaces or leading zero;
+# exactly four octets are required and errors carry the byte offset.
+def parse_ipv4(text: str) -> Ipv4ParseResult {
+    n: int = len(text)
+    if n == 0 {
+        return Invalid("IPv4 address is empty")
+    }
+    mut i: int = 0
+    mut parts: int = 0
+    mut value: int = 0
+    mut part: int = 0
+    mut digits: int = 0
+    while i <= n {
+        if i == n or str.char_at(text, i) == "." {
+            if digits == 0 {
+                return Invalid(f"empty IPv4 octet at byte {i}")
+            }
+            if digits > 1 and str.char_at(text, i - digits) == "0" {
+                return Invalid(f"leading zero in IPv4 octet at byte {i - digits}")
+            }
+            value = value * 256 + part
+            parts += 1
+            if i == n {
+                break
+            }
+            if parts == 4 {
+                return Invalid(f"too many IPv4 octets at byte {i}")
+            }
+            part = 0
+            digits = 0
+            i += 1
+        } else {
+            if not str.is_digit(bytes_at(text, i)) {
+                return Invalid(f"invalid character in IPv4 address at byte {i}")
+            }
+            part = part * 10 + bytes_at(text, i) - 48
+            digits += 1
+            if part > 255 {
+                return Invalid(f"IPv4 octet out of range at byte {i}")
+            }
+            i += 1
+        }
+    }
+    if parts != 4 {
+        return Invalid(f"IPv4 address has {parts} octets, expected 4")
+    }
+    return Parsed(value)
+}
+
+def format_ipv4(value: int) -> str {
+    if value < 0 or value > 4294967295 {
+        return ""
+    }
+    a: int = (value >> 24) & 255
+    b: int = (value >> 16) & 255
+    c: int = (value >> 8) & 255
+    d: int = value & 255
     return f"{a}.{b}.{c}.{d}"
 }
 

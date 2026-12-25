@@ -318,3 +318,5 @@ run           match_chained_method_subject               tests/cases/core/match_
 run           path_normalize                            tests/cases/core/path_normalize.vel
 
 run           encoding_utf32                           tests/cases/core/encoding_utf32.vel
+
+run           net_ipv4_value                           tests/cases/core/net_ipv4_value.vel

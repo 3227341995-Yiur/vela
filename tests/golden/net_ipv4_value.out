@@ -1,0 +1,13 @@
+loopback parsed 2130706433 text=127.0.0.1
+all parsed 4294967295 text=255.255.255.255
+zero parsed 0 text=0.0.0.0
+example parsed 3232235796 text=192.168.1.20
+range invalid IPv4 octet out of range at byte 2
+short invalid IPv4 address has 3 octets, expected 4
+long invalid too many IPv4 octets at byte 7
+leadzero invalid leading zero in IPv4 octet at byte 0
+emptyoctet invalid empty IPv4 octet at byte 2
+char invalid invalid character in IPv4 address at byte 7
+empty invalid IPv4 address is empty
+formatlow=[]
+formathigh=[]
