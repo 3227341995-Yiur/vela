@@ -7042,6 +7042,16 @@ def ll_build(nd: Array[int, 1310720], ty: Array[int, 262144],
     return lg
 }
 
+# Run LLVM's standard release (`default<O2>`) pipeline over the module the
+# emitter just built.  The emitter writes direct IR: every local is an alloca,
+# every source operator is its own instruction, and every check is explicit
+# control flow.  Optimising here removes the alloca traffic, constant range
+# tests and dead panic paths while keeping every check that can still fail;
+# without it every native program runs the unoptimised translation.
+def ll_optimize(lg: LG) -> None {
+    ll_ckst(lg, "optimising the module with LLVM -O2", vshim_optimize_module(lg.m))
+}
+
 # `vm.exe emit-llvm FILE` -- the module's IR text on stdout, exactly the way
 # `emit-c` prints C on stdout (and for the same use: reading and diffing what
 # the back end built).  Nothing is written beside the source.
@@ -7049,6 +7059,7 @@ def ll_emit_ir(nd: Array[int, 1310720], ty: Array[int, 262144],
                flt: Array[float, 262144], src: str, path: str,
                mut mem: Array[int, 3741696], mut vm: VM) -> None {
     lg: LG = ll_build(nd, ty, flt, src, path, mem, vm)
+    ll_optimize(lg)
     ll_ckst(lg, "verifying the module", vshim_verify(lg.m))
     if vshim_module_ir_buf(lg.m) != 0 {
         ll_fail(lg, "reading the module back as IR text")
@@ -7077,5 +7088,6 @@ def ll_emit_object(nd: Array[int, 1310720], ty: Array[int, 262144],
     if not ll_buf(objpath) {
         ll_fail(lg, "the object's path")
     }
+    ll_optimize(lg)
     ll_ckst(lg, "writing the object file", vshim_emit_object_buf(lg.m))
 }

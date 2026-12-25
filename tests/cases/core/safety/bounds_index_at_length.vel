@@ -1,0 +1,7 @@
+# Bounds guard: the first index past the end (len, not a larger number) is caught.
+def main() -> None {
+    mut a: Array[int, 3] = [1, 2, 3]
+    mut i: int = 2
+    i += 1
+    print(a[i])
+}

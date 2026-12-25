@@ -1,0 +1,7 @@
+# Bounds guard: the store path uses the same unsigned range test as the load.
+def main() -> None {
+    mut a: Array[int, 4] = [10, 20, 30, 40]
+    mut i: int = 0 - 1
+    a[i] = 9
+    print(a[0])
+}
