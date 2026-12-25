@@ -13,14 +13,16 @@ is used for direct execution and differential tests.
 ## Quick start
 
 Requirements: Windows, PowerShell, Visual Studio C++ build tools (for the C
-runtime and the bootstrap compiler), and the pinned LLVM package.
+runtime/shim objects only -- the compiler bootstrap is a native binary seed,
+not C), and the pinned LLVM package.
 
 ```powershell
 # One-time: fetch the portable LLVM 23.1.1 package beside this checkout.
 powershell -ExecutionPolicy Bypass -File tools\fetch-llvm.ps1
 
-# Build: C runtime objects -> bootstrap compiler -> source linker -> self-hosted
-# compiler -> IR fixpoint. No C code generator is involved after bootstrap.
+# Build: C runtime/shim objects -> native bootstrap seed (an LLVM-built Vela
+# compiler binary) -> source linker -> self-hosted compiler -> IR fixpoint.
+# No generated C compiler and no cl.exe bootstrap step are involved.
 powershell -ExecutionPolicy Bypass -File tools\build.ps1
 
 # Run or compile a program.
@@ -33,7 +35,8 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Tests
 ```
 
 The compiler is a single binary plus its runtime objects and `LLVM-C.dll` in
-`build/`. Build outputs are never checked in. See
+`build/`. Build outputs are never checked in; the one checked-in bootstrap
+asset is the compressed native compiler seed. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the pipeline and directory map.
 
 ## Repository map
@@ -42,7 +45,10 @@ The compiler is a single binary plus its runtime objects and `LLVM-C.dll` in
 compiler/
   src/                 Vela compiler: lexer, parser, resolver, checker,
                        interpreter, LLVM backend, driver and diagnostics
-  bootstrap/vela.c     checked-in bootstrap compiler (C, bootstrap only)
+  bootstrap/vela-seed.exe.gz
+                       checked-in native bootstrap seed: a gzip-compressed Vela
+                       compiler executable built by this LLVM backend from Vela
+                       sources (bootstrap only; inflated into build/vela.exe)
 runtime/               C runtime for generated programs + LLVM shim
 library/
   std/src/

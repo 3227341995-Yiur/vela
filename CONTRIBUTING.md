@@ -21,11 +21,17 @@ case names.
 - The compiler lives in `compiler/src/`. It is written in Vela; there is no C
   code generator. The only native backend is `llvm_backend.vel`; the interpreter
   must agree with it.
-- `compiler/bootstrap/vela.c` is a frozen bootstrap snapshot. Do not edit it by
-  hand. `compiler/src/llvm_shim.vel` is generated from
+- `compiler/bootstrap/vela-seed.exe.gz` is the frozen native bootstrap seed: a
+  gzip-compressed Vela compiler executable that this repository's LLVM backend
+  built from Vela sources. Do not edit it by hand; after a green
+  `tools\build.ps1` (fixpoint included), `tools\build.ps1 -RegenerateSeed`
+  re-packs the verified second generation. The generated C bootstrap
+  (`bootstrap/vela.c`) and the old-emitter C path are retired -- do not add a
+  C compiler seed or a C code generator back. `compiler/src/llvm_shim.vel` is generated from
   `runtime/vela_llvm_shim.h`; use `tools/gen-shim-decls.ps1` (and its `-Check`).
 - Library code lives in `library/std/src/`; examples live only at top-level `examples/`.
 - Never commit `build/`, `tests/.work/`, object files, binaries or fetched LLVM.
+  The one tracked binary is the native bootstrap seed above.
 - Add language features through the type system and standard library, not new
   compiler-side type switches for `print`/formatting. Update the redesign/spec
   and negative tests with the implementation.
