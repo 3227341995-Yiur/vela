@@ -308,3 +308,5 @@ refuse        std_module_missing                      tests/cases/core/check_cas
 run           match_call_subject                      tests/cases/core/match_call_subject.vel
 
 run           match_method_subject                     tests/cases/core/match_method_subject.vel
+
+panic         panic_string                             tests/cases/core/panic_string.vel

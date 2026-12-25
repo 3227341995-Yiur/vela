@@ -226,7 +226,7 @@ struct LG {
     f_now: int
     f_argc: int
     f_arg: int
-    f_panic_str: int
+    f_exit: int
     # the C library's own `pow`/`floor`, like `sqrt`/`fabs` above: same symbol, same
     # reason (the C back end calls the library's function and the corpus compares the
     # two back ends byte for byte)
@@ -1832,9 +1832,9 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
                           "declaring vela_llvm_arg")
     ll_ckst(lg, "the sret on vela_llvm_arg",
             vshim_fn_sret_param(lg.f_arg, 0, lg.t_str))
-    ps[0] = lg.t_ptr
-    lg.f_panic_str = ll_declare(lg, "vela_llvm_panic_str", lg.t_void, ps, 1,
-                                "declaring vela_llvm_panic_str")
+    ps[0] = lg.t_i32
+    lg.f_exit = ll_declare(lg, "exit", lg.t_void, ps, 1,
+                            "declaring exit")
     lg.pfile = ll_path_global(lg, path)
 }
 
@@ -4577,11 +4577,15 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
             return ll_call0(lg, lg.f_argc)
         }
         if b == B_PANIC() {
-            ll_call1(lg, lg.f_panic_str,
-                     ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
-                             lit, fns, nd[e * 10 + 2]))
-            # `vela_panic_str` exits, so this instruction is unreachable; LLVM needs a
-            # terminator or a value here, and a zero is the honest one
+            msg: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                               slotkind, lit, fns, nd[e * 10 + 2])
+            prefix: int = ll_const_slot(lg, "\nvela: panic: ", 20,
+                                        "the panic prefix")
+            ll_call1(lg, lg.f_warn_str, prefix)
+            ll_call1(lg, lg.f_warn_str, msg)
+            ll_call0(lg, lg.f_warn_nl)
+            ll_call1(lg, lg.f_exit, const_i32(lg, 2))
+            # `exit` does not return, but the caller still needs a value in the IR.
             return ll_ck(lg, "a zero", vshim_const_i64(lg.m, 0))
         }
         if b == B_FLOOR() {

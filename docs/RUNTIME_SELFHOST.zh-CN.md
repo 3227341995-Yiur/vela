@@ -12,7 +12,7 @@ Vela 写、由 Vela 编译器自编译；程序每次运行、每个用户标准
 | `library/std/src/*.vel` | Vela | 可见 API 和库逻辑 | 部分；其下大量基础操作仍调用 C 内建，不能单独算 |
 | `compiler/bootstrap/vela.c` | C | 由旧编译器生成的引导快照 | 只允许作 bootstrap seed；它是 C，不能当生产后端或运行时 |
 | `runtime/vela_runtime.h` | C（1488 行） | 字符串、内存区域、数组、I/O、线程、panic 等语言语义 | **否，核心缺口** |
-| `runtime/vela_llvm_runtime.c` | C（390 行） | 把头文件实现导出给 LLVM 生成码，LLVM 入口/参数/运行时符号 | **否，核心缺口**（已删去 bool 文本、字符串比较、abs/移位、floor 除法取余、字节/字符索引、边界/窄化检查、range 加/减/乘、幂运算、str→C 串转换、字面量/切片/拼接、整数十进制文本、转义解析 export 和三个死导出，见下） |
+| `runtime/vela_llvm_runtime.c` | C（385 行） | 把头文件实现导出给 LLVM 生成码，LLVM 入口/参数/运行时符号 | **否，核心缺口**（已删去 bool 文本、字符串比较、abs/移位、floor 除法取余、字节/字符索引、边界/窄化检查、range 加/减/乘、幂运算、str→C 串转换、字面量/切片/拼接、整数十进制文本、转义解析 export、panic(str) export 和三个死导出，见下） |
 | `runtime/vela_llvm_shim.c/.h` | C（约 3465 行） | LLVM-C API 的 C ABI 绑定和编译器调用适配 | 属于 LLVM 后端的 FFI 薄边界，但应最小化、不得实现 Vela 语义 |
 | 系统库（UCRT、Windows API、`ws2_32` 等） | OS/C ABI | 内核/平台能力 | 任何原生语言都有这层外部边界，必须隔离，不算语言运行时实现 |
 
@@ -220,16 +220,17 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
 
 ## 配套事实
 
-- 当前 C 运行时规模：`vela_runtime.h` 1488 行、`vela_llvm_runtime.c` 390 行、
-  实际 C 导出 29 个（包括指针返回的 arena_alloc；此前统计漏算两个指针符号）；
+- 当前 C 运行时规模：`vela_runtime.h` 1488 行、`vela_llvm_runtime.c` 385 行、
+  实际 C 导出 28 个（包括指针返回的 arena_alloc；此前统计漏算两个指针符号）；
   `vela_llvm_shim.c`/`.h` 约 3465 行；bootstrap seed 是约 136 万字节的 C 快照。
 - 这轮**没有**完成 C 运行时移除，也没有提交网络实现；已提交的 `bytes`/
   `encoding`/`path` 是 Vela 源码基础模块，仍调用现有内建，不能当作运行时自举
   完成。去 C 导出目前完成 bool 文本、字符串相等、abs/移位、floor 除法取余、
   字节/字符索引、边界/窄化检查、checked add/sub/mul、整数幂、str→C 串转换、
-  字面量/切片/拼接、整数文本、runtime unescape 十四个迁移点，并删掉三个死导出。
-  当前剩余 29 个导出中，arena_alloc 与宿主边界（args/env/now/文件/命令/
-  print/emit/warn/runtime_init）属于仍需隔离的 ABI；interning 与 panic 路径
-  尚未迁移。字符串分配/拼接/切片/字节索引/整数文本已经迁到 Vela 后端，不再
+  字面量/切片/拼接、整数文本、runtime unescape 十四个迁移点、panic(str) 的
+  文本输出/退出（改用 warn_* + libc `exit(2)`），并删掉三个死导出。
+  当前剩余 28 个导出中，arena_alloc 与宿主边界（args/env/now/文件/命令/
+  print/emit/warn/runtime_init）属于仍需隔离的 ABI；interning 与带位置信息的
+  通用 panic 入口尚未迁移。字符串分配/拼接/切片/字节索引/整数文本已经迁到 Vela 后端，不再
   列为待办。网络只有数值 IPv4 的阻塞 TCP 起步，成熟容器、日期时间、同步/错误
   体系等标准库缺口仍远未补齐。
