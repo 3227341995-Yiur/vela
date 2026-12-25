@@ -163,7 +163,7 @@ enum {
 #define VSHIM_NAME_CAP    256     /* an LLVM name: 255 bytes + NUL */
 #define VSHIM_PATH_CAP    1024    /* an output path: 1023 bytes + NUL */
 #define VSHIM_IR_CAP      65536   /* the whole-module IR dump */
-#define VSHIM_MAX_PARAMS  16      /* parameters in one signature */
+#define VSHIM_MAX_PARAMS  20      /* 16 user parameters + optional sret + closure env, with margin */
 
 /* --------------------------------------------------------- comparison kinds
  *
