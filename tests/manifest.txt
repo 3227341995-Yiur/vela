@@ -1,4 +1,4 @@
-﻿# tests/manifest.txt - Vela test corpus. One case per line: <mode> <name> <path>.
+# tests/manifest.txt - Vela test corpus. One case per line: <mode> <name> <path>.
 #
 # Vela has one native backend (LLVM) and one interpreter. Every `run` case is
 # interpreted and built; `native` is built only (host FFI); `refuse`/`panic` record

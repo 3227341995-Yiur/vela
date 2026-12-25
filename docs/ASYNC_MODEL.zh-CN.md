@@ -184,7 +184,9 @@ async def main() -> None {
   `vela_async_fail`、`vela_then`、`vela_map`、`vela_flat_map`、`vela_recover`、
   `vela_block_on`、`vela_task_ctl`。`vela_promise_fulfill` 同时是任务的结构化完成钩子
   （等待自有 group/首错传播后才结算）；`vela_task_ctl` 的 op 0..4 依次为
-  cancel/group_new/group_adopt/group_cancel/group_wait。
+  cancel/group_new/group_adopt/group_cancel/group_wait。源文件诊断位置设置
+  `vela_async_set_file` 不属于 Promise 执行器导出；连同它及非 async 导出计算，
+  raw `vela_*` 从 33 减到 31（`vela_llvm_*` 仍为 12）。
 - 旧的 legacy future/args/dispatch **导出与头文件静态 helper**（`vela_future_start`/
   `wait`、`vela_args_*`、`vela_disp0..4`、`vela_impl_future_*`、`vela_impl_args_*`、
   `vela_impl_disp*`）已从 runtime 与 `vela_runtime.h` 物理移除。`runtime/vela_runtime.h`
