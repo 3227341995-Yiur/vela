@@ -1,0 +1,2 @@
+vela: type error: cannot access private trait 'Secret': it is not exported by the imported module
+  at tests/cases/generics/private_trait_use.vel:5

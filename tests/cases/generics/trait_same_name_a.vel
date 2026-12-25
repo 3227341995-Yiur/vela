@@ -1,0 +1,19 @@
+# Module A: `Pick` chooses the larger value.  Module B declares a trait with
+# the same spelling that chooses the smaller one; the module loader gives them
+# different internal names (`Pick$1`, `Pick$2`), so the two `Pick`s never meet.
+pub trait Pick {
+    def pick(a: Self, b: Self) -> Self
+}
+
+impl Pick for int {
+    def pick(a: int, b: int) -> int {
+        if a < b {
+            return b
+        }
+        return a
+    }
+}
+
+pub def winner[T: Pick](a: T, b: T) -> T {
+    return T.pick(a, b)
+}

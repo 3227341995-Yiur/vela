@@ -29,7 +29,7 @@
 # default method bodies and no generic `impl`s.
 #
 # Table layout is in state.vel (`MEM_GEN`, `MEM_IMP`, ...).  The node kinds this
-# pass adds are 47 tparam, 48 bound, 49 targ, 50 trait, 51 impl.
+# pass adds are 56 tparam, 57 bound, 58 targ, 59 trait, 60 impl.
 # ---------------------------------------------------------------------------
 
 # --------------------------------------------------------------- table access
@@ -817,6 +817,73 @@ def gen_clone_names(mut nd: Array[int, 1310720], mut cx: Ctx, first: int) -> int
     return head
 }
 
+# Clone one pattern tree (main's kinds 47 wildcard, 49 pattern, 50 or-pattern).
+# Patterns name no types, so only the nodes are fresh; subpatterns and the
+# alternatives of an or-pattern are sibling chains linked through word 7, and
+# they must be cloned node by node rather than shared with the template.
+def gen_clone_pattern(mut nd: Array[int, 1310720], mut cx: Ctx,
+                      p: int) -> int {
+    if p <= 0 {
+        return p
+    }
+    k: int = nd_kind(nd, p)
+    line: int = nd_line(nd, p)
+    if k == 47 {
+        n: int = new_node(nd, cx, 47, line)
+        nd[n * 10 + 6] = nd[p * 10 + 6]
+        return n
+    }
+    if k == 49 {
+        n: int = new_node(nd, cx, 49, line)
+        nd[n * 10 + 1] = nd[p * 10 + 1]
+        nd[n * 10 + 3] = nd[p * 10 + 3]
+        nd[n * 10 + 6] = nd[p * 10 + 6]
+        mut sh: int = -1
+        mut st: int = -1
+        mut sp: int = nd[p * 10 + 2]
+        if sp <= 0 {
+            sh = sp
+        } else {
+            while sp > 0 {
+                c: int = gen_clone_pattern(nd, cx, sp)
+                if sh < 0 {
+                    sh = c
+                } else {
+                    nd[st * 10 + 7] = c
+                }
+                st = c
+                sp = nd_nx(nd, sp)
+            }
+        }
+        nd[n * 10 + 2] = sh
+        return n
+    }
+    if k == 50 {
+        n: int = new_node(nd, cx, 50, line)
+        nd[n * 10 + 2] = nd[p * 10 + 2]
+        mut ah: int = -1
+        mut at: int = -1
+        mut ap: int = nd[p * 10 + 1]
+        if ap <= 0 {
+            ah = ap
+        } else {
+            while ap > 0 {
+                c: int = gen_clone_pattern(nd, cx, ap)
+                if ah < 0 {
+                    ah = c
+                } else {
+                    nd[at * 10 + 7] = c
+                }
+                at = c
+                ap = nd_nx(nd, ap)
+            }
+        }
+        nd[n * 10 + 1] = ah
+        return n
+    }
+    return -1
+}
+
 # Clone one expression, substituting type parameters.  `T.lt(a, b)` in a
 # generic body is the static dispatch form: T must be one of `pnames` and `lt`
 # must be declared by one of T's bound traits, and the call becomes a plain
@@ -978,6 +1045,51 @@ def gen_clone_expr(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
         nd[nc * 10 + 1] = gen_clone_expr(nd, ty, mem, path, cx, nd[e * 10 + 1], tpl, pnames, ptypes, np)
         return nc
     }
+    if k == 48 {
+        # A lambda inside a generic body: its parameter/result annotations and
+        # its signature type record may mention T, so substitute all three
+        # (params, return type, signature) and clone the body.  Low flag bit 1
+        # means an expression body; its word 8 is that expression, otherwise a
+        # statement chain.  Cloned block bodies get their own defer/errdefer
+        # return pointers fixed against the cloned body (normally none: a
+        # lambda body cannot own a defer, but the repair is harmless).
+        nc = new_node(nd, cx, 48, line)
+        nd[nc * 10 + 1] = nd[e * 10 + 1]
+        nd[nc * 10 + 2] = gen_subst_type(nd, ty, mem, path, cx, nd[e * 10 + 2],
+                                         pnames, ptypes, np, tpl, line)
+        mut lh: int = -1
+        mut lt: int = -1
+        mut lp: int = nd[e * 10 + 3]
+        while lp > 0 {
+            cp: int = gen_clone_param(nd, ty, mem, path, cx, lp, tpl, pnames,
+                                      ptypes, np)
+            if lh < 0 {
+                lh = cp
+            } else {
+                nd[lt * 10 + 7] = cp
+            }
+            lt = cp
+            lp = nd_nx(nd, lp)
+        }
+        nd[nc * 10 + 3] = lh
+        nd[nc * 10 + 4] = nd[e * 10 + 4]
+        lowf: int = nd[e * 10 + 6] & 63
+        nsig: int = gen_subst_type(nd, ty, mem, path, cx, nd[e * 10 + 6] >> 6,
+                                   pnames, ptypes, np, tpl, line)
+        nd[nc * 10 + 6] = nsig * 64 + lowf
+        if (lowf & 1) == 1 {
+            nd[nc * 10 + 8] = gen_clone_expr(nd, ty, mem, path, cx,
+                                             nd[e * 10 + 8], tpl, pnames, ptypes, np)
+            nd[nc * 10 + 9] = nd[e * 10 + 9]
+        } else {
+            mut lbody: int = gen_clone_body(nd, ty, mem, path, cx,
+                                            nd[e * 10 + 8], tpl, pnames, ptypes, np)
+            gen_fix_returns_chain(nd, lbody, nd[e * 10 + 8], lbody)
+            nd[nc * 10 + 8] = lbody
+            nd[nc * 10 + 9] = nd[e * 10 + 9]
+        }
+        return nc
+    }
     if k == 20 or k == 21 or k == 22 or k == 23 or k == 24 or k == 25 {
         return gen_clone_leaf(nd, cx, e)
     }
@@ -1093,6 +1205,10 @@ def gen_clone_stmt(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
         return new_node(nd, cx, k, line)
     }
     if k == 37 {
+        # main's arm layout: word 1 pattern root (a pattern tree: 47 wildcard,
+        # 49 pattern name, 50 or-pattern), word 2 guard expression (-1 = none),
+        # word 3 binding chain (filled by the resolver after cloning), word 4
+        # body first, word 8 body count.  Deep-clone pattern and guard too.
         n = new_node(nd, cx, 37, line)
         nd[n * 10 + 1] = gen_clone_expr(nd, ty, mem, path, cx, nd[s * 10 + 1], tpl, pnames, ptypes, np)
         mut ah: int = -1
@@ -1100,9 +1216,15 @@ def gen_clone_stmt(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
         mut a: int = nd[s * 10 + 2]
         while a > 0 {
             na: int = new_node(nd, cx, 38, nd_line(nd, a))
-            nd[na * 10 + 1] = nd[a * 10 + 1]
-            nd[na * 10 + 2] = gen_clone_names(nd, cx, nd[a * 10 + 2])
-            nd[na * 10 + 3] = nd[a * 10 + 3]
+            nd[na * 10 + 1] = gen_clone_pattern(nd, cx, nd[a * 10 + 1])
+            gp: int = nd[a * 10 + 2]
+            if gp > 0 {
+                nd[na * 10 + 2] = gen_clone_expr(nd, ty, mem, path, cx, gp,
+                                                 tpl, pnames, ptypes, np)
+            } else {
+                nd[na * 10 + 2] = gp
+            }
+            nd[na * 10 + 3] = 0
             nd[na * 10 + 4] = gen_clone_body(nd, ty, mem, path, cx, nd[a * 10 + 4], tpl, pnames, ptypes, np)
             nd[na * 10 + 8] = nd[a * 10 + 8]
             if ah < 0 {
@@ -1395,6 +1517,26 @@ def gen_mono_expr(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
     if k == 44 {
         gen_mono_expr(nd, ty, mem, path, cx, nd[e * 10 + 1])
     }
+    if k == 48 {
+        # A lambda in concrete code: rewrite generic applications in its
+        # parameter/result annotations and its signature type record, then walk
+        # the body (expression or statement chain).
+        lowf: int = nd[e * 10 + 6] & 63
+        nsig: int = gen_mono_type(nd, ty, mem, path, cx, nd[e * 10 + 6] >> 6, line)
+        nd[e * 10 + 6] = nsig * 64 + lowf
+        nd[e * 10 + 2] = gen_mono_type(nd, ty, mem, path, cx, nd[e * 10 + 2], line)
+        mut lp: int = nd[e * 10 + 3]
+        while lp > 0 {
+            nd[lp * 10 + 2] = gen_mono_type(nd, ty, mem, path, cx, nd[lp * 10 + 2], nd_line(nd, lp))
+            lp = nd_nx(nd, lp)
+        }
+        if (lowf & 1) == 1 {
+            gen_mono_expr(nd, ty, mem, path, cx, nd[e * 10 + 8])
+        } else {
+            gen_mono_chain(nd, ty, mem, path, cx, nd[e * 10 + 8])
+        }
+        return
+    }
     # leaves 20..25 have no children
 }
 
@@ -1523,6 +1665,9 @@ def gen_mono_stmt(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
         gen_mono_expr(nd, ty, mem, path, cx, nd[s * 10 + 1])
         mut a: int = nd[s * 10 + 2]
         while a > 0 {
+            if nd[a * 10 + 2] > 0 {
+                gen_mono_expr(nd, ty, mem, path, cx, nd[a * 10 + 2])
+            }
             gen_mono_chain(nd, ty, mem, path, cx, nd[a * 10 + 4])
             a = nd_nx(nd, a)
         }
@@ -1722,7 +1867,7 @@ def gen_collect(mut nd: Array[int, 1310720], mut mem: Array[int, 3741696],
                 }
                 take = False
             }
-        } else if k == 50 {
+        } else if k == NK_TRAIT() {
             name: int = nd[cur * 10 + 1]
             if gen_trait_index(mem, name) >= 0 {
                 fail_kind(path, nd_line(nd, cur), "type error",
@@ -1738,7 +1883,7 @@ def gen_collect(mut nd: Array[int, 1310720], mut mem: Array[int, 3741696],
             mem[b + 2] = nd[cur * 10 + 3]
             mem[MEM_TRT()] = tn + 1
             take = False
-        } else if k == 51 {
+        } else if k == NK_IMPL() {
             gi: int = mem[MEM_GIMPL()]
             if gi >= GIMPL_MAX() {
                 fail(path, nd_line(nd, cur), "too many impl blocks")
@@ -1775,7 +1920,7 @@ def gen_expand(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
     mut any: bool = False
     while cur > 0 {
         k: int = nd_kind(nd, cur)
-        if k == 50 or k == 51 {
+        if k == NK_TRAIT() or k == NK_IMPL() {
             any = True
             break
         }

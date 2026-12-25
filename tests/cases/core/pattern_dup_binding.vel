@@ -1,0 +1,18 @@
+# Refuse-case.  `P(x, x)` binds the same name twice in one pattern; a pattern
+# binds each name once (a single binding cannot mean two different fields).
+
+enum Pairish {
+    P(a: int, b: int)
+}
+
+def f(p: Pairish) -> int {
+    match p {
+        P(x, x) {
+            return x
+        }
+    }
+}
+
+def main() -> None {
+    print(f(P(1, 2)))
+}

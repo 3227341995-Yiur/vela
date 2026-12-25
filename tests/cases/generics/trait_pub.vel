@@ -1,0 +1,17 @@
+# A public trait and a public generic struct: the root may import `Choice`
+# through `from ... import` or reach it through the module alias (`tp.Choice`);
+# both spellings resolve to the same internal trait name, and both are checked
+# against its `pub` bit.
+pub trait Choice {
+    def choose(a: Self, b: Self) -> Self
+}
+
+pub struct Boxed[T] {
+    pub value: T
+}
+
+impl Choice for int {
+    def choose(a: int, b: int) -> int {
+        return a + b
+    }
+}

@@ -1,9 +1,12 @@
 # The reusable generic container/utility module `std.collections`: Box[T],
 # Pair[A, B] (whose `swapped` returns Pair[B, A]), max_of/min_of over the
 # module's Ordered trait, and identity[T].  A user type joins `max_of` by
-# implementing the imported trait for itself.
+# implementing the imported trait for itself.  `Ordered` is a module item like
+# any other: the from-import binding is what makes the name usable in the impl
+# (the alias alone only reaches `coll.max_of` / `coll.Box` by qualified name).
 
 import std.collections as coll
+from std.collections import Ordered
 
 struct Score {
     n: int

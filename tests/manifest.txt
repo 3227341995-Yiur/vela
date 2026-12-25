@@ -150,7 +150,20 @@ refuse        enum_else_not_last                       tests/cases/core/enum_els
 refuse        enum_keyword_reserved                    tests/cases/core/enum_keyword_reserved.vel
 refuse        enum_match_non_enum                      tests/cases/core/enum_match_non_enum.vel
 refuse        enum_missing_variant                     tests/cases/core/enum_missing_variant.vel
-refuse        enum_nested_pattern                      tests/cases/core/enum_nested_pattern.vel
+run           enum_nested_pattern                      tests/cases/core/enum_nested_pattern.vel
+
+# --- pattern matching: nested enum payloads, or-patterns, guards, exhaustiveness ---
+run           pattern_guard_or                         tests/cases/core/pattern_guard_or.vel
+run           pattern_nested_enum                      tests/cases/core/pattern_nested_enum.vel
+run           pattern_wildcard_arms                    tests/cases/core/pattern_wildcard_arms.vel
+refuse        pattern_dup_binding                      tests/cases/core/pattern_dup_binding.vel
+refuse        pattern_guard_not_cover                  tests/cases/core/pattern_guard_not_cover.vel
+refuse        pattern_guard_type                       tests/cases/core/pattern_guard_type.vel
+refuse        pattern_nested_arity                     tests/cases/core/pattern_nested_arity.vel
+refuse        pattern_nested_missing                   tests/cases/core/pattern_nested_missing.vel
+refuse        pattern_or_binding_mismatch              tests/cases/core/pattern_or_binding_mismatch.vel
+refuse        pattern_or_missing_binding               tests/cases/core/pattern_or_missing_binding.vel
+refuse        pattern_unreachable_nested               tests/cases/core/pattern_unreachable_nested.vel
 refuse        enum_self_payload                        tests/cases/core/enum_self_payload.vel
 refuse        enum_unknown_variant                     tests/cases/core/enum_unknown_variant.vel
 refuse        errdefer_needs_result                    tests/cases/core/check_cases/errdefer_needs_result.vel
@@ -341,6 +354,9 @@ refuse        module_visibility_type_private            tests/cases/core/modules
 run           module_types_namespace_ok                tests/cases/core/modules/types_namespace_ok.vel
 run           module_types_from_ok                     tests/cases/core/modules/types_from_ok.vel
 refuse        module_types_from_private                tests/cases/core/modules/types_from_private.vel
+run           lambda_basic                             tests/cases/core/lambda_basic.vel
+run           lambda_capture                           tests/cases/core/lambda_capture.vel
+run           lambda_str                               tests/cases/core/lambda_str.vel
 
 # --- generics: type parameters, trait constraints, monomorphization ---
 run           generics_functions                       tests/cases/generics/functions.vel
@@ -361,3 +377,8 @@ refuse        generics_refuse_wrong_targ_count         tests/cases/generics/chec
 refuse        generics_refuse_not_generic_call         tests/cases/generics/check_cases/not_generic_call.vel
 refuse        generics_refuse_generic_type_no_args     tests/cases/generics/check_cases/generic_type_no_args.vel
 refuse        generics_refuse_duplicate_impl           tests/cases/generics/check_cases/duplicate_impl.vel
+run           generics_trait_namespace                tests/cases/generics/trait_namespace.vel
+run           generics_trait_visibility               tests/cases/generics/trait_visibility.vel
+refuse        generics_refuse_private_trait_import    tests/cases/generics/private_trait_import.vel
+refuse        generics_refuse_private_trait_use       tests/cases/generics/private_trait_use.vel
+run           generics_patterns_lambda               tests/cases/generics/patterns_lambda.vel

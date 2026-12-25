@@ -49,7 +49,20 @@ def expr_packed(nd: Array[int, 1310720], ty: Array[int, 1048576],
         if sk == SYM_LOCAL() {
             return local_kind(mem, e)
         }
+        if sk == SYM_VARIANT() {
+            # a bare nullary variant is an expression of its enum type, just like
+            # the call form: `Wrap(Zero)` needs this to know its payload argument
+            # is an enum value, and nothing used to answer it here at all.
+            vi: int = nt_get(mem, e, NT_VAL())
+            return pack_kind(K_ENUM(),
+                             enb_get(mem, vrb_get(mem, vi, VRB_ENUM()), ENB_SID()))
+        }
         return K_NONE()
+    }
+    if k == 48 {
+        # a lambda expression is a function value whose signature type the
+        # parser packed above the flag bits of word 6
+        return pack_kind(K_FN(), lam_sigty(nd, e))
     }
     if k == 31 {
         # an index expression is the element kind of whatever it indexes -- and a
@@ -134,6 +147,18 @@ def expr_packed(nd: Array[int, 1310720], ty: Array[int, 1048576],
                 return pack_kind(K_FUTURE(), ft_get(mem, sv2, FT_RETTY()))
             }
             return type_packed(ty, ft_get(mem, sv2, FT_RETTY()), mem, vm)
+        }
+        if sk2 == SYM_LOCAL() {
+            # a call through a local binding of function type: the binding's
+            # packed kind carries the signature's type index, so the result type
+            # is the signature's declared result -- the same fact a direct call
+            # reads from the function table
+            ck: int = nt_get(mem, callee, NT_LIT())
+            if unpack_kind(ck) == K_FN() {
+                ft2: int = unpack_len(ck)
+                return type_packed(ty, ty_fret(ty, ft2), mem, vm)
+            }
+            return K_NONE()
         }
         if sk2 == SYM_BUILTIN() {
             return builtin_kind(sv2)

@@ -121,6 +121,50 @@ def MEM_SFLD() -> int { return 3708928 }
 def MEM_MET() -> int { return 3725312 }
 def MEM_SIZE() -> int { return 3741696 }
 
+# ---------------------------------------------------- lambda capture metadata
+#
+# A lambda is a function *plus* an environment.  The resolver records, for each
+# lambda, the lexical bindings it captures by value: where to read the value in
+# the creating frame, which hidden local slot of the lambda's own frame it lands
+# in, and the packed kind of both.  The records live in the unallocated tail of
+# the arena between the heap cells and the function table (the same reason the
+# node table moved): 8192 capture records of 8 words, a per-function chain head
+# in `FT_CAP`, a parent-lambda word per function (0 = created in the top-level
+# function, otherwise the enclosing lambda's encoded id), and a scope-owner word
+# per resolver scope entry so `bind_name` can tell a lambda-local binding from an
+# enclosing one.
+def MEM_CAP() -> int { return 3150000 }
+def CAP_MAX() -> int { return 8192 }
+def MEM_SOWN() -> int { return 3220000 }
+def MEM_LPARENT() -> int { return 3300000 }
+
+def CAP_NEXT() -> int { return 0 }
+def CAP_NAME() -> int { return 1 }
+def CAP_SRC() -> int { return 2 }
+def CAP_DST() -> int { return 3 }
+def CAP_SRCP() -> int { return 4 }
+def CAP_DSTP() -> int { return 5 }
+
+def cap_get(mem: Array[int, 3741696], c: int, k: int) -> int {
+    return mem[MEM_CAP() + c * 8 + k]
+}
+
+def cap_put(mut mem: Array[int, 3741696], c: int, k: int, v: int) -> None {
+    mem[MEM_CAP() + c * 8 + k] = v
+}
+
+def sc_owner(mem: Array[int, 3741696], i: int) -> int {
+    return mem[MEM_SOWN() + i]
+}
+
+def lam_sigty(nd: Array[int, 1310720], e: int) -> int {
+    return nd[e * 10 + 6] >> 6
+}
+
+def lam_is_expr(nd: Array[int, 1310720], e: int) -> bool {
+    return (nd[e * 10 + 6] & 1) == 1
+}
+
 def SCOPE_BASE() -> int { return 800000 }       # words; the resolver's scratch
 def SCOPE_MAX() -> int { return 62000 }         # entries of stride 4
 
@@ -417,6 +461,7 @@ def FT_NLOCAL() -> int { return 3 }
 def FT_RETTY() -> int { return 4 }
 def FT_PARAM() -> int { return 5 }
 def FT_BODY() -> int { return 6 }
+def FT_CAP() -> int { return 7 }     # head capture record of a lambda, else 0
 
 # ---------------------------------------------------------- struct table words
 
@@ -661,6 +706,21 @@ struct VM {
     nenum: int       # enums registered by the resolver
     nvr: int         # variants registered by the resolver
     vfln: int        # payload-field cursor into the vfl region
+    # --- lambdas / closures (appended; vm_new counts them out) ---------------
+    #
+    # `lam_cur` is the encoded lambda function id + 1 being resolved (0 = a
+    # top-level function's body), written into the scope-owner side table by
+    # `sc_push`.  `ncap` is the capture-record cursor (record 0 is the null
+    # link).  `cap_slot`/`cap_packed`/`cap_shape` are the out-parameters of the
+    # recursive capture lookup.  `hkeep` is the interpreter's persistent heap
+    # floor: closure environments are allocated above it and are never reclaimed
+    # by a frame return.
+    lam_cur: int
+    ncap: int
+    hkeep: int
+    cap_slot: int
+    cap_packed: int
+    cap_shape: int
 }
 
 def vm_new() -> VM {
@@ -674,7 +734,7 @@ def vm_new() -> VM {
     # the field is read at all.  The three enum-table cursors (nenum, nvr, vfln)
     # are the 36th, 37th and 38th, which is why they were appended rather than
     # grouped with the other cursors: this list does not have to be recounted.
-    return VM(0, 0, 0, 0, 0, 0, 0, 0, HEAP0(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", 0, 0, 0)
+    return VM(0, 0, 0, 0, 0, 0, 0, 0, HEAP0(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0)
 }
 
 # ------------------------------------------------------------- small accessors
@@ -885,21 +945,24 @@ def TRT_MAX() -> int { return 1024 }
 def GINST_MAX() -> int { return 4096 }
 def GIMPL_MAX() -> int { return 1024 }
 
-# Node kinds introduced for generics, above every existing one.
-#   47 tparam   a=name handle, b=first bound node, c=bound count, nx=next
-#   48 bound    a=trait name handle, nx=next
-#   49 targ     a=type index, nx=next
-#   50 trait    a=name, b=first method def, c=count
-#   51 impl     a=trait name, b=type index, c=first method def, d=count
+# Node kinds introduced for generics.  They start at 56: 46-50 belong to the
+# pattern matcher and lambdas (`46 unpack`, `47 wildcard`, `48 lambda`,
+# `49 pattern`, `50 or-pattern`), so the generics pass uses the next fresh
+# block, 56-60.
+#   56 tparam   a=name handle, b=first bound node, c=bound count, nx=next
+#   57 bound    a=trait name handle, nx=next
+#   58 targ     a=type index, nx=next
+#   59 trait    a=name, b=first method def, c=count
+#   60 impl     a=trait name, b=type index, c=first method def, d=count
 #
 # Generic declarations keep their flag bit 64 and carry the tparam chain head in
 # word 9 of a `def` (the body count word, which nothing reads) or word 4 of a
 # `struct`/`enum` (unused).  Trait method signatures use flag bit 128: they have
 # no body and are never registered by the resolver.
-def NK_TPARAM() -> int { return 47 }
-def NK_BOUND() -> int { return 48 }
-def NK_TARG() -> int { return 49 }
-def NK_TRAIT() -> int { return 50 }
-def NK_IMPL() -> int { return 51 }
+def NK_TPARAM() -> int { return 56 }
+def NK_BOUND() -> int { return 57 }
+def NK_TARG() -> int { return 58 }
+def NK_TRAIT() -> int { return 59 }
+def NK_IMPL() -> int { return 60 }
 def FLAG_GENERIC() -> int { return 64 }
 def FLAG_SIG() -> int { return 128 }

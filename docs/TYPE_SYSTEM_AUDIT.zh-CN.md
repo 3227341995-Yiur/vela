@@ -12,7 +12,9 @@ closures、Result/错误传播、模式完备性、所有权/生命周期等**�
 - 顶层有函数、struct、enum 与模块可见性；
 - 数组长度是类型的一部分（`Array[T, N]`）；整数/浮点宽度是显式类型；
 - struct 有字段和方法，enum 有带 payload 的变体；
-- match 当前只绑定单层名字，没有嵌套模式，也没有同名词的 enum 类型消歧；
+- match 现在支持嵌套 enum payload 模式、顶层 or 模式、guard 与递归的穷尽/
+  可达性检查（见 PATTERN_MATCHING.zh-CN.md）；仍没有同名词的 enum 类型
+  消歧、struct 模式或字面量模式；
 - 内存仍由编译器/C runtime 管理，语言没有所有权或生命周期规则。
 
 ## 2. 必须补齐的语言语义
@@ -43,8 +45,9 @@ closures、Result/错误传播、模式完备性、所有权/生命周期等**�
 
 - 闭包有明确的参数/返回类型和捕获方式（值、可变引用、独占）；
 - 迭代器协议要能驱动 for-in，而不是只靠 range/slice 的下标循环；
-- match 需要嵌套模式、枚举限定、or 模式、guard，并在类型层检查覆盖与
-  不可达分支；非穷尽 match 是类型错误。
+- match 已支持嵌套 enum payload 模式、顶层 or 模式、guard 与穷尽/可达性
+  检查；仍缺按类型消歧的同名 variant、struct 模式与字面量模式；非穷尽
+  match 是类型错误。
 
 ### Result、空值与错误传播
 

@@ -1,7 +1,9 @@
-# Refuse-case.  Claim: `Wrap(Small(n))` — a pattern inside a pattern — is
-# refused in v1 rather than half-working (ENUMS_PLAN.md: "No nested patterns and
-# no guards in v1").  Two enums, neither of them self-referential, so the only
-# reason to refuse this program is the nesting of the pattern.
+# Run-case.  A pattern inside a pattern: `Wrap(Small(n))` destructures an enum
+# payload that is itself an enum, and `Wrap(Zero)` matches the payload's nullary
+# variant by name.  The nested variant's own payload binds `n`.  Both enums are
+# acyclic; the pattern is exhaustive over `Outer`, and the LLVM back end lays
+# the nested enum value out as a block inside the outer enum's payload cells.
+# Expected stdout: 3
 
 enum Inner {
     Small(n: int)
@@ -27,6 +29,6 @@ def unwrap(o: Outer) -> int {
     }
 }
 
-def main() -> Nothing {
+def main() -> None {
     print(unwrap(Wrap(Small(3))))
 }

@@ -806,7 +806,31 @@ def rename_arm_refs(mut nd: Array[int, 1310720], first: int, last: int,
                     old: int, fresh: int) -> None {
     mut i: int = first
     while i < last {
-        if nd_kind(nd, i) == 38 {
+        # Every pattern name is a kind-49 node now, nested ones included.  A
+        # binding name is also a kind-49 node (the resolver decides which it is),
+        # so it is renamed consistently with the references in the same file --
+        # `rename_refs` sees those as kind 25 and rewrites them the same way.
+        if nd_kind(nd, i) == 49 {
+            if nd[i * 10 + 1] == old {
+                nd[i * 10 + 1] = fresh
+            }
+        }
+        i += 1
+    }
+}
+
+# Trait names are not expression names: they live in the trait bound of a type
+# parameter (kind NK_BOUND, word 1) and in the head of an impl (kind NK_IMPL,
+# word 1).  A module's own trait declaration is renamed to `Trait$<file>` by
+# the same rule functions and types follow, so those two places are rewritten
+# here -- and the from-import pass uses the same helper when a local imported
+# spelling is bound to the target module's name.
+def rename_trait_refs(mut nd: Array[int, 1310720], first: int, last: int,
+                      old: int, fresh: int) -> None {
+    mut i: int = first
+    while i < last {
+        k: int = nd_kind(nd, i)
+        if k == NK_BOUND() or k == NK_IMPL() {
             if nd[i * 10 + 1] == old {
                 nd[i * 10 + 1] = fresh
             }
@@ -882,6 +906,9 @@ def decl_kind(mem: Array[int, 3741696], name: int) -> int {
 
 def decl_kind_name(mem: Array[int, 3741696], name: int) -> str {
     k: int = decl_kind(mem, name)
+    if k == NK_TRAIT() {
+        return "trait"
+    }
     if k == 4 or k == 35 {
         return "type"
     }
@@ -921,6 +948,58 @@ def note_decl(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         exported = 1
     }
     decl_record(mem, name, file, nd_kind(nd, s), exported)
+}
+
+# A trait reference written through a module alias (`pick.Ord`) keeps its
+# dotted spelling from the parser.  Resolve the qualifier against this file's
+# plain imports and replace it with the trait's module-qualified internal name
+# (`Ord$<target file>`), refusing a private trait by name.  Bounds and impl
+# heads are the only places a trait is named; from-import bindings are handled
+# later by the from-import pass through `rename_trait_refs`.
+def resolve_qualified_traits(mut nd: Array[int, 1310720],
+                             mem: Array[int, 3741696], path: str, src: str,
+                             m: int, first: int, last: int) -> None {
+    mut n: int = first
+    while n < last {
+        k: int = nd_kind(nd, n)
+        if k == NK_BOUND() or k == NK_IMPL() {
+            th: int = nd[n * 10 + 1]
+            ts: str = interned(th)
+            dot: int = find_in(ts, ".")
+            if dot > 0 {
+                alias_s: str = substr(ts, 0, dot)
+                member: str = substr(ts, dot + 1, len(ts))
+                mut imp: int = m * 10 + 1
+                while imp >= 0 {
+                    if nd_kind(nd, imp) == 40 and nd[imp * 10 + 8] == 0 {
+                        lit: str = substr(src, nd[imp * 10 + 1],
+                                          nd[imp * 10 + 1] + nd[imp * 10 + 2])
+                        mut alias2: str = ""
+                        if nd[imp * 10 + 4] > 0 {
+                            alias2 = substr(src, nd[imp * 10 + 3],
+                                            nd[imp * 10 + 3] + nd[imp * 10 + 4])
+                        }
+                        if alias_name(lit, alias2) == alias_s {
+                            fi2: int = nd[imp * 10 + 9]
+                            candt: int = intern(f"{member}${fi2}")
+                            if decl_owner(mem, candt) >= 0 {
+                                if not decl_pub(mem, candt) {
+                                    load_fail(path, nd_line(nd, n),
+                                              f"cannot access private trait '{member}': it is not exported by the imported module")
+                                }
+                                nd[n * 10 + 1] = candt
+                            }
+                            imp = -1
+                        }
+                    }
+                    if imp >= 0 {
+                        imp = nd[imp * 10 + 7]
+                    }
+                }
+            }
+        }
+        n += 1
+    }
 }
 
 def is_abs_path(p: str) -> bool {
@@ -1376,15 +1455,21 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
         qt = qt + step
     }
 
+    # Trait bounds and impl heads may name a trait through a module alias
+    # (`pick.Ord`); resolve those to the target module's internal trait name
+    # before the same-file declaration rename and the from-import binding pass
+    # run.  A private trait reached this way is refused by name.
+    resolve_qualified_traits(nd, mem, path, src, m, ni0, ni1)
+
     # `alias.Variant(...)` in a match pattern: the parser keeps the dotted
-    # spelling in the arm's pattern handle.  Imports are loaded and their
+    # spelling in a kind-49 pattern node (nested patterns included).  Imports are loaded and their
     # qualified targets are recorded now, before literal offsets move, so the
     # alias can be resolved to `Variant$<target file>` exactly like a name
     # expression.  (A `from M import Variant` binding is already renamed by the
     # from-import pass later.)
     mut varm: int = ni0
     while varm < ni1 {
-        if nd_kind(nd, varm) == 38 {
+        if nd_kind(nd, varm) == 49 {
             vpat: int = nd[varm * 10 + 1]
             if vpat >= 0 {
                 vpts: str = interned(vpat)
@@ -1448,7 +1533,7 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
     s = nd[m * 10 + 1]
     while s >= 0 {
         kd: int = nd_kind(nd, s)
-        if kd == 2 or kd == 4 or kd == 35 {
+        if kd == 2 or kd == 4 or kd == 35 or kd == NK_TRAIT() {
             if (kd != 2) or nd[s * 10 + 8] >= 0 {
                 old: int = nd[s * 10 + 1]
                 if interned(old) != "main" and (file > 0 or src_count(mem) > 1) {
@@ -1456,6 +1541,7 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
                     nd[s * 10 + 1] = fresh
                     rename_refs(nd, ni0, ni1, old, fresh)
                     rename_params(nd, ni0, ni1, old, fresh)
+                    rename_trait_refs(nd, ni0, ni1, old, fresh)
                     if kd == 4 or kd == 35 {
                         rename_ty(ty, ty0, ty1, old, fresh)
                     }
@@ -1522,6 +1608,7 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
                     rename_refs(nd, ni0, ni1, local_name, imported)
                     rename_params(nd, ni0, ni1, local_name, imported)
                     rename_arm_refs(nd, ni0, ni1, local_name, imported)
+                    rename_trait_refs(nd, ni0, ni1, local_name, imported)
                     if decl_owner(mem, cand2) >= 0 {
                         rename_ty(ty, ty0, ty1, orig_import, imported)
                         rename_ty(ty, ty0, ty1, local_name, imported)
@@ -1545,6 +1632,8 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
             } else if k == 4 {
                 note_decl(nd, mem, path, s, file)
             } else if k == 35 {
+                note_decl(nd, mem, path, s, file)
+            } else if k == NK_TRAIT() {
                 note_decl(nd, mem, path, s, file)
             }
             nd[s * 10 + 7] = -1

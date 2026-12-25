@@ -1,0 +1,18 @@
+# Module B: a trait also spelled `Pick`, but this one chooses the *smaller*
+# value.  Its internal name is `Pick$2`; module A's is `Pick$1`.
+pub trait Pick {
+    def pick(a: Self, b: Self) -> Self
+}
+
+impl Pick for int {
+    def pick(a: int, b: int) -> int {
+        if a > b {
+            return b
+        }
+        return a
+    }
+}
+
+pub def winner[T: Pick](a: T, b: T) -> T {
+    return T.pick(a, b)
+}

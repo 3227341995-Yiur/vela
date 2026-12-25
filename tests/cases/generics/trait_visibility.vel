@@ -1,0 +1,62 @@
+# `Choice` imported via `from` (the bound and the impl use the bare name), via
+# the module alias in a bound (`tp.Choice`), and via the alias in an impl head
+# (`impl tp.Choice for Weight`).  `Pair2` implements the from-imported trait.
+
+import trait_pub as tp
+from trait_pub import Choice, Boxed
+import trait_secret as sec
+
+def combine[T: Choice](a: T, b: T) -> T {
+    return T.choose(a, b)
+}
+
+def combine_q[T: tp.Choice](a: T, b: T) -> T {
+    return T.choose(a, b)
+}
+
+struct Pair2 {
+    a: int
+    b: int
+}
+
+impl Choice for Pair2 {
+    def choose(a: Pair2, b: Pair2) -> Pair2 {
+        return Pair2(a.a + b.a, a.b + b.b)
+    }
+}
+
+struct Weight {
+    n: int
+}
+
+impl tp.Choice for Weight {
+    def choose(a: Weight, b: Weight) -> Weight {
+        if a.n < b.n {
+            return b
+        }
+        return a
+    }
+}
+
+def main() -> None {
+    print(combine[int](4, 5))
+    print(combine_q[int](10, 20))
+
+    p1: Pair2 = Pair2(1, 2)
+    p2: Pair2 = Pair2(10, 20)
+    p3: Pair2 = combine[Pair2](p1, p2)
+    print(p3.a)
+    print(p3.b)
+
+    w1: Weight = Weight(4)
+    w2: Weight = Weight(9)
+    w3: Weight = combine_q[Weight](w1, w2)
+    print(w3.n)
+
+    b: Boxed[int] = Boxed[int](7)
+    print(b.value)
+
+    # trait_secret's `Secret` is private to that module, yet its public wrapper
+    # still works: the capability is exported without the trait name leaking.
+    print(sec.reveal_int(5))
+}

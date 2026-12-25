@@ -163,7 +163,7 @@ enum {
 #define VSHIM_NAME_CAP    256     /* an LLVM name: 255 bytes + NUL */
 #define VSHIM_PATH_CAP    1024    /* an output path: 1023 bytes + NUL */
 #define VSHIM_IR_CAP      65536   /* the whole-module IR dump */
-#define VSHIM_MAX_PARAMS  16      /* parameters in one signature */
+#define VSHIM_MAX_PARAMS  20      /* 16 user parameters + optional sret + closure env, with margin */
 
 /* --------------------------------------------------------- comparison kinds
  *
@@ -284,6 +284,11 @@ int64_t vshim_type_f64(int64_t module);   /* `float` */
 int64_t vshim_type_f32(int64_t module);   /* `f32`, the element of `Array[f32, N]` */
 int64_t vshim_type_ptr(int64_t module);   /* an opaque pointer, address space 0 */
 int64_t vshim_type_str(int64_t module);   /* `{ ptr, i64 }` -- the ABI type of `str` */
+/* The ABI byte size of a type in this module: a closure copies a captured
+ * value by value into its environment, and the copy needs the number of bytes
+ * the type actually occupies in the module's own data layout (a struct of a
+ * `bool` and an `i64` is not the sum of its fields). */
+int64_t vshim_type_size(int64_t module, int64_t type);
 
 /* A signature, built one parameter at a time; see design note 4 at the top of this
  * file.  `vshim_sig_finish` returns a function *type* handle, and consumes the
@@ -635,10 +640,16 @@ int32_t vshim_emit_object(int64_t module, vela_str path);
 /* The buffer's cap.  A working set that is larger than this is refused with
  * `VSHIM_ERR_TOO_LONG` rather than being allowed to grow without bound.
  *
- * It was 64 MiB until the generics pass (compiler/src/generics.vel) grew the
- * compiler's own module IR to about 67 MB: the cap is a refusal line, not a
- * target, so it moves with the program the compiler has to build -- 128 MiB
- * leaves room for the next slice while still bounding an accidental runaway. */
+ * It was 64 MiB.  Measured on this tree with tools/build.ps1: main's compiler
+ * (patterns + lambdas) emits a 58,183,641-byte module (it fits); adding the
+ * generics pass (compiler/src/generics.vel and its trait-namespace/pattern/
+ * lambda-clone support) brings the same module to 76,710,233 bytes, over the
+ * old cap by 9,601,369 bytes.  The cap is a refusal line, not a target, so it
+ * moves with the program the compiler has to build: 128 MiB is ~57.2% used by
+ * the merged compiler and leaves ~54.9 MB before the next refusal.  A larger
+ * cap does not hide growth -- the shim still refuses at the limit, the fixpoint
+ * size is printed by every build, and the numbers are pinned in
+ * docs/GENERICS.zh-CN.md (2.9). */
 #define VSHIM_BUF_MAX ((size_t)128 * 1024 * 1024)
 
 /* Empty the buffer.  Binary-safe and cheap: the allocation is kept, so a compiler

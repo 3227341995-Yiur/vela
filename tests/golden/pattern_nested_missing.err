@@ -1,0 +1,2 @@
+vela: type error: this match does not cover every value of enum 'Outer': its unguarded patterns are not exhaustive
+  at tests/cases/core/pattern_nested_missing.vel:17

@@ -119,9 +119,20 @@ def describe[T: Ordered + Show](x: T) -> str {
 - 泛型结构体也能带约束：`struct Holder[T: Ordered] { ... }`；`Holder[Point]`
   只有在有 `impl Ordered for Point` 时才合法。
 - 约束名必须是程序里声明过的 trait（即使模板从未被实例化也会检查名字）。
-- 跨模块：trait 名目前是程序内全局的简单名（模块加载器不改写 trait 名），
-  `import std.collections as coll` 后可以直接写 `impl Ordered for Score`。
-  `impl` 目标类型按模块重命名后的名字（`Point$2`）做 key，不会冲突。
+- **trait 是模块项**：与 `def`/`struct`/`enum` 一样，trait 声明在多文件程序里由
+  模块加载器改名为模块限定的内部名 `Trait$<file>`（单文件根程序保持原名；有
+  import 的根程序得到 `$0` 后缀），并在 loader 的声明表里登记 owner 文件与
+  `pub` 导出位。跨模块使用必须导入：
+  - `from geometry import Ordered`（可 `as` 别名）后，bound 和 impl 头可以写
+    `Ordered`（加载器把引用改写到 `Ordered$<file>`）；
+  - 或者 `import geometry as g` 后写 `impl g.Ordered for Point` /
+    `[T: g.Ordered]`（限定 trait 引用由加载器解析到同一内部名）。
+  私有 trait（声明前没有 `pub`）不能被其他模块导入或在 bound/impl 中限定使用：
+  `from` 导入报 `cannot import private trait '...'`，限定使用报
+  `cannot access private trait '...'`；未导入的模块 trait 按裸名不在 trait 表里
+  （`unknown trait`）。两个模块各自声明同名 trait 互不冲突（内部名 `Pick$1` /
+  `Pick$2`，见第 6 节的 `generics_trait_namespace`）。`impl` 目标类型按模块
+  重命名后的名字（`Point$2`）做 key，不会冲突。
 
 ### 1.4 在泛型体中调用约束操作：`T.method(...)`
 
@@ -161,7 +172,7 @@ LLVM 看到的是**同一棵单态化后的树**。
 
 ```
 lex → parse (模板语法、trait/impl、类型实参)
-    → loader (模块重命名、import 绑定)
+    → loader (模块重命名、import 绑定；trait 改名 Trait$file、trait 引用改写与可见性检查)
     → gen_expand:
         1. 收集模板 / trait / impl；把它们从顶层链摘除
         2. 校验所有模板的类型参数约束名（trait 必须存在）
@@ -194,8 +205,8 @@ lex → parse (模板语法、trait/impl、类型实参)
 
 泛型应用 `Box[int]` 与函数签名同构：应用记录之后紧跟 `nargs` 个记录，
 每个记录的 word 1 存一个实参类型下标；`ty_garg(ty, t, j)` 读取它们。
-类型池容量从 262144 words 扩到 1048576 words（131072 条记录），对应 135 处
-`Array[int, N]` 形参的机械替换。
+类型池容量从 262144 words 扩到 1048576 words（131072 条记录），对应全部
+`Array[int, N]` 形参的机械替换（合并 main 后也包括其新增函数）。
 
 **命名**（同时是实例缓存 key 与 impl 查找 key）：`gen_ty_key` 生成规范文本：
 
@@ -236,7 +247,8 @@ Fn$int$int$int         (int) -> int 的函数类型（实参里出现时）
 
 都在 `state.vel` 预留的 arena 区域（`MEM_GEN/IMP/IMPL/TRT/GINST/GIMPL`）：
 
-- `MEM_TRT`：trait 名、首个签名节点、方法数。
+- `MEM_TRT`：trait 的模块限定内部名（`Trait$<file>`；单文件根程序是原名）、
+  首个签名节点、方法数。
 - `MEM_IMPL`：(trait, type key, 方法数)，用于“是否存在 impl”和重复检查。
 - `MEM_IMP`：(trait, type key, method, 生成的顶层函数名)，用于 `T.op` 的静态分派。
 - `MEM_GEN`：泛型模板：声明节点、kind（1 函数 / 2 struct）、名字、tparam 链头。
@@ -246,6 +258,22 @@ Fn$int$int$int         (int) -> int 的函数类型（实参里出现时）
 `decl_record` 之外的方式不暴露给用户：`Trait$TypeKey$method`（如
 `Ordered$int$lt`、`Ordered$Box$int$lt`）。函数表/方法表不记录 impl 关系，
 后续阶段只需要普通函数。
+
+**trait 的命名空间与可见性**由模块加载器负责（`driver.vel`）：
+
+- `trait` 是顶层声明，与 `def`/`struct`/`enum` 走同一条改名规则：多文件程序里
+  改成 `Trait$<file>`；`note_decl` 把 (内部名, owner 文件, kind, `pub` 位) 记进
+  loader 的声明表，`decl_owner` / `decl_pub` 的同一套查询同时服务 trait。
+- 解析 trait 引用（bound 节点 word 1、impl 节点 word 1）有三个来源：本模块
+  声明（`rename_trait_refs` 跟着声明改名）、`from M import Trait [as T]`
+  （from-import 绑定后同样由 `rename_trait_refs` 改写，`decl_kind_name` 对
+  trait 报 "trait"）、以及 `import M as m` 的限定写法 `m.Trait`
+  （`resolve_qualified_traits` 对 bound 和 impl 头解析别名，检查 `decl_pub`）。
+- 私有 trait：`from` 导入报 `cannot import private trait '...'`；限定使用报
+  `cannot access private trait '...'`；没有导入时裸名不在 trait 表里，按
+  `unknown trait` 报错。同一 trait 名在不同模块互不冲突。
+- `from M import a.b`（点号模块路径）由 `at_from_import_shape` 识别；这既服务
+  `from std.collections import Ordered`，也让上面的 trait 导入在标准库上可用。
 
 ### 2.4 resolver 的两阶段 struct 注册
 
@@ -271,9 +299,16 @@ resolve/check。实例是对模板 AST 的**深克隆**（`gen_clone_expr/stmt/b
 
 - 函数/方法：参数、返回类型、局部绑定类型、字段类型都经过 `gen_subst_type`。
 - 支持克隆的表达式：字面量、名字、call、binop、unary、boolop、cmp、index、
-  attr、list、slice、await；语句：decl/assign、augassign、expr、return、
-  if/elif/else、while、for、break/continue/pass、match（arm 绑定、嵌套 if）、
-  unpack、defer/errdefer 标记。
+  attr、list、slice、await，以及 **lambda（kind 48）**：参数/返回类型与 lambda
+  的签名类型记录都做 T 替换（`gen_subst_type` 重建 fn 记录），低 6 位 flags
+  保留（bit 1 = 表达式体）；块体 lambda 的 return 清理链同样修正。
+- 语句：decl/assign、augassign、expr、return、if/elif/else、while、for、
+  break/continue/pass、match、unpack、defer/errdefer 标记。模板里的 match 使用
+  main 的 arm 布局（word 1 pattern 树、word 2 guard、word 4 body）：克隆递归
+  复制 pattern 树（`gen_clone_pattern`：47 wildcard / 49 pattern / 50
+  or-pattern，子模式与 or 分支的 nx 链逐节点复制）、guard 表达式和 body，
+  binding 链留给 resolver 重新计算；具体程序上的 `gen_mono_*` 也遍历 lambda
+  body 与 guard，lambda 内部的 `Box[int]` 这类应用随之改写。
 - `return` 的 defer/errdefer 清理链：见 2.6。
 - 未支持的构造（例如嵌套 def）给出明确的 `type error: ... not supported
   inside a generic body yet`，不会静默生成错代码。
@@ -317,16 +352,48 @@ resolver 只沿函数体链（以及 marker 的 block）走语句，所以克隆
 用触发处的行号。多个源文件时 `path_for_line`/`line_for_file` 按合并后的行号
 映射回原文件（与旧诊断一致）。
 
-### 2.9 自举
+### 2.9 自举、IR 体积与 VSHIM_BUF_MAX
 
 - 编译器源码本身不使用泛型语法（bootstrap seed 必须能编译它）；`generics.vel`
-  只用已有语言特性。
-- 本次切片让编译器自己的 LLVM IR 从约 52 MB 增到约 68.9 MB（`generics.vel`
-  的代码被编进编译器），超过 `runtime/vela_llvm_shim.h` 原先 64 MiB 的 IR
-  文本缓冲上限；`VSHIM_BUF_MAX` 提高到 128 MiB（常量注释记录原因）。
+  只用已有语言特性。合并 main 后编译器源码也不使用 lambda/pattern 新语法。
+- **`VSHIM_BUF_MAX` 64 → 128 MiB 的评估**（`runtime/vela_llvm_shim.h`）：
+  - main 691819c 的编译器（patterns + lambdas）自举 IR 是 **58,183,641 字节**，
+    低于 64 MiB = 67,108,864 字节，所以 main 自身不需要提高上限。
+  - 合并本分支后，同一 `build/compiler.vel` 的 IR 是 **76,710,233 字节**
+    （`tools/build.ps1` 的 fixpoint 实测），超过 64 MiB **9,601,369 字节**。
+    增长来自 `generics.vel`（~2000 行单态化/trait/克隆实现）被编进编译器、
+    trait 命名空间/可见性 pass，以及泛型 clone 对 main lambda/pattern AST 的
+    支持；它们都在编译器自身源码里，都会进 IR。
+  - 因此 128 MiB 对当前树是**必要的**（64 MiB 会在自举 emit-llvm 时被
+    `vshim_module_ir_buf` 拒绝），不是顺手放宽。128 MiB 的 57.2% 被使用，
+    还剩约 54.9 MB；常量注释与本节记录了测量值，`VSHIM_ERR_TOO_LONG` 仍会在
+    上限处拒绝，没有静默扩容。
 - `compiler/bootstrap/vela.c` 用 `build/old-emitter.exe emit-c build/compiler.vel`
-  重新生成（3.0 MB C），`tools/build.ps1` 重新走 C seed → stage2 → IR 不动点：
-  68,872,051 字节逐字节相同。
+  重新生成（1,677,438 字节 C；main 的 seed 为 1,656,193 字节）；`tools/build.ps1`
+  重新走 C seed → stage2 → IR 不动点：**76,710,233 字节逐字节相同**，
+  耗时约 114 秒，RESULT: ok。
+
+### 2.10 与 main（patterns + lambdas）合并
+
+- 合并基线：main 691819c（含 team/patterns、team/lambda、runtime intern 迁移）。
+- main 的 AST 新节点：46 unpack、47 wildcard、48 lambda、49 pattern、50
+  or-pattern；本分支的泛型节点从 47–51 改为 **56 tparam / 57 bound / 58 targ /
+  59 trait / 60 impl**（`state.vel` 的 `NK_*` 常量；`generics.vel`、parser、
+  loader、docs 全部引用常量）。泛型 flags 仍是 64（generic 声明）和 128
+  （trait 方法签名）；main 在 kind 48 lambda 的 word 6 高位移位存签名类型，
+  这两个 flag 只出现在 def/struct/enum 节点上，不冲突。
+- main 的 patterns（嵌套 pattern、or-pattern、guard、exhaustiveness）与 lambda
+  （闭包、thunk、`VSHIM_MAX_PARAMS=20`、24 字节函数值）代码全部保留；合并后
+  `-Filter lambda` 3/3、`-Filter pattern` 12/12 通过。
+- 类型表保持本分支的 8-word 记录：main 新增的函数签名/类型 helper 全部改为
+  `Array[int, 1048576]` 并走 `ty_*` helper（`driver.rename_ty` 等也处理 app/
+  arg/fn 记录）。
+- 泛型 clone/mono 适配 main：lambda（kind 48）的签名/参数/返回类型做 T 替换、
+  保留低 6 位 flags、克隆 body；match arm 用 main 布局（pattern 树/guard/
+  body），`gen_clone_pattern` 深克隆 47/49/50 树、guard 表达式，binding 链留给
+  resolver；`gen_mono_*` 遍历 lambda body/guard。新测试
+  `generics_patterns_lambda` 覆盖。
+- 标准库、文档、golden、seed、digest 按合并后的树重锁。
 
 ## 3. 诊断
 
@@ -423,6 +490,7 @@ def main() -> None {
 
 ```vela
 import std.collections as coll
+from std.collections import Ordered
 
 struct Score { n: int }
 impl Ordered for Score {
@@ -443,15 +511,19 @@ def main() -> None {
 }
 ```
 
-这个模块没有依赖、不导入别的模块；trait 名（`Ordered`）在程序里是简单名。
-`str` 没有语言级 `<`，所以没有给 `str` 写一个“假装字典序”的 `Ordered` 实现
-——测试里需要字符串实例时用 `len(a) < len(b)` 显式定义自己的 `impl`。
+这个模块没有依赖、不导入别的模块。`Ordered` 是 `std.collections` 的公开 trait：
+`import std.collections as coll` 只用于限定访问 `coll.Box` / `coll.max_of`；
+要在 root 里写 `impl Ordered for Score` 或约束 `[T: Ordered]`，需要
+`from std.collections import Ordered`（加载器把引用改写到 `Ordered$<file>`），
+或直接限定写 `impl coll.Ordered for Score` / `[T: coll.Ordered]`。`str` 没有
+语言级 `<`，所以没有给 `str` 写一个“假装字典序”的 `Ordered` 实现——测试里
+需要字符串实例时用 `len(a) < len(b)` 显式定义自己的 `impl`。
 
 ## 6. 测试与验证
 
-`tests/manifest.txt` 末尾新增 `# --- generics ---` 段，共 18 个检查：
+`tests/manifest.txt` 末尾的 `# --- generics ---` 段，共 23 个检查：
 
-- 5 个 `run`（LLVM 原生 + 解释器双跑，输出必须一致）：
+- 8 个 `run`（LLVM 原生 + 解释器双跑，输出必须一致）：
   - `generics_functions` — 约束函数、嵌套泛型调用、多类型参数、函数类型参数、
     `defer` 在泛型体中的克隆；
   - `generics_structs` — `Box[T]`/`Pair[A, B]`、`mut self` setter、工厂函数、
@@ -463,24 +535,41 @@ def main() -> None {
   - `generics_module_use` — 跨模块：`import genlib as g` 与
     `from genlib import Wrapper, best, Ranked`，模块内 trait/impl/泛型结构体/
     受约束函数。
-- 13 个 `refuse`（`check` 必须拒绝且诊断逐字匹配 golden）：
+  - `generics_trait_namespace` — 两个模块都声明 `Pick`（一个选大、一个选小）、
+    都 `impl Pick for int`；root 用 `a.winner[int]` / `b.winner[int]` 以及
+    `from trait_same_name_a import Pick as PickA`、
+    `from trait_same_name_b import Pick as PickB` 的约束分别实例化，证明两个
+    trait 是不同模块项（内部名 `Pick$1`/`Pick$2`），互不冲突。
+  - `generics_trait_visibility` — 公开 trait `Choice`：from-import 的约束与
+    `impl Choice for Pair2`、别名限定的约束 `[T: tp.Choice]` 与
+    `impl tp.Choice for Weight`、导入的泛型 struct `Boxed[int]`，以及私有 trait
+    `Secret` 经其模块的公开包装 `sec.reveal_int` 仍可用。
+  - `generics_patterns_lambda` — 泛型体内的 main 新特性：嵌套 pattern、
+    or-pattern、guard、wildcard 的 `match`（按 `T` 多次实例化，pattern 树和
+    guard 都每实例克隆）；返回捕获 `T` 值的 lambda、带 `T` 注解的表达式体/
+    块体 lambda、把具体 lambda 传给泛型函数 `apply_twice[int]`。解释器与
+    LLVM 原生输出一致。
+- 15 个 `refuse`（`check` 必须拒绝且诊断逐字匹配 golden）：
   `unsatisfied_bound`、`unknown_trait`、`trait_method_not_in_bound`、
   `trait_method_unconstrained`、`impl_missing_method`、`impl_extra_method`、
   `impl_wrong_return`、`impl_wrong_arity`、`missing_call_targs`、
   `wrong_targ_count`、`not_generic_call`、`generic_type_no_args`、
-  `duplicate_impl`。
+  `duplicate_impl`、`private_trait_import`（`from trait_secret import Secret`
+  被拒绝）、`private_trait_use`（`[T: sec.Secret]` 的限定使用被拒绝）。
 
 命令与结果（本次提交时）：
 
 ```
 tools\build.ps1 -Quiet                      # C seed → stage2 → IR fixpoint
-tests\run.ps1 -Filter generics -Quiet       # 18 passed, 0 failed
-tests\run.ps1 -Quiet                        # 全量；见提交说明/最终报告
+tests\run.ps1 -Filter generics -Quiet       # 23 passed, 0 failed
+tests\run.ps1 -Quiet                        # 全量；TBD_FULL_RESULT
+tests\run.ps1 -Filter lambda -Quiet         # 3 passed, 0 failed（main 特性保留）
+tests\run.ps1 -Filter pattern -Quiet        # 12 passed, 0 failed（main 特性保留）
 ```
 
-`tests/golden/digests.txt` 按惯例用 `tests\run.ps1 -UpdateDigests` 重新锁定
-（改动过的 compiler 源文件 `parser.vel`/`resolver.vel`/`state.vel`/`driver.vel`/
-`dump.vel` 的 lex/parse digest 必然变化；这是对源文件的正常重锁，不是放松）。
+`tests/golden/digests.txt` 已用 update-digests 机制重新锁定（合并 main 后
+compiler 源文件变化较大；这是对源文件的正常重锁，不是放松）。完整构建的
+IR 不动点结果见第 2.9 节。
 
 ## 7. 明确的缺口（不在本次切片内）
 
@@ -502,47 +591,53 @@ tests\run.ps1 -Quiet                        # 全量；见提交说明/最终报
 8. **泛型函数作为一等函数值**：没有实例化后的函数指针/闭包值；只支持直接
    `f[int](...)` 调用。`(T) -> T` 这样的函数**类型**参数本身是支持的
    （`apply[T](f: (T) -> T, x: T)`）。
-9. **泛型声明的可见性**：`pub trait` 被 parser 接受并记录位，但 trait 名
-   不做模块重命名/可见性检查；跨模块 trait 是程序内全局简单名（同一程序
-   两个同名 trait 会报 duplicate trait）。泛型 struct/def 的 `pub` 语义沿用
-   既有模块/隐私规则（克隆记录 owner 文件）。
-10. **impl 目标**：支持命名类型、泛型实例、模块重命名类型；数组/函数类型
+9. **impl 目标**：支持命名类型、泛型实例、模块重命名类型；数组/函数类型
     作为 impl 目标的路径没有测试覆盖（`gen_ty_key` 能拼出 key，但不作为
     已承诺特性）。
-11. **约束检查的时机**：模板未实例化时只校验约束名存在；缺失 impl 只在
+10. **约束检查的时机**：模板未实例化时只校验约束名存在；缺失 impl 只在
     实例化该模板时报告。trait 签名与 impl 的签名校验对所有 impl 都会做。
-12. **性能**：每个不同的类型实参列表产生一份克隆（单态化膨胀）；没有
+11. **性能**：每个不同的类型实参列表产生一份克隆（单态化膨胀）；没有
     跨编译单元/持久缓存。本次没有做优化。
-13. **资源上限**：类型池 131072 条记录（1048576 words）；模板 4096、impl
+12. **资源上限**：类型池 131072 条记录（1048576 words）；模板 4096、impl
     方法 4096、实例 4096、trait 1024（`state.vel`）。编译器 node/token 池
     未因本次变化而突破（自举源码不使用泛型；`gen_expand` 快路径返回）。
-14. **`parse` dump 的可读性**：`dump.vel` 的类型表部分已适配 8-word 记录并
-    会打印泛型应用；但 `trait`/`impl`/类型参数节点（kind 47–51）还没有专门
-    的 dump 分支，`vela parse` 会显示 `unknown-node-50/51`。这不影响
+13. **`parse` dump 的可读性**：`dump.vel` 的类型表部分已适配 8-word 记录并
+    会打印泛型应用；但 `trait`/`impl`/类型参数节点（kind 56–60）还没有专门
+    的 dump 分支，`vela parse` 会显示 `unknown-node-56`/`unknown-node-59`/
+    `unknown-node-60`。这不影响
     check/run/build；语法 digest 锁目前仍只覆盖既有文件，没有把泛型语法的
     dump 输出钉住。
+
+trait 的模块可见性原列在此处，已在合并 main 时实现并测试（见 1.3、2.3、
+第 6 节），不再是缺口。main 的 lambda（kind 48）、模式 arm 新布局（kind 47/
+49/50）、`unpack`（kind 46）在泛型体内也由克隆/单态化支持（第 2.5、2.10 节）。
 
 ## 8. 文件清单
 
 - `compiler/src/generics.vel`（新）：`gen_expand` 及全部模板收集、trait/impl
   处理、类型替换、AST 克隆、实例化、就地单态化、defer 修正、诊断。
 - `compiler/src/state.vel`：8-word 类型记录 helper、`MEM_GEN/...` 区域、
-  `NK_TPARAM/BOUND/TARG/TRAIT/IMPL` 常量。
+  `NK_TPARAM/BOUND/TARG/TRAIT/IMPL` 常量（值 56–60，避开 main 的 46–50）。
 - `compiler/src/parser.vel`：类型应用、`[T: A + B]` 类型参数、trait/impl
-  （上下文关键字）、`f[T](...)` 调用、trait 方法签名；`fstr`/async 合成的
-  call 节点补 `+4 = -1`（无类型实参的约定）。
+  （上下文关键字）、`f[T](...)` 调用、trait 方法签名、`parse_trait_ref`
+  （简单/限定 trait 名）、`impl_head_ahead`（`impl alias.Trait for T` 的形状
+  判定）、点号模块路径的 `from a.b import x`；`fstr`/async 合成的 call 节点补
+  `+4 = -1`（无类型实参的约定）。
 - `compiler/src/resolver.vel`：struct 两阶段注册（先名字后字段/方法）。
 - `compiler/src/driver.vel`：`rename_ty`/限定类型循环适配 8-word 记录与
-  应用记录；五个执行/检查模式在 resolve 前调用 `gen_expand`。
+  应用记录；trait 命名空间/可见性（`rename_trait_refs`、
+  `resolve_qualified_traits`、trait 的 `note_decl`/`decl_kind_name`、from-import
+  的 trait 改写）；五个执行/检查模式在 resolve 前调用 `gen_expand`。
 - `compiler/src/dump.vel`：类型转储适配 8-word 记录并打印应用。
 - `compiler/src/lexer.vel`：没有关键字变化（`trait`/`impl` 是上下文形式，
   仍是普通名字）。
-- `runtime/vela_llvm_shim.h`：`VSHIM_BUF_MAX` 64 MiB → 128 MiB。
+- `runtime/vela_llvm_shim.h`：`VSHIM_BUF_MAX` 64 MiB → 128 MiB（实测依据见
+  2.9；main 的 `VSHIM_MAX_PARAMS=20` 保留）。
 - `library/std/src/collections/mod.vel`（新）：`Ordered`、`Box[T]`、`Pair[A,B]`、
   `max_of`、`min_of`、`identity`。
 - `tools/link-compiler.vel`：加入 `generics.vel` 为第 3 个 part（part_count 11）。
 - `compiler/bootstrap/vela.c`：用 old-emitter 重新生成的自举快照。
-- `tests/cases/generics/*.vel`、`tests/cases/generics/check_cases/*.vel`、
+- `tests/cases/generics/*.vel`（含模块 helper）、`tests/cases/generics/check_cases/*.vel`、
   `tests/golden/generics_*.out/.err`、`tests/manifest.txt`、`tests/golden/digests.txt`。
 - `docs/GENERICS.zh-CN.md`（本文）、`docs/TYPE_SYSTEM_AUDIT.zh-CN.md`、
   `docs/ARCHITECTURE.zh-CN.md` 的状态更新。
@@ -564,5 +659,6 @@ tests\run.ps1 -Quiet                        # 全量；见提交说明/最终报
   的 `Vec`（Vela 的 struct 不能有数组字段，且没有堆分配的通用元素存储），
   growable 集合仍是后续工作，本文不声称完成。
 
-其余审计条款（闭包、迭代器、Result/`?`、所有权/借用、Send/Sync、FFI）不受
-本次改动影响，仍是未完成。
+其余审计条款（闭包、迭代器、Result/`?`、所有权/借用等）由 main 上其它分支的
+合入继续推进；合并后本分支保留并回归验证了 main 的 lambda（3/3）与
+patterns（12/12），没有把它们算作本分支的新能力。
