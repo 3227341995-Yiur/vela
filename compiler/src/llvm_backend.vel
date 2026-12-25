@@ -2337,6 +2337,74 @@ def ll_reserve_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576]
         ll_reserve_expr(lg, nd, ty, flt, src, path, mem, vm, slots, lit, nd[e * 10 + 3])
         return
     }
+    if k == 52 {
+        # the value a conditional expression selects is stored into this slot by
+        # whichever arm runs and loaded (or, for an aggregate/str, addressed) at
+        # the join.  One slot per node in the entry block, reused by every
+        # iteration of an enclosing loop.
+        rp: int = expr_packed(nd, ty, mem, vm, nd[e * 10 + 1])
+        rk: int = unpack_kind(rp)
+        if lit[e] == 0 {
+            if rk == K_STR() {
+                lit[e] = ll_ck(lg, "a slot for a conditional string",
+                               vshim_build_alloca(lg.m, lg.t_str, 8))
+            } else if rk == K_ST() or rk == K_ENUM() {
+                et: int = ll_type_of_st(lg, mem, vm, lit, path, nd_line(nd, e),
+                                        rk, unpack_len(rp))
+                if et == 0 {
+                    trap(path, nd_line(nd, e),
+                         "this conditional expression's type has no IR spelling in the LLVM back end")
+                }
+                lit[e] = ll_ck(lg, "a slot for a conditional aggregate",
+                               vshim_build_alloca(lg.m, et, 8))
+            } else {
+                if is_array(rk) or rk == K_NONE() or rk == K_BAD() {
+                    trap(path, nd_line(nd, e),
+                         "a conditional expression of this value kind is not compiled by the LLVM back end")
+                }
+                vt: int = ll_type_of(lg, rk)
+                if vt == 0 {
+                    trap(path, nd_line(nd, e),
+                         "a conditional expression's value kind has no IR spelling in the LLVM back end")
+                }
+                lit[e] = ll_ck(lg, "a slot for a conditional value",
+                               vshim_build_alloca(lg.m, vt, 8))
+            }
+        }
+        ll_reserve_expr(lg, nd, ty, flt, src, path, mem, vm, slots, lit,
+                        nd[e * 10 + 1])
+        ll_reserve_expr(lg, nd, ty, flt, src, path, mem, vm, slots, lit,
+                        nd[e * 10 + 2])
+        ll_reserve_expr(lg, nd, ty, flt, src, path, mem, vm, slots, lit,
+                        nd[e * 10 + 3])
+        return
+    }
+    if k == 53 {
+        # the chain's boolean result, plus one i1 slot for every link that
+        # compares two strings (ll_streq writes through a slot).  A link node is
+        # a node of its own, so its lit entry is free for that scratch.
+        if lit[e] == 0 {
+            lit[e] = ll_ck(lg, "a slot for a comparison chain",
+                           vshim_build_alloca(lg.m, lg.t_i1, 1))
+        }
+        ll_reserve_expr(lg, nd, ty, flt, src, path, mem, vm, slots, lit,
+                        nd[e * 10 + 1])
+        mut pn49: int = nd[e * 10 + 1]
+        mut l49: int = nd[e * 10 + 2]
+        while l49 > 0 {
+            rn49: int = nd[l49 * 10 + 2]
+            if expr_kind(nd, ty, mem, vm, pn49) == K_STR() or expr_kind(nd, ty, mem, vm, rn49) == K_STR() {
+                if lit[l49] == 0 {
+                    lit[l49] = ll_ck(lg, "a slot for a chained string comparison",
+                                     vshim_build_alloca(lg.m, lg.t_i1, 1))
+                }
+            }
+            ll_reserve_expr(lg, nd, ty, flt, src, path, mem, vm, slots, lit, rn49)
+            pn49 = rn49
+            l49 = nd_nx(nd, l49)
+        }
+        return
+    }
     if k == 31 {
         if expr_kind(nd, ty, mem, vm, nd[e * 10 + 1]) == K_STR() {
             # `s[i]` is a str, so it comes back through a hidden pointer like any
@@ -4553,34 +4621,25 @@ def ll_call4(lg: LG, fn: int, x0: int, x1: int, x2: int, x3: int) -> int {
     return ll_call_n(lg, fn, a, 4)
 }
 
-def ll_cmp(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
-           flt: Array[float, 262144], src: str, path: str,
-           mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-           slotkind: Array[int, 4096], lit: Array[int, 132096],
-           fns: Array[int, 8192], e: int) -> int {
-    op: int = nd[e * 10 + 1]
-    line: int = nd_line(nd, e)
-    lk: int = expr_kind(nd, ty, mem, vm, nd[e * 10 + 2])
+def ll_cmp_vals(mut lg: LG, op: int, lk: int, a: int, rk: int, b: int,
+                scratch: int, path: str, line: int) -> int {
+    # A Vela `str` is a slice, so equality compares lengths then bytes.
+    # `ll_streq` emits that directly: the integer comparisons and the UCRT
+    # `memcmp` call are instructions/calls in the program, and there is no
+    # `vela_llvm_str_eq` language-runtime entry point.  `!=` is the result
+    # negated with `icmp eq` and a `false`.  `scratch` is the i1 slot the
+    # equality result goes through: the comparison node's own slot, or a link
+    # node's when this comparison is one link of a chain.
     if lk == K_STR() {
-        # A Vela `str` is a slice, so equality compares lengths then bytes.
-        # `ll_streq` emits that directly: the integer comparisons and the UCRT
-        # `memcmp` call are instructions/calls in the program, and there is no
-        # `vela_llvm_str_eq` language-runtime entry point.  `!=` is the result
-        # negated with `icmp eq` and a `false`.
         if op != 22 and op != 23 {
             trap(path, line,
                  "only `==` and `!=` compare two `str` values, and this operator is neither")
         }
-        a: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
-                         lit, fns, nd[e * 10 + 2])
-        b: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
-                         lit, fns, nd[e * 10 + 3])
-        dst: int = lit[e]
-        if dst == 0 {
+        if scratch == 0 {
             trap(path, line,
                  "this string comparison was never given an entry-block result slot")
         }
-        eq: int = ll_streq(lg, dst, a, b)
+        eq: int = ll_streq(lg, scratch, a, b)
         if op == 22 {
             return eq
         }
@@ -4594,20 +4653,14 @@ def ll_cmp(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
         # either side is a NaN.  A `str`-free float comparison has no runtime
         # symbol to call -- it is one instruction, and a `vela_llvm_fcmp` would be
         # a second place for the same rule to live.
-        a2: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
-                          lit, fns, nd[e * 10 + 2])
-        b2: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
-                          lit, fns, nd[e * 10 + 3])
-        if op == 22 { return ll_ck(lg, "a float comparison", vshim_build_fcmp(lg.m, 0, a2, b2)) }
-        if op == 23 { return ll_ck(lg, "a float comparison", vshim_build_fcmp(lg.m, 1, a2, b2)) }
-        if op == 6 { return ll_ck(lg, "a float comparison", vshim_build_fcmp(lg.m, 2, a2, b2)) }
-        if op == 24 { return ll_ck(lg, "a float comparison", vshim_build_fcmp(lg.m, 3, a2, b2)) }
-        if op == 7 { return ll_ck(lg, "a float comparison", vshim_build_fcmp(lg.m, 4, a2, b2)) }
-        if op == 25 { return ll_ck(lg, "a float comparison", vshim_build_fcmp(lg.m, 5, a2, b2)) }
+        if op == 22 { return ll_ck(lg, "a float comparison", vshim_build_fcmp(lg.m, 0, a, b)) }
+        if op == 23 { return ll_ck(lg, "a float comparison", vshim_build_fcmp(lg.m, 1, a, b)) }
+        if op == 6 { return ll_ck(lg, "a float comparison", vshim_build_fcmp(lg.m, 2, a, b)) }
+        if op == 24 { return ll_ck(lg, "a float comparison", vshim_build_fcmp(lg.m, 3, a, b)) }
+        if op == 7 { return ll_ck(lg, "a float comparison", vshim_build_fcmp(lg.m, 4, a, b)) }
+        if op == 25 { return ll_ck(lg, "a float comparison", vshim_build_fcmp(lg.m, 5, a, b)) }
         trap(path, line, "this comparison has no float predicate here")
     }
-    a: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, nd[e * 10 + 2])
-    b: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, nd[e * 10 + 3])
     # Each operand is widened by *its own* kind before the comparison, which is what C
     # does implicitly and what LLVM needs explicitly: `icmp` takes two operands of one
     # type, so `b == 5` with `b: u8` is `i8` against `i64` without this -- and the shim
@@ -4616,7 +4669,7 @@ def ll_cmp(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
     # zero/sign extension the arithmetic and `print` already use, so the two back ends
     # compare the same values.
     aw: int = ll_wide(lg, lk, a)
-    bw: int = ll_wide(lg, expr_kind(nd, ty, mem, vm, nd[e * 10 + 3]), b)
+    bw: int = ll_wide(lg, rk, b)
     # `vshim_build_icmp`'s predicate is a C `int`, spelled `i32` on this side,
     # and Vela has no cast: an `int` *constant* that fits crosses the boundary
     # and a computed `int` does not (`check.vel`, `ck_extern_arg`).  So each
@@ -4631,6 +4684,168 @@ def ll_cmp(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
     if op == 25 { return ll_ck(lg, "a comparison", vshim_build_icmp(lg.m, 5, aw, bw)) }
     trap(path, line, "this comparison has no LLVM predicate yet")
     return 0
+}
+
+def ll_cmp(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
+           flt: Array[float, 262144], src: str, path: str,
+           mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
+           slotkind: Array[int, 4096], lit: Array[int, 132096],
+           fns: Array[int, 8192], e: int) -> int {
+    op: int = nd[e * 10 + 1]
+    line: int = nd_line(nd, e)
+    ln: int = nd[e * 10 + 2]
+    rn: int = nd[e * 10 + 3]
+    lk: int = expr_kind(nd, ty, mem, vm, ln)
+    rk: int = expr_kind(nd, ty, mem, vm, rn)
+    if lk == K_STR() and op != 22 and op != 23 {
+        trap(path, line,
+             "only `==` and `!=` compare two `str` values, and this operator is neither")
+    }
+    a: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                     lit, fns, ln)
+    b: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                     lit, fns, rn)
+    return ll_cmp_vals(lg, op, lk, a, rk, b, lit[e], path, line)
+}
+
+# `a < b < c`: the first operand is evaluated once; every later operand is
+# evaluated inside the block that is only reached when all previous tests held.
+# The chain's result slot starts false and is written with the last comparison
+# only on the path that reaches it, so a false link branches straight to the
+# exit (short circuit) and the middle operand is an SSA value used by both
+# comparisons rather than a re-evaluation of its expression.
+def ll_cmp_chain(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
+                 flt: Array[float, 262144], src: str, path: str,
+                 mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
+                 slotkind: Array[int, 4096], lit: Array[int, 132096],
+                 fns: Array[int, 8192], e: int) -> int {
+    line: int = nd_line(nd, e)
+    dst: int = lit[e]
+    if dst == 0 {
+        trap(path, line,
+             "this comparison chain was never given a result slot in the entry block")
+    }
+    zero: int = ll_ck(lg, "a false", vshim_const_bool(lg.m, False))
+    ll_ckst(lg, "initialising a comparison chain",
+            vshim_build_store(lg.m, zero, dst))
+    first: int = nd[e * 10 + 1]
+    mut prev: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                            lit, fns, first)
+    mut lk: int = expr_kind(nd, ty, mem, vm, first)
+    mut here0: int = lg.cur
+    exitb: int = ll_new(lg, "cmpchain-exit")
+    ll_at(lg, here0, "positioning the builder at the first chain link")
+    mut link: int = nd[e * 10 + 2]
+    while link > 0 {
+        op: int = nd[link * 10 + 1]
+        rhs: int = nd[link * 10 + 2]
+        rk: int = expr_kind(nd, ty, mem, vm, rhs)
+        rv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                          lit, fns, rhs)
+        cond: int = ll_cmp_vals(lg, op, lk, prev, rk, rv, lit[link], path,
+                                nd_line(nd, link))
+        nxt: int = nd_nx(nd, link)
+        if nxt > 0 {
+            here: int = lg.cur
+            cont: int = ll_new(lg, "cmpchain-next")
+            ll_at(lg, here, "positioning the builder at the next chain link")
+            ll_cbr(lg, cond, cont, exitb)
+            ll_at(lg, cont, "positioning the builder in the next chain link")
+        } else {
+            ll_ckst(lg, "storing the last comparison",
+                    vshim_build_store(lg.m, cond, dst))
+            ll_br(lg, exitb)
+        }
+        prev = rv
+        lk = rk
+        link = nxt
+    }
+    ll_at(lg, exitb, "positioning the builder after the comparison chain")
+    return ll_ck(lg, "loading a comparison chain's result",
+                 vshim_build_load(lg.m, lg.t_i1, dst))
+}
+
+# `a if cond else b`: the condition is evaluated once, then only the chosen arm
+# runs.  The two arms both store their value into one entry-block slot of the
+# arm's type; a scalar is loaded back at the join, while a str/struct/enum --
+# whose value is the address of its storage in this back end -- is the slot
+# itself.  The arms are required by the checker to have the same type, so the
+# slot is exactly one arm's type and a store never needs a conversion.
+def ll_ifexpr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
+              flt: Array[float, 262144], src: str, path: str,
+              mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
+              slotkind: Array[int, 4096], lit: Array[int, 132096],
+              fns: Array[int, 8192], e: int) -> int {
+    line: int = nd_line(nd, e)
+    dst: int = lit[e]
+    if dst == 0 {
+        trap(path, line,
+             "this conditional expression was never given a result slot in the entry block")
+    }
+    tn: int = nd[e * 10 + 1]
+    cn: int = nd[e * 10 + 2]
+    en: int = nd[e * 10 + 3]
+    rp: int = expr_packed(nd, ty, mem, vm, tn)
+    rk: int = unpack_kind(rp)
+    mut rt: int = 0
+    mut agg: int = 0
+    if rk == K_STR() {
+        rt = lg.t_str
+        agg = 1
+    } else if rk == K_ST() or rk == K_ENUM() {
+        rt = ll_type_of_st(lg, mem, vm, lit, path, line, rk, unpack_len(rp))
+        agg = 1
+    } else {
+        rt = ll_type_of(lg, rk)
+    }
+    if rt == 0 {
+        trap(path, line,
+             "this conditional expression's value kind has no IR spelling in the LLVM back end")
+    }
+    cond: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                        lit, fns, cn)
+    here: int = lg.cur
+    thenb: int = ll_new(lg, "ifexpr-then")
+    elseb: int = ll_new(lg, "ifexpr-else")
+    join: int = ll_new(lg, "ifexpr-join")
+    ll_at(lg, here, "positioning the builder at the conditional expression")
+    ll_cbr(lg, cond, thenb, elseb)
+    ll_at(lg, thenb, "positioning the builder in the conditional expression's then arm")
+    va: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
+                      fns, tn)
+    if agg == 1 {
+        sav: int = ll_ck(lg, "loading a selected value",
+                         vshim_build_load(lg.m, rt, va))
+        ll_ckst(lg, "storing the then arm",
+                vshim_build_store(lg.m, sav, dst))
+    } else {
+        ll_ckst(lg, "storing the then arm",
+                vshim_build_store(lg.m, va, dst))
+    }
+    if lg.term == 0 {
+        ll_br(lg, join)
+    }
+    ll_at(lg, elseb, "positioning the builder in the conditional expression's else arm")
+    vb: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
+                      fns, en)
+    if agg == 1 {
+        sbv: int = ll_ck(lg, "loading a selected value",
+                         vshim_build_load(lg.m, rt, vb))
+        ll_ckst(lg, "storing the else arm",
+                vshim_build_store(lg.m, sbv, dst))
+    } else {
+        ll_ckst(lg, "storing the else arm",
+                vshim_build_store(lg.m, vb, dst))
+    }
+    if lg.term == 0 {
+        ll_br(lg, join)
+    }
+    ll_at(lg, join, "positioning the builder after the conditional expression")
+    if agg == 1 {
+        return dst
+    }
+    return ll_ck(lg, "loading a selected value",
+                 vshim_build_load(lg.m, rt, dst))
 }
 
 def ll_unary(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
@@ -6098,6 +6313,14 @@ def ll_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
     if k == 30 {
         return ll_cmp(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
                       lit, fns, e)
+    }
+    if k == 52 {
+        return ll_ifexpr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                         lit, fns, e)
+    }
+    if k == 53 {
+        return ll_cmp_chain(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                            lit, fns, e)
     }
     if k == 31 {
         if expr_kind(nd, ty, mem, vm, nd[e * 10 + 1]) == K_STR() {

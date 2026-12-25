@@ -792,6 +792,31 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 1048576],
         d_node(src, nd, ty, flt, nd[n * 10 + 3], depth + 1)
         return
     }
+    if k == 52 {
+        d_indent(depth)
+        emit_str("ifexpr")
+        emit_nl()
+        d_node(src, nd, ty, flt, nd[n * 10 + 1], depth + 1)
+        d_node(src, nd, ty, flt, nd[n * 10 + 2], depth + 1)
+        d_node(src, nd, ty, flt, nd[n * 10 + 3], depth + 1)
+        return
+    }
+    if k == 53 {
+        d_indent(depth)
+        emit_str("cmpchain")
+        emit_nl()
+        d_node(src, nd, ty, flt, nd[n * 10 + 1], depth + 1)
+        mut l: int = nd[n * 10 + 2]
+        while l > 0 {
+            d_indent(depth + 1)
+            emit_str("cmp op=")
+            emit_str(op_name(nd[l * 10 + 1]))
+            emit_nl()
+            d_node(src, nd, ty, flt, nd[l * 10 + 2], depth + 2)
+            l = nd_nx(nd, l)
+        }
+        return
+    }
     if k == 31 {
         d_indent(depth)
         emit_str("index")

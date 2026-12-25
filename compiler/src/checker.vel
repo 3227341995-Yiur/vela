@@ -420,13 +420,17 @@ def ck_fits_kind(v: int, k: int) -> bool {
     return True
 }
 
-def ck_adapt_pair(nd: Array[int, 1310720], e: int, lt: int, rt: int) -> bool {
+# The literal-fit rule for a pair of expression nodes whose kinds are lt and rt.
+# It is the same question for a binary operator (`ck_adapt_pair` below) and for
+# one link of a comparison chain, where the left operand is the previous link's
+# rhs and may be any node shape -- which is why the nodes, not a binary node,
+# are the parameters.
+def ck_adapt_expr_pair(nd: Array[int, 1310720], l: int, r: int, lt: int,
+                       rt: int) -> bool {
     if lt == rt {
         return True
     }
     if ck_is_int_kind(lt) and ck_is_int_kind(rt) {
-        l: int = nd[e * 10 + 2]
-        r: int = nd[e * 10 + 3]
         if nd_kind(nd, l) == 20 {
             if ck_fits_kind(nd[l * 10 + 1], rt) {
                 return True
@@ -439,6 +443,10 @@ def ck_adapt_pair(nd: Array[int, 1310720], e: int, lt: int, rt: int) -> bool {
         }
     }
     return False
+}
+
+def ck_adapt_pair(nd: Array[int, 1310720], e: int, lt: int, rt: int) -> bool {
+    return ck_adapt_expr_pair(nd, nd[e * 10 + 2], nd[e * 10 + 3], lt, rt)
 }
 
 def ck_op_text(op: int) -> str {
@@ -727,6 +735,17 @@ def ck_etype(nd: Array[int, 1310720], mut mem: Array[int, 3741696], vm: VM,
     if k == 30 {
         return K_BOOL()
     }
+    if k == 53 {
+        return K_BOOL()
+    }
+    if k == 52 {
+        # the arms are required to have the same type, so the then-arm's answer
+        # is the conditional expression's answer; a struct/enum name answers
+        # K_BAD here exactly as it does elsewhere (this function names bare
+        # kinds only), and the binding rule then has no opinion rather than a
+        # wrong one.
+        return ck_etype(nd, mem, vm, nd[e * 10 + 1])
+    }
     if k == 31 {
         base: int = ck_etype(nd, mem, vm, nd[e * 10 + 1])
         if base == K_STR() {
@@ -878,12 +897,16 @@ def ck_unary(nd: Array[int, 1310720], mem: Array[int, 3741696], path: str,
 # `ck_adapt_pair` is consulted first for a mismatch, so the one implicit
 # conversion Vela has still works here: `b == 3` for a `u8 b` is a comparison
 # against a literal that fits, not a mixture of kinds.
-def ck_compare(nd: Array[int, 1310720], mem: Array[int, 3741696], path: str,
-               vm: VM, e: int) -> None {
-    op: int = nd[e * 10 + 1]
-    line: int = nd_line(nd, e)
-    lt: int = ck_etype(nd, mem, vm, nd[e * 10 + 2])
-    rt: int = ck_etype(nd, mem, vm, nd[e * 10 + 3])
+# One comparison's rule, given its two operand nodes and its operator.  A
+# binary comparison node and every link of a `a < b < c` chain go through this
+# one function, so the chain cannot accept a pair the single operator refuses:
+# the middle operand of the chain is the *same node* as both the rhs of link 1
+# and the lhs of link 2.
+def ck_compare_pair(nd: Array[int, 1310720], mem: Array[int, 3741696],
+                    path: str, vm: VM, op: int, lhs: int, rhs: int,
+                    line: int) -> None {
+    lt: int = ck_etype(nd, mem, vm, lhs)
+    rt: int = ck_etype(nd, mem, vm, rhs)
     if not ck_is_scalar_kind(lt) or not ck_is_scalar_kind(rt) {
         return
     }
@@ -897,7 +920,7 @@ def ck_compare(nd: Array[int, 1310720], mem: Array[int, 3741696], path: str,
         return
     }
     if lt != rt {
-        if ck_adapt_pair(nd, e, lt, rt) {
+        if ck_adapt_expr_pair(nd, lhs, rhs, lt, rt) {
             return
         }
         ck_type(path, line, ck_op_msg(ck_op_pre(op), " mixes ", lt, rt))
@@ -911,6 +934,12 @@ def ck_compare(nd: Array[int, 1310720], mem: Array[int, 3741696], path: str,
     }
     ck_type(path, line,
             ck_op_msg(ck_op_pre(op), " cannot be applied to ", lt, rt))
+}
+
+def ck_compare(nd: Array[int, 1310720], mem: Array[int, 3741696], path: str,
+               vm: VM, e: int) -> None {
+    ck_compare_pair(nd, mem, path, vm, nd[e * 10 + 1], nd[e * 10 + 2],
+                    nd[e * 10 + 3], nd_line(nd, e))
 }
 
 # ------------------------------------------------------------- member access
@@ -2295,6 +2324,12 @@ def ck_cond_kind(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
     if k == 30 {
         return K_BOOL()
     }
+    if k == 53 {
+        return K_BOOL()
+    }
+    if k == 52 {
+        return ck_cond_kind(nd, mem, vm, nd[e * 10 + 1])
+    }
     if k == 29 {
         return K_BOOL()
     }
@@ -2658,6 +2693,57 @@ def ck_expr(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         ck_expr(nd, mem, path, vm, nd[e * 10 + 2])
         ck_expr(nd, mem, path, vm, nd[e * 10 + 3])
         ck_compare(nd, mem, path, vm, e)
+        return
+    }
+    if k == 52 {
+        # `a if cond else b`.  The condition follows the same rule as an `if`
+        # statement's, the arms are walked first so a bad subexpression is
+        # reported where it is written, and both arms must have the same full
+        # type: there is no implicit join in Vela, and the back ends lower a
+        # conditional into one result slot of that type.  Arrays are refused by
+        # name -- a Vela 0.1 array value is only reachable through a named
+        # binding, so the LLVM backend has no value form for the two arms to
+        # choose between.
+        thenx: int = nd[e * 10 + 1]
+        condx: int = nd[e * 10 + 2]
+        elsex: int = nd[e * 10 + 3]
+        ck_expr(nd, mem, path, vm, thenx)
+        ck_expr(nd, mem, path, vm, condx)
+        ck_expr(nd, mem, path, vm, elsex)
+        kc: int = ck_cond_kind(nd, mem, vm, condx)
+        if kc != K_BAD() and kc != K_BOOL() {
+            ck_type(path, nd_line(nd, condx),
+                    f"{"'if' condition must be bool, got "}{ck_kind_name(kc)}{""}")
+        }
+        p1: int = ck_packed_of(nd, mem, vm, thenx)
+        p2: int = ck_packed_of(nd, mem, vm, elsex)
+        if p1 != 0 and p2 != 0 {
+            if p1 != p2 {
+                ck_type(path, nd_line(nd, e),
+                        f"{"the two branches of a conditional expression have different types: "}{ck_spell_ck(p1)}{" and "}{ck_spell_ck(p2)}")
+                return
+            }
+            if ck_is_array_ck(p1) {
+                ck_type(path, nd_line(nd, e),
+                        "a conditional expression cannot have an array value in Vela 0.1: an array is reached through a named binding")
+            }
+        }
+        return
+    }
+    if k == 53 {
+        # `a < b < c`: every operand is checked once, and every adjacent pair
+        # is checked by the same rule as the corresponding binary comparison.
+        mut prev: int = nd[e * 10 + 1]
+        ck_expr(nd, mem, path, vm, prev)
+        mut l: int = nd[e * 10 + 2]
+        while l > 0 {
+            rhs: int = nd[l * 10 + 2]
+            ck_expr(nd, mem, path, vm, rhs)
+            ck_compare_pair(nd, mem, path, vm, nd[l * 10 + 1], prev, rhs,
+                            nd_line(nd, l))
+            prev = rhs
+            l = nd_nx(nd, l)
+        }
         return
     }
     if k == 32 {
@@ -3391,6 +3477,42 @@ def ck_own_expr(nd: Array[int, 1310720], ty: Array[int, 1048576],
             }
             c = cap_get(mem, c, CAP_NEXT())
         }
+        return
+    }
+    if k == 51 {
+        # `expr?`: the operand is evaluated and its payload is produced; the
+        # operand must still be walked so a moved binding or a lambda capture
+        # inside it is seen.
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], nlocal, consume)
+        return
+    }
+    if k == 52 {
+        # `then if cond else other` (a=then, b=cond, c=else): only one arm
+        # runs, so snapshot/restore/merge exactly like an `if` statement.
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], nlocal, 0)
+        base1: int = own_snap(mem, nlocal)
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], nlocal, consume)
+        base2: int = own_snap(mem, nlocal)
+        own_restore(mem, nlocal, base1)
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 3], nlocal, consume)
+        own_merge(mem, nlocal, base2)
+        own_drop(mem, nlocal)
+        own_drop(mem, nlocal)
+        return
+    }
+    if k == 53 {
+        # Chained comparison (a=first operand, b=first link, links via nx):
+        # every operand is read, including the rhs of every kind-54 link.
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], nlocal, 0)
+        mut lk: int = nd[e * 10 + 2]
+        while lk > 0 {
+            ck_own_expr(nd, ty, mem, path, vm, nd[lk * 10 + 2], nlocal, 0)
+            lk = nd_nx(nd, lk)
+        }
+        return
+    }
+    if k == 54 {
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], nlocal, 0)
         return
     }
     if k == 25 {
@@ -4168,6 +4290,65 @@ def ck_arg_kind(nd: Array[int, 1310720], mut mem: Array[int, 3741696], vm: VM,
     }
     f: int = nt_get(mem, callee, NT_VAL())
     return unpack_kind(nt_get(mem, ft_get(mem, f, FT_DEF()), NT_TY()))
+}
+
+# The packed kind of an expression, as far as this pass can name it without the
+# type pool: literals, locals, calls and conditional expressions.  0 means "no
+# opinion".  It is what the conditional-expression rule compares, because
+# "both arms have the same type" has to see the full word -- two different
+# structs both look like K_ST and two different arrays both look like K_AX.
+def ck_packed_of(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
+                 vm: VM, e: int) -> int {
+    if e <= 0 {
+        return 0
+    }
+    k: int = nd_kind(nd, e)
+    if k == 20 { return K_INT() }
+    if k == 21 { return K_FLT() }
+    if k == 22 { return K_STR() }
+    if k == 23 { return K_BOOL() }
+    if k == 24 { return K_NONE() }
+    if k == 52 { return ck_packed_of(nd, mem, vm, nd[e * 10 + 1]) }
+    if k == 25 {
+        i: int = ck_bound(mem, vm, nd[e * 10 + 1])
+        if i < 0 {
+            return 0
+        }
+        mut p: int = ck_kind_of_ck(sc_ckind(mem, i))
+        if unpack_kind(p) == K_AX() {
+            # an Array[S, N]'s element row is the scope shape, exactly the word
+            # `type_packed` puts above the length bits for other expressions.
+            p = pack_elem_sid(p, sc_shape(mem, i))
+        }
+        return p
+    }
+    if k == 26 {
+        callee: int = nd[e * 10 + 1]
+        if nd_kind(nd, callee) == 25 {
+            sk: int = nt_get(mem, callee, NT_SYM())
+            sv: int = nt_get(mem, callee, NT_VAL())
+            if sk == SYM_FUNC() {
+                return nt_get(mem, ft_get(mem, sv, FT_DEF()), NT_TY())
+            }
+            if sk == SYM_STRUCT() {
+                return pack_kind(K_ST(), sv)
+            }
+            if sk == SYM_VARIANT() {
+                return pack_kind(K_ENUM(),
+                                 enb_get(mem, vrb_get(mem, sv, VRB_ENUM()),
+                                         ENB_SID()))
+            }
+            if sk == SYM_BUILTIN() {
+                return ck_builtin_kind(sv)
+            }
+        }
+        return 0
+    }
+    ak: int = ck_arg_kind(nd, mem, vm, e)
+    if ak != K_BAD() {
+        return ak
+    }
+    return 0
 }
 
 # Declarations first, once, before any body is walked: the verdict must not

@@ -1088,6 +1088,46 @@ def gen_clone_expr(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
         nd[nc * 10 + 1] = gen_clone_expr(nd, ty, mem, path, cx, nd[e * 10 + 1], tpl, pnames, ptypes, np)
         return nc
     }
+    if k == 52 {
+        # conditional expression `then if cond else other`: word 1 then,
+        # word 2 cond, word 3 else.
+        nc = new_node(nd, cx, 52, line)
+        nd[nc * 10 + 1] = gen_clone_expr(nd, ty, mem, path, cx, nd[e * 10 + 1], tpl, pnames, ptypes, np)
+        nd[nc * 10 + 2] = gen_clone_expr(nd, ty, mem, path, cx, nd[e * 10 + 2], tpl, pnames, ptypes, np)
+        nd[nc * 10 + 3] = gen_clone_expr(nd, ty, mem, path, cx, nd[e * 10 + 3], tpl, pnames, ptypes, np)
+        return nc
+    }
+    if k == 53 {
+        # chained comparison `a < b < c`: word 1 first operand, word 2 first
+        # kind-54 link (op in word 1, rhs in word 2, next link via word 7),
+        # word 3 link count.  Clone the link chain, not just its head.
+        nc = new_node(nd, cx, 53, line)
+        nd[nc * 10 + 1] = gen_clone_expr(nd, ty, mem, path, cx, nd[e * 10 + 1], tpl, pnames, ptypes, np)
+        nd[nc * 10 + 3] = nd[e * 10 + 3]
+        mut clh: int = -1
+        mut clt: int = -1
+        mut clk: int = nd[e * 10 + 2]
+        while clk > 0 {
+            nlk: int = new_node(nd, cx, 54, nd_line(nd, clk))
+            nd[nlk * 10 + 1] = nd[clk * 10 + 1]
+            nd[nlk * 10 + 2] = gen_clone_expr(nd, ty, mem, path, cx, nd[clk * 10 + 2], tpl, pnames, ptypes, np)
+            if clh < 0 {
+                clh = nlk
+            } else {
+                nd[clt * 10 + 7] = nlk
+            }
+            clt = nlk
+            clk = nd_nx(nd, clk)
+        }
+        nd[nc * 10 + 2] = clh
+        return nc
+    }
+    if k == 54 {
+        nc = new_node(nd, cx, 54, line)
+        nd[nc * 10 + 1] = nd[e * 10 + 1]
+        nd[nc * 10 + 2] = gen_clone_expr(nd, ty, mem, path, cx, nd[e * 10 + 2], tpl, pnames, ptypes, np)
+        return nc
+    }
     if k == 48 {
         # A lambda inside a generic body: its parameter/result annotations and
         # its signature type record may mention T, so substitute all three
@@ -1562,6 +1602,25 @@ def gen_mono_expr(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
     }
     if k == 51 {
         gen_mono_expr(nd, ty, mem, path, cx, nd[e * 10 + 1])
+        return
+    }
+    if k == 52 {
+        gen_mono_expr(nd, ty, mem, path, cx, nd[e * 10 + 1])
+        gen_mono_expr(nd, ty, mem, path, cx, nd[e * 10 + 2])
+        gen_mono_expr(nd, ty, mem, path, cx, nd[e * 10 + 3])
+        return
+    }
+    if k == 53 {
+        gen_mono_expr(nd, ty, mem, path, cx, nd[e * 10 + 1])
+        mut clk: int = nd[e * 10 + 2]
+        while clk > 0 {
+            gen_mono_expr(nd, ty, mem, path, cx, nd[clk * 10 + 2])
+            clk = nd_nx(nd, clk)
+        }
+        return
+    }
+    if k == 54 {
+        gen_mono_expr(nd, ty, mem, path, cx, nd[e * 10 + 2])
         return
     }
     if k == 48 {

@@ -83,6 +83,21 @@
 #                     the resolver; the node mirrors a def node's fields where the
 #                     two overlap so the checker/back ends can reuse those paths.
 #
+# kind 52 ifexpr      a=then  b=cond  c=else          (conditional expression)
+# kind 53 cmpchain    a=first operand  b=first link  c=link count
+# kind 54 cmplink     a=op  b=rhs operand; nx = the next link
+#
+# A conditional expression is lazy: `then` is evaluated only when `cond` is true
+# and `else` only when it is false.  `a if b else c` is the spelling; the node
+# stores the then-arm first because that is the value the expression denotes
+# when the condition holds, and because the LLVM back end's result type is the
+# then-arm's type (the checker requires both arms to have the same type).
+#
+# A comparison chain is a first operand and a linked list of (operator, rhs)
+# links, NOT a nesting of binary comparison nodes: `a < b < c` must evaluate `b`
+# once and must not evaluate `c` when the first test is false.  A single
+# comparison is still kind 30, so the canonical dump and every existing digest
+# that contains one are unchanged.
 # kind 51 try         a=operand       `expr?`: postfix error propagation.
 #                     The checker fills NT_LIT (the success variant), NT_VAL
 #                     (the failure variant), NT_ROW (the failure variant of the
@@ -2506,7 +2521,38 @@ def parse_simple(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 def parse_expr(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
                mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                mut flt: Array[float, 262144], mut cx: Ctx) -> int {
-    return parse_or(src, tk, tkf, nd, ty, flt, cx)
+    # `a if cond else b` is Python's conditional expression: lower precedence
+    # than `or`, right-associative, and lazy -- only the chosen arm is
+    # evaluated.  It is parsed here rather than in parse_atom because the
+    # `if` keyword follows a complete operand expression.
+    e: int = parse_or(src, tk, tkf, nd, ty, flt, cx)
+    if cx.err != 0 {
+        return -1
+    }
+    if at_kw(tk, cx, 3) {
+        line: int = ti_line(tk, cx)
+        cx.ti += 1
+        cond: int = parse_or(src, tk, tkf, nd, ty, flt, cx)
+        if cx.err != 0 {
+            return -1
+        }
+        if not at_kw(tk, cx, 5) {
+            perr(cx, "a conditional expression needs 'else': write `a if cond else b`",
+                 ti_line(tk, cx))
+            return -1
+        }
+        cx.ti += 1
+        other: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+        if cx.err != 0 {
+            return -1
+        }
+        n: int = new_node(nd, cx, 52, line)
+        nd[n * 10 + 1] = e
+        nd[n * 10 + 2] = cond
+        nd[n * 10 + 3] = other
+        return n
+    }
+    return e
 }
 
 def parse_or(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
@@ -2561,7 +2607,13 @@ def parse_not(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     return parse_cmp(src, tk, tkf, nd, ty, flt, cx)
 }
 
-# one comparison, never a chain: `a < b < c` is refused where it is written
+# One comparison keeps the existing kind-30 node; a chain of two or more
+# comparisons becomes kind 53 with one kind-54 link per operator.  The middle
+# operand of `a < b < c` is the link-1 rhs and the link-2 left-hand side --
+# there is one node for it, so every stage evaluates it once.  A chain is
+# left-associative in the operand list but no comparison result is fed back as
+# an operand: each link is tested by the checker against the *previous operand*
+# (Python semantics), which is why `1 == 1 == 1` means `(1 == 1) and (1 == 1)`.
 def parse_cmp(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
               mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
               mut flt: Array[float, 262144], mut cx: Ctx) -> int {
@@ -2569,22 +2621,48 @@ def parse_cmp(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     if cx.err != 0 {
         return -1
     }
-    if is_cmp_op(tk, cx) {
-        op: int = ti_val(tk, cx)
-        line: int = ti_line(tk, cx)
-        cx.ti += 1
-        right: int = parse_bitor(src, tk, tkf, nd, ty, flt, cx)
-        if is_cmp_op(tk, cx) {
-            perr(cx, "chained comparison is not allowed", ti_line(tk, cx))
-            return -1
-        }
+    if not is_cmp_op(tk, cx) {
+        return left
+    }
+    op: int = ti_val(tk, cx)
+    line: int = ti_line(tk, cx)
+    cx.ti += 1
+    right: int = parse_bitor(src, tk, tkf, nd, ty, flt, cx)
+    if cx.err != 0 {
+        return -1
+    }
+    if not is_cmp_op(tk, cx) {
         n: int = new_node(nd, cx, 30, line)
         nd[n * 10 + 1] = op
         nd[n * 10 + 2] = left
         nd[n * 10 + 3] = right
         return n
     }
-    return left
+    head: int = new_node(nd, cx, 54, line)
+    nd[head * 10 + 1] = op
+    nd[head * 10 + 2] = right
+    mut tail: int = head
+    mut count: int = 1
+    while cx.err == 0 and is_cmp_op(tk, cx) {
+        op2: int = ti_val(tk, cx)
+        line2: int = ti_line(tk, cx)
+        cx.ti += 1
+        right2: int = parse_bitor(src, tk, tkf, nd, ty, flt, cx)
+        if cx.err != 0 {
+            return -1
+        }
+        lk: int = new_node(nd, cx, 54, line2)
+        nd[lk * 10 + 1] = op2
+        nd[lk * 10 + 2] = right2
+        nd[tail * 10 + 7] = lk
+        tail = lk
+        count += 1
+    }
+    n2: int = new_node(nd, cx, 53, line)
+    nd[n2 * 10 + 1] = left
+    nd[n2 * 10 + 2] = head
+    nd[n2 * 10 + 3] = count
+    return n2
 }
 
 def parse_bitor(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],

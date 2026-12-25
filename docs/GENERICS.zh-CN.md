@@ -369,21 +369,25 @@ resolver 只沿函数体链（以及 marker 的 block）走语句，所以克隆
     lambda/pattern/Option/Result AST 的支持；都在编译器自身源码里，都会进 IR。
   - 合并 main 4b02f09（team/perf 给 LLVM 模块加 `default<O2>`）后，同一
     `build/compiler.vel` 的 fixpoint IR 是 **38,134,125 字节**（O2 把编译器
-    自身 IR 从 80.26 MB 降到 38.13 MB，约为 64 MiB 的 56.8%）。因此 128 MiB
-    不再必要：本分支把 `VSHIM_BUF_MAX` 恢复为 main 的 64 MiB，并用 64 MiB
-    重新构建验证（`RESULT: ok`，fixpoint 38,134,125 字节相同）。上限仍是拒绝
-    线，`VSHIM_ERR_TOO_LONG` 依然在 64 MiB 处拒绝。
+    自身 IR 从 80.26 MB 降到 38.13 MB）；再合并 main 5fa1d06（sugar kinds
+    52–54 + ownership 遍历补丁）后是 **39,507,764 字节**，约为 64 MiB 的
+    58.9%。因此 128 MiB 不再必要：本分支把 `VSHIM_BUF_MAX` 恢复为 main 的
+    64 MiB，并用 64 MiB 重新构建验证（`RESULT: ok`，fixpoint 39,507,764 字节
+    相同）。上限仍是拒绝线，`VSHIM_ERR_TOO_LONG` 依然在 64 MiB 处拒绝。
 - `compiler/bootstrap/vela.c` 用 `build/old-emitter.exe emit-c build/compiler.vel`
-  重新生成（1,830,212 字节 C）；`tools/build.ps1` 重新走 C seed → stage2 →
-  IR 不动点：**38,134,125 字节逐字节相同**，耗时约 226 秒，RESULT: ok。
+  重新生成（1,882,629 字节 C）；`tools/build.ps1` 重新走 C seed → stage2 →
+  IR 不动点：**39,507,764 字节逐字节相同**，耗时约 237 秒，RESULT: ok。
 
-### 2.10 与 main（patterns/lambdas/types/perf/ownership/selfhost）合并
+### 2.10 与 main（patterns/lambdas/types/perf/ownership/selfhost/sugar）合并
 
-- 合并基线：main **4b02f09**。它由 691819c（team/patterns、team/lambda、runtime
-  intern）→ 573d6d3（selfhost 输出下沉；全量 326/326）→ 224bf47（team/types：
-  Option/Result、`expr?`；+12 = 338/338）→ 4b02f09（team/perf 的
-  `default<O2>`、team/ownership 的 move/borrow 检查、team/selfhost 的
-  stdout/stderr/float 输出下沉；main 日志记载全量 374/374）递进。
+- 合并基线：main **5fa1d06**。递进链：691819c（team/patterns、team/lambda、
+  runtime intern）→ 573d6d3（selfhost 输出下沉；全量 326/326）→ 224bf47
+  （team/types：Option/Result、`expr?`；+12 = 338/338）→ 4b02f09（team/perf
+  的 `default<O2>`、team/ownership 的 move/borrow 检查、team/selfhost 的
+  stdout/stderr/float 输出下沉；main 日志 374/374）→ 7bf1d0f（team/sugar：
+  链式比较与条件表达式，AST kinds 52–54）→ aaa2f1a（sugar/runtime 合并；
+  main 日志 382/382）→ **5fa1d06**（ownership 遍历补丁：遍历 kind 51/52/53/54
+  的操作数，新增 3 个 own_* refuse 测试；main 尚未重跑全量）。
 - main 的 AST 新节点：46 unpack、47 wildcard、48 lambda、49 pattern、50
   or-pattern；本分支的泛型节点从 47–51 改为 **56 tparam / 57 bound / 58 targ /
   59 trait / 60 impl**（`state.vel` 的 `NK_*` 常量；`generics.vel`、parser、
@@ -431,6 +435,17 @@ resolver 只沿函数体链（以及 marker 的 block）走语句，所以克隆
   `d_type`，支持嵌套应用）。`vela parse` 在 `generics/functions.vel`、
   `constrained.vel`、`trait_visibility.vel` 上都不再出现 `unknown-node-*`；
   非泛型文件的 dump 输出不变（digest 照旧）。§7 的 dump 缺口关闭。
+- 5fa1d06 的 sugar（AST：52 ifexpr `a=then b=cond c=else`；53 cmpchain
+  `a=首操作数 b=首个 kind-54 link c=link 数`；54 cmplink `a=op b=rhs`，nx
+  链）：main 的 parser/checker/interpreter/llvm_backend/dump 分支全部保留；
+  泛型侧在 `gen_clone_expr` 深克隆 52/53（逐 link 克隆 54 链）并在
+  `gen_mono_expr` 遍历它们的操作数/条件/分支；新测试 `generics_sugar` 覆盖
+  泛型体内的链式比较、条件表达式和作为 if 条件的链式比较（in/out、2/b、
+  5/200、1/0，解释器与 LLVM 一致）。main 的 `sugar_syntax` dump digest 照旧
+  通过（新增的 56–60 dump 分支只在泛型节点出现时输出）。
+- 5fa1d06 的 ownership 遍历补丁（kind 51 try、52 ifexpr、53 cmpchain、54
+  cmplink 的操作数 moved-use 检查；3 个 own_* refuse 测试）原样保留并随全量
+  测试通过。
 - 标准库、文档、golden、seed、digest 按合并后的树重锁。
 
 ## 3. 诊断
@@ -559,9 +574,9 @@ def main() -> None {
 
 ## 6. 测试与验证
 
-`tests/manifest.txt` 末尾的 `# --- generics ---` 段，共 24 个检查：
+`tests/manifest.txt` 末尾的 `# --- generics ---` 段，共 25 个检查：
 
-- 9 个 `run`（LLVM 原生 + 解释器双跑，输出必须一致）：
+- 10 个 `run`（LLVM 原生 + 解释器双跑，输出必须一致）：
   - `generics_functions` — 约束函数、嵌套泛型调用、多类型参数、函数类型参数、
     `defer` 在泛型体中的克隆；
   - `generics_structs` — `Box[T]`/`Pair[A, B]`、`mut self` setter、工厂函数、
@@ -590,6 +605,9 @@ def main() -> None {
   - `generics_option_result` — 泛型与 team/types 的 `Option[T]`/`Result[T,E]`
     组合：泛型函数返回并匹配 `Option[T]`、`swap_res[T](Result[T,T])` 同时替换
     两个类型槽、泛型体内的 `o?`（kind 51）；解释器与 LLVM 一致。
+  - `generics_sugar` — 泛型体内的 sugar：链式比较（kind 53 + kind-54 link 链）、
+    条件表达式（kind 52）以及作为 if 条件的链式比较；验证生成克隆对 link 链的
+    深复制与实例化后的条件求值；解释器与 LLVM 一致（in/out、2/b、5/200、1/0）。
 - 15 个 `refuse`（`check` 必须拒绝且诊断逐字匹配 golden）：
   `unsatisfied_bound`、`unknown_trait`、`trait_method_not_in_bound`、
   `trait_method_unconstrained`、`impl_missing_method`、`impl_extra_method`、
@@ -602,8 +620,8 @@ def main() -> None {
 
 ```
 tools\build.ps1 -Quiet                      # C seed → stage2 → IR fixpoint
-tests\run.ps1 -Filter generics -Quiet       # 24 passed, 0 failed
-tests\run.ps1 -Quiet                        # 399 passed, 0 failed (of 399 checks, 750 captures)
+tests\run.ps1 -Filter generics -Quiet       # 25 passed, 0 failed
+tests\run.ps1 -Quiet                        # 410 passed, 0 failed (of 410 checks, 769 captures)
 tests\run.ps1 -Filter lambda -Quiet         # 8 passed, 0 failed（main 特性保留）
 tests\run.ps1 -Filter pattern -Quiet        # 14 passed, 0 failed（main 特性保留）
 ```
@@ -611,8 +629,9 @@ tests\run.ps1 -Filter pattern -Quiet        # 14 passed, 0 failed（main 特性�
 `tests/golden/digests.txt` 已用 update-digests 机制重新锁定（合并 main 后
 compiler 源文件变化较大；这是对源文件的正常重锁，不是放松）。完整构建的
 IR 不动点结果见第 2.9 节；全量运行中 `selfhost_fixpoint` 也通过（generation 2
-逐字节复现 IR）。main 4b02f09 的基线是 374/374；本分支增加 24 个 generics
-检查后共 399/399。
+逐字节复现 IR）。main aaa2f1a（含 sugar/runtime 合并）的日志是 382/382；
+5fa1d06 的 ownership 补丁新增 3 个 own_* 测试（main 尚未重跑全量，应为 385）；
+本分支再加 25 个 generics 检查后共 410/410（769 captures）。
 
 ## 7. 明确的缺口（不在本次切片内）
 

@@ -141,7 +141,7 @@ refuse        await_outside_async                      tests/cases/core/check_ca
 refuse        bind_builtin_float_to_int                tests/cases/core/bind_builtin_float_to_int.vel
 refuse        bind_float_to_int                        tests/cases/core/bind_float_to_int.vel
 refuse        bind_str_to_int                          tests/cases/core/bind_str_to_int.vel
-refuse        chained_comparison                       tests/cases/core/check_cases/chained_comparison.vel
+run           chained_compare                         tests/cases/core/chained_compare.vel
 run           collide_qualified                        tests/cases/core/modules/collide_qualified.vel
 refuse        compound_float_to_int                    tests/cases/core/compound_float_to_int.vel
 refuse        const_index_out_of_range                 tests/cases/core/check_cases/const_index_out_of_range.vel
@@ -249,6 +249,9 @@ refuse        own_match_arm_move                      tests/cases/core/check_cas
 refuse        own_move_param                          tests/cases/core/check_cases/own_move_param.vel
 refuse        own_lambda_capture_param                tests/cases/core/check_cases/own_lambda_capture_param.vel
 refuse        own_array_literal_reinit                tests/cases/core/check_cases/own_array_literal_reinit.vel
+refuse        own_try_moved_use                       tests/cases/core/check_cases/own_try_moved_use.vel
+refuse        own_conditional_moved_use               tests/cases/core/check_cases/own_conditional_moved_use.vel
+refuse        own_chain_moved_use                     tests/cases/core/check_cases/own_chain_moved_use.vel
 
 # --- refuse-interp ---
 refuse-interp extern_c_probe_interp                    tests/cases/core/extern/extern_c_probe.vel
@@ -378,6 +381,13 @@ run           module_types_namespace_ok                tests/cases/core/modules/
 run           module_types_from_ok                     tests/cases/core/modules/types_from_ok.vel
 refuse        module_types_from_private                tests/cases/core/modules/types_from_private.vel
 
+# --- convenience syntax: chained comparisons and conditional expressions ---
+run           conditional_expr                         tests/cases/core/conditional_expr.vel
+run           module_sugar                             tests/cases/core/modules/sugar_module.vel
+refuse        conditional_branch_types                 tests/cases/core/check_cases/conditional_branch_types.vel
+refuse        conditional_condition_type               tests/cases/core/check_cases/conditional_condition_type.vel
+refuse        conditional_array_value                  tests/cases/core/check_cases/conditional_array_value.vel
+dumps         sugar_syntax                             tests/cases/core/sugar_syntax.vel
 # --- built-in Option[T] / Result[T, E], `?`, and exhaustive match over them ---
 run           option_result_basic                      tests/cases/core/option_result_basic.vel
 run           option_result_question                   tests/cases/core/option_result_question.vel
@@ -435,3 +445,4 @@ refuse        generics_refuse_private_trait_import    tests/cases/generics/priva
 refuse        generics_refuse_private_trait_use       tests/cases/generics/private_trait_use.vel
 run           generics_patterns_lambda               tests/cases/generics/patterns_lambda.vel
 run           generics_option_result                 tests/cases/generics/option_result.vel
+run           generics_sugar                         tests/cases/generics/sugar.vel

@@ -208,6 +208,14 @@ def expr_packed(nd: Array[int, 1310720], ty: Array[int, 1048576],
         }
         return vfl_get(mem, vrb_get(mem, okvi, VRB_FOFF()) + 1)
     }
+    if k == 53 {
+        return K_BOOL()
+    }
+    if k == 52 {
+        # the two arms are required to have the same type, so the then-arm's
+        # packed kind is the whole expression's: row and length included.
+        return expr_packed(nd, ty, mem, vm, nd[e * 10 + 1])
+    }
     return K_NONE()
 }
 
