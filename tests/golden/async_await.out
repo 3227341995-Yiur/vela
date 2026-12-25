@@ -1,6 +1,36 @@
-10
-6
-6 7
-1 40
-both 41
-sync 4
+after-call
+
+start  5 
+
+end  5 
+
+sum  10 
+
+vals  start  4 
+
+end  4 
+
+6   6   7 
+
+start  2 
+
+end  2 
+
+twice  1   40 
+
+sync  4 
+
+hi vela 
+
+box  3   box 
+
+registered
+
+then  17 
+
+obs  8   9 
+
+flat  31 
+
+recover  0   boom 
+

@@ -1,0 +1,11 @@
+# Refuse: `map`'s callback is typed by the future's payload T.  A lambda taking
+# str where the future carries int is refused before either back end runs.
+async def one() -> int {
+    return 1
+}
+
+async def main() -> None {
+    p: Future[int] = one()
+    q: Future[int] = map(p, lambda(x: str) -> int: 2)
+    print(await q)
+}

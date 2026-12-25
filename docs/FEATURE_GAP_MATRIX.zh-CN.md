@@ -1,8 +1,8 @@
 # Vela 特性缺口矩阵（持续更新）
 
-状态基线：集成后的 main `6c25fd6`，构建成功，LLVM IR fixpoint
-40,349,910 bytes identical；完整测试 419 passed / 0 failed（419 checks，790
-captures）。本表按 Python 语言参考/PEP（async/await、数据模型、迭代/生成器、
+状态基线：`team/async` 集成 `main 10a0ddb` + async 实现，构建成功，LLVM IR
+fixpoint 43,341,363 bytes identical；完整测试 423 passed / 0 failed（423 checks，
+799 captures）。本表按 Python 语言参考/PEP（async/await、数据模型、迭代/生成器、
 模式匹配、typing 与错误传播）、Rust Reference/async book（泛型、traits、
 所有权/借用、Future）、Go/C 标准等权威规范的语义要求审计当前代码；
 **不是功能已完成声明**。
@@ -22,10 +22,10 @@ captures）。本表按 Python 语言参考/PEP（async/await、数据模型、�
 | Result/Option/?/空值 | Result/Option 载荷、`?` 提前返回、非空类型、错误传播 | 集成验证，`ce38dd4`/`224bf47`；Option/Result 正例、嵌套 enum、拒绝例 | task-3 completed | 非空类型仍是 Option 概念，无真正 non-null 引用类型；`?` 无 From 转换、禁用于带 defer/errdefer 的函数；泛型 enum 尚缺；无 stdlib 组合子 |
 | 模式匹配 | 嵌套解构、or-pattern、guard、enum 穷尽/可达性诊断 | 集成验证，`c797b5e`/`5a79392`；嵌套 enum、or、guard、穷尽性测试 | task-4 completed | 无 struct 解构、字面量模式、嵌套 or、限定变体受限；无绑定 `@`、切片模式 |
 | 所有权/可变性/生命周期 | move/复制、借用冲突、mutability、生命周期/值语义 | 集成验证，`e4d8e33`/`84e0e00`；`5fa1d06` 把所有权遍历补到 `?`/条件/链式比较；参数移出、数组重新初始化正负例 | task-5 completed | 无引用类型 `&T/&mut T`、生命周期/返回引用、Drop、部分移动；`mut` 不是独占借用（可经非 mut 实参/形参下传），本切片不是内存安全证明；数组不能从函数返回/做 struct 字段；Buffer 等裸句柄仍靠约定 |
-| Async/await/Future | `async def` 返回类型化 Future、`await` 类型传播、执行器/调度、错误/取消/超时/结构化并发 | 进行中：`team/async` 的新的重设计实现（typed Promise/Future、lambda/闭包回调、`await`、`block_on`、FIFO 解释器+编译执行器，见 `ASYNC_MODEL.zh-CN.md`）；当前 main 仍保留旧的受限原型，**尚未合并** | lambda-dev / task-9（重分配给 lambda-dev） | 尚待完整套件与合并；单线程/协作式第一版，不是并行 M:N/Send-Sync；TaskGroup/取消超时等需按实现报告；旧原型不得再当完成 |
+| Async/await/Future | `async def` 返回类型化 Future、`await` 类型传播、执行器/调度、错误/取消/超时/结构化并发 | 集成验证（`team/async` 集成分支：合并 main `10a0ddb` + async 实现，见 `ASYNC_MODEL.zh-CN.md`）：typed `Future[T]`/`Promise[T]`/`Error` + `fail`、`async def`/`await`、`then`/`map`/`flat_map`/`recover`、`block_on`、`async def main`、lambda/闭包/具名 def 回调（含 closure-capture parity）、单线程 FIFO 解释器 + C runtime/LLVM runner+trampoline | lambda-dev / task-9 completed | 单线程协作式第一版，不是并行 M:N/Send-Sync；`TaskGroup`/取消级联、async 方法、async lambda、`Array[Future[T],N]` 是后续 gap；旧 worker-pool 原型不得再当完成 |
 | 迭代器/生成器/推导式 | 可复用迭代器协议、for-in 消费迭代器、惰性 yield/生成器、推导式 | 集成验证，`f3466f7`/`c97dc3f`：结构协议 + `for x in expr`（数组/`str`/struct 迭代器/`iter()`）+ `std.iter`，节点 56；正负例 | task-11 completed | 无 `yield` 协程、推导式、`with`、泛型适配器；自定义 `next()`/`iter()` 协议未在泛型体内系统测试；字符串迭代仍是字节 |
 | FFI 安全边界 | 能力化/显式 unsafe 边界、类型/ABI 校验、C 依赖最小化 | 部分/未分配 | task-13 pending | `extern c` 仍较裸；无 capability 模型、结构体/字符串函数边界限制；需补审计与实现 |
-| 异常/错误模型与诊断 | 通用错误模型、来源/链、错误信息位置/恢复 | 部分：Option/Result + `?`；异步分支有 typed Error 切片（未合并） | task-3/9 部分 | 无统一错误来源/链；stdlib 仍大量 bool/空串失败；panic 与 Result 未统一 |
+| 异常/错误模型与诊断 | 通用错误模型、来源/链、错误信息位置/恢复 | 部分：Option/Result + `?`；异步分支已合并 typed `Error`/`fail`（`recover`/`then` 的 on_err 可读 kind/line/message） | task-3/9 部分 | 无统一错误来源/链；stdlib 仍大量 bool/空串失败；panic 与 Result 未统一 |
 | 标准库成熟度 | 泛型集合、IO/Reader/Writer、格式化、网络/DNS/TLS、时间、路径、解析/序列化、并发 | 部分：字节/编码/同步/迭代器等切片；泛型 Box/Pair/Order 值容器 | task-7/10/11 后无全面 owner | 泛型可增长容器/哈希/IO/JSON/HTTP/TLS/时区/日志/测试框架/随机/哈希/压缩等大量缺口（见 STD_AUDIT） |
 | 顶层语法补全 | 装饰器/上下文管理器、格式化说明符、异常处理糖、模块化包/重新导出等 Python 风格便利 | 未分配 | task-15 pending | 需以 Python 参考逐项建 conformance；不得只做关键字 |
 | 内存安全/所有权后运行时 | 安全分配对象生命周期、越界/释放检查、并发安全、无泄漏 | 部分：ownership 前端规则 + O2 后 14 个安全/边界测试（`team/perf`）；仍有裸 `mem`/Buffer 别名 | ownership task-5 + perf task-16 completed | 当前 `mem`/Buffer 裸地址可别名；解释器路径缺 Buffer；ownership 不覆盖全部借用/生命周期；需与 runtime、Send/Sync 协同 |
@@ -36,10 +36,11 @@ captures）。本表按 Python 语言参考/PEP（async/await、数据模型、�
   task-3 types（`ce38dd4`/`224bf47`）、task-4 patterns（`c797b5e`/`5a79392`）、
   task-5 ownership（`e4d8e33`/`84e0e00` + `5fa1d06`）、task-6 concurrency
   （`3001a3b`/`ccfe2d1`）、task-7 stdlib（`08c212c`/`7146379`）、task-8 runtime
-  切片（`b1bd3e6`/`6697b62`）、task-10 generics（`98d7e52`/`6c25fd6`）、
-  task-11 iterators（`c97dc3f`/`f3466f7`）、task-16 perf（`113b06d`/`55e3f3a`）。
-- **进行中**：task-9 async（lambda-dev，worktree `team/async`，未合并）；
-  task-17 完整自举收口（runtime-dev；12 个 `vela_llvm_*` + 29 个 raw `vela_*`
+  切片（`b1bd3e6`/`6697b62`）、task-9 async（`team/async` 集成分支，合并
+  main `10a0ddb`；typed Promise/await/block_on + closure parity）、task-10 generics
+  （`98d7e52`/`6c25fd6`）、task-11 iterators（`c97dc3f`/`f3466f7`）、task-16 perf
+  （`113b06d`/`55e3f3a`）。
+- **进行中**：task-17 完整自举收口（runtime-dev；12 个 `vela_llvm_*` + 29 个 raw `vela_*`
   仍待迁）。
 - **待认领**：task-13 FFI 安全边界、task-14 字符串/格式化/IO、
   task-15 内建清理/错误诊断统一/语法补全 backlog。
@@ -58,6 +59,8 @@ captures）。本表按 Python 语言参考/PEP（async/await、数据模型、�
 - **task-17**（runtime-dev，in_progress，不等于完成）：移除其余 C runtime
   语义 helper、bootstrap C 种子与 PowerShell/LLVM 工具链依赖；在 task-12 切片
   （整/布尔输出与 stdout/stderr/float 输出迁移）之后仍剩 12+29 个 C 导出。
+  async 切片又新增 13 个 Promise executor C 导出，并保留头文件中无调用者的旧
+  future/args/dispatch 静态 helper，属于诚实记录中的后续清理债务。
 
 当前 agent slot 已不再被早期 8 个任务占满；按依赖与明确验收顺序继续认领，
 不因用户举例才补。

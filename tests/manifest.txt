@@ -113,7 +113,9 @@ run           own_match_pattern_ok                    tests/cases/core/own_match
 
 # --- native ---
 native        addr_of_element                          tests/cases/core/addr_of_element.vel
-native        async_await                              tests/cases/core/async_await.vel
+run           async_await                              tests/cases/core/async_await.vel
+run           async_block_on                           tests/cases/core/async_block_on.vel
+run           async_closure                            tests/cases/core/async_closure.vel
 native        bytes_basic                              tests/cases/core/bytes_basic.vel
 native        bytes_buffer                             tests/cases/core/bytes_buffer.vel
 native        extern_c_probe                           tests/cases/core/extern/extern_c_probe.vel
@@ -141,7 +143,9 @@ refuse        adjacent_string_literals                 tests/cases/core/check_ca
 refuse        array_rebind                             tests/cases/core/check_cases/array_rebind.vel
 refuse        array_struct_field                       tests/cases/core/check_cases/array_struct_field.vel
 refuse        assign_float_to_int                      tests/cases/core/assign_float_to_int.vel
-refuse        async_non_int_param                      tests/cases/core/check_cases/async_two_params.vel
+refuse        async_mut_param                          tests/cases/core/check_cases/async_mut_param.vel
+refuse        async_callback_type                      tests/cases/core/check_cases/async_callback_type.vel
+refuse        async_block_on_in_task                   tests/cases/core/check_cases/async_block_on_in_task.vel
 refuse        await_outside_async                      tests/cases/core/check_cases/await_outside_async.vel
 refuse        bind_builtin_float_to_int                tests/cases/core/bind_builtin_float_to_int.vel
 refuse        bind_float_to_int                        tests/cases/core/bind_float_to_int.vel
