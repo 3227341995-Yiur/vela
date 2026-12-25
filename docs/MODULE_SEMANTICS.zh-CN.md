@@ -93,7 +93,10 @@ from geometry import area as a, origin
 - 一个模块内 enum variant 仍按拼写唯一；两个 enum 在同一模块声明同名 variant
   会被拒绝。同名词消歧（如 `Color.Red` 与 `Shape.Red`）属于后续类型导向
   解析阶段。
-- 绑定形式的 match pattern 只支持单层名字绑定，不支持嵌套模式。
+- match pattern 支持嵌套 enum payload、顶层 or 模式与 guard；限定 variant
+  名字在嵌套位置同样可用。仍不支持 `Color.Red` 这种按类型消歧（一个模块内
+  variant 拼写仍须唯一），也不支持 struct 结构模式与字面量模式（见
+  PATTERN_MATCHING.zh-CN.md）。
 - `pub` 没有字段/方法的独立默认继承规则；公开 struct 的成员要逐个明确导出。
 - 模块接口没有单独的 `module` 文件/签名文件；`pub` 声明直接写在实现文件中。
 

@@ -1,0 +1,40 @@
+# Run-case.  Or-patterns with bindings and guards: `A(x) | B(x)` binds one `x`
+# in both alternatives, and the guard after it sees that binding.  A failed
+# guard falls through to the next arm -- which may be another guarded arm with
+# the same pattern or an unguarded one -- and only unguarded arms count toward
+# exhaustiveness.  `D(t) if t == "x"` is a guard over a str binding.
+
+enum Kind {
+    A(n: int)
+    B(n: int)
+    C
+    D(tag: str)
+}
+
+def f(k: Kind) -> int {
+    match k {
+        A(x) | B(x) if x > 2 {
+            return x + 100
+        }
+        A(x) | B(x) {
+            return x
+        }
+        C {
+            return 0
+        }
+        D(t) if t == "x" {
+            return 1
+        }
+        D(_) {
+            return 2
+        }
+    }
+}
+
+def main() -> None {
+    print(f(A(5)))
+    print(f(B(1)))
+    print(f(C))
+    print(f(D("x")))
+    print(f(D("y")))
+}

@@ -806,7 +806,11 @@ def rename_arm_refs(mut nd: Array[int, 1310720], first: int, last: int,
                     old: int, fresh: int) -> None {
     mut i: int = first
     while i < last {
-        if nd_kind(nd, i) == 38 {
+        # Every pattern name is a kind-49 node now, nested ones included.  A
+        # binding name is also a kind-49 node (the resolver decides which it is),
+        # so it is renamed consistently with the references in the same file --
+        # `rename_refs` sees those as kind 25 and rewrites them the same way.
+        if nd_kind(nd, i) == 49 {
             if nd[i * 10 + 1] == old {
                 nd[i * 10 + 1] = fresh
             }
@@ -1353,14 +1357,14 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
     }
 
     # `alias.Variant(...)` in a match pattern: the parser keeps the dotted
-    # spelling in the arm's pattern handle.  Imports are loaded and their
+    # spelling in a kind-49 pattern node (nested patterns included).  Imports are loaded and their
     # qualified targets are recorded now, before literal offsets move, so the
     # alias can be resolved to `Variant$<target file>` exactly like a name
     # expression.  (A `from M import Variant` binding is already renamed by the
     # from-import pass later.)
     mut varm: int = ni0
     while varm < ni1 {
-        if nd_kind(nd, varm) == 38 {
+        if nd_kind(nd, varm) == 49 {
             vpat: int = nd[varm * 10 + 1]
             if vpat >= 0 {
                 vpts: str = interned(vpat)

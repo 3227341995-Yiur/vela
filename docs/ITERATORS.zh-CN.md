@@ -144,9 +144,10 @@ def main() -> None {
   其中 `f()` 返回数组，在解释器可运行，但 LLVM 后端会明确拒绝。
 - **`str` 仍是字节串**：`for c in s` 与 `s[i]` 一样按字节产出；Unicode 码点迭代
   属于 `str` 重新设计（见 REDESIGN.md），这次没有改变 `str` 的语义。
-- **修改嵌套字段上的 `mut self` 方法**：解释器的 `o.inner.bump()` 不会推进字段
-  （既有缺口，`std.iter` 的适配器用“局部副本 + 写回”绕开，两条执行路径一致）；
-  未在本切片修复解释器该行为。
+- **修改嵌套字段上的 `mut self` 方法**：当前 main（`691819c`，ownership 尚未合并）
+  里解释器的 `o.inner.bump()` 不会推进字段，这是既有缺口，本切片没有修它。
+  `team/ownership` 已修复该行为，合并后以 ownership 的规则为准；`std.iter` 的适配器
+  仍用“局部副本 + 写回”，在两种情况下都给出相同结果（见 `TakeSpan.next` 注释）。
 
 ## 8. 测试
 

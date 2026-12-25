@@ -163,7 +163,7 @@ enum {
 #define VSHIM_NAME_CAP    256     /* an LLVM name: 255 bytes + NUL */
 #define VSHIM_PATH_CAP    1024    /* an output path: 1023 bytes + NUL */
 #define VSHIM_IR_CAP      65536   /* the whole-module IR dump */
-#define VSHIM_MAX_PARAMS  16      /* parameters in one signature */
+#define VSHIM_MAX_PARAMS  20      /* 16 user parameters + optional sret + closure env, with margin */
 
 /* --------------------------------------------------------- comparison kinds
  *
@@ -284,6 +284,11 @@ int64_t vshim_type_f64(int64_t module);   /* `float` */
 int64_t vshim_type_f32(int64_t module);   /* `f32`, the element of `Array[f32, N]` */
 int64_t vshim_type_ptr(int64_t module);   /* an opaque pointer, address space 0 */
 int64_t vshim_type_str(int64_t module);   /* `{ ptr, i64 }` -- the ABI type of `str` */
+/* The ABI byte size of a type in this module: a closure copies a captured
+ * value by value into its environment, and the copy needs the number of bytes
+ * the type actually occupies in the module's own data layout (a struct of a
+ * `bool` and an `i64` is not the sum of its fields). */
+int64_t vshim_type_size(int64_t module, int64_t type);
 
 /* A signature, built one parameter at a time; see design note 4 at the top of this
  * file.  `vshim_sig_finish` returns a function *type* handle, and consumes the
