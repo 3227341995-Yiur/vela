@@ -191,6 +191,23 @@ def expr_packed(nd: Array[int, 1310720], ty: Array[int, 262144],
     if k == 30 {
         return K_BOOL()
     }
+    if k == 51 {
+        # `expr?`: the value of the whole expression is the payload of the
+        # propagated enum's success variant (`Some` / `Ok`), which the checker
+        # filed in `NT_LIT` (the variant) and `NT_TY` (its packed payload type).
+        opck: int = expr_packed(nd, ty, mem, vm, nd[e * 10 + 1])
+        if unpack_kind(opck) != K_ENUM() {
+            return K_NONE()
+        }
+        okvi: int = nt_get(mem, e, NT_LIT())
+        if okvi < 0 or okvi >= vm.nvr {
+            return K_NONE()
+        }
+        if vrb_get(mem, okvi, VRB_NFIELD()) != 1 {
+            return K_NONE()
+        }
+        return vfl_get(mem, vrb_get(mem, okvi, VRB_FOFF()) + 1)
+    }
     return K_NONE()
 }
 

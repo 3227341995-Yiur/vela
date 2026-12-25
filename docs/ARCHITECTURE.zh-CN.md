@@ -5,7 +5,7 @@
 ## 1. 全局约束
 
 1. **编译器用 Vela 写成。** C 只用于两件事：引导编译器（`compiler/bootstrap/vela.c`）和原生程序的运行时/LLVM shim。
-2. **唯一原生后端是 LLVM。** 语法树经前端检查后，由 `llvm_backend.vel` 通过进程内 libLLVM 生成目标文件，再调用 `lld-link`。仓库里不再有 C 代码生成器、`emit-c` 或 `build-c`。
+2. **唯一原生后端是 LLVM。** 语法树经前端检查后，由 `llvm_backend.vel` 构建模块，先对模块运行 LLVM 默认 O2 管线（`vshim_optimize_module`），再由进程内 libLLVM 生成目标文件并调用 `lld-link`。仓库里不再有 C 代码生成器、`emit-c` 或 `build-c`。
 3. **一个前端，两个执行器。** 解释器用于直接执行与差分测试；原生代码由 LLVM 后端生成。两者共享词法、语法、名字解析和类型检查。
 4. **构建产物与源码分离。** 所有生成物进入 `build/`（以及被忽略的 `tests/.work/`）；没有生成文件被提交，唯一例外是引导用的 `compiler/bootstrap/vela.c`。
 5. **单一事实来源。** LLVM shim 的 Vela 声明从 `runtime/vela_llvm_shim.h` 生成并校验；测试用例由 `tests/manifest.txt` 列出；测试期望在 `tests/golden/`。
@@ -71,12 +71,13 @@ source files
 source files
   -> lexer -> parser -> resolver -> checker
   -> llvm_backend.vel (in-process libLLVM)
+  -> LLVM default<O2> 管线优化模块（校验前后检查仍在）
   -> build/*.obj (linker scratch is under %TEMP%/vela-build)
   -> lld-link + runtime object (+ compiler shim when the program uses libLLVM)
   -> native executable beside the source
 ```
 
-`build` 是唯一原生构建命令。`emit-llvm` 只用于检查生成的 IR；不存在 C 后端或后备构建路径。
+`build` 是唯一原生构建命令。它和 `emit-llvm` 都在模块构建后运行同一套 LLVM `default<O2>` 优化；`emit-llvm` 输出的是优化后的 IR，供检查使用。前端发出的越界/溢出/窄化检查是显式控制流，优化只能删除可证明恒真的检查。不存在 C 后端或后备构建路径。
 
 ### 3.3 模块系统现状
 

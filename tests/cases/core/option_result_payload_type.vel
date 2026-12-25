@@ -1,0 +1,7 @@
+# Refuse-case.  Claim: a Result.Ok payload is checked against the concrete
+# instantiation's Ok type (str is not int).
+
+def main() -> None {
+    r: Result[int, str] = Result.Ok("oops")
+    print(1)
+}

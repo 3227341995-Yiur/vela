@@ -33,8 +33,10 @@
 
 #include <llvm-c/Analysis.h>
 #include <llvm-c/Core.h>
+#include <llvm-c/Error.h>
 #include <llvm-c/Target.h>
 #include <llvm-c/TargetMachine.h>
+#include <llvm-c/Transforms/PassBuilder.h>
 
 /* --------------------------------------------------------------- error slot */
 
@@ -2743,6 +2745,47 @@ int32_t vshim_verify(int64_t module)
         return VSHIM_ERR_VERIFY;
     }
     if (msg) LLVMDisposeMessage(msg);
+    return VSHIM_OK;
+}
+
+int32_t vshim_optimize_module(int64_t module)
+{
+    shim_module *m;
+    LLVMPassBuilderOptionsRef options;
+    LLVMErrorRef err;
+    char *msg;
+    int32_t rc;
+
+    clear_error();
+    m = module_of(module);
+    if (!m) return VSHIM_ERR_ARG;
+    if (!g_target_machine) {
+        fail("no target machine: vshim_open() has not run, or vshim_shutdown() disposed it");
+        return VSHIM_ERR_STATE;
+    }
+
+    /* Passes assume well-formed IR; the same verifier emit_object uses turns a
+     * malformed module into a sentence instead of an assert inside a pass. */
+    rc = vshim_verify(module);
+    if (rc != VSHIM_OK) return rc;
+
+    options = LLVMCreatePassBuilderOptions();
+    if (!options) {
+        fail("LLVMCreatePassBuilderOptions() returned NULL");
+        return VSHIM_ERR_LLVM;
+    }
+    /* The standard release pipeline, in place.  Every language check that can
+     * fail is explicit control flow in the input and cannot be removed by a
+     * pass unless the condition is proved false; the bookkeeping it replaces is
+     * alloca traffic, repeated loads and constant range tests. */
+    err = LLVMRunPasses(m->mod, "default<O2>", g_target_machine, options);
+    LLVMDisposePassBuilderOptions(options);
+    if (err) {
+        msg = LLVMGetErrorMessage(err);
+        fail("the LLVM -O2 pass pipeline failed: %s", msg ? msg : "(LLVM gave no message)");
+        if (msg) LLVMDisposeErrorMessage(msg);
+        return VSHIM_ERR_LLVM;
+    }
     return VSHIM_OK;
 }
 

@@ -1,0 +1,17 @@
+# Refuse-case.  Claim: `?` in a function that has a defer or errdefer is refused
+# until the early return can run the cleanup; silently skipping it is not an
+# option.
+
+def g() -> Result[int, str] {
+    return Result.Ok(1)
+}
+
+def h() -> Result[int, str] {
+    defer { print("cleanup") }
+    v: int = g()?
+    return Result.Ok(v)
+}
+
+def main() -> None {
+    print(1)
+}

@@ -1,0 +1,2 @@
+vela: panic: integer overflow (division)
+  at tests/cases/core/safety/overflow_division_min.vel:5

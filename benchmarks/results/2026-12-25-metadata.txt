@@ -1,0 +1,51 @@
+﻿Vela performance / safety baseline metadata (2026-12-25)
+
+Measured optimized tree: branch team/perf at commit c373a4696a419e3fe6af82a66da19ec7ef45416d
+  (contains code commit 0eb2b9618057fb28aa062706dbc030d1cb646bb9, merge 9aa8c8c5645f6724d5a08088675d7230e2be659c of main 573d6d31d730be247c6fca7a36e733aded24cfb3, digest commit c373a46).
+  The worktree was clean when the final interleaved benchmark started (see git line in 2026-12-25-interleaved-reps21.txt).
+Baseline tree: 691819cb4ec3d21cb9368ed5cb546b793126db44 in detached worktree C:\Users\Administrator\Downloads\vela-perf-baseline.
+
+Machine/toolchain:
+  CPU registry: AMD Ryzen 9 5900HX with Radeon Graphics
+  Logical processors: 16
+  OS Env.VersionString: Microsoft Windows NT 10.0.26200.0
+  OS registry: Windows 10 Home 25H2 build 26200.9711 (as reported; NT 10.0.26200)
+  RAM: 31.4 GiB total (GlobalMemoryStatusEx probe); 20.1 GB available at final benchmark start
+  MSVC: 19.44.35213 x64 (/std:c++20 /O2 /EHsc; restrict variant adds /DRESTRICT)
+  LLVM: clang+llvm-23.1.1-x86_64-pc-windows-msvc at C:\Users\Administrator\Downloads\llvm\clang+llvm-23.1.1-x86_64-pc-windows-msvc
+  LLD: 23.1.1 (https://github.com/llvm/llvm-project 6dfe1677ab8dffbc6ec13d53a1e0215d75147689)
+  Target machine in shim: host triple, CPU "generic", features ""
+  Vela optimization: LLVM default<O2> pass pipeline via LLVMRunPasses in vshim_optimize_module, applied after ll_build in ll_emit_ir and ll_emit_object
+
+Files (sha256):
+  4a003a7b73eb54f84036b532e14c0cdebc23889024760f601ee94148cb0c5ce9  4017664 bytes  C:\Users\Administrator\Downloads\vela-team-perf\build\vela.exe
+  4160e052710a3b6bddafa4e17215ce8abc0c442ef96092fa4f1583a4c223a9d5  5732864 bytes  C:\Users\Administrator\Downloads\vela-perf-baseline\build\vela.exe
+
+Artifact sizes (bytes):
+     4017664  optimized vela.exe
+     5732864  baseline vela.exe
+      285696  optimized vela-lexer.exe
+      334336  baseline vela-lexer.exe
+       69918  optimized runtime obj
+       75947  baseline runtime obj
+      163341  optimized shim obj
+      161145  baseline shim obj
+    26338207  merged fixpoint-bootstrap.ll
+    26338207  merged fixpoint-stage2.ll
+    57739478  baseline fixpoint-bootstrap.ll (temp rebuild)
+    57739478  baseline fixpoint-stage2.ll (temp rebuild)
+    57739474  baseline fixpoint-bootstrap.ll (initial worktree build)
+       26836  merged sieve optimized IR
+      122450  baseline sieve IR
+       20047  merged matmul optimized IR
+      189399  baseline matmul IR
+
+Build step evidence (observed mtimes; single runs under shared host load):
+  baseline temp build: started 18:14:37 finished 18:18:55; vela_boot.obj 18:14:59; link-compiler.exe 18:15:05; compiler.exe 18:16:00; fixpoint-bootstrap.ll 18:16:06; fixpoint-stage2.ll 18:16:15; vela-lexer.exe 18:18:55
+  merged optimized build: started 20:31:19 finished 20:34:02; vela_boot.obj 20:31:32; link-compiler.exe 20:31:36; compiler.exe 20:32:22 (later overwritten 20:43:11 by the suite fixpoint self-build, same size); fixpoint-bootstrap.ll 20:32:42; fixpoint-stage2.ll 20:33:01; vela-lexer.exe 20:34:02
+  Derivable step times: self-compile link-compiler.exe -> compiler.exe: baseline 55 s, merged 46 s. Fixpoint emission compiler.exe -> bootstrap.ll / stage2.ll: baseline 6 s / 9 s, merged 20 s / 19 s.
+  Full build wall (258 s baseline vs 163 s merged) is dominated by tools/build.ps1 PowerShell byte-by-byte IR comparison, not by compiler work; do not read it as a compile-speed ratio.
+
+Digest update after merging main 573d6d3 (tests/run.ps1 -UpdateDigests), expected because the compiler source gained the O2 call:
+  only lex vm and parse vm changed: 842382479 -> 476488273 and 156799760 -> 809410915.
+  Full suite then passed 340/340 (649 captures), including selfhost_fixpoint "generation 2 reproduces the LLVM IR byte for byte"; raw log: 2026-12-25-tests-full.txt.

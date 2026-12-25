@@ -1,0 +1,2 @@
+vela: panic: index -1 out of range for array of length 4 (the compiler could not prove this index in range)
+  at tests/cases/core/safety/bounds_negative_index_write.vel:5

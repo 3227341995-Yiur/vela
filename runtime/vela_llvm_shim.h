@@ -602,6 +602,22 @@ int64_t vshim_call_indirect(int64_t arguments, int64_t function_type,
  * verifier's own message. */
 int32_t vshim_verify(int64_t module);
 
+/* Run LLVM's standard `default<O2>` pipeline over the module in place.
+ *
+ * The emitter writes direct IR: every source operator is its own instruction,
+ * every local lives in an alloca, and the only tests are the explicit language
+ * checks.  This is the release pipeline that removes the bookkeeping while
+ * leaving those checks intact (they are ordinary control flow, not assumptions).
+ * It verifies the module first, so malformed input is a sentence rather than an
+ * assertion inside a pass, and the caller verifies after it (ll_emit_ir and
+ * vshim_emit_object both do) before reading or writing the result.
+ *
+ * Returns `VSHIM_OK`, `VSHIM_ERR_ARG` for a bad handle, `VSHIM_ERR_STATE` when
+ * there is no target machine, `VSHIM_ERR_VERIFY` if the module does not verify,
+ * or `VSHIM_ERR_LLVM` with LLVM's own failure message.  Deterministic for a
+ * given module. */
+int32_t vshim_optimize_module(int64_t module);
+
 /* Verify, then write a COFF object for the host to `path`.  The path is the
  * caller's decision and the caller's scratch directory: nothing in this layer ever
  * chooses a file name beside a user's source.  Returns `VSHIM_OK`,
