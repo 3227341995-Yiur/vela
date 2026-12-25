@@ -314,3 +314,5 @@ panic         panic_string                             tests/cases/core/panic_st
 run           match_subject_shapes                     tests/cases/core/match_subject_shapes.vel
 
 run           match_chained_method_subject               tests/cases/core/match_chained_method_subject.vel
+
+run           path_normalize                            tests/cases/core/path_normalize.vel

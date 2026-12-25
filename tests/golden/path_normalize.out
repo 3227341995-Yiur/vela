@@ -1,0 +1,15 @@
+relative=[a\c]
+leading-up=[..\..\b]
+root-clamp=[\b]
+drive=[C:\a\c]
+drive-clamp=[C:\b]
+drive-root=[C:\]
+empty=[.]
+dot=[.]
+duplicate=[a\b]
+unc=[\\server\share]
+unc-clamp=[\\server\share]
+ellipsis=[...]
+relative-flag=True
+drive-absolute-flag=False
+slash-absolute-flag=False

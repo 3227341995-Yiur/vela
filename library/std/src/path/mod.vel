@@ -125,3 +125,100 @@ def combine(parent: str, child: str) -> str {
     }
     return f"{parent}\\{child}"
 }
+
+def is_relative(p: str) -> bool {
+    return not is_absolute(p)
+}
+
+# Lexical normalization, in the same Windows spelling `combine` produces.
+# It resolves `.` and `..` against the path text only (no symlinks, no
+# filesystem access): `..` never climbs above an absolute root, while a
+# relative path keeps the `..` components it cannot cancel.  Both separators
+# are accepted; a drive root, a single root and a leading UNC `\\` are kept.
+def normalize(p: str) -> str {
+    n: int = len(p)
+    mut prefix: str = ""
+    mut start: int = 0
+    mut rootlen: int = 0
+    if n >= 2 and is_separator(str.char_at(p, 0)) and is_separator(str.char_at(p, 1)) {
+        mut a: int = 2
+        while a < n and not is_separator(str.char_at(p, a)) {
+            a += 1
+        }
+        mut b: int = a
+        while b < n and is_separator(str.char_at(p, b)) {
+            b += 1
+        }
+        mut c: int = b
+        while c < n and not is_separator(str.char_at(p, c)) {
+            c += 1
+        }
+        if a > 2 and c > b {
+            srv: str = substr(p, 2, a)
+            shr: str = substr(p, b, c)
+            prefix = f"\\\\{srv}\\{shr}"
+            start = c
+        } else {
+            prefix = "\\\\"
+            start = 2
+        }
+    } else if n >= 3 and str.char_at(p, 1) == ":" and is_separator(str.char_at(p, 2)) {
+        prefix = f"{str.char_at(p, 0)}:\\"
+        start = 3
+    } else if n >= 1 and is_separator(str.char_at(p, 0)) {
+        prefix = "\\"
+        start = 1
+    }
+    rootlen = len(prefix)
+    mut out: str = prefix
+    mut i: int = start
+    while i < n {
+        while i < n and is_separator(str.char_at(p, i)) {
+            i += 1
+        }
+        seg_start: int = i
+        while i < n and not is_separator(str.char_at(p, i)) {
+            i += 1
+        }
+        if seg_start < i {
+            seg: str = substr(p, seg_start, i)
+            if seg == "." {
+                continue
+            }
+            if seg == ".." {
+                if rootlen > 0 {
+                    if len(out) > rootlen {
+                        last: int = str.last_index_of(out, "\\")
+                        if last < rootlen {
+                            out = substr(out, 0, rootlen)
+                        } else {
+                            out = substr(out, 0, last)
+                        }
+                    }
+                } else if len(out) == 0 {
+                    out = ".."
+                } else {
+                    last: int = str.last_index_of(out, "\\")
+                    prev: str = substr(out, last + 1, len(out))
+                    if prev == ".." {
+                        out = f"{out}\\.."
+                    } else if last < 0 {
+                        out = ""
+                    } else {
+                        out = substr(out, 0, last)
+                    }
+                }
+                continue
+            }
+            if len(out) > 0 and not is_separator(str.char_at(out, len(out) - 1)) {
+                out = f"{out}\\{seg}"
+            } else {
+                out = f"{out}{seg}"
+            }
+        }
+    }
+    if rootlen == 0 and len(out) == 0 {
+        return "."
+    }
+    return out
+}

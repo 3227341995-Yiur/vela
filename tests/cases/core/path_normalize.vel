@@ -1,0 +1,19 @@
+import std.path as path
+
+def main() -> None {
+    print(f"relative=[{path.normalize('a/./b/../c')}]")
+    print(f"leading-up=[{path.normalize('../a/../../b')}]")
+    print(f"root-clamp=[{path.normalize('/a/../../b')}]")
+    print(f"drive=[{path.normalize('C:/a/./b/../c')}]")
+    print(f"drive-clamp=[{path.normalize('C:\\a\\..\\..\\b')}]")
+    print(f"drive-root=[{path.normalize('C:/')}]")
+    print(f"empty=[{path.normalize('')}]")
+    print(f"dot=[{path.normalize('./')}]")
+    print(f"duplicate=[{path.normalize('a//b/')}]")
+    print(f"unc=[{path.normalize('\\\\server\\share\\a\\..')}]")
+    print(f"unc-clamp=[{path.normalize('\\\\server\\share\\..\\..')}]")
+    print(f"ellipsis=[{path.normalize('...')}]")
+    print(f"relative-flag={path.is_relative('a/b')}")
+    print(f"drive-absolute-flag={path.is_relative('C:\\x')}")
+    print(f"slash-absolute-flag={path.is_relative('/x')}")
+}
