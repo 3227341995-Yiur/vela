@@ -1,0 +1,2 @@
+vela: panic: index -1 out of range for array of length 0 (the compiler could not prove this index in range)
+  at tests/cases/core/interned_out_of_range.vel:2

@@ -30,6 +30,7 @@ run           bom_first_byte                           tests/cases/core/bom_firs
 run           bool_logic                               tests/cases/core/bool_logic.vel
 run           builtin_numeric                          tests/cases/core/builtin_numeric.vel
 run           builtin_str_low                          tests/cases/core/builtin_str_low.vel
+run           intern_runtime                           tests/cases/core/intern_runtime.vel
 run           control_flow                             tests/cases/core/control_flow.vel
 run           crlf_line_endings                        tests/cases/core/crlf_line_endings.vel
 run           defer_blocks                             tests/cases/core/defer_blocks.vel
@@ -318,6 +319,10 @@ run           match_call_subject                      tests/cases/core/match_cal
 run           match_method_subject                     tests/cases/core/match_method_subject.vel
 
 panic         panic_string                             tests/cases/core/panic_string.vel
+
+panic         interned_out_of_range                    tests/cases/core/interned_out_of_range.vel
+
+panic         intern_capacity_full                     tests/cases/core/intern_capacity_full.vel
 
 run           match_subject_shapes                     tests/cases/core/match_subject_shapes.vel
 

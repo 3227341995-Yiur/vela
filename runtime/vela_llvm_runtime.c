@@ -112,11 +112,12 @@ void vela_llvm_runtime_init(void)
  *
  * The builtins a *compiler* cannot do without, and the reason the LLVM path could not
  * build `build/compiler.vel` any further: the C back end writes `vela_emit_str(...)`,
- * `vela_warn_str(...)`, `vela_intern(...)` and friends into its output, and those are
- * `static` in `runtime/vela_runtime.h`, so an IR call needs a name.  Each is the
- * header's own function under a `vela_llvm_` name -- the same wrapper rule as every
- * other function in this file, and the reason the numbers a program prints are the
- * same whichever back end built it.
+ * `vela_warn_str(...)` and friends into its output, and those are `static` in
+ * `runtime/vela_runtime.h`, so an IR call needs a name.  Each is the header's own
+ * function under a `vela_llvm_` name -- the same wrapper rule as every other function
+ * in this file, and the reason the numbers a program prints are the same whichever
+ * back end built it.  Interning is no longer in this group: the LLVM back end emits
+ * its own table and internal helper in `compiler/src/llvm_backend.vel`.
  *
  * A `vela_str` parameter is written *by value* here and passed by the IR as a pointer,
  * which is not a mismatch: a 16-byte struct crosses the Microsoft ABI by reference, so
@@ -130,13 +131,6 @@ void vela_llvm_emit_nl(void)         { vela_emit_nl(); }
 void vela_llvm_warn_str(vela_str s)  { vela_warn_str(s); }
 void vela_llvm_warn_int(int64_t v)   { vela_warn_int(v); }
 void vela_llvm_warn_nl(void)         { vela_warn_nl(); }
-
-int64_t vela_llvm_intern(vela_str s) { return vela_intern(s); }
-
-vela_str vela_llvm_interned(int64_t h, const char *file, int line)
-{
-    return vela_interned(h, file, line);
-}
 
 double vela_llvm_now(void) { return vela_now(); }
 
@@ -270,10 +264,9 @@ int64_t vela_llvm_run_command(vela_str cmd)
  *   * **structs returned by value.**  `vela_str` is a struct and several functions
  *     above return one; the emitter has to declare the same signature.  This header
  *     is the authority on the layout, never a restatement of it in a plan.
- *   * **the string table and `intern`.**  A Vela-written lexer keeps strings in a
- *     fixed-size integer array and names them with `intern`/`interned`; the native
- *     backend needs those too, and the table is a static array inside the header,
- *     so a wrapper is needed before any program uses them.
+ *   * **the string table and `intern`.**  This is no longer a C runtime matter:
+ *     the LLVM back end emits its own module-local table and internal helper (see
+ *     `ll_intern_globals` / `ll_intern_body`), so no wrapper is exported here.
  *   * **the entry symbol.**  The C backend emits `int main(int argc, char **argv)`;
  *     IR needs `i32 @main(i32, i8**)`, unmangled, and the three startup calls in the
  *     order shown at the top of this file.

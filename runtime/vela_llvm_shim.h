@@ -321,6 +321,12 @@ int64_t vshim_fn_param(int64_t function, int64_t index);
  * attribute kind, which is a fact about the toolchain, not a caller mistake). */
 int32_t vshim_fn_sret_param(int64_t function, int64_t index, int64_t sret_type);
 
+/* Give a function internal linkage.  The compiler emits a few helpers for its
+ * own lowered builtins as LLVM IR; they are implementation details of that
+ * object and must not become exported symbols.  The function must belong to a
+ * live module and have been declared or defined through this shim. */
+int32_t vshim_fn_set_internal(int64_t function);
+
 /* ==================================================== constants and globals ===
  *
  * M1 needs exactly two of these: a string literal and the folded constant `1 + 2`.
@@ -339,6 +345,13 @@ int64_t vshim_const_bool(int64_t module, bool value);
  * with opaque pointers that value goes straight into a `ptr` parameter, which is
  * what `str_lit`'s second argument is. */
 int64_t vshim_string_global(int64_t module, vela_str name, vela_str bytes);
+
+/* A mutable, zero-initialised global array of `count` values of `element_type`.
+ * The name is the caller's debugging identity (LLVM will uniquify a collision)
+ * and the returned handle is a pointer to the first element.  This is an LLVM
+ * builder primitive, not a language allocation: the emitter decides what the
+ * storage means and when it is read or written. */
+int64_t vshim_global_zero(int64_t module, vela_str name, int64_t element_type, int64_t count);
 
 /* ================================================= basic blocks, flow, body ===
  *
@@ -665,6 +678,9 @@ int64_t vshim_fn_define_buf(int64_t module, int64_t signature_type);
  * silently handing back the first one's bytes, which would be a wrong answer.  The
  * returned handle is the identity; the name is a debugging aid. */
 int64_t vshim_string_global_buf(int64_t module, int64_t index);
+
+/* `vshim_global_zero(module, buffer as the global's name, element_type, count)`. */
+int64_t vshim_global_zero_buf(int64_t module, int64_t element_type, int64_t count);
 
 /* The same, for a constant the *emitter itself* needs (not an AST literal):
  * the bytes are the buffer and the name suffix is `.t<id>`.  The `.t` prefix

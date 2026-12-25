@@ -207,11 +207,11 @@ struct LG {
     # what an `extern c` call's `str` argument has to be.
     f_cstr: int
     # The host surface the compiler itself needs: `vela_llvm_emit_*`, `vela_llvm_warn_*`,
-    # `vela_llvm_intern`, `vela_llvm_interned`, `vela_llvm_unescape`, `vela_llvm_env`,
-    # `vela_llvm_now`, `vela_llvm_argc`, `vela_llvm_arg` and `vela_llvm_panic_str`.  All
-    # of them are the header's own `static` helpers re-exported under names the emitted
-    # IR can call (runtime/vela_llvm_runtime.c), because the C back end writes those
-    # names into its output and an IR call needs one too.
+    # `vela_llvm_unescape`, `vela_llvm_env`, `vela_llvm_now`, `vela_llvm_argc`,
+    # `vela_llvm_arg` and the exit primitive.  They are the header's own `static`
+    # helpers re-exported under names the emitted IR can call
+    # (runtime/vela_llvm_runtime.c).  `f_intern` is different: it names the internal
+    # helper this back end generates itself, and its table lives in `g_intern_*`.
     f_emit_str: int
     f_emit_int: int
     f_emit_float: int
@@ -220,7 +220,7 @@ struct LG {
     f_warn_int: int
     f_warn_nl: int
     f_intern: int
-    f_interned: int
+    g_intern_tab: int
     f_unescape: int
     f_env: int
     f_now: int
@@ -259,13 +259,14 @@ struct LG {
     f_disp2: int
     f_disp3: int
     f_disp4: int
+    g_intern_count: int
 }
 
 def ll_zero() -> LG {
     return LG(0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
               0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
               0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 }
 
 # The frame-slot table this back end can address.  A slot is the resolver's own
@@ -1794,18 +1795,8 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
     lg.f_warn_nl = ll_declare(lg, "vela_llvm_warn_nl", lg.t_void, ps, 0,
                               "declaring vela_llvm_warn_nl")
     ps[0] = lg.t_ptr
-    lg.f_intern = ll_declare(lg, "vela_llvm_intern", lg.t_i64, ps, 1,
-                             "declaring vela_llvm_intern")
-    # void(ptr sret(%vela_str), i64, ptr, i32) -- a `str` result, so the caller supplies
-    # the storage and the sret mark says so
-    ps[0] = lg.t_ptr
-    ps[1] = lg.t_i64
-    ps[2] = lg.t_ptr
-    ps[3] = lg.t_i32
-    lg.f_interned = ll_declare(lg, "vela_llvm_interned", lg.t_void, ps, 4,
-                               "declaring vela_llvm_interned")
-    ll_ckst(lg, "the sret on vela_llvm_interned",
-            vshim_fn_sret_param(lg.f_interned, 0, lg.t_str))
+    lg.f_intern = ll_declare(lg, "vl$intern", lg.t_i64, ps, 1,
+                             "declaring the generated intern helper")
     ps[0] = lg.t_ptr
     ps[1] = lg.t_ptr
     ps[0] = lg.t_ptr
@@ -2844,6 +2835,176 @@ def ll_streq(mut lg: LG, res: int, a: int, b: int) -> int {
     ll_at(lg, done, "positioning the builder after the string equality")
     return ll_ck(lg, "the string-equality result",
                  vshim_build_load(lg.m, lg.t_i1, res))
+}
+
+# ------------------------------------------------------------ interning
+#
+# `intern` and `interned` used to call two C runtime exports.  Their state is
+# just a fixed table of string values and a count, so the LLVM back end declares
+# both as module-local globals and emits the lookup/insert routine below as
+# ordinary generated instructions.  The entries live for the whole process, as
+# the language promises; no C helper owns or interprets the table.
+
+def ll_intern_globals(mut lg: LG) -> None {
+    if not ll_buf("vela.intern.table") {
+        ll_fail(lg, "naming the generated intern table")
+    }
+    lg.g_intern_tab = ll_ck(lg, "the generated intern table",
+                            vshim_global_zero_buf(lg.m, lg.t_str, 8192))
+    if not ll_buf("vela.intern.count") {
+        ll_fail(lg, "naming the generated intern count")
+    }
+    lg.g_intern_count = ll_ck(lg, "the generated intern count",
+                              vshim_global_zero_buf(lg.m, lg.t_i64, 1))
+}
+
+# `interned(h, file, line)` needs the current call site only for an out-of-range
+# diagnostic.  That check is emitted at the call site so it can reuse the usual
+# checked-bounds message and compile-time source location; a valid handle is a
+# load from the generated table.
+def ll_interned_into(mut lg: LG, dst: int, h: int, path: str, line: int) -> None {
+    zero: int = ll_ck(lg, "zero", vshim_const_i64(lg.m, 0))
+    countptr: int = ll_ck(lg, "the intern table count slot",
+                          vshim_build_gep(lg.m, lg.t_i64, lg.g_intern_count, zero))
+    count: int = ll_ck(lg, "the intern table count",
+                       vshim_build_load(lg.m, lg.t_i64, countptr))
+    bad: int = ll_ck(lg, "an interned bounds test",
+                     vshim_build_icmp(lg.m, 9, h, count))
+    here: int = lg.cur
+    errb: int = ll_new(lg, "interned-bounds-error")
+    done: int = ll_new(lg, "interned-bounds-done")
+    ll_at(lg, here, "positioning the builder at the interned bounds test")
+    ll_cbr(lg, bad, errb, done)
+    ll_at(lg, errb, "positioning the builder in the interned bounds error block")
+    ll_panic_bounds(lg, h, count, path, line)
+    ll_br(lg, done)
+    ll_at(lg, done, "positioning the builder after the interned bounds test")
+    tab0: int = ll_ck(lg, "the intern table base",
+                      vshim_build_gep(lg.m, lg.t_str, lg.g_intern_tab, zero))
+    ep: int = ll_ck(lg, "an intern table entry",
+                    vshim_build_gep(lg.m, lg.t_str, tab0, h))
+    val: int = ll_ck(lg, "an interned string",
+                     vshim_build_load(lg.m, lg.t_str, ep))
+    ll_ckst(lg, "storing an interned string", vshim_build_store(lg.m, val, dst))
+}
+
+def ll_intern_body(mut lg: LG) -> None {
+    old_cur: int = lg.cur
+    old_fnn: int = lg.fnn
+    old_term: int = lg.term
+    old_retk: int = lg.retk
+    old_rslot: int = lg.rslot
+    old_exitb: int = lg.exitb
+    old_brkb: int = lg.brkb
+    old_contb: int = lg.contb
+    old_pfile: int = lg.pfile
+    lg.fnn = lg.f_intern
+    lg.retk = pack_kind(K_INT(), 0)
+    lg.rslot = 0
+    ll_ckst(lg, "making the generated intern helper internal",
+            vshim_fn_set_internal(lg.f_intern))
+    entryb: int = ll_new(lg, "intern-entry")
+    param: int = ll_ck(lg, "the intern input string",
+                       vshim_fn_param(lg.f_intern, 0))
+    islot: int = ll_ck(lg, "the intern scan index slot",
+                       vshim_build_entry_alloca(lg.m, lg.t_i64, 8))
+    same_slot: int = ll_ck(lg, "the intern comparison slot",
+                           vshim_build_entry_alloca(lg.m, lg.t_i1, 1))
+    new_slot: int = ll_ck(lg, "the intern insertion string slot",
+                          vshim_build_entry_alloca(lg.m, lg.t_str, 8))
+    scanb: int = ll_new(lg, "intern-scan")
+    compareb: int = ll_new(lg, "intern-compare")
+    foundb: int = ll_new(lg, "intern-found")
+    appendb: int = ll_new(lg, "intern-append")
+    fullb: int = ll_new(lg, "intern-full")
+    roomb: int = ll_new(lg, "intern-room")
+    copyb: int = ll_new(lg, "intern-copy")
+    storeb: int = ll_new(lg, "intern-store")
+
+    ll_at(lg, entryb, "positioning the builder in the intern entry block")
+    zero: int = ll_ck(lg, "zero", vshim_const_i64(lg.m, 0))
+    one: int = ll_ck(lg, "one", vshim_const_i64(lg.m, 1))
+    limit: int = ll_ck(lg, "the intern table limit", vshim_const_i64(lg.m, 8191))
+    countptr: int = ll_ck(lg, "the intern table count slot",
+                          vshim_build_gep(lg.m, lg.t_i64, lg.g_intern_count, zero))
+    tab0: int = ll_ck(lg, "the intern table base",
+                      vshim_build_gep(lg.m, lg.t_str, lg.g_intern_tab, zero))
+    ll_ckst(lg, "initialising the intern scan index",
+            vshim_build_store(lg.m, zero, islot))
+    ll_br(lg, scanb)
+
+    ll_at(lg, scanb, "positioning the builder in the intern scan block")
+    i: int = ll_ck(lg, "the intern scan index",
+                   vshim_build_load(lg.m, lg.t_i64, islot))
+    count: int = ll_ck(lg, "the intern table count",
+                       vshim_build_load(lg.m, lg.t_i64, countptr))
+    more: int = ll_ck(lg, "an unvisited intern entry test",
+                      vshim_build_icmp(lg.m, 2, i, count))
+    ll_cbr(lg, more, compareb, appendb)
+
+    ll_at(lg, compareb, "positioning the builder in the intern compare block")
+    cand: int = ll_ck(lg, "an intern table candidate",
+                      vshim_build_gep(lg.m, lg.t_str, tab0, i))
+    same: int = ll_streq(lg, same_slot, param, cand)
+    nexti: int = ll_ck(lg, "the next intern scan index",
+                       vshim_build_add(lg.m, i, one))
+    ll_ckst(lg, "storing the next intern scan index",
+            vshim_build_store(lg.m, nexti, islot))
+    ll_cbr(lg, same, foundb, scanb)
+
+    ll_at(lg, foundb, "positioning the builder in the intern found block")
+    ll_ret(lg, i)
+
+    ll_at(lg, appendb, "positioning the builder in the intern append block")
+    acount: int = ll_ck(lg, "the intern table count to append at",
+                        vshim_build_load(lg.m, lg.t_i64, countptr))
+    full: int = ll_ck(lg, "an intern table full test",
+                      vshim_build_icmp(lg.m, 4, acount, limit))
+    ll_cbr(lg, full, fullb, roomb)
+
+    ll_at(lg, fullb, "positioning the builder in the intern table full block")
+    lg.pfile = ll_path_global(lg, "<runtime>")
+    ll_panic_const(lg, "string table full", 25, "<runtime>", 0)
+    lg.pfile = old_pfile
+    ll_br(lg, roomb)
+
+    ll_at(lg, roomb, "positioning the builder in the intern room block")
+    ln: int = ll_str_len(lg, param)
+    size: int = ll_ck(lg, "the intern copy size",
+                      vshim_build_add(lg.m, ln, one))
+    newmem: int = ll_call1(lg, lg.f_malloc, size)
+    hasbytes: int = ll_ck(lg, "an intern copy byte test",
+                          vshim_build_icmp(lg.m, 4, ln, zero))
+    ll_cbr(lg, hasbytes, copyb, storeb)
+
+    ll_at(lg, copyb, "positioning the builder in the intern copy block")
+    data: int = ll_str_ptr(lg, param)
+    ll_call3(lg, lg.f_memcpy, newmem, data, ln)
+    ll_br(lg, storeb)
+
+    ll_at(lg, storeb, "positioning the builder in the intern store block")
+    ll_set_str_slice(lg, new_slot, newmem, ln)
+    val: int = ll_ck(lg, "the interned string value",
+                     vshim_build_load(lg.m, lg.t_str, new_slot))
+    slot: int = ll_ck(lg, "a new intern table entry",
+                      vshim_build_gep(lg.m, lg.t_str, tab0, acount))
+    ll_ckst(lg, "storing a new intern table entry",
+            vshim_build_store(lg.m, val, slot))
+    ncount: int = ll_ck(lg, "the next intern table count",
+                        vshim_build_add(lg.m, acount, one))
+    ll_ckst(lg, "storing the next intern table count",
+            vshim_build_store(lg.m, ncount, countptr))
+    ll_ret(lg, acount)
+
+    lg.cur = old_cur
+    lg.fnn = old_fnn
+    lg.term = old_term
+    lg.retk = old_retk
+    lg.rslot = old_rslot
+    lg.exitb = old_exitb
+    lg.brkb = old_brkb
+    lg.contb = old_contb
+    lg.pfile = old_pfile
 }
 
 # Emit the exact panic block through the host text sink and exit.  The path
@@ -4655,7 +4816,7 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
             } else if b == B_ENV() {
                 ll_call_n(lg, lg.f_env, bs, bn)
             } else if b == B_INTERNED() {
-                ll_call_n(lg, lg.f_interned, bs, bn)
+                ll_interned_into(lg, dst, bs[1], path, nd_line(nd, e))
             } else {
                 ll_call_n(lg, lg.f_arg, bs, bn)
             }
@@ -6150,6 +6311,7 @@ def ll_program(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     # leaves in it is *also* a legitimate answer for a program with no structs.
     lg.nstruct = vm.nstruct
     ll_declare_rt(lg, path)
+    ll_intern_globals(lg)
     # every function is declared before any body is emitted, which is what the
     # C back end does with its prototypes and for the same reason: a call site
     # needs its callee's handle, and the caller may come first
@@ -6166,6 +6328,7 @@ def ll_program(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
         }
         g += 1
     }
+    ll_intern_body(lg)
     midx: int = find_main(mem, vm, nd)
     if midx < 0 {
         fail(path, 1, "this program has no `def main() -> None` to compile")
