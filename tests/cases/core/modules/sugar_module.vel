@@ -1,5 +1,5 @@
 # Sugar syntax inside an imported module: the qualified call still resolves
-# and the new expression/statement nodes survive the loader's name rewrite.
+# and the new expression nodes survive the loader's name rewrite.
 import sugar_helper
 
 def main() -> None {
@@ -7,7 +7,4 @@ def main() -> None {
     print(sugar_helper.classify(30))
     print(sugar_helper.grade(5))
     print(sugar_helper.grade(50))
-    xs: Array[int, 3] = [1, 2, 3]
-    print(sugar_helper.total(xs))
-    print(sugar_helper.count_chars("hello"))
 }

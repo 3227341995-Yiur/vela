@@ -55,8 +55,16 @@
 # kind 35 enum        a=name  b=first variant  c=variant count
 # kind 36 variant     a=name  b=first field  c=field count      (fields = kind 3)
 # kind 37 match       a=subject  b=first arm  c=arm count
-# kind 38 arm         a=pattern name(-1 = else)  b=first binding  c=binding count
-#                     d=body first  e=body count   (bindings = kind 25)
+# kind 38 arm         a=pattern root  b=guard expression (-1 = none)  d=body first  e=body count
+#                     after resolve: c=first binding node of the arm, a chain of kind 49
+#                     nodes linked through word 9, one per distinct binding name
+# kind 47 wildcard    `_`; flags 1 = written `else` (an else arm must stay last)
+# kind 49 pattern     a=name handle  b=first subpattern  c=subpattern count; flags 1 = a bare name
+#                     in a payload position, which the resolver turns into a binding when the
+#                     name is not a variant of the expected enum.  After resolve NT_SYM says
+#                     which it became: SYM_VARIANT with NT_VAL = variant index, or SYM_LOCAL with
+#                     NT_SLOT / NT_LIT (packed kind) / NT_ROW
+# kind 50 or-pattern  a=first alternative  b=alternative count (alternatives chained through nx)
 # kind 40 import      a=offset  b=length           flags: 1 = literal has escapes
 # kind 42 defer       a=block first  b=block count  c=0 defer, 1 errdefer
 #
@@ -68,10 +76,16 @@
 #
 # kind 46 unpack      a=first target  b=value  c=name count
 #
+# kind 48 lambda      a=synthetic name b=return type c=first param d=param count
+#                     word 6 = flags | signature type index << 6 (bit 1 = expression
+#                     body); e=body (first stmt or expr) f=stmt count (3 for an
+#                     expression body).  A lambda's function record is created by
+#                     the resolver; the node mirrors a def node's fields where the
+#                     two overlap so the checker/back ends can reuse those paths.
+#
 # kind 52 ifexpr      a=then  b=cond  c=else          (conditional expression)
 # kind 53 cmpchain    a=first operand  b=first link  c=link count
 # kind 54 cmplink     a=op  b=rhs operand; nx = the next link
-# kind 55 foreach     a=var name  b=iterable  c=body first  d=body count
 #
 # A conditional expression is lazy: `then` is evaluated only when `cond` is true
 # and `else` only when it is false.  `a if b else c` is the spelling; the node
@@ -84,10 +98,6 @@
 # once and must not evaluate `c` when the first test is false.  A single
 # comparison is still kind 30, so the canonical dump and every existing digest
 # that contains one are unchanged.
-#
-# `foreach` is the array/str form of `for`.  `for i in range(...)` keeps kind 12
-# with its start/stop/step fields; `for x in xs` is kind 55 and the resolver
-# computes the loop variable's element type from the iterable.
 #
 # A target is an ordinary kind-25 name node, with one convention: its name word is
 # 0 for `_`, which means "skip that field".  `intern` never answers 0 for a
@@ -1649,89 +1659,73 @@ def parse_for(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
         return -1
     }
     cx.ti += 1
-    if at_kw(tk, cx, 9) {
-        if not at_op2(tk, cx, 1, 9) {
-            perr(cx, "'range' is a function: write range(0, n)", ti_line(tk, cx))
-            return -1
-        }
-        cx.ti += 1
-        cx.ti += 1
-        mut start: int = -1
-        mut stop: int = -1
-        mut step: int = -1
-        mut nargs: int = 0
-        if not at_op(tk, cx, 10) {
-            while cx.err == 0 {
-                a: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
-                if nargs == 0 {
-                    start = a
-                } else if nargs == 1 {
-                    stop = a
-                } else if nargs == 2 {
-                    step = a
-                }
-                nargs += 1
-                if at_op(tk, cx, 11) {
-                    cx.ti += 1
-                    continue
-                }
-                break
-            }
-        }
-        if not at_op(tk, cx, 10) {
-            perr(cx, "expected ')' to close range(...)", ti_line(tk, cx))
-            return -1
-        }
-        cx.ti += 1
-        if nargs < 1 or nargs > 3 {
-            perr(cx, "range() takes 1 to 3 arguments", line)
-            return -1
-        }
-        if nargs == 1 {
-            # `range(n)` is sugar for `range(0, n)`, and the single argument landed in
-            # `start` (the first one parsed), NOT in `stop`.  This line read `stop` until
-            # it was measured: with one argument `stop` was still -1, so the loop node
-            # carried `stop = -1` and every walker that followed it -- the dumper, the C
-            # back end, the LLVM back end and the interpreter -- dereferenced node -1 and
-            # died with 0xC000000D.  `check` accepted the program, so nothing caught it,
-            # and no corpus file used a one-argument `range`, which is why it survived.
-            kept: int = start
-            zero: int = new_node(nd, cx, 20, line)
-            nd[zero * 10 + 1] = 0
-            start = zero
-            stop = kept
-        }
-        cx.aux += 1
-        body: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
-        bcount: int = cx.rslot
-        cx.aux -= 1
-        n: int = new_node(nd, cx, 12, line)
-        nd[n * 10 + 1] = var
-        nd[n * 10 + 2] = start
-        nd[n * 10 + 3] = stop
-        nd[n * 10 + 4] = step
-        nd[n * 10 + 8] = body
-        nd[n * 10 + 9] = bcount
-        return n
-    }
-    # Anything else after `in` is the iterable expression of a foreach loop:
-    # `for x in xs` over an array or a str.  It is one expression node, so the
-    # iterable is evaluated exactly once; the resolver fills in the loop
-    # variable's element type from it.
-    it: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
-    if cx.err != 0 {
+    if not at_kw(tk, cx, 9) {
+        perr(cx, "this front end iterates range(...) only", ti_line(tk, cx))
         return -1
     }
+    if not at_op2(tk, cx, 1, 9) {
+        perr(cx, "'range' is a function: write range(0, n)", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    cx.ti += 1
+    mut start: int = -1
+    mut stop: int = -1
+    mut step: int = -1
+    mut nargs: int = 0
+    if not at_op(tk, cx, 10) {
+        while cx.err == 0 {
+            a: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+            if nargs == 0 {
+                start = a
+            } else if nargs == 1 {
+                stop = a
+            } else if nargs == 2 {
+                step = a
+            }
+            nargs += 1
+            if at_op(tk, cx, 11) {
+                cx.ti += 1
+                continue
+            }
+            break
+        }
+    }
+    if not at_op(tk, cx, 10) {
+        perr(cx, "expected ')' to close range(...)", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    if nargs < 1 or nargs > 3 {
+        perr(cx, "range() takes 1 to 3 arguments", line)
+        return -1
+    }
+    if nargs == 1 {
+        # `range(n)` is sugar for `range(0, n)`, and the single argument landed in
+        # `start` (the first one parsed), NOT in `stop`.  This line read `stop` until
+        # it was measured: with one argument `stop` was still -1, so the loop node
+        # carried `stop = -1` and every walker that followed it -- the dumper, the C
+        # back end, the LLVM back end and the interpreter -- dereferenced node -1 and
+        # died with 0xC000000D.  `check` accepted the program, so nothing caught it,
+        # and no corpus file used a one-argument `range`, which is why it survived.
+        kept: int = start
+        zero: int = new_node(nd, cx, 20, line)
+        nd[zero * 10 + 1] = 0
+        start = zero
+        stop = kept
+    }
     cx.aux += 1
-    body2: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
-    bcount2: int = cx.rslot
+    body: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
+    bcount: int = cx.rslot
     cx.aux -= 1
-    n2: int = new_node(nd, cx, 55, line)
-    nd[n2 * 10 + 1] = var
-    nd[n2 * 10 + 2] = it
-    nd[n2 * 10 + 3] = body2
-    nd[n2 * 10 + 4] = bcount2
-    return n2
+    n: int = new_node(nd, cx, 12, line)
+    nd[n * 10 + 1] = var
+    nd[n * 10 + 2] = start
+    nd[n * 10 + 3] = stop
+    nd[n * 10 + 4] = step
+    nd[n * 10 + 8] = body
+    nd[n * 10 + 9] = bcount
+    return n
 }
 
 # `match s { Circle(r) { ... } else { ... } }`
@@ -1798,80 +1792,153 @@ def parse_match(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     return n
 }
 
-# `Circle(r) { ... }`, `Empty { ... }` or `else { ... }`.
+# One arm: `Circle(r) { ... }`, `Wrap(Small(n)) { ... }`, `Red | Blue { ... }`,
+# `Some(x) if x > 0 { ... }` or `else { ... }`.
 #
-# v1 binds positionally, so a pattern is a variant name and a parenthesised list
-# of plain names — no nested patterns and no guards.  A nested pattern is caught
-# here rather than left to the checker because it is a *shape*: `Wrap(Small(n))`
-# has a call where a binding belongs, and the closing-token check below refuses it
-# with a message that names what it saw.  The binding's *arity* is deliberately
-# not judged here — that needs the variant's field count, which is the checker's.
+# A pattern is parsed into its own small tree (kinds 47, 49, 50) instead of a flat
+# name + binding list, so nesting, alternatives and guards all reach the later
+# passes in one shape.  `|` binds at the pattern level only: the alternatives of
+# an arm are a kind-50 chain, and an alternative inside `(...)` is a single
+# pattern (a nested or-pattern is not in this slice).  The parser judges shape,
+# not meaning: which name is a variant and which a binding, whether the binding
+# sets of `A(x) | B(x)` agree, and whether a guard is bool are all the resolver's
+# and checker's questions.
+def parse_pattern_primary(src: str, tk: Array[int, 1572864],
+                           tkf: Array[float, 262144],
+                           mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                           mut flt: Array[float, 262144], mut cx: Ctx,
+                           nested: int) -> int {
+    line: int = ti_line(tk, cx)
+    if at_kw(tk, cx, 5) {
+        if nested == 1 {
+            perr(cx, "'else' is only allowed as a whole match arm: write '_' for a wildcard pattern here", line)
+            return -1
+        }
+        cx.ti += 1
+        w: int = new_node(nd, cx, 47, line)
+        nd[w * 10 + 6] = 1
+        return w
+    }
+    if not at_name(tk, cx) {
+        perr(cx, f"{"expected a pattern, found '"}{tok_text(src, tk, cx)}{"'"}", line)
+        return -1
+    }
+    if tok_text(src, tk, cx) == "_" {
+        cx.ti += 1
+        return new_node(nd, cx, 47, line)
+    }
+    mut pat: int = name_id(src, tk, cx)
+    cx.ti += 1
+    if at_op(tk, cx, 13) {
+        cx.ti += 1
+        if not at_name(tk, cx) {
+            perr(cx, "expected a variant name after '.'", line)
+            return -1
+        }
+        member: int = name_id(src, tk, cx)
+        cx.ti += 1
+        pat = intern(f"{interned(pat)}.{interned(member)}")
+    }
+    mut head: int = -1
+    mut tail: int = -1
+    mut count: int = 0
+    mut parens: int = 0
+    if at_op(tk, cx, 9) {
+        parens = 1
+        cx.ti += 1
+        if not at_op(tk, cx, 10) {
+            while cx.err == 0 {
+                ch: int = parse_pattern_primary(src, tk, tkf, nd, ty, flt, cx, 1)
+                if ch < 0 {
+                    return -1
+                }
+                if head < 0 {
+                    head = ch
+                } else {
+                    nd[tail * 10 + 7] = ch
+                }
+                tail = ch
+                count += 1
+                if at_op(tk, cx, 11) {
+                    cx.ti += 1
+                    continue
+                }
+                break
+            }
+        }
+        if not at_op(tk, cx, 10) {
+            perr(cx, f"{"expected ')' to close this pattern, found '"}{tok_text(src, tk, cx)}{"'"}", ti_line(tk, cx))
+            return -1
+        }
+        cx.ti += 1
+    }
+    n: int = new_node(nd, cx, 49, line)
+    nd[n * 10 + 1] = pat
+    nd[n * 10 + 2] = head
+    nd[n * 10 + 3] = count
+    if nested == 1 and parens == 0 {
+        # `Wrap(Zero)` may name a variant of the payload's enum, or it may be a
+        # binding that shadows nothing.  The resolver decides with the expected
+        # enum in hand and records the answer in NT_SYM; top-level names are
+        # variants and `Variant(...)` is a constructor in either position.
+        nd[n * 10 + 6] = 1
+    }
+    return n
+}
+
+# `A | B | C` at the top of an arm, or one primary pattern.
+def parse_pattern_arm(src: str, tk: Array[int, 1572864],
+                      tkf: Array[float, 262144],
+                      mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                      mut flt: Array[float, 262144], mut cx: Ctx) -> int {
+    line: int = ti_line(tk, cx)
+    first: int = parse_pattern_primary(src, tk, tkf, nd, ty, flt, cx, 0)
+    if first < 0 {
+        return -1
+    }
+    if not at_op(tk, cx, 18) {
+        return first
+    }
+    mut tail: int = first
+    mut count: int = 1
+    while at_op(tk, cx, 18) {
+        cx.ti += 1
+        p: int = parse_pattern_primary(src, tk, tkf, nd, ty, flt, cx, 0)
+        if p < 0 {
+            return -1
+        }
+        nd[tail * 10 + 7] = p
+        tail = p
+        count += 1
+    }
+    n: int = new_node(nd, cx, 50, line)
+    nd[n * 10 + 1] = first
+    nd[n * 10 + 2] = count
+    return n
+}
+
 def parse_arm(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
               mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
               mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
-    mut pat: int = -1
-    mut bhead: int = -1
-    mut btail: int = -1
-    mut bcount: int = 0
-    if at_kw(tk, cx, 5) {
-        cx.ti += 1
-    } else if at_name(tk, cx) {
-        pat = name_id(src, tk, cx)
-        cx.ti += 1
-        if at_op(tk, cx, 13) {
-            cx.ti += 1
-            if not at_name(tk, cx) {
-                perr(cx, "expected a variant name after '.'", line)
-                return -1
-            }
-            member: int = name_id(src, tk, cx)
-            cx.ti += 1
-            pat = intern(f"{interned(pat)}.{interned(member)}")
-        }
-        if at_op(tk, cx, 9) {
-            cx.ti += 1
-            if not at_op(tk, cx, 10) {
-                while cx.err == 0 {
-                    bl: int = ti_line(tk, cx)
-                    if not at_name(tk, cx) {
-                        perr(cx, f"{"expected a binding name, found '"}{tok_text(src, tk, cx)}{"'"}", bl)
-                        return -1
-                    }
-                    bn: int = name_id(src, tk, cx)
-                    cx.ti += 1
-                    bnd: int = new_node(nd, cx, 25, bl)
-                    nd[bnd * 10 + 1] = bn
-                    if bhead < 0 {
-                        bhead = bnd
-                    } else {
-                        nd[btail * 10 + 7] = bnd
-                    }
-                    btail = bnd
-                    bcount += 1
-                    if at_op(tk, cx, 11) {
-                        cx.ti += 1
-                        continue
-                    }
-                    break
-                }
-            }
-            if not at_op(tk, cx, 10) {
-                perr(cx, f"{"nested patterns are not supported in Vela 0.1; a pattern binds plain names, and '"}{tok_text(src, tk, cx)}{"' is where one would start"}", ti_line(tk, cx))
-                return -1
-            }
-            cx.ti += 1
-        }
-    } else {
-        perr(cx, f"{"expected a variant name or 'else' to open a match arm, found '"}{tok_text(src, tk, cx)}{"'"}", line)
+    pat: int = parse_pattern_arm(src, tk, tkf, nd, ty, flt, cx)
+    if pat < 0 {
         return -1
+    }
+    mut guard: int = -1
+    if at_kw(tk, cx, 3) {
+        cx.ti += 1
+        guard = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+        if cx.err != 0 {
+            return -1
+        }
     }
     body: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
     bodyc: int = cx.rslot
     n: int = new_node(nd, cx, 38, line)
     nd[n * 10 + 1] = pat
-    nd[n * 10 + 2] = bhead
-    nd[n * 10 + 3] = bcount
+    nd[n * 10 + 2] = guard
+    nd[n * 10 + 3] = 0
     nd[n * 10 + 4] = body
     nd[n * 10 + 8] = bodyc
     return n
@@ -2530,6 +2597,13 @@ def parse_atom(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     }
     line: int = ti_line(tk, cx)
     k: int = ti_kind(tk, cx)
+    if at_kw(tk, cx, 29) {
+        # `lambda(x, y): expr` / `lambda(x: int) -> int { ... }`.  The keyword
+        # keeps a lambda distinct from a parenthesised expression and from a
+        # function type.  Typing is explicit like every Vela definition:
+        # parameter annotations and the result type after `->` are required.
+        return parse_lambda(src, tk, tkf, nd, ty, flt, cx)
+    }
     if k == 44 {
         return parse_fstring(src, tk, tkf, nd, ty, flt, cx)
     }
@@ -2651,6 +2725,154 @@ def parse_atom(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     }
     perr(cx, "unexpected token in expression", line)
     return -1
+}
+
+# `lambda(x: int, y: int) -> int: x + y` and
+# `lambda(x: int) -> int { ... }`: required parameter and result annotations.
+#
+# Node kind 48 mirrors a `def` node's field layout where the two overlap:
+#
+#   0 kind=48   1 name (synthetic)   2 return type   3 first param
+#   4 param count   5 line   6 flags | signature type index << 6
+#   7 nx (always -1 for a lambda)    8 body (first stmt or expr)
+#   9 body count (block) or 3 (expression body marker, unused)
+#
+# Low flag bit 1 means an expression body.  A lambda's parameter list must carry
+# type annotations, like a `def`'s; the result type is always written, which is
+# what makes the checker's rule explicit and lets the resolver build the
+# function record before the checker runs.
+def parse_lambda(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
+                 mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                 mut flt: Array[float, 262144], mut cx: Ctx) -> int {
+    line: int = ti_line(tk, cx)
+    cx.ti += 1
+    if not at_op(tk, cx, 9) {
+        perr(cx, "expected '(' after 'lambda'", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    mut phead: int = -1
+    mut ptail: int = -1
+    mut pcount: int = 0
+    if not at_op(tk, cx, 10) {
+        while cx.err == 0 {
+            mut pflag: int = 0
+            if at_kw(tk, cx, 19) {
+                pflag = 1
+                cx.ti += 1
+            }
+            if not at_name(tk, cx) {
+                if kw_as_name(tk, cx, ti_line(tk, cx)) {
+                    return -1
+                }
+                perr(cx, f"{"expected a lambda parameter name, found '"}{tok_text(src, tk, cx)}{"'"}", ti_line(tk, cx))
+                return -1
+            }
+            pline: int = ti_line(tk, cx)
+            pnm: int = name_id(src, tk, cx)
+            cx.ti += 1
+            if not at_op(tk, cx, 12) {
+                perr(cx, f"{"lambda parameter '"}{interned(pnm)}{"' has no type annotation"}", pline)
+                return -1
+            }
+            cx.ti += 1
+            pt: int = parse_type(src, tk, ty, cx)
+            if cx.err != 0 {
+                return -1
+            }
+            pn: int = new_node(nd, cx, 3, pline)
+            nd[pn * 10 + 1] = pnm
+            nd[pn * 10 + 2] = pt
+            nd[pn * 10 + 6] = pflag
+            if phead < 0 {
+                phead = pn
+            } else {
+                nd[ptail * 10 + 7] = pn
+            }
+            ptail = pn
+            pcount += 1
+            if at_op(tk, cx, 11) {
+                cx.ti += 1
+                if at_op(tk, cx, 10) {
+                    break
+                }
+                continue
+            }
+            break
+        }
+    }
+    if not at_op(tk, cx, 10) {
+        perr(cx, "expected ')' to close the lambda parameter list", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    if not at_op(tk, cx, 26) {
+        perr(cx, "expected '->' and a result type after the lambda parameter list", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    rt: int = parse_type(src, tk, ty, cx)
+    if cx.err != 0 {
+        return -1
+    }
+    # the signature type record `(T1, ..., Tn) -> R`: the record first, then
+    # one type record per parameter immediately after it (`ty_fparam` reads
+    # them at `sig + 1 + j`)
+    sig: int = ty_add(ty, cx, intern("fn"), rt, pcount, line)
+    mut pp: int = phead
+    while pp > 0 {
+        ty_add(ty, cx, nd[pp * 10 + 2], -1, -1, line)
+        pp = nd_nx(nd, pp)
+    }
+    mut flags: int = 0
+    mut body: int = -1
+    mut bcount: int = 0
+    mut saved_fn: int = cx.fndef
+    mut saved_d: int = cx.dfirst
+    mut saved_e: int = cx.efirst
+    mut saved_aux: int = cx.aux
+    mut saved_in: int = cx.indef
+    cx.fndef = 0
+    cx.dfirst = -1
+    cx.efirst = -1
+    cx.aux = 0
+    cx.indef = 0
+    if at_op(tk, cx, 33) {
+        body = parse_body(src, tk, tkf, nd, ty, flt, cx)
+        bcount = cx.rslot
+    } else {
+        if not at_op(tk, cx, 12) {
+            perr(cx, "expected ':' or '{' to begin the lambda body", ti_line(tk, cx))
+            return -1
+        }
+        cx.ti += 1
+        if at_op(tk, cx, 33) {
+            body = parse_body(src, tk, tkf, nd, ty, flt, cx)
+            bcount = cx.rslot
+        } else {
+            flags = 1
+            body = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+            bcount = 3
+        }
+    }
+    cx.fndef = saved_fn
+    cx.dfirst = saved_d
+    cx.efirst = saved_e
+    cx.aux = saved_aux
+    cx.indef = saved_in
+    if cx.err != 0 {
+        return -1
+    }
+    n: int = new_node(nd, cx, 48, line)
+    nd[n * 10 + 1] = intern(f"{"lambda@"}{line}")
+    nd[n * 10 + 2] = rt
+    nd[n * 10 + 3] = phead
+    nd[n * 10 + 4] = pcount
+    nd[n * 10 + 6] = (sig * 64) + flags
+    nd[n * 10 + 7] = -1
+    nd[n * 10 + 8] = body
+    nd[n * 10 + 9] = bcount
+    return n
 }
 
 # ---------------------------------------------------------------------------

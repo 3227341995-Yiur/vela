@@ -1,0 +1,48 @@
+# Run-case.  `_` is a wildcard in payload position (`A(_)`, `D(_)`) and as a
+# whole arm (it may follow the variants it does not cover); `else` remains the
+# last-arm escape hatch.  A whole-arm `_` may also end an or-pattern arm.
+
+enum Kind {
+    A(n: int)
+    B(n: int)
+    C
+    D(tag: str)
+}
+
+def f(k: Kind) -> int {
+    match k {
+        A(x) if x > 10 {
+            return x
+        }
+        A(_) | B(_) {
+            return 1
+        }
+        D(s) {
+            return len(s)
+        }
+        _ {
+            return 0
+        }
+    }
+}
+
+def g(k: Kind) -> int {
+    match k {
+        A(_) {
+            return 2
+        }
+        else {
+            return 3
+        }
+    }
+}
+
+def main() -> None {
+    print(f(A(20)))
+    print(f(A(3)))
+    print(f(B(9)))
+    print(f(C))
+    print(f(D("abc")))
+    print(g(A(1)))
+    print(g(C))
+}

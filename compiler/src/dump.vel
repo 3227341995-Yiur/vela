@@ -201,6 +201,66 @@ def d_field(nd: Array[int, 1310720], ty: Array[int, 262144], n: int,
 # ---------------------------------------------------------------------------
 # nodes
 
+# The pattern tree of a match arm.  The resolver's later annotations (which name
+# became a variant, which a binding, and the frame slot of each) are not syntax
+# and are not printed: this is the parser's dump, taken before resolve.
+def d_pattern(src: str, nd: Array[int, 1310720], p: int, depth: int) -> None {
+    if p < 0 {
+        d_indent(depth)
+        emit_str("pattern none")
+        emit_nl()
+        return
+    }
+    k: int = nd[p * 10]
+    if k == 47 {
+        d_indent(depth)
+        if (nd[p * 10 + 6] & 1) != 0 {
+            emit_str("wildcard else")
+        } else {
+            emit_str("wildcard")
+        }
+        emit_nl()
+        return
+    }
+    if k == 49 {
+        d_indent(depth)
+        emit_str("pattern name=")
+        emit_str(interned(nd[p * 10 + 1]))
+        emit_str(" args=")
+        emit_int(nd[p * 10 + 3])
+        if (nd[p * 10 + 6] & 1) != 0 {
+            emit_str(" bare")
+        }
+        emit_nl()
+        mut ch: int = nd[p * 10 + 2]
+        while ch >= 0 {
+            if ch > 0 {
+                d_pattern(src, nd, ch, depth + 1)
+            }
+            ch = nd[ch * 10 + 7]
+        }
+        return
+    }
+    if k == 50 {
+        d_indent(depth)
+        emit_str("or patterns=")
+        emit_int(nd[p * 10 + 2])
+        emit_nl()
+        mut a: int = nd[p * 10 + 1]
+        while a >= 0 {
+            if a > 0 {
+                d_pattern(src, nd, a, depth + 1)
+            }
+            a = nd[a * 10 + 7]
+        }
+        return
+    }
+    d_indent(depth)
+    emit_str("pattern kind=")
+    emit_int(k)
+    emit_nl()
+}
+
 def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 262144],
            flt: Array[float, 262144], n: int, depth: int) -> None {
     k: int = nd[n * 10]
@@ -338,22 +398,22 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 262144],
     }
     if k == 38 {
         d_indent(depth)
-        emit_str("arm pattern=")
-        if nd[n * 10 + 1] < 0 {
-            emit_str("else")
+        emit_str("arm guard=")
+        if nd[n * 10 + 2] >= 0 {
+            emit_str("yes")
         } else {
-            emit_str(interned(nd[n * 10 + 1]))
+            emit_str("no")
         }
-        emit_str(" binds=")
-        emit_int(nd[n * 10 + 3])
         emit_nl()
-        mut b: int = nd[n * 10 + 2]
-        while b >= 0 {
+        d_indent(depth + 1)
+        emit_str("pattern")
+        emit_nl()
+        d_pattern(src, nd, nd[n * 10 + 1], depth + 2)
+        if nd[n * 10 + 2] >= 0 {
             d_indent(depth + 1)
-            emit_str("binding name=")
-            d_name(nd, b)
+            emit_str("guard")
             emit_nl()
-            b = nd[b * 10 + 7]
+            d_node(src, nd, ty, flt, nd[n * 10 + 2], depth + 2)
         }
         d_body(src, nd, ty, flt, nd[n * 10 + 4], depth + 1)
         return
@@ -498,15 +558,6 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 262144],
             d_node(src, nd, ty, flt, st, depth + 1)
         }
         d_body(src, nd, ty, flt, nd[n * 10 + 8], depth + 1)
-        return
-    }
-    if k == 55 {
-        d_indent(depth)
-        emit_str("foreach var=")
-        d_name(nd, n)
-        emit_nl()
-        d_node(src, nd, ty, flt, nd[n * 10 + 2], depth + 1)
-        d_body(src, nd, ty, flt, nd[n * 10 + 3], depth + 1)
         return
     }
     if k == 13 {
@@ -695,6 +746,30 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 262144],
         }
         if hi >= 0 {
             d_node(src, nd, ty, flt, hi, depth + 1)
+        }
+        return
+    }
+    if k == 48 {
+        d_indent(depth)
+        emit_str("lambda")
+        if lam_is_expr(nd, n) {
+            emit_str(" expr")
+        } else {
+            emit_str(" block")
+        }
+        emit_nl()
+        mut pp: int = nd[n * 10 + 3]
+        while pp > 0 {
+            d_indent(depth + 1)
+            emit_str("param ")
+            d_name(nd, pp)
+            emit_nl()
+            pp = nd_nx(nd, pp)
+        }
+        if lam_is_expr(nd, n) {
+            d_node(src, nd, ty, flt, nd[n * 10 + 8], depth + 1)
+        } else {
+            d_chain(src, nd, ty, flt, nd[n * 10 + 8], depth + 1)
         }
         return
     }

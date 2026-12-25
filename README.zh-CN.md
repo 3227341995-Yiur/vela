@@ -38,7 +38,7 @@ runtime/               生成程序的 C 运行时 + LLVM shim
 library/
   std/src/
     <module>/mod.vel   std.* 模块：bytes、encoding、fs、io、math、mem、net、
-                       path、str、test、thread、time；不放示例、演示或产物
+                       path、str、sync、test、thread、time；不放示例、演示或产物
 examples/              可运行示例：标准库演示与独立小程序
 benchmarks/            运行时基准程序与驱动
 tests/
@@ -69,7 +69,7 @@ build/                 构建产物（已忽略）
 
 - [架构](docs/ARCHITECTURE.zh-CN.md) · [English](docs/ARCHITECTURE.md)
 - [语言重设计（RFC）](docs/REDESIGN.zh-CN.md) · [English](docs/REDESIGN.md)
-- [便利语法：链式比较、条件表达式、for-in](docs/CONVENIENCE_SYNTAX.zh-CN.md) · [English](docs/CONVENIENCE_SYNTAX.md)
+- [便利语法：链式比较与条件表达式](docs/CONVENIENCE_SYNTAX.zh-CN.md) · [English](docs/CONVENIENCE_SYNTAX.md)
 - [全语言设计审计](docs/LANGUAGE_AUDIT.zh-CN.md)
 - [路线图与测量目标](docs/ROADMAP.zh-CN.md) · [English](docs/ROADMAP.md)
 - [贡献指南](CONTRIBUTING.md)

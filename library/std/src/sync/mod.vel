@@ -1,0 +1,379 @@
+# library/std/src/sync/mod.vel -- blocking synchronization built from the OS
+# mutex/condition-variable ABI.
+#
+# The only C symbols here are the five lock operations and five condition
+# variable operations below.  They allocate an opaque Win32 CRITICAL_SECTION or
+# CONDITION_VARIABLE and forward one operation to it; there is no queue or
+# policy in C.  The condition-variable contract is the OS one: wait releases
+# the lock while blocked, reacquires it before returning, and may wake
+# spuriously, so every caller waits in a predicate loop.  There is no timeout.
+#
+# Resource handles are plain `int` words because Vela still has no generics,
+# ownership or linear types.  Copying a handle does not create a resource and
+# `*_free` does not refcount: the program must keep a handle alive until every
+# thread using it has returned, and free it once after that.  The OS and
+# allocator make a use-after-free fatal; this module does not pretend to be a
+# safe ownership abstraction.  See docs/CONCURRENCY_MODEL.zh-CN.md.
+
+import std.mem as mem
+
+extern c def vela_lock_new() -> int
+extern c def vela_lock_enter(lock: int) -> int
+extern c def vela_lock_leave(lock: int) -> int
+extern c def vela_lock_free(lock: int) -> int
+extern c def vela_cond_new() -> int
+extern c def vela_cond_free(cond: int) -> int
+extern c def vela_cond_wait(cond: int, lock: int) -> int
+extern c def vela_cond_wake_one(cond: int) -> int
+extern c def vela_cond_wake_all(cond: int) -> int
+
+# A mutex handle is an OS critical section.  Zero is the failure value returned
+# by `mutex_new`; every other operation on zero answers False.  The current
+# Windows object is reentrant, but the API should be used with non-recursive
+# discipline so a future platform implementation can keep the same contract.
+pub def mutex_new() -> int {
+    return vela_lock_new()
+}
+
+pub def mutex_lock(m: int) -> bool {
+    return vela_lock_enter(m) != 0
+}
+
+pub def mutex_unlock(m: int) -> bool {
+    return vela_lock_leave(m) != 0
+}
+
+# The caller must own the mutex and must not have another thread waiting on or
+# using the mutex.  A held mutex or live waiter is a caller bug, not a state
+# this wrapper can repair.
+pub def mutex_free(m: int) -> bool {
+    return vela_lock_free(m) != 0
+}
+
+# A condition variable must be paired with the mutex passed to wait.  All waits
+# are infinite and predicate-checked; notifications are hints and can be lost
+# when no thread is waiting, which is why the predicate is the source of truth.
+pub def condvar_new() -> int {
+    return vela_cond_new()
+}
+
+pub def condvar_free(cv: int) -> bool {
+    return vela_cond_free(cv) != 0
+}
+
+# Atomically releases `m`, blocks until notified, and reacquires `m` before
+# answering True.  The caller must hold `m`.  False means the OS rejected the
+# wait or the handles were invalid; the caller should still release `m` only
+# if it believes the wait returned with it held (Windows reacquires on normal
+# and error returns, but a false result is a program error and should unwind).
+pub def condvar_wait(cv: int, m: int) -> bool {
+    return vela_cond_wait(cv, m) != 0
+}
+
+# Wake one waiter or all waiters.  A notification made while holding the mutex
+# is not lost for an already-waiting thread; a notification before any waiter
+# arrives is not remembered.
+pub def condvar_wake_one(cv: int) -> bool {
+    return vela_cond_wake_one(cv) != 0
+}
+
+pub def condvar_wake_all(cv: int) -> bool {
+    return vela_cond_wake_all(cv) != 0
+}
+
+# Outcomes name whether the operation changed the queue, would block, or the
+# channel is no longer accepting sends.  `SendFull` and `RecvEmpty` are only
+# returned by the non-blocking operations.
+pub enum SendResult {
+    Sent
+    SendFull
+    SendClosed
+    SendInvalid
+}
+
+pub enum RecvResult {
+    Received(value: int)
+    RecvEmpty
+    RecvClosed
+    RecvInvalid
+}
+
+# A channel state is one heap block plus a ring of 64-bit words:
+#
+#   +0   mutex handle       +8   not-empty condvar    +16  not-full condvar
+#   +24  cells pointer      +32  capacity             +40  head
+#   +48  tail               +56  count                +64  closed
+#
+# Every field from +32 on, and every ring cell, is read or written only while
+# the mutex is held.  The immutable handles and ring pointer are written once
+# before the channel is returned to the caller.  A message is one `int` word:
+# this is an honest word channel, not a generic or type-erased container.
+
+def ch_mutex(ch: int) -> int { return mem.load_i64(ch, 0) }
+def ch_not_empty(ch: int) -> int { return mem.load_i64(ch, 8) }
+def ch_not_full(ch: int) -> int { return mem.load_i64(ch, 16) }
+def ch_cells(ch: int) -> int { return mem.load_i64(ch, 24) }
+def ch_capacity(ch: int) -> int { return mem.load_i64(ch, 32) }
+def ch_head(ch: int) -> int { return mem.load_i64(ch, 40) }
+def ch_tail(ch: int) -> int { return mem.load_i64(ch, 48) }
+def ch_count(ch: int) -> int { return mem.load_i64(ch, 56) }
+def ch_closed(ch: int) -> bool { return mem.load_i64(ch, 64) != 0 }
+
+def ch_push_locked(ch: int, value: int) -> None {
+    cells: int = ch_cells(ch)
+    cap: int = ch_capacity(ch)
+    tail: int = ch_tail(ch)
+    mem.store_i64(cells, tail * 8, value)
+    mut next: int = tail + 1
+    if next == cap {
+        next = 0
+    }
+    mem.store_i64(ch, 48, next)
+    mem.store_i64(ch, 56, ch_count(ch) + 1)
+}
+
+def ch_pop_locked(ch: int) -> int {
+    cells: int = ch_cells(ch)
+    cap: int = ch_capacity(ch)
+    head: int = ch_head(ch)
+    value: int = mem.load_i64(cells, head * 8)
+    mut next: int = head + 1
+    if next == cap {
+        next = 0
+    }
+    mem.store_i64(ch, 40, next)
+    mem.store_i64(ch, 56, ch_count(ch) - 1)
+    return value
+}
+
+# Create a bounded channel with room for `capacity` messages.  Zero means the
+# capacity was invalid or one of the OS/heap resources could not be allocated;
+# no partial resource is left behind.  Capacity is bounded only by the address
+# space and by the checked multiplication used for the ring allocation.
+pub def channel_new(capacity: int) -> int {
+    if capacity <= 0 {
+        return 0
+    }
+    if capacity > 1152921504606846975 {
+        return 0
+    }
+    m: int = mutex_new()
+    if m == 0 {
+        return 0
+    }
+    ne: int = condvar_new()
+    if ne == 0 {
+        mutex_free(m)
+        return 0
+    }
+    nf: int = condvar_new()
+    if nf == 0 {
+        condvar_free(ne)
+        mutex_free(m)
+        return 0
+    }
+    cells: int = mem.block(capacity * 8)
+    if cells == 0 {
+        condvar_free(nf)
+        condvar_free(ne)
+        mutex_free(m)
+        return 0
+    }
+    ch: int = mem.block(72)
+    if ch == 0 {
+        mem.release(cells)
+        condvar_free(nf)
+        condvar_free(ne)
+        mutex_free(m)
+        return 0
+    }
+    mem.store_i64(ch, 0, m)
+    mem.store_i64(ch, 8, ne)
+    mem.store_i64(ch, 16, nf)
+    mem.store_i64(ch, 24, cells)
+    mem.store_i64(ch, 32, capacity)
+    mem.store_i64(ch, 40, 0)
+    mem.store_i64(ch, 48, 0)
+    mem.store_i64(ch, 56, 0)
+    mem.store_i64(ch, 64, 0)
+    return ch
+}
+
+# Blocking send.  It returns Sent after queuing the word, SendClosed when the
+# channel was closed before space became available, or SendInvalid for a bad
+# handle/lock.  Multiple blocked senders are safe: each rechecks capacity after
+# wakeup and only one can take the slot that a receiver released.
+pub def channel_send(ch: int, value: int) -> SendResult {
+    if ch == 0 {
+        return SendInvalid
+    }
+    m: int = ch_mutex(ch)
+    if not mutex_lock(m) {
+        return SendInvalid
+    }
+    defer {
+        mutex_unlock(m)
+    }
+    while True {
+        if ch_closed(ch) {
+            return SendClosed
+        }
+        if ch_count(ch) < ch_capacity(ch) {
+            ch_push_locked(ch, value)
+            condvar_wake_one(ch_not_empty(ch))
+            return Sent
+        }
+        if not condvar_wait(ch_not_full(ch), m) {
+            return SendInvalid
+        }
+    }
+}
+
+# Non-blocking send: SendFull means the bound is reached and nothing was
+# queued; it does not wait for a receiver.
+pub def channel_try_send(ch: int, value: int) -> SendResult {
+    if ch == 0 {
+        return SendInvalid
+    }
+    m: int = ch_mutex(ch)
+    if not mutex_lock(m) {
+        return SendInvalid
+    }
+    defer {
+        mutex_unlock(m)
+    }
+    if ch_closed(ch) {
+        return SendClosed
+    }
+    if ch_count(ch) >= ch_capacity(ch) {
+        return SendFull
+    }
+    ch_push_locked(ch, value)
+    condvar_wake_one(ch_not_empty(ch))
+    return Sent
+}
+
+# Blocking receive.  Queued values are drained after close; only once the ring
+# is empty does a receiver answer RecvClosed.  A close therefore never drops a
+# value that was already accepted by a successful send.
+pub def channel_recv(ch: int) -> RecvResult {
+    if ch == 0 {
+        return RecvInvalid
+    }
+    m: int = ch_mutex(ch)
+    if not mutex_lock(m) {
+        return RecvInvalid
+    }
+    defer {
+        mutex_unlock(m)
+    }
+    while True {
+        if ch_count(ch) > 0 {
+            value: int = ch_pop_locked(ch)
+            condvar_wake_one(ch_not_full(ch))
+            return Received(value)
+        }
+        if ch_closed(ch) {
+            return RecvClosed
+        }
+        if not condvar_wait(ch_not_empty(ch), m) {
+            return RecvInvalid
+        }
+    }
+}
+
+# Non-blocking receive: RecvEmpty means the queue is currently empty and the
+# channel is still open.
+pub def channel_try_recv(ch: int) -> RecvResult {
+    if ch == 0 {
+        return RecvInvalid
+    }
+    m: int = ch_mutex(ch)
+    if not mutex_lock(m) {
+        return RecvInvalid
+    }
+    defer {
+        mutex_unlock(m)
+    }
+    if ch_count(ch) > 0 {
+        value: int = ch_pop_locked(ch)
+        condvar_wake_one(ch_not_full(ch))
+        return Received(value)
+    }
+    if ch_closed(ch) {
+        return RecvClosed
+    }
+    return RecvEmpty
+}
+
+# Close is idempotent: it stops future sends, wakes every blocked sender with
+# SendClosed, and wakes every blocked receiver so it can drain or observe
+# RecvClosed.  It does not free any memory; see `channel_free`.
+pub def channel_close(ch: int) -> bool {
+    if ch == 0 {
+        return False
+    }
+    m: int = ch_mutex(ch)
+    if not mutex_lock(m) {
+        return False
+    }
+    defer {
+        mutex_unlock(m)
+    }
+    mem.store_i64(ch, 64, 1)
+    condvar_wake_all(ch_not_empty(ch))
+    condvar_wake_all(ch_not_full(ch))
+    return True
+}
+
+# True once close has been recorded.  A closed channel can still hold and drain
+# queued messages, so this is not a statement about the queue being empty.
+pub def channel_is_closed(ch: int) -> bool {
+    if ch == 0 {
+        return False
+    }
+    m: int = ch_mutex(ch)
+    if not mutex_lock(m) {
+        return False
+    }
+    defer {
+        mutex_unlock(m)
+    }
+    return ch_closed(ch)
+}
+
+# Number of queued words, or -1 for an invalid handle.  This is a diagnostic:
+# by the time a caller can act on it another thread may have changed the count.
+pub def channel_len(ch: int) -> int {
+    if ch == 0 {
+        return -1
+    }
+    m: int = ch_mutex(ch)
+    if not mutex_lock(m) {
+        return -1
+    }
+    defer {
+        mutex_unlock(m)
+    }
+    return ch_count(ch)
+}
+
+# Free a channel.  The caller must have closed it and observed that every
+# thread which can still touch the handle has returned (normally by joining).
+# Closing alone is not enough.  This releases the ring, two condition
+# variables, the mutex and the state block.
+pub def channel_free(ch: int) -> bool {
+    if ch == 0 {
+        return False
+    }
+    cells: int = ch_cells(ch)
+    m: int = ch_mutex(ch)
+    ne: int = ch_not_empty(ch)
+    nf: int = ch_not_full(ch)
+    mem.release(ch)
+    mem.release(cells)
+    condvar_free(nf)
+    condvar_free(ne)
+    mutex_free(m)
+    return True
+}

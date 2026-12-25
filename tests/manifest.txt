@@ -30,6 +30,7 @@ run           bom_first_byte                           tests/cases/core/bom_firs
 run           bool_logic                               tests/cases/core/bool_logic.vel
 run           builtin_numeric                          tests/cases/core/builtin_numeric.vel
 run           builtin_str_low                          tests/cases/core/builtin_str_low.vel
+run           intern_runtime                           tests/cases/core/intern_runtime.vel
 run           control_flow                             tests/cases/core/control_flow.vel
 run           crlf_line_endings                        tests/cases/core/crlf_line_endings.vel
 run           defer_blocks                             tests/cases/core/defer_blocks.vel
@@ -100,6 +101,7 @@ run           while_with_narrowing                     tests/cases/core/while_wi
 native        addr_of_element                          tests/cases/core/addr_of_element.vel
 native        async_await                              tests/cases/core/async_await.vel
 native        bytes_basic                              tests/cases/core/bytes_basic.vel
+native        bytes_buffer                             tests/cases/core/bytes_buffer.vel
 native        extern_c_probe                           tests/cases/core/extern/extern_c_probe.vel
 native        extern_calls_as_declared                 tests/cases/probes/extern_calls_as_declared.vel
 native        extern_constant_fits_declared_kind       tests/cases/probes/extern_constant_fits_declared_kind.vel
@@ -111,6 +113,11 @@ native        f32_vector                               tests/cases/core/f32_vect
 native        fs_library                               examples/fs.vel
 native        mem_library                              examples/mem.vel
 native        thread_library                           examples/thread.vel
+
+# --- synchronization primitives (real OS threads; native only) ---
+native        sync_condvar                             tests/cases/core/sync_condvar.vel
+native        sync_channel_mpmc                        tests/cases/core/sync_channel_mpmc.vel
+native        sync_channel_close                       tests/cases/core/sync_channel_close.vel
 
 # --- interpret ---
 interpret     array_of_struct                          tests/cases/core/array_of_struct.vel
@@ -143,7 +150,20 @@ refuse        enum_else_not_last                       tests/cases/core/enum_els
 refuse        enum_keyword_reserved                    tests/cases/core/enum_keyword_reserved.vel
 refuse        enum_match_non_enum                      tests/cases/core/enum_match_non_enum.vel
 refuse        enum_missing_variant                     tests/cases/core/enum_missing_variant.vel
-refuse        enum_nested_pattern                      tests/cases/core/enum_nested_pattern.vel
+run           enum_nested_pattern                      tests/cases/core/enum_nested_pattern.vel
+
+# --- pattern matching: nested enum payloads, or-patterns, guards, exhaustiveness ---
+run           pattern_guard_or                         tests/cases/core/pattern_guard_or.vel
+run           pattern_nested_enum                      tests/cases/core/pattern_nested_enum.vel
+run           pattern_wildcard_arms                    tests/cases/core/pattern_wildcard_arms.vel
+refuse        pattern_dup_binding                      tests/cases/core/pattern_dup_binding.vel
+refuse        pattern_guard_not_cover                  tests/cases/core/pattern_guard_not_cover.vel
+refuse        pattern_guard_type                       tests/cases/core/pattern_guard_type.vel
+refuse        pattern_nested_arity                     tests/cases/core/pattern_nested_arity.vel
+refuse        pattern_nested_missing                   tests/cases/core/pattern_nested_missing.vel
+refuse        pattern_or_binding_mismatch              tests/cases/core/pattern_or_binding_mismatch.vel
+refuse        pattern_or_missing_binding               tests/cases/core/pattern_or_missing_binding.vel
+refuse        pattern_unreachable_nested               tests/cases/core/pattern_unreachable_nested.vel
 refuse        enum_self_payload                        tests/cases/core/enum_self_payload.vel
 refuse        enum_unknown_variant                     tests/cases/core/enum_unknown_variant.vel
 refuse        errdefer_needs_result                    tests/cases/core/check_cases/errdefer_needs_result.vel
@@ -293,6 +313,8 @@ native        net_tcp_timeout                         tests/cases/core/net_tcp_t
 native        net_dns_local                          tests/cases/core/net_dns_local.vel
 
 run           encoding_utf16                           tests/cases/core/encoding_utf16.vel
+run           encoding_utf8_decoder                    tests/cases/core/encoding_utf8_decoder.vel
+run           encoding_unicode                         tests/cases/core/encoding_unicode.vel
 
 run           else_block_nested_if                   tests/cases/core/else_block_nested_if.vel
 
@@ -301,12 +323,19 @@ run           encoding_url                             tests/cases/core/encoding
 run           time_utc                               tests/cases/core/time_utc.vel
 
 refuse        std_module_missing                      tests/cases/core/check_cases/std_module_missing.vel
+refuse        std_private_fn                           tests/cases/core/check_cases/std_private_fn.vel
+refuse        std_private_field                          tests/cases/core/check_cases/std_private_field.vel
+refuse        std_private_ctor                           tests/cases/core/check_cases/std_private_ctor.vel
 
 run           match_call_subject                      tests/cases/core/match_call_subject.vel
 
 run           match_method_subject                     tests/cases/core/match_method_subject.vel
 
 panic         panic_string                             tests/cases/core/panic_string.vel
+
+panic         interned_out_of_range                    tests/cases/core/interned_out_of_range.vel
+
+panic         intern_capacity_full                     tests/cases/core/intern_capacity_full.vel
 
 run           match_subject_shapes                     tests/cases/core/match_subject_shapes.vel
 
@@ -326,14 +355,13 @@ run           module_types_namespace_ok                tests/cases/core/modules/
 run           module_types_from_ok                     tests/cases/core/modules/types_from_ok.vel
 refuse        module_types_from_private                tests/cases/core/modules/types_from_private.vel
 
-# --- convenience syntax: chained comparisons, conditional expressions, for-in ---
-native        for_in_f32                             tests/cases/core/for_in_f32.vel
+# --- convenience syntax: chained comparisons and conditional expressions ---
 run           conditional_expr                         tests/cases/core/conditional_expr.vel
-run           for_in_array                             tests/cases/core/for_in_array.vel
-run           for_in_string                            tests/cases/core/for_in_string.vel
 run           module_sugar                             tests/cases/core/modules/sugar_module.vel
-refuse        for_in_type_error                        tests/cases/core/check_cases/for_in_type_error.vel
 refuse        conditional_branch_types                 tests/cases/core/check_cases/conditional_branch_types.vel
 refuse        conditional_condition_type               tests/cases/core/check_cases/conditional_condition_type.vel
 refuse        conditional_array_value                  tests/cases/core/check_cases/conditional_array_value.vel
 dumps         sugar_syntax                             tests/cases/core/sugar_syntax.vel
+run           lambda_basic                             tests/cases/core/lambda_basic.vel
+run           lambda_capture                           tests/cases/core/lambda_capture.vel
+run           lambda_str                               tests/cases/core/lambda_str.vel

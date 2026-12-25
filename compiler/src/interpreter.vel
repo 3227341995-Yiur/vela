@@ -120,6 +120,21 @@ def set_fn(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
     fmem[c] = 0.0
 }
 
+# A closure cell: `A` is the function-table index, `B` is the heap cell that
+# starts its environment and `C` how many cells the environment has.  An
+# ordinary `def` value has an empty environment (`B == C == 0`).  The
+# environment is a snapshot: `eval_lambda` copies the captured values into
+# their own heap cells when the closure is made, so a later mutation of the
+# original binding is not visible through the closure.
+def set_closure(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
+                c: int, fn: int, envbase: int, ncap: int) -> None {
+    mem[c * 4 + 0] = K_FN()
+    mem[c * 4 + 1] = fn
+    mem[c * 4 + 2] = envbase
+    mem[c * 4 + 3] = ncap
+    fmem[c] = 0.0
+}
+
 def set_none(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
              c: int) -> None {    mem[c * 4 + 0] = K_NONE()
     mem[c * 4 + 1] = 0
@@ -663,6 +678,42 @@ def eval_str_lit(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
     set_str(mem, fmem, dst, cached - 1)
 }
 
+# `|x: int| -> int ...` in value position: build the closure cell and copy each
+# captured binding by value into the environment.  The environment cells live
+# in the heap above `vm.hp`; `vm.hkeep` is the floor that keeps them alive when
+# the frame that created the closure returns.
+def eval_lambda(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
+                path: str, mut vm: VM, e: int) -> None {
+    fn: int = nt_get(mem, e, NT_VAL())
+    mut nc: int = 0
+    mut c: int = ft_get(mem, fn, FT_CAP())
+    while c > 0 {
+        nc += 1
+        c = cap_get(mem, c, CAP_NEXT())
+    }
+    if nc == 0 {
+        set_fn(mem, fmem, vm.dst, fn)
+        return
+    }
+    if vm.hp + nc >= CELL_HEAP_MAX() {
+        selflimit("the interpreter ran out of heap cells")
+    }
+    envbase: int = vm.hp
+    vm.hp += nc
+    c = ft_get(mem, fn, FT_CAP())
+    mut i: int = 0
+    while c > 0 {
+        copy_value(mem, fmem, path, vm, envbase + i,
+                   vm.fp + cap_get(mem, c, CAP_SRC()))
+        i += 1
+        c = cap_get(mem, c, CAP_NEXT())
+    }
+    if vm.hp > vm.hkeep {
+        vm.hkeep = vm.hp
+    }
+    set_closure(mem, fmem, vm.dst, fn, envbase, nc)
+}
+
 def eval_name(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
               path: str, mut vm: VM, e: int) -> None {
     sk: int = nt_get(mem, e, NT_SYM())
@@ -944,6 +995,13 @@ def eval_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
     }
     if k == 25 {
         eval_name(mem, fmem, path, vm, e)
+        return
+    }
+    if k == 48 {
+        # A lambda expression builds a closure from the capture records the
+        # resolver filed for its function: each captured binding is copied by
+        # value into a heap cell of the environment.
+        eval_lambda(mem, fmem, path, vm, e)
         return
     }
     if k == 26 {
@@ -1747,21 +1805,91 @@ def exec_make_variant(nd: Array[int, 1310720], ty: Array[int, 262144],
     vm.sp = mark
 }
 
-# The payload of the arm's variant, into the frame slots the resolver gave the
-# binding names.  `copy_value`, not `copy_cell`: a payload field may itself be a
-# struct or an enum, and the arm's local must own its cells.
-def bind_arm(nd: Array[int, 1310720], mem: Array[int, 3741696],
-             mut fmem: Array[float, 786432], path: str, vm: VM, a: int,
-             subj: int) -> None {
-    base: int = mem[subj * 4 + 1]
-    mut b: int = nd[a * 10 + 2]
-    mut i: int = 0
-    while b > 0 {
-        copy_value(mem, fmem, path, vm, vm.fp + nt_get(mem, b, NT_SLOT()),
-                   base + 1 + i)
-        i += 1
-        b = nd_nx(nd, b)
+# Does pattern `p` match the value in `cell`?  Tests only: no binding is written
+# until the whole pattern is known to match (`pat_bind`), so a failed later
+# subpattern cannot leave half a binding behind.  A nested enum payload is a
+# K_ST cell of its own (`base + 1 + j`), which is why the test recurses with
+# that cell instead of a flattened offset.
+def pat_test(nd: Array[int, 1310720], mem: Array[int, 3741696], p: int,
+             cell: int) -> int {
+    k: int = nd_kind(nd, p)
+    if k == 47 {
+        return 1
     }
+    if k == 50 {
+        mut a: int = nd[p * 10 + 1]
+        while a > 0 {
+            if pat_test(nd, mem, a, cell) == 1 {
+                return 1
+            }
+            a = nd_nx(nd, a)
+        }
+        return 0
+    }
+    if k == 49 {
+        if nt_get(mem, p, NT_SYM()) == SYM_VARIANT() {
+            vi: int = nt_get(mem, p, NT_VAL())
+            if mem[cell * 4 + 0] != K_ST() {
+                return 0
+            }
+            base: int = mem[cell * 4 + 1]
+            if mem[base * 4 + 1] != vi + 1 {
+                return 0
+            }
+            mut ch: int = nd[p * 10 + 2]
+            mut j: int = 0
+            while ch > 0 {
+                if pat_test(nd, mem, ch, base + 1 + j) == 0 {
+                    return 0
+                }
+                ch = nd_nx(nd, ch)
+                j += 1
+            }
+            return 1
+        }
+        # a binding matches anything
+        return 1
+    }
+    return 0
+}
+
+# Copy the values a matched pattern binds into the frame slots the resolver gave
+# the binding names.  `copy_value`, not `copy_cell`: a payload field may itself
+# be a struct or an enum, and the arm's local must own its cells.  The walk only
+# follows an or-alternative `pat_test` says matched, so it binds the same
+# alternative the test accepted.
+def pat_bind(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
+             mut fmem: Array[float, 786432], path: str, mut vm: VM, p: int,
+             cell: int) -> None {
+    k: int = nd_kind(nd, p)
+    if k == 50 {
+        mut a: int = nd[p * 10 + 1]
+        while a > 0 {
+            if pat_test(nd, mem, a, cell) == 1 {
+                pat_bind(nd, mem, fmem, path, vm, a, cell)
+                return
+            }
+            a = nd_nx(nd, a)
+        }
+        return
+    }
+    if k == 49 {
+        if nt_get(mem, p, NT_SYM()) == SYM_VARIANT() {
+            base: int = mem[cell * 4 + 1]
+            mut ch: int = nd[p * 10 + 2]
+            mut j: int = 0
+            while ch > 0 {
+                pat_bind(nd, mem, fmem, path, vm, ch, base + 1 + j)
+                ch = nd_nx(nd, ch)
+                j += 1
+            }
+            return
+        }
+        slot: int = nt_get(mem, p, NT_SLOT())
+        copy_value(mem, fmem, path, vm, vm.fp + slot, cell)
+        return
+    }
+    # a wildcard binds nothing
 }
 
 # `match v { ... }` as a statement.  The subject is evaluated **once** into a temp
@@ -1791,26 +1919,35 @@ def exec_match(nd: Array[int, 1310720], ty: Array[int, 262144],
     }
     mut a: int = nd[s * 10 + 2]
     while a > 0 {
-        pat: int = nd[a * 10 + 1]
-        mut hit: int = 0
-        if pat < 0 {
-            # `else`: the escape hatch, and the checker has already required it to
-            # be last, so reaching it means no pattern arm matched
-            hit = 1
-        } else {
-            vi: int = find_variant(mem, vm, pat)
-            if vi >= 0 {
-                if vi + 1 == tag {
-                    hit = 1
+        root: int = nd[a * 10 + 1]
+        if pat_test(nd, mem, root, subj) == 1 {
+            pat_bind(nd, mem, fmem, path, vm, root, subj)
+            mut hit: int = 1
+            g: int = nd[a * 10 + 2]
+            if g > 0 {
+                gc: int = cell_alloc(vm)
+                keep2: int = vm.dst
+                vm.dst = gc
+                eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
+                          path, vm, g)
+                vm.dst = keep2
+                if mem[gc * 4 + 0] != K_BOOL() {
+                    vm.sp = mark
+                    trap(path, vm.line, "a match guard must be a bool")
+                }
+                if mem[gc * 4 + 1] == 0 {
+                    hit = 0
                 }
             }
-        }
-        if hit == 1 {
-            bind_arm(nd, mem, fmem, path, vm, a, subj)
-            c: int = run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
-                              path, vm, nd[a * 10 + 4])
-            vm.sp = mark
-            return c
+            if hit == 1 {
+                c: int = run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool,
+                                  src, path, vm, nd[a * 10 + 4])
+                vm.sp = mark
+                return c
+            }
+            # a failed guard tries the following arms; give back the guard's
+            # own temporary cell and keep the subject cell at mark.
+            vm.sp = mark + 1
         }
         a = nd_nx(nd, a)
     }
@@ -1870,7 +2007,7 @@ def call_method(nd: Array[int, 1310720], ty: Array[int, 262144],
         i += 1
     }
     enter_call(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, fn,
-               argbase, keep)
+               argbase, 0, keep)
     vm.sp = mark
 }
 
@@ -1924,7 +2061,7 @@ def eval_call(nd: Array[int, 1310720], ty: Array[int, 262144],
         }
         keepf: int = vm.dst
         call_user(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
-                  mem[c * 4 + 1], args, keepf)
+                  mem[c * 4 + 1], mem[c * 4 + 2], args, keepf)
         return
     }
     if sk == SYM_FUNC() {
@@ -1935,7 +2072,7 @@ def eval_call(nd: Array[int, 1310720], ty: Array[int, 262144],
                  "calling an `async def` needs a thread: the interpreter has none, so `async` and `await` are compiled-only (the corpus mode is `native`)")
         }
         call_user(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, sv,
-                  args, vm.dst)
+                  0, args, vm.dst)
         return
     }
     if sk == SYM_BUILTIN() {
@@ -1962,7 +2099,7 @@ def call_user(nd: Array[int, 1310720], ty: Array[int, 262144],
               mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
               flt: Array[float, 262144], mut ipool: Array[int, 2097152],
               mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
-              src: str, path: str, mut vm: VM, fn: int, args: int,
+              src: str, path: str, mut vm: VM, fn: int, envbase: int, args: int,
               dst: int) -> None {
     if vm.depth >= 500 {
         trap(path, vm.line, "call depth exceeded (500 frames)")
@@ -1987,7 +2124,7 @@ def call_user(nd: Array[int, 1310720], ty: Array[int, 262144],
     }
     vm.dst = saved_dst
     enter_call(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, fn,
-               argbase, dst)
+               argbase, envbase, dst)
 }
 
 # The frame itself: bind the arguments that are already sitting in argbase, run
@@ -1999,7 +2136,7 @@ def enter_call(nd: Array[int, 1310720], ty: Array[int, 262144],
                flt: Array[float, 262144], mut ipool: Array[int, 2097152],
                mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
                src: str, path: str, mut vm: VM, fn: int, argbase: int,
-               dst: int) -> None {
+               envbase: int, dst: int) -> None {
     nparam: int = ft_get(mem, fn, FT_NPARAM())
     nlocal: int = ft_get(mem, fn, FT_NLOCAL())
     fp: int = vm.sp
@@ -2049,8 +2186,28 @@ def enter_call(nd: Array[int, 1310720], ty: Array[int, 262144],
         }
         k += 1
     }
-    run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
-             ft_get(mem, fn, FT_BODY()))
+    # A lambda's hidden capture slots are ordinary frame locals; fill them from
+    # the closure's environment before the body runs.
+    if envbase > 0 {
+        mut cap: int = ft_get(mem, fn, FT_CAP())
+        mut ci: int = 0
+        while cap > 0 {
+            copy_value(mem, fmem, path, vm, fp + cap_get(mem, cap, CAP_DST()),
+                       envbase + ci)
+            ci += 1
+            cap = cap_get(mem, cap, CAP_NEXT())
+        }
+    }
+    bodyfn: int = ft_get(mem, fn, FT_DEF())
+    if nd_kind(nd, bodyfn) == 48 and lam_is_expr(nd, bodyfn) {
+        # expression-bodied lambda: its body is a value, not a statement chain
+        vm.dst = dst
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  ft_get(mem, fn, FT_BODY()))
+    } else {
+        run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                 ft_get(mem, fn, FT_BODY()))
+    }
 
     # A struct this call returned lives in cells this frame allocated, and those
     # cells are about to be given back.  The compiled program copies the struct
@@ -2074,8 +2231,14 @@ def enter_call(nd: Array[int, 1310720], ty: Array[int, 262144],
         }
     }
     vm.sp = fp
+    mut lowhp: int = vm.hmark
+    if vm.hkeep > lowhp {
+        lowhp = vm.hkeep
+    }
     if not escaped {
-        vm.hp = vm.hmark
+        # Closure environments are heap cells that outlive the frame that made
+        # them, so the heap cursor never drops below the persistent floor.
+        vm.hp = lowhp
     }
     vm.ipc = vm.ipm
     vm.fpc = vm.fpm
@@ -2348,75 +2511,6 @@ def exec_for(nd: Array[int, 1310720], ty: Array[int, 262144],
     return C_NEXT()
 }
 
-# `for x in it` over an array or a str.  The iterable is evaluated once into a
-# cell of its own.  A str yields one-byte `str` values (the same value `s[i]`
-# gives), an array yields its elements by the same `elem_load` every `a[i]`
-# read uses.  Each element is copied into the loop variable's own frame cell:
-# for a struct that is a fresh copy, so assigning to the loop variable's fields
-# cannot write back into the array (the loop variable is read-only anyway).
-def exec_foreach(nd: Array[int, 1310720], ty: Array[int, 262144],
-                 mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-                 flt: Array[float, 262144], mut ipool: Array[int, 2097152],
-                 mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
-                 src: str, path: str, mut vm: VM, s: int) -> int {
-    mark: int = vm.sp
-    itc: int = cell_alloc(vm)
-    keep: int = vm.dst
-    vm.dst = itc
-    eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
-              nd[s * 10 + 2])
-    vm.dst = keep
-    tag: int = mem[itc * 4 + 0]
-    slot: int = nt_get(mem, s, NT_SLOT())
-    var: int = vm.fp + slot
-    if tag == K_STR() {
-        text: str = interned(mem[itc * 4 + 1])
-        nstr: int = len(text)
-        mut si: int = 0
-        while si < nstr {
-            set_str(mem, fmem, var, intern(substr(text, si, si + 1)))
-            c: int = run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
-                              path, vm, nd[s * 10 + 3])
-            if c == C_RET() {
-                vm.sp = mark
-                return C_RET()
-            }
-            if c == C_BREAK() {
-                vm.sp = mark
-                return C_NEXT()
-            }
-            si += 1
-        }
-        vm.sp = mark
-        return C_NEXT()
-    }
-    if not is_array(tag) {
-        trap(path, vm.line, "a for loop iterates an array or a str")
-    }
-    lenA: int = mem[itc * 4 + 2]
-    mut ai: int = 0
-    while ai < lenA {
-        vm.sp = mark + 1
-        tmp: int = cell_alloc(vm)
-        elem_load(mem, fmem, ipool, fpool, bpool, path, vm, itc, ai, tmp)
-        copy_value(mem, fmem, path, vm, var, tmp)
-        vm.sp = mark + 1
-        c2: int = run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
-                           path, vm, nd[s * 10 + 3])
-        if c2 == C_RET() {
-            vm.sp = mark
-            return C_RET()
-        }
-        if c2 == C_BREAK() {
-            vm.sp = mark
-            return C_NEXT()
-        }
-        ai += 1
-    }
-    vm.sp = mark
-    return C_NEXT()
-}
-
 def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
               mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
               flt: Array[float, 262144], mut ipool: Array[int, 2097152],
@@ -2451,11 +2545,14 @@ def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
                                 path, vm, s, dstc, kind)
                 return C_NEXT()
             }
-            if kind == K_ST() {
-                # `b: P = a` must leave b with its own fields, so the value is
-                # built elsewhere and copied in
+            if kind == K_ST() or kind == K_ENUM() {
+                # `b: P = a` and `b: E = a` must leave b with its own fields,
+                # so the value is built elsewhere and copied in.  An enum value
+                # is a K_ST cell at run time, but its declared kind is K_ENUM;
+                # without that arm the initialiser wrote its block reference
+                # straight into the new local and `b = other` changed `a` too.
                 if v <= 0 {
-                    selflimit("a struct declaration needs an initialiser")
+                    selflimit("a struct or enum declaration needs an initialiser")
                 }
                 markS: int = vm.sp
                 tmpS: int = cell_alloc(vm)
@@ -2677,10 +2774,6 @@ def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
     if k == 12 {
         return exec_for(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
                         vm, s)
-    }
-    if k == 55 {
-        return exec_foreach(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
-                            path, vm, s)
     }
     if k == 13 {
         return C_BREAK()
@@ -3188,6 +3281,34 @@ def dbg_mark(mut recs: Array[int, 8192], mut n: int, decl: int, slot: int,
     n += 1
 }
 
+# A match arm's binding names are locals of its block; the debugger's `vars`
+# needs to see them.  Walk the pattern tree and mark every binding node (a
+# kind-49 node that is not a variant) the way a declaration is marked.
+def dbg_walk_pat(mut recs: Array[int, 8192], mut n: int,
+                 mem: Array[int, 3741696], nd: Array[int, 1310720],
+                 p: int) -> None {
+    k: int = nd_kind(nd, p)
+    if k == 50 {
+        mut a: int = nd[p * 10 + 1]
+        while a > 0 {
+            dbg_walk_pat(recs, n, mem, nd, a)
+            a = nd_nx(nd, a)
+        }
+        return
+    }
+    if k == 49 {
+        if nt_get(mem, p, NT_SYM()) == SYM_VARIANT() {
+            mut ch: int = nd[p * 10 + 2]
+            while ch > 0 {
+                dbg_walk_pat(recs, n, mem, nd, ch)
+                ch = nd_nx(nd, ch)
+            }
+        } else {
+            dbg_mark(recs, n, p, nt_get(mem, p, NT_SLOT()), mem, nd)
+        }
+    }
+}
+
 def dbg_walk_body(mut recs: Array[int, 8192], mut n: int,
                   mem: Array[int, 3741696], nd: Array[int, 1310720], head: int,
                   upto: int) -> None {
@@ -3205,23 +3326,6 @@ def dbg_walk_body(mut recs: Array[int, 8192], mut n: int,
         if k == 12 {
             dbg_mark(recs, n, s, nt_get(mem, s, NT_SLOT()), mem, nd)
             dbg_walk_body(recs, n, mem, nd, nd[s * 10 + 8], upto)
-        }
-        if k == 55 {
-            # a foreach's loop variable is a foreach-node word (its name handle
-            # is +1), not a declaration node; the same record is filled in here.
-            slot51: int = nt_get(mem, s, NT_SLOT())
-            if slot51 >= 0 {
-                if n * D_REC() + 3 < 8192 {
-                    h51: int = nd[s * 10 + 1]
-                    nm51: str = interned(h51)
-                    recs[n * D_REC() + 0] = slot51 + 1
-                    recs[n * D_REC() + 1] = intern(substr(nm51, 0, 1))
-                    recs[n * D_REC() + 2] = intern(substr(nm51, 1, len(nm51)))
-                    recs[n * D_REC() + 3] = nd[s * 10 + 5]
-                    n += 1
-                }
-            }
-            dbg_walk_body(recs, n, mem, nd, nd[s * 10 + 3], upto)
         }
         if k == 10 {
             dbg_walk_body(recs, n, mem, nd, nd[s * 10 + 2], upto)
@@ -3241,11 +3345,7 @@ def dbg_walk_body(mut recs: Array[int, 8192], mut n: int,
             # frame slot exactly as it gives a declaration one.
             mut a: int = nd[s * 10 + 2]
             while a > 0 {
-                mut b: int = nd[a * 10 + 2]
-                while b > 0 {
-                    dbg_mark(recs, n, b, nt_get(mem, b, NT_SLOT()), mem, nd)
-                    b = nd_nx(nd, b)
-                }
+                dbg_walk_pat(recs, n, mem, nd, nd[a * 10 + 1])
                 dbg_walk_body(recs, n, mem, nd, nd[a * 10 + 4], upto)
                 a = nd_nx(nd, a)
             }
@@ -3620,8 +3720,8 @@ def run_main(nd: Array[int, 1310720], ty: Array[int, 262144],
         dbg_start(mem, fmem, nd, path, vm)
     }
     dst: int = cell_alloc(vm)
-    call_user(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, fn, -1,
-              dst)
+    call_user(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, fn, 0,
+              -1, dst)
     # The end of the run is an *event* to a driver, not the absence of one.
     # Which function that is has to be a table id because Vela 0.1 has no
     # function values, so `after_main` is filed by whoever starts a session.
@@ -3645,6 +3745,6 @@ def dbg_call_name(nd: Array[int, 1310720], ty: Array[int, 262144],
                   mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
                   src: str, path: str, mut vm: VM, fn: int) -> None {
     dst: int = cell_alloc(vm)
-    call_user(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, fn, -1,
-              dst)
+    call_user(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, fn, 0,
+              -1, dst)
 }

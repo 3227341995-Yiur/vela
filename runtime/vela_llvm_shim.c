@@ -821,6 +821,22 @@ int64_t vshim_type_str(int64_t module)
     return cache_type(m, LLVMStructTypeInContext(m->ctx, elems, 2, 0), "str { { ptr, i64 } }", &m->h_str);
 }
 
+int64_t vshim_type_size(int64_t module, int64_t type)
+{
+    shim_module *m, *owner = NULL;
+    LLVMTypeRef t;
+    clear_error();
+    m = module_of(module);
+    if (!m) return 0;
+    t = (LLVMTypeRef)lookup(type, SHIM_KIND_TYPE, &owner);
+    if (!t) return 0;
+    if (owner != m) {
+        fail("the type belongs to another module");
+        return 0;
+    }
+    return (int64_t)LLVMABISizeOfType(LLVMGetModuleDataLayout(m->mod), t);
+}
+
 /* ================================================================ signatures */
 
 int64_t vshim_sig_begin(int64_t module, int64_t return_type)
@@ -1153,6 +1169,22 @@ int32_t vshim_fn_sret_param(int64_t function, int64_t index, int64_t sret_type)
     return VSHIM_OK;
 }
 
+int32_t vshim_fn_set_internal(int64_t function)
+{
+    shim_module *m = NULL;
+    LLVMValueRef fn;
+
+    clear_error();
+    fn = (LLVMValueRef)lookup(function, SHIM_KIND_VALUE, &m);
+    if (!fn) return VSHIM_ERR_ARG;
+    if (!value_is_function(fn)) {
+        fail("only a function can have its linkage changed");
+        return VSHIM_ERR_ARG;
+    }
+    LLVMSetLinkage(fn, LLVMInternalLinkage);
+    return VSHIM_OK;
+}
+
 /* ======================================================= constants, globals */
 
 int64_t vshim_const_i64(int64_t module, int64_t value)
@@ -1294,6 +1326,55 @@ int64_t vshim_string_global(int64_t module, vela_str name, vela_str bytes)
     LLVMSetGlobalConstant(glob, 1);
     LLVMSetLinkage(glob, LLVMPrivateLinkage);
     LLVMSetUnnamedAddress(glob, LLVMGlobalUnnamedAddr);
+    h = slot_add(m, glob, SHIM_KIND_VALUE);
+    if (!h) return 0;
+    return h;
+}
+
+int64_t vshim_global_zero(int64_t module, vela_str name, int64_t element_type, int64_t count)
+{
+    char buf[VSHIM_NAME_CAP];
+    shim_module *m, *owner = NULL;
+    LLVMTypeRef elem, arr;
+    LLVMValueRef glob, init;
+    int64_t h;
+
+    clear_error();
+    m = module_of(module);
+    if (!m) return 0;
+    elem = (LLVMTypeRef)lookup(element_type, SHIM_KIND_TYPE, &owner);
+    if (!elem) return 0;
+    if (owner != m) {
+        fail("the global's element type belongs to another module");
+        return 0;
+    }
+    if (count <= 0) {
+        fail("a zero-initialised global needs at least one element, not %lld", (long long)count);
+        return 0;
+    }
+    if (copy_cstr(name, buf, sizeof buf, "the global's name") != VSHIM_OK) return 0;
+    if (!buf[0]) {
+        fail("a zero-initialised global needs a name");
+        return 0;
+    }
+    arr = LLVMArrayType2(elem, (uint64_t)count);
+    if (!arr) {
+        fail("LLVMArrayType2(\"%s\", %lld) returned NULL", buf, (long long)count);
+        return 0;
+    }
+    init = LLVMConstNull(arr);
+    if (!init) {
+        fail("LLVMConstNull() returned NULL for the global \"%s\"", buf);
+        return 0;
+    }
+    glob = LLVMAddGlobal(m->mod, arr, buf);
+    if (!glob) {
+        fail("LLVMAddGlobal(\"%s\") returned NULL", buf);
+        return 0;
+    }
+    LLVMSetInitializer(glob, init);
+    LLVMSetGlobalConstant(glob, 0);
+    LLVMSetLinkage(glob, LLVMPrivateLinkage);
     h = slot_add(m, glob, SHIM_KIND_VALUE);
     if (!h) return 0;
     return h;
@@ -2769,6 +2850,11 @@ int64_t vshim_string_global_buf(int64_t module, int64_t index)
         return 0;
     }
     return vshim_string_global(module, vela_str_lit(name, (int64_t)n), buffer_as_str());
+}
+
+int64_t vshim_global_zero_buf(int64_t module, int64_t element_type, int64_t count)
+{
+    return vshim_global_zero(module, buffer_as_str(), element_type, count);
 }
 
 int64_t vshim_string_constant_buf(int64_t module, int64_t id)

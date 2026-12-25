@@ -1,0 +1,30 @@
+# Refuse-case.  Arity is checked at every nesting depth: `Small` carries one
+# payload value, so `Small(n, m)` is refused even inside `Wrap(...)`.
+
+enum Inner {
+    Small(n: int)
+    Zero
+}
+
+enum Outer {
+    Wrap(inner: Inner)
+    Nothing
+}
+
+def f(o: Outer) -> int {
+    match o {
+        Wrap(Small(n, m)) {
+            return n
+        }
+        Wrap(Zero) {
+            return 0
+        }
+        Nothing {
+            return 1
+        }
+    }
+}
+
+def main() -> None {
+    print(f(Nothing))
+}

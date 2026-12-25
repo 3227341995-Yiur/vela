@@ -1004,6 +1004,8 @@ static int64_t vela_run_command(vela_str cmd)
  *
  * The table is content-addressed, so equal strings share a handle and handle
  * equality is string equality.  Handles last for the life of the program. */
+/* The LLVM back end now emits its own table and lookup helper, so this C copy is
+ * used only by the bootstrap C snapshot (the old C back end), not by native code. */
 
 #define VELA_INTERN_CAP 8192
 static vela_str vela_intern_tab[VELA_INTERN_CAP];
@@ -1225,6 +1227,58 @@ static int64_t vela_impl_lock_free(int64_t lock)
     if (cs == NULL) return 0;
     DeleteCriticalSection(cs);
     free(cs);
+    return 1;
+}
+
+/* A condition variable, as an opaque handle.  The lock calls above use a
+ * CRITICAL_SECTION, so the matching wait operation is
+ * SleepConditionVariableCS: it atomically releases the critical section while
+ * blocked and reacquires it before returning.  Spurious wakeups are part of
+ * the Win32 contract; callers must wait in a predicate loop, as std.sync does.
+ * The mutex passed to wait must be the same object the caller has acquired, and
+ * it stays acquired when wait returns.  Freeing a condition variable with live
+ * waiters is the caller's error and is not made silently safe here. */
+static int64_t vela_impl_cond_new(void)
+{
+    CONDITION_VARIABLE *cv =
+        (CONDITION_VARIABLE *)malloc(sizeof(CONDITION_VARIABLE));
+    if (cv == NULL) return 0;
+    InitializeConditionVariable(cv);
+    return (int64_t)(intptr_t)cv;
+}
+
+static int64_t vela_impl_cond_free(int64_t cond)
+{
+    CONDITION_VARIABLE *cv = (CONDITION_VARIABLE *)(intptr_t)cond;
+    if (cv == NULL) return 0;
+    free(cv);
+    return 1;
+}
+
+static int64_t vela_impl_cond_wait(int64_t cond, int64_t lock)
+{
+    CONDITION_VARIABLE *cv;
+    CRITICAL_SECTION *cs;
+    if (cond == 0 || lock == 0) return 0;
+    cv = (CONDITION_VARIABLE *)(intptr_t)cond;
+    cs = (CRITICAL_SECTION *)(intptr_t)lock;
+    if (SleepConditionVariableCS(cv, cs, INFINITE) == 0) return 0;
+    return 1;
+}
+
+static int64_t vela_impl_cond_wake_one(int64_t cond)
+{
+    CONDITION_VARIABLE *cv = (CONDITION_VARIABLE *)(intptr_t)cond;
+    if (cv == NULL) return 0;
+    WakeConditionVariable(cv);
+    return 1;
+}
+
+static int64_t vela_impl_cond_wake_all(int64_t cond)
+{
+    CONDITION_VARIABLE *cv = (CONDITION_VARIABLE *)(intptr_t)cond;
+    if (cv == NULL) return 0;
+    WakeAllConditionVariable(cv);
     return 1;
 }
 
@@ -1467,6 +1521,20 @@ static int64_t vela_lock_new(void) { return vela_impl_lock_new(); }
 static int64_t vela_lock_enter(int64_t lock) { return vela_impl_lock_enter(lock); }
 static int64_t vela_lock_leave(int64_t lock) { return vela_impl_lock_leave(lock); }
 static int64_t vela_lock_free(int64_t lock) { return vela_impl_lock_free(lock); }
+static int64_t vela_cond_new(void) { return vela_impl_cond_new(); }
+static int64_t vela_cond_free(int64_t cond) { return vela_impl_cond_free(cond); }
+static int64_t vela_cond_wait(int64_t cond, int64_t lock)
+{
+    return vela_impl_cond_wait(cond, lock);
+}
+static int64_t vela_cond_wake_one(int64_t cond)
+{
+    return vela_impl_cond_wake_one(cond);
+}
+static int64_t vela_cond_wake_all(int64_t cond)
+{
+    return vela_impl_cond_wake_all(cond);
+}
 static int64_t vela_cpu_count(void) { return vela_impl_cpu_count(); }
 static int64_t vela_future_start(int64_t fn, int64_t arg)
 {

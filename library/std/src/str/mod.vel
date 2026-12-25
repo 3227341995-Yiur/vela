@@ -140,7 +140,7 @@ pub def replace(s: str, needle: str, repl: str) -> str {
     return f"{out}{substr(s, from, len(s))}"
 }
 
-pub def is_space(b: int) -> bool {
+def is_space(b: int) -> bool {
     if b == 32 { return True }
     if b == 9 { return True }
     if b == 10 { return True }
@@ -252,7 +252,7 @@ pub def char_at(s: str, i: int) -> str {
     return substr(s, i, i + 1)
 }
 
-pub def is_digit(b: int) -> bool {
+def is_digit(b: int) -> bool {
     if b >= 48 {
         if b <= 57 {
             return True

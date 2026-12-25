@@ -1,0 +1,54 @@
+empty 0 0 True []
+empty_finish [] len 0 cap 0
+given 0 3 True
+pushabc True True True 3 3
+grow True 4 8
+bytes 97 100 -1 -1
+set True False False False [aBcd]
+badpush False False 4
+append True 8 8 [aBcdefgh]
+append2 True 26 32 [aBcdefghijklmnopqrstuvwxyz]
+appbytes True 30 32 0 128 255 65
+appbad False False True 30
+apppart True 32 128 255
+region_release True
+trunc True True False False 29 255 32
+cleared 0 32 True []
+reuse True 2 32 [XY]
+finish [XY] 0 0 True
+released_after_finish False []
+push_after_release True 1 [A]
+release_twice True False True
+reserve0 True 0 0
+reserve_neg False
+reserve3 True 8
+reserve5 True 8
+reserve9 True 16
+reserve_huge False 16
+r_release True 0 0
+growth at 1 cap 8 last 3
+growth at 8 cap 8 last 52
+growth at 9 cap 16 last 59
+growth at 16 cap 16 last 108
+growth at 17 cap 32 last 115
+growth at 32 cap 32 last 220
+growth at 33 cap 64 last 227
+growth at 64 cap 64 last 188
+growth at 65 cap 128 last 195
+growth total 70 128 8667 3 230
+g_release True
+binpush True True True True 4 4
+binpush_grow True 5 8 False
+bintext len 5 0 1 127 255 128
+bin_after 0 0
+pattern 200 48 57
+big1 True 200 256
+big2 True 400 512
+big3 True 600 1024
+bigtext 600 [0123456789] [5678901234] [0123456789] 0 0
+region0 True
+region1 True True True True
+region2 True True True True
+region3 True True True True
+region_edge True True 65 86
+region_release True

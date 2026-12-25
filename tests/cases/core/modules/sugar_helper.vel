@@ -1,27 +1,11 @@
-# A module that deliberately uses all three convenience forms: the loader
+# A module that deliberately uses both convenience expressions: the loader
 # rewrites names in anonymous syntax nodes generically (rename_refs walks the
-# node pool), so a chain, a conditional expression and a foreach must keep
-# their names bound like any other expression.
+# node pool), so a chain and a conditional expression must keep their names
+# bound like any other expression.
 pub def classify(n: int) -> str {
     return "small" if n < 10 else "big"
 }
 
 pub def grade(n: int) -> str {
     return "low" if 0 <= n < 10 else "high"
-}
-
-pub def total(xs: Array[int, 3]) -> int {
-    mut s: int = 0
-    for x in xs {
-        s += x
-    }
-    return s
-}
-
-pub def count_chars(s: str) -> int {
-    mut c: int = 0
-    for ch in s {
-        c += 1
-    }
-    return c
 }

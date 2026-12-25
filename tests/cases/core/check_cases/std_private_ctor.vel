@@ -1,0 +1,6 @@
+import std.bytes as bytes
+
+def main() -> None {
+    b: bytes.Buffer = bytes.Buffer(0, 0, 0)
+    print(b.length())
+}

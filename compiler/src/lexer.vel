@@ -295,6 +295,13 @@ def keyword_id(src: str, off: int, ln: int) -> int {
     if name_eq(src, off, ln, "errdefer") {
         return 28
     }
+    # 29 is `lambda`, claimed by the closure slice: a readable keyword marker
+    # keeps a lambda expression distinct from a parenthesised expression and
+    # from a parenthesised function type.  A program that used the word as a
+    # name would otherwise make the two spellings indistinguishable.
+    if name_eq(src, off, ln, "lambda") {
+        return 29
+    }
     return 0
 }
 

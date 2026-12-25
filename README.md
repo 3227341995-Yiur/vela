@@ -47,7 +47,7 @@ runtime/               C runtime for generated programs + LLVM shim
 library/
   std/src/
     <module>/mod.vel   std.* packages: bytes, encoding, fs, io, math, mem,
-                       net, path, str, test, thread, time; no examples,
+                       net, path, str, sync, test, thread, time; no examples,
                        demos or build outputs live here
 examples/              runnable examples: library walks and standalone programs
 benchmarks/            runtime benchmark programs and harness
@@ -81,7 +81,7 @@ redesign at [docs/REDESIGN.zh-CN.md](docs/REDESIGN.zh-CN.md).
 
 - [Architecture](docs/ARCHITECTURE.md) · [中文](docs/ARCHITECTURE.zh-CN.md)
 - [Language redesign (RFC)](docs/REDESIGN.md) · [中文](docs/REDESIGN.zh-CN.md)
-- [Convenience syntax: comparison chains, conditional expressions, for-in](docs/CONVENIENCE_SYNTAX.md) · [中文](docs/CONVENIENCE_SYNTAX.zh-CN.md)
+- [Convenience syntax: comparison chains and conditional expressions](docs/CONVENIENCE_SYNTAX.md) · [中文](docs/CONVENIENCE_SYNTAX.zh-CN.md)
 - [Full language design audit (Chinese)](docs/LANGUAGE_AUDIT.zh-CN.md)
 - [Standard-library maturity audit (Chinese)](docs/STD_AUDIT.zh-CN.md)
 - [Runtime self-hosting audit (Chinese)](docs/RUNTIME_SELFHOST.zh-CN.md)

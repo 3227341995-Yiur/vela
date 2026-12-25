@@ -1,0 +1,2 @@
+vela: type error: a match guard must be bool, got int
+  at tests/cases/core/pattern_guard_type.vel:12
