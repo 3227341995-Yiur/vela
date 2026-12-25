@@ -1524,27 +1524,11 @@ def parse_stmt(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
         return parse_unsafe_stmt(src, tk, tkf, nd, ty, flt, cx, line)
     }
     if at_kw(tk, cx, 23) {
-        # STAGE A of the bootstrap (see docs/FFI_BOUNDARY.zh-CN.md): the old
-        # spelling `extern c def` is still accepted while the compiler source
-        # itself is written in it -- the checked-in C seed is an old compiler and
-        # can only read the old grammar.  Stage B migrates every declaration to
-        # `unsafe extern c def` and turns this arm into the refusal below.
-        cx.ti += 1
-        if not at_name(tk, cx) {
-            perr(cx, "expected 'c' after 'extern'", line)
-            return -1
-        }
-        if not name_eq(src, tk_off(tk, cx.ti), tk_len(tk, cx.ti), "c") {
-            perr(cx, "'extern' declares C functions only: write 'extern c'",
-                 line)
-            return -1
-        }
-        cx.ti += 1
-        if not at_kw(tk, cx, 1) {
-            perr(cx, "expected a function definition after 'extern c'", line)
-            return -1
-        }
-        return parse_funcdef(src, tk, tkf, nd, ty, flt, cx, 8)
+        # A bare `extern c def` is no longer a declaration: the boundary has to
+        # be spelled out.  Refusing it here, at the place the reader wrote it,
+        # is the whole difference between a reviewable boundary and a comment.
+        perr(cx, "an `extern c` declaration is an unsafe boundary: write `unsafe extern c def ...`", line)
+        return -1
     }
     if at_kw(tk, cx, 21) {
         return parse_structdef(src, tk, tkf, nd, ty, flt, cx)

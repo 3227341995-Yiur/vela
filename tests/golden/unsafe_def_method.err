@@ -1,0 +1,2 @@
+vela: syntax error: a method cannot be an `unsafe def`: write a top-level `unsafe def` and pass the value as a parameter
+  at line 5

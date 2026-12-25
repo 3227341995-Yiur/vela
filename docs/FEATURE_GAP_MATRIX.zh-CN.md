@@ -24,7 +24,7 @@ captures）。本表按 Python 语言参考/PEP（async/await、数据模型、�
 | 所有权/可变性/生命周期 | move/复制、借用冲突、mutability、生命周期/值语义 | 集成验证，`e4d8e33`/`84e0e00`；`5fa1d06` 把所有权遍历补到 `?`/条件/链式比较；参数移出、数组重新初始化正负例 | task-5 completed | 无引用类型 `&T/&mut T`、生命周期/返回引用、Drop、部分移动；`mut` 不是独占借用（可经非 mut 实参/形参下传），本切片不是内存安全证明；数组不能从函数返回/做 struct 字段；Buffer 等裸句柄仍靠约定 |
 | Async/await/Future | `async def` 返回类型化 Future、`await` 类型传播、执行器/调度、错误/取消/超时/结构化并发 | 进行中：`team/async` 的新的重设计实现（typed Promise/Future、lambda/闭包回调、`await`、`block_on`、FIFO 解释器+编译执行器，见 `ASYNC_MODEL.zh-CN.md`）；当前 main 仍保留旧的受限原型，**尚未合并** | lambda-dev / task-9（重分配给 lambda-dev） | 尚待完整套件与合并；单线程/协作式第一版，不是并行 M:N/Send-Sync；TaskGroup/取消超时等需按实现报告；旧原型不得再当完成 |
 | 迭代器/生成器/推导式 | 可复用迭代器协议、for-in 消费迭代器、惰性 yield/生成器、推导式 | 集成验证，`f3466f7`/`c97dc3f`：结构协议 + `for x in expr`（数组/`str`/struct 迭代器/`iter()`）+ `std.iter`，节点 56；正负例 | task-11 completed | 无 `yield` 协程、推导式、`with`、泛型适配器；自定义 `next()`/`iter()` 协议未在泛型体内系统测试；字符串迭代仍是字节 |
-| FFI 安全边界 | 能力化/显式 unsafe 边界、类型/ABI 校验、C 依赖最小化 | 部分/未分配 | task-13 pending | `extern c` 仍较裸；无 capability 模型、结构体/字符串函数边界限制；需补审计与实现 |
+| FFI 安全边界 | 能力化/显式 unsafe 边界、类型/ABI 校验、C 依赖最小化 | 切片（task-13，worktree `team/ffi`，未合并）：`unsafe extern c def` / `unsafe def` / `unsafe { ... }`（kinds 62、flag 256）、调用点与函数值出口的 capability 检查、10 个新测试，编译器/标准库自身迁移；见 `FFI_BOUNDARY.zh-CN.md` | task-13 待合并 | 无 capability 值/模块级策略、无 unsafe 方法、`run_command` 等 builtin 未纳入边界；ABI 仍只标量+`str` 参数；`mem` 的 safe 包装仍是裸地址；不是内存安全证明 |
 | 异常/错误模型与诊断 | 通用错误模型、来源/链、错误信息位置/恢复 | 部分：Option/Result + `?`；异步分支有 typed Error 切片（未合并） | task-3/9 部分 | 无统一错误来源/链；stdlib 仍大量 bool/空串失败；panic 与 Result 未统一 |
 | 标准库成熟度 | 泛型集合、IO/Reader/Writer、格式化、网络/DNS/TLS、时间、路径、解析/序列化、并发 | 部分：字节/编码/同步/迭代器等切片；泛型 Box/Pair/Order 值容器 | task-7/10/11 后无全面 owner | 泛型可增长容器/哈希/IO/JSON/HTTP/TLS/时区/日志/测试框架/随机/哈希/压缩等大量缺口（见 STD_AUDIT） |
 | 顶层语法补全 | 装饰器/上下文管理器、格式化说明符、异常处理糖、模块化包/重新导出等 Python 风格便利 | 未分配 | task-15 pending | 需以 Python 参考逐项建 conformance；不得只做关键字 |
@@ -41,13 +41,17 @@ captures）。本表按 Python 语言参考/PEP（async/await、数据模型、�
 - **进行中**：task-9 async（lambda-dev，worktree `team/async`，未合并）；
   task-17 完整自举收口（runtime-dev；12 个 `vela_llvm_*` + 29 个 raw `vela_*`
   仍待迁）。
-- **待认领**：task-13 FFI 安全边界、task-14 字符串/格式化/IO、
+- **进行中**：task-13 FFI 安全边界（iterator-dev，worktree `team/ffi`，
+  `FFI_BOUNDARY.zh-CN.md`，未合并）。
+- **待认领**：task-14 字符串/格式化/IO、
   task-15 内建清理/错误诊断统一/语法补全 backlog。
 
 ## 从既有审计补记、尚未开始的 backlog（不冒充在开发）
 
-- **task-13**（pending）：FFI 安全边界与跨平台 OS/ABI 抽象；独立 unsafe/能力边界、
-  类型化句柄/生命周期/资源契约，不再让 `extern c` 与 shell 泄漏成普通 API。
+- **task-13**（进行中，`team/ffi`）：FFI 安全边界与跨平台 OS/ABI 抽象；本切片落地
+  显式 `unsafe` 能力上下文（`unsafe extern c def` / `unsafe def` / `unsafe { ... }`）
+  与 checker 强制、函数值出口封锁；类型化句柄/生命周期/资源契约与 shell 仍未做
+  （`run_command` 等 builtin 未纳入；见 `FFI_BOUNDARY.zh-CN.md`）。
 - **task-14**（pending）：字符串/格式化/IO 完整层：owned UTF-8 `String` 与 bytes、
   f-string 的 `Display`/格式说明符、builder/rope、泛型 `Reader`/`Writer` 与 Result
   错误；替换现有固定槽 split/join 和仅编译 Buffer。

@@ -1,0 +1,10 @@
+# task-13: an `unsafe def` may only be called directly, inside an unsafe context;
+# a function value would call it from a place the checker never sees.
+unsafe def risky(x: int) -> int {
+    return x + 1
+}
+
+def main() -> None {
+    f: (int) -> int = risky
+    print(f(1))
+}

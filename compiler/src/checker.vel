@@ -2680,8 +2680,7 @@ def ck_expr(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         # last, so that a verdict about the arguments themselves keeps the
         # precedence it has always had
         ck_extern_call(nd, mem, path, vm, e)
-        # STAGE A: the call-site capability rule is added in stage B, after the
-        # compiler source (which calls its own vshim externs) has been migrated.
+        ck_unsafe_call(nd, mem, path, vm, e)
         ck_to_str(nd, mem, path, vm, e)
         return
     }
@@ -2807,6 +2806,25 @@ def ck_expr(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
             if ck_prelude_ctor(bq2) {
                 ck_type(path, nd_line(nd, e),
                         f"{"'"}{interned(nd[e * 10 + 1])}{"' is a constructor of the built-in Option/Result types and is only valid where an expected type can resolve it: bind it with a declared type, return it, or pass it where such a type is expected"}")
+            }
+        }
+        if nt_get(mem, e, NT_SYM()) == SYM_FUNC() {
+            # task-13: a function name in *value* position (not the callee of a
+            # direct call, which never reaches this arm).  A foreign function has
+            # no function value at all, and an `unsafe def` must not be laundered
+            # through a function value into a safe call site: both are refused
+            # here, so that the only way across the boundary is a call written
+            # inside an unsafe context.
+            fv25: int = nt_get(mem, e, NT_VAL())
+            if ft_get(mem, fv25, FT_BODY()) < 0 {
+                ck_safety(path, nd_line(nd, e),
+                          ck_quoted("'", nd[e * 10 + 1],
+                                    "' is an `extern c` function: it is not a value -- call it directly from an `unsafe { ... }` block"))
+            }
+            if ck_fn_is_unsafe(nd, mem, fv25) {
+                ck_safety(path, nd_line(nd, e),
+                          ck_quoted("'", nd[e * 10 + 1],
+                                    "' is an `unsafe def` function: it is not a value -- an unsafe function may only be called directly, inside an `unsafe` context"))
             }
         }
         return

@@ -261,8 +261,13 @@ so `tests\run.ps1 -UpdateDigests` was run; only `lex vm` and `parse vm` changed
   channel carries one 64-bit word, and freeing a mutex/channel while another
   thread can still touch it is a caller error (see
   `docs/CONCURRENCY_MODEL.zh-CN.md`).
-* **`extern c` is available in ordinary modules**; there is no `unsafe` marker,
-  capability model or ABI type check. FFI safety is not claimed.
+* **`extern c` is available in ordinary modules** on this baseline: there is no
+  `unsafe` marker, capability model or ABI type check. (Follow-up, task-13 in
+  `team/ffi`: declarations are `unsafe extern c def`, calls need an
+  `unsafe def` / `unsafe { ... }` context, and extern/unsafe functions are not
+  values -- see `docs/FFI_BOUNDARY.zh-CN.md`. It is a static syntax boundary,
+  not a capability-value system, and ABI checking is still scalar/`str` only.)
+  FFI memory safety is still not claimed.
 * **Diagnostic parity caveat (pre-existing, not introduced by O2):** the
   interpreter is itself a checked Vela program. For `INT64_MIN` subtraction
   (and the equivalent addition/multiplication/`abs` paths) its own arithmetic

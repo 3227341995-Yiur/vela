@@ -1,0 +1,194 @@
+# FFI 安全边界：`unsafe` 能力上下文（task-13 切片）
+
+本文记录本次落地的 FFI/unsafe 边界的**真实语义**、检查器在哪一步拒绝什么、编译器自身
+如何迁移，以及明确没有做到的事。它不是完整的能力系统：没有 capability 值、没有模块级
+声明、没有句柄/生命周期规则；这些仍按 [FEATURE_GAP_MATRIX.zh-CN.md](FEATURE_GAP_MATRIX.zh-CN.md)
+和 [LANGUAGE_AUDIT.zh-CN.md](LANGUAGE_AUDIT.zh-CN.md) 的原文计算。
+
+## 0. 一句话
+
+- `extern c` 声明只有一种写法：**`unsafe extern c def ...`**。裸 `extern c def` 被
+  parser 拒绝，并直接给出改写的句子。
+- 调用一个 `extern c` 函数，或调用一个 `unsafe def` 函数（由 Vela 写的危险函数），
+  只允许出现在 **unsafe 上下文**里：`unsafe def` 的整个函数体，或函数体里的语句
+  `unsafe { ... }`。其他位置是 checker 的 **safety error**，带调用行的行号。
+- `extern c` 函数与 `unsafe def` 函数**不是值**：取函数值（把它绑定到函数类型、传出去）
+  也被拒绝。边界唯一的入口是写在 unsafe 上下文里的一次直接调用。否则
+  `f: (i32) -> i32 = abs` 会把能力洗成普通函数值，调用点就再也看不见它。
+- 普通代码（safe 函数、普通语句）只能调用 safe 函数；标准库和编译器**自己**已经迁移：
+  `library/std/src/{mem,thread,sync,net,fs}` 的 39 个 extern 声明是
+  `unsafe extern c def`，它们的公开包装函数是 safe 的（`unsafe { ... }` 留在内部），
+  编译器自己的 `compiler/src/llvm_shim.vel`（88 个声明）与 `llvm_backend.vel`
+  （119 个调用函数）也在 unsafe 块里调用 shim。
+- 规则是**静态**的、只有语法上的上下文：写不出 unsafe 上下文，就调用不到外部函数。
+
+## 1. 表面语法
+
+```
+unsafe extern c def abs(x: i32) -> i32      # C 声明（唯一写法）
+
+unsafe def risky(x: int) -> int { ... }      # unsafe 函数：函数体是 unsafe 上下文，
+                                             # 调用它也需要 unsafe 上下文
+
+def wrapper(x: int) -> int {                 # safe 函数
+    unsafe {                                 # unsafe 块：语句，不是表达式
+        return risky(x)
+    }
+}
+```
+
+- `unsafe` 是关键字（lexer 的 keyword id **30**，此前 1–29 被 `extern`…`lambda` 占用）。
+  检查过全树：没有任何 `.vel` 用 `unsafe` 作标识符（只有 llvm_backend 的一个局部变量
+  `unsafe`，已改名 `unsafed`）。
+- `unsafe def f` 在 def 节点的 word 6 上置 **flag 256**（`FLAG_UNSAFE`，generic 64、
+  trait 签名 128 之后的下一位）。`unsafe extern c def` 同时带 extern bit 8；外部函数
+  仍由 `FT_BODY < 0` 认定，与之前一致。
+- `unsafe { ... }` 是新的语句节点 **kind 62**：word 1 = 第一条语句，word 2 = 语句数
+  （与 `if` 的 then 体 2/3 同样的两格）。`unsafe` 只允许三种后继：`def`、
+  `extern c def`、`{`；别的都报语法错误。
+- `unsafe { ... }` 必须写在函数体里（`cx.fndef == 0` 时拒绝）。语义上它就是一个普通
+  语句块：语句原地执行、内部声明的作用域就是它自己，里面的 `return`/`break`/`continue`
+  照常离开外层函数/循环。它多加的只是 checker 的 unsafe 上下文。
+- 方法形状的 `unsafe def`（struct 体里的 `unsafe def m(self: S)`）被 parser 拒绝：
+  方法调用 `p.m()` 走 receiver 的方法表而不是 `SYM_FUNC` 直接调用，本切片的方法路径
+  不携带能力检查；在它能携带之前，拒绝比留洞诚实。
+
+## 2. 检查器的规则
+
+检查器新增一个状态：`VM.unsd`（unsafe depth，追加在 VM 结构尾部；`vm_new` 的位置
+构造器多一个 0）。普通代码是 0；`ck_function` 在对函数体做 walk 之前把它设成 1
+（当且仅当该 def 的 flag 256 置位），`ck_stmt` 的 kind-62 分支把它 +1 并在返回时恢复。
+`ck_function` 结束、`ck_stmt` 的块结束都会恢复旧值：
+
+- 函数体从**声明**开始：`unsafe def` 的 body 全程是 1；safe 函数的 body 从 0 开始
+  （即使它是在某个 unsafe 块里被调用 —— 调用的上下文不会漏进被调函数）。
+- lambda 有自己的函数记录：在 `unsafe { ... }` 里写 `lambda (...) -> ... { 调用 extern }`
+  body 仍从 0 开始，需要自己的 `unsafe { ... }`。测试 `unsafe_lambda_body` 固定这一点。
+- 嵌套的 unsafe 块是深度，不是布尔：unsafe def 里再写 unsafe 块也合法，出来恢复。
+
+规则在 `ck_expr` 的 call（kind 26）分支里、`ck_extern_call` 之后由 `ck_unsafe_call`
+执行：callee 是名字（`SYM_FUNC`）时取函数记录 f：
+
+1. `FT_BODY(f) < 0` → extern c 函数：`vm.unsd == 0` 时
+   `ck_safety(... "'abs' is an `extern c` function: calling it requires an `unsafe`
+   context -- wrap the call in `unsafe { ... }` or declare the enclosing function
+   `unsafe def ...`")`；
+2. 否则若 def 的 flag 256 置位 → unsafe def：同样在没有 unsafe 上下文时拒绝，
+   句子是 `'risky' is an `unsafe def` function: calling it requires an `unsafe` context ...`。
+
+`ck_expr` 处理名字表达式（kind 25）时，`SYM_FUNC` 的函数名如果出现在**值**位置
+（直接调用的 callee 不走这里），同样拒绝：
+
+- extern c 函数：`'abs' is an `extern c` function: it is not a value -- call it directly
+  from an `unsafe { ... }` block`；
+- unsafe def：`'risky' is an `unsafe def` function: it is not a value -- an unsafe function
+  may only be called directly, inside an `unsafe` context`。
+
+这两条把“函数值”这个洗能力的出口也堵上：本切片里没有任何办法把一个 extern/unsafe
+函数变成可被 safe 代码调用的值。
+
+parser 端另外两条：裸 `extern c def` → `syntax error: an `extern c` declaration is an
+unsafe boundary: write `unsafe extern c def ...``；struct 体里的 `unsafe def` →
+`syntax error: a method cannot be an `unsafe def`: write a top-level `unsafe def` and
+pass the value as a parameter`。
+
+**没有改的既有规则**：extern c 参数/返回的类型限制（标量 + `str` 参数、标量返回）、
+调用实参的逐参数类型检查（`ck_extern_arg`）、重复声明的原型一致性、extern c 方法
+声明被拒，都是上一轮已有的检查，原样保留；`ck_unsafe_call` 排在它们之后，所以
+一个已经因参数类型被拒的调用仍然报原来那条更具体的诊断（既有的 refuse 测试
+golden 不变）。
+
+## 3. 编译器与标准库的迁移
+
+- `compiler/src/llvm_shim.vel`：88 个 `extern c def` → `unsafe extern c def`。
+- `compiler/src/llvm_backend.vel`：119 个调用 `vshim_*` 的顶层函数，整个函数体包进
+  `unsafe { ... }`（每行缩进 +4；`unsafe` 在函数体的第一层）。其余 66 个不调用 shim
+  的函数不动。
+- `library/std/src/mem/mod.vel`（7 个声明 + 7 个包装函数）、`thread`（3+3）、
+  `sync`（9+9）、`net`（18 个声明、18 个包装函数）、`fs`（2+2）：声明改成
+  `unsafe extern c def`，公开包装函数内部把 extern 调用放进 `unsafe { ... }`。
+  公开 API 签名和语义不变；safe 调用者（`std.bytes`、测试、示例）不需要改。
+- `run_command` 等 runtime **builtin 不在边界内**：它们是语言自己的操作（`read_text`、
+  `env`、`now` 一样），不是 extern c 能力；`std.io.shell` 仍是 safe 包装。
+  把 `run_command` 一起纳入 unsafe 会让编译器自己的 `driver.vel` 必须写 `unsafe`，
+  而引导种子（见下一节）读不懂新语法 —— 这一项留给后续切片的 bootstrap 方案。
+- 没有 C runtime/LLVM shim 的代码改动：边界完全是前端（parser + checker）的规则，
+  两个执行器对 `unsafe` 语法都不需要特判（见下）。
+
+## 4. 两个执行器
+
+`unsafe` 是 checker 的上下文，不是运行时概念：
+
+- 解释器：`exec_stmt` 的 kind 62 分支 `return run_body(..., word 1)`；`dbg_walk_body`
+  也走进它的语句表（调试器的 vars 看到块里声明的局部）。
+- LLVM：`ll_reserve_stmt` 对 kind 62 预留块内声明的槽（`ll_reserve_body` word 1）、
+  `ll_stmt` 对 kind 62 发 `ll_body(... word 1)`；`return`/`break`/`continue` 由这两种
+  已有的发射自然离开外层。
+- `dump` 打印 `unsafe` 头和语句体；`generics.vel` 的克隆/返回修补/单态化三个 walker
+  都加 kind 62（`unsafe { ... }` 里的语句 clone 成新节点）；
+- parser 的 `defers_stamp` 走进 kind 62（块里的 `return` 要拿到函数的 defer 链；
+  `unsafe_block_ok` 的 `with_defer` 固定这一点）。
+- `ck_body_has_defer`、`ck_has_break`、`ck_always_returns` 三个 checker 小 walker
+  与 ownership 的 `ck_own_stmt` 都加 kind 62：unsafe 块里写的 `defer`/`break`/`return`
+  和没有块的写法一样算数，unsafe 块里的 move 也按顺序被 ownership 看到。
+- 因此 `unsafe_block_ok` / `unsafe_def_ok` 是 `run` 模式（解释器与编译都跑），
+  而 `unsafe_ffi_ok` 是 `native`（解释器不能调 C）。
+
+## 5. 自举：分成两步（为什么）
+
+`compiler/bootstrap/vela.c` 是已检入的 C 引导种子，由一个旧编译器（`build/old-emitter.exe`）
+从链接后的编译器源码 `emit-c` 得到；`tools/build.ps1` 用它编出 seed，再用 seed 检查/
+自编译当前源码，比较两代 LLVM IR（fixpoint），并把 stage2 提升为 `build/vela.exe`。
+旧编译器读不懂 `unsafe` 关键字 —— 所以把整个变更分成两段提交：
+
+- **stage A（`ffc47e9`）**：给编译器加 `unsafe` 语法与状态（lexer 关键字、parser
+  `parse_unsafe_stmt`、kind 62 在所有 walker/back end 的臂、`FLAG_UNSAFE`、`VM.unsd`），
+  但**强制规则还没打开**（`ck_unsafe_call` 未挂到调用点），而且编译器源码/标准库/测试
+  仍用旧文法写（`extern c def` 也仍被接受）——旧种子能编它。用
+  `old-emitter emit-c` 重建 `compiler/bootstrap/vela.c`；build RESULT ok，
+  IR fixpoint 40,696,448 字节一致；完整套件 419 passed / 0 failed。
+- **stage B（本次提交）**：把编译器自己的 vshim 迁移到 `unsafe extern c def` + unsafe
+  块，打开调用点检查与函数值拒绝，parser 拒绝裸 `extern c def`，标准库/测试按 stage A
+  已迁移的 unsafe 写法。**引导 C 不重新生成**：沿用 stage A 的 bootstrap C（它是能读
+  `unsafe` 语法、但还没有强制规则的上一阶段编译器）。build.ps1 的 seed = 它，seed
+  检查/自编译 stage-B 源码（它读得懂 unsafe ⇒ 通过），stage2 = 由 stage-B 源码编出的
+  编译器（带强制规则），两代对同一份 stage-B 源码发出的 LLVM IR 逐字节一致
+  （fixpoint 40,712,606 字节）。提升后的 `build/vela.exe` 就是带规则的编译器。
+  **注意**：检入的 bootstrap seed 仍是 stage-A 编译器（知道 unsafe 语法、不强制）；
+  它是旧代种子，正如旧文档所说“引导快照只负责冷启动”。等下一次从新编译器重新生成
+  bootstrap 资产时，强制规则随源码进入新一轮种子。
+
+如果在这种自举约束下硬要“重新生成一遍带规则的 bootstrap C”，需要先有能读 `unsafe`
+的 C 生成器（当前编译器已经不带 C 后端，`emit-c` 只在 old-emitter 里有）；这就是
+为什么 stage B 不重新 emit-c。
+
+## 6. 测试（新增 10 个）
+
+- `run`（解释器 + LLVM）：`tests/cases/core/unsafe_block_ok.vel`（块作用域、块内
+  `return`/`break`/`continue`/`defer`、嵌套块）、`unsafe_def_ok.vel`（unsafe def 调
+  unsafe def、unsafe def 调 safe 函数、safe 调 safe）。
+- `native`：`tests/cases/core/unsafe_ffi_ok.vel`（unsafe 块里调 extern、unsafe def
+  里调 extern、safe 包装函数里的 unsafe 块调 extern；`abs`/`strlen`）。
+- `refuse`（与 golden `.err` 逐字比对）：
+  `unsafe_extern_call_outside`、`unsafe_def_call_outside`、`unsafe_extern_value`、
+  `unsafe_def_value`、`unsafe_old_extern_decl`（parser）、`unsafe_def_method`（parser）、
+  `unsafe_lambda_body`（lambda 自己的函数记录从 0 开始）。
+- 既有 `extern_*` 测试（19 个）按 stage A 已迁移到 `unsafe extern c def` + unsafe 块；
+  `extern_c_probe_interp` 的 golden 行号 18→19 更新；digests 重新记录。
+- 完整套件在 stage B 树上重跑（见提交报告/最终答复），并含 `selfhost_fixpoint`。
+
+## 7. 没有做 / 明确缺口
+
+- **不是能力系统**：没有 capability 值/句柄/线性类型、没有“只有某些模块拿到能力”的
+  策略、没有模块级 unsafe 声明；unsafe 只是“在哪段代码里”的语法上下文。
+- **不是内存安全证明**：边界只控制“能不能调 extern c / unsafe def”；`unsafe` 里面
+  写错原型、错指针、错长度仍是作者的责任；`std.mem` 的 safe 包装（`block`/`load_i64`
+  等）本身仍是一把裸地址，不在本次安全性声称之内。
+- 方法形状的 `unsafe def` 不支持（parser 拒绝）；extern c 方法仍被既有规则拒绝。
+- lambda 需要自己的 unsafe 块（不继承外层块的上下文）——一致但严格；没有 unsafe
+  lambda 语法。
+- 没有把 `run_command`（shell）纳入边界（见第 3 节的自举原因）。
+- 没有 ABI 层面的新检查（结构体/句柄/长度传参、回调）；仍是标量 + `str` 参数、
+  标量返回的既有规则。
+- 没有 `unsafe` 与 async/`?`/defer 组合的专门测试（defer 的 `return` 在块里被测了；
+  `?` 在 unsafe 块里应当按类型规则工作，未单独测）。
