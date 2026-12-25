@@ -1,0 +1,5 @@
+def main() -> None {
+    a: Array[int, 2] = [1, 2]
+    b: Array[int, 2] = [3, 4]
+    print((a if True else b)[0])
+}

@@ -68,6 +68,27 @@
 #
 # kind 46 unpack      a=first target  b=value  c=name count
 #
+# kind 48 ifexpr      a=then  b=cond  c=else          (conditional expression)
+# kind 49 cmpchain    a=first operand  b=first link  c=link count
+# kind 50 cmplink     a=op  b=rhs operand; nx = the next link
+# kind 51 foreach     a=var name  b=iterable  c=body first  d=body count
+#
+# A conditional expression is lazy: `then` is evaluated only when `cond` is true
+# and `else` only when it is false.  `a if b else c` is the spelling; the node
+# stores the then-arm first because that is the value the expression denotes
+# when the condition holds, and because the LLVM back end's result type is the
+# then-arm's type (the checker requires both arms to have the same type).
+#
+# A comparison chain is a first operand and a linked list of (operator, rhs)
+# links, NOT a nesting of binary comparison nodes: `a < b < c` must evaluate `b`
+# once and must not evaluate `c` when the first test is false.  A single
+# comparison is still kind 30, so the canonical dump and every existing digest
+# that contains one are unchanged.
+#
+# `foreach` is the array/str form of `for`.  `for i in range(...)` keeps kind 12
+# with its start/stop/step fields; `for x in xs` is kind 51 and the resolver
+# computes the loop variable's element type from the iterable.
+#
 # A target is an ordinary kind-25 name node, with one convention: its name word is
 # 0 for `_`, which means "skip that field".  `intern` never answers 0 for a
 # non-empty spelling, so the word is a name handle everywhere it is non-zero; the
@@ -1628,73 +1649,89 @@ def parse_for(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
         return -1
     }
     cx.ti += 1
-    if not at_kw(tk, cx, 9) {
-        perr(cx, "this front end iterates range(...) only", ti_line(tk, cx))
-        return -1
-    }
-    if not at_op2(tk, cx, 1, 9) {
-        perr(cx, "'range' is a function: write range(0, n)", ti_line(tk, cx))
-        return -1
-    }
-    cx.ti += 1
-    cx.ti += 1
-    mut start: int = -1
-    mut stop: int = -1
-    mut step: int = -1
-    mut nargs: int = 0
-    if not at_op(tk, cx, 10) {
-        while cx.err == 0 {
-            a: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
-            if nargs == 0 {
-                start = a
-            } else if nargs == 1 {
-                stop = a
-            } else if nargs == 2 {
-                step = a
-            }
-            nargs += 1
-            if at_op(tk, cx, 11) {
-                cx.ti += 1
-                continue
-            }
-            break
+    if at_kw(tk, cx, 9) {
+        if not at_op2(tk, cx, 1, 9) {
+            perr(cx, "'range' is a function: write range(0, n)", ti_line(tk, cx))
+            return -1
         }
+        cx.ti += 1
+        cx.ti += 1
+        mut start: int = -1
+        mut stop: int = -1
+        mut step: int = -1
+        mut nargs: int = 0
+        if not at_op(tk, cx, 10) {
+            while cx.err == 0 {
+                a: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+                if nargs == 0 {
+                    start = a
+                } else if nargs == 1 {
+                    stop = a
+                } else if nargs == 2 {
+                    step = a
+                }
+                nargs += 1
+                if at_op(tk, cx, 11) {
+                    cx.ti += 1
+                    continue
+                }
+                break
+            }
+        }
+        if not at_op(tk, cx, 10) {
+            perr(cx, "expected ')' to close range(...)", ti_line(tk, cx))
+            return -1
+        }
+        cx.ti += 1
+        if nargs < 1 or nargs > 3 {
+            perr(cx, "range() takes 1 to 3 arguments", line)
+            return -1
+        }
+        if nargs == 1 {
+            # `range(n)` is sugar for `range(0, n)`, and the single argument landed in
+            # `start` (the first one parsed), NOT in `stop`.  This line read `stop` until
+            # it was measured: with one argument `stop` was still -1, so the loop node
+            # carried `stop = -1` and every walker that followed it -- the dumper, the C
+            # back end, the LLVM back end and the interpreter -- dereferenced node -1 and
+            # died with 0xC000000D.  `check` accepted the program, so nothing caught it,
+            # and no corpus file used a one-argument `range`, which is why it survived.
+            kept: int = start
+            zero: int = new_node(nd, cx, 20, line)
+            nd[zero * 10 + 1] = 0
+            start = zero
+            stop = kept
+        }
+        cx.aux += 1
+        body: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
+        bcount: int = cx.rslot
+        cx.aux -= 1
+        n: int = new_node(nd, cx, 12, line)
+        nd[n * 10 + 1] = var
+        nd[n * 10 + 2] = start
+        nd[n * 10 + 3] = stop
+        nd[n * 10 + 4] = step
+        nd[n * 10 + 8] = body
+        nd[n * 10 + 9] = bcount
+        return n
     }
-    if not at_op(tk, cx, 10) {
-        perr(cx, "expected ')' to close range(...)", ti_line(tk, cx))
+    # Anything else after `in` is the iterable expression of a foreach loop:
+    # `for x in xs` over an array or a str.  It is one expression node, so the
+    # iterable is evaluated exactly once; the resolver fills in the loop
+    # variable's element type from it.
+    it: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+    if cx.err != 0 {
         return -1
-    }
-    cx.ti += 1
-    if nargs < 1 or nargs > 3 {
-        perr(cx, "range() takes 1 to 3 arguments", line)
-        return -1
-    }
-    if nargs == 1 {
-        # `range(n)` is sugar for `range(0, n)`, and the single argument landed in
-        # `start` (the first one parsed), NOT in `stop`.  This line read `stop` until
-        # it was measured: with one argument `stop` was still -1, so the loop node
-        # carried `stop = -1` and every walker that followed it -- the dumper, the C
-        # back end, the LLVM back end and the interpreter -- dereferenced node -1 and
-        # died with 0xC000000D.  `check` accepted the program, so nothing caught it,
-        # and no corpus file used a one-argument `range`, which is why it survived.
-        kept: int = start
-        zero: int = new_node(nd, cx, 20, line)
-        nd[zero * 10 + 1] = 0
-        start = zero
-        stop = kept
     }
     cx.aux += 1
-    body: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
-    bcount: int = cx.rslot
+    body2: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
+    bcount2: int = cx.rslot
     cx.aux -= 1
-    n: int = new_node(nd, cx, 12, line)
-    nd[n * 10 + 1] = var
-    nd[n * 10 + 2] = start
-    nd[n * 10 + 3] = stop
-    nd[n * 10 + 4] = step
-    nd[n * 10 + 8] = body
-    nd[n * 10 + 9] = bcount
-    return n
+    n2: int = new_node(nd, cx, 51, line)
+    nd[n2 * 10 + 1] = var
+    nd[n2 * 10 + 2] = it
+    nd[n2 * 10 + 3] = body2
+    nd[n2 * 10 + 4] = bcount2
+    return n2
 }
 
 # `match s { Circle(r) { ... } else { ... } }`
@@ -1953,7 +1990,38 @@ def parse_simple(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 def parse_expr(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
                mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
                mut flt: Array[float, 262144], mut cx: Ctx) -> int {
-    return parse_or(src, tk, tkf, nd, ty, flt, cx)
+    # `a if cond else b` is Python's conditional expression: lower precedence
+    # than `or`, right-associative, and lazy -- only the chosen arm is
+    # evaluated.  It is parsed here rather than in parse_atom because the
+    # `if` keyword follows a complete operand expression.
+    e: int = parse_or(src, tk, tkf, nd, ty, flt, cx)
+    if cx.err != 0 {
+        return -1
+    }
+    if at_kw(tk, cx, 3) {
+        line: int = ti_line(tk, cx)
+        cx.ti += 1
+        cond: int = parse_or(src, tk, tkf, nd, ty, flt, cx)
+        if cx.err != 0 {
+            return -1
+        }
+        if not at_kw(tk, cx, 5) {
+            perr(cx, "a conditional expression needs 'else': write `a if cond else b`",
+                 ti_line(tk, cx))
+            return -1
+        }
+        cx.ti += 1
+        other: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+        if cx.err != 0 {
+            return -1
+        }
+        n: int = new_node(nd, cx, 48, line)
+        nd[n * 10 + 1] = e
+        nd[n * 10 + 2] = cond
+        nd[n * 10 + 3] = other
+        return n
+    }
+    return e
 }
 
 def parse_or(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
@@ -2008,7 +2076,13 @@ def parse_not(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     return parse_cmp(src, tk, tkf, nd, ty, flt, cx)
 }
 
-# one comparison, never a chain: `a < b < c` is refused where it is written
+# One comparison keeps the existing kind-30 node; a chain of two or more
+# comparisons becomes kind 49 with one kind-50 link per operator.  The middle
+# operand of `a < b < c` is the link-1 rhs and the link-2 left-hand side --
+# there is one node for it, so every stage evaluates it once.  A chain is
+# left-associative in the operand list but no comparison result is fed back as
+# an operand: each link is tested by the checker against the *previous operand*
+# (Python semantics), which is why `1 == 1 == 1` means `(1 == 1) and (1 == 1)`.
 def parse_cmp(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
               mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
               mut flt: Array[float, 262144], mut cx: Ctx) -> int {
@@ -2016,22 +2090,48 @@ def parse_cmp(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     if cx.err != 0 {
         return -1
     }
-    if is_cmp_op(tk, cx) {
-        op: int = ti_val(tk, cx)
-        line: int = ti_line(tk, cx)
-        cx.ti += 1
-        right: int = parse_bitor(src, tk, tkf, nd, ty, flt, cx)
-        if is_cmp_op(tk, cx) {
-            perr(cx, "chained comparison is not allowed", ti_line(tk, cx))
-            return -1
-        }
+    if not is_cmp_op(tk, cx) {
+        return left
+    }
+    op: int = ti_val(tk, cx)
+    line: int = ti_line(tk, cx)
+    cx.ti += 1
+    right: int = parse_bitor(src, tk, tkf, nd, ty, flt, cx)
+    if cx.err != 0 {
+        return -1
+    }
+    if not is_cmp_op(tk, cx) {
         n: int = new_node(nd, cx, 30, line)
         nd[n * 10 + 1] = op
         nd[n * 10 + 2] = left
         nd[n * 10 + 3] = right
         return n
     }
-    return left
+    head: int = new_node(nd, cx, 50, line)
+    nd[head * 10 + 1] = op
+    nd[head * 10 + 2] = right
+    mut tail: int = head
+    mut count: int = 1
+    while cx.err == 0 and is_cmp_op(tk, cx) {
+        op2: int = ti_val(tk, cx)
+        line2: int = ti_line(tk, cx)
+        cx.ti += 1
+        right2: int = parse_bitor(src, tk, tkf, nd, ty, flt, cx)
+        if cx.err != 0 {
+            return -1
+        }
+        lk: int = new_node(nd, cx, 50, line2)
+        nd[lk * 10 + 1] = op2
+        nd[lk * 10 + 2] = right2
+        nd[tail * 10 + 7] = lk
+        tail = lk
+        count += 1
+    }
+    n2: int = new_node(nd, cx, 49, line)
+    nd[n2 * 10 + 1] = left
+    nd[n2 * 10 + 2] = head
+    nd[n2 * 10 + 3] = count
+    return n2
 }
 
 def parse_bitor(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],

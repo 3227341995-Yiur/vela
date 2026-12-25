@@ -1,0 +1,14 @@
+# Parse-only surface lock for the convenience syntax (manifest mode `dumps`).
+# It is not run; the lexer/parser digests in tests/golden/digests.txt pin the
+# token stream and the canonical syntax tree for these node shapes.
+def classify(n: int, tags: Array[str, 2]) -> str {
+    if 0 <= n < 10 and "a" == "a" == "a" {
+        return "small" if n < 5 else "medium"
+    }
+    for t in tags {
+        if t != "" {
+            return t
+        }
+    }
+    return "big"
+}

@@ -816,6 +816,45 @@ def bind_name(nd: Array[int, 1310720], mut mem: Array[int, 3741696], path: str,
     fail_name(path, nd_line(nd, e), "undeclared name", interned(h))
 }
 
+# The packed kind of the value `for x in it` binds on every pass.  It is derived
+# from the iterable's own static type: a str yields str, an array yields its
+# element kind.  An array of structs/enums keeps the element's row in the scope
+# shape (a name) or above the length bits (a `type_packed` value such as a
+# call's result type); without a row the element type cannot be named and the
+# loop is refused rather than bound to the wrong kind.  K_BAD means "not an
+# iterable this front end can type".
+def iter_elem_packed(nd: Array[int, 1310720], ty: Array[int, 262144],
+                     mem: Array[int, 3741696], vm: VM, it: int) -> int {
+    if it <= 0 {
+        return K_BAD()
+    }
+    pk: int = expr_packed(nd, ty, mem, vm, it)
+    k: int = unpack_kind(pk)
+    if k == K_STR() {
+        return K_STR()
+    }
+    if not is_array(k) {
+        return K_BAD()
+    }
+    ek: int = elem_kind_of(k)
+    if ek == K_ST() {
+        mut row: int = -1
+        if nd_kind(nd, it) == 25 {
+            row = nt_get(mem, it, NT_ROW())
+        } else if unpack_elem_sid(pk) > 0 {
+            row = unpack_elem_sid(pk)
+        }
+        if row < 0 {
+            return K_BAD()
+        }
+        if enum_of_row(mem, vm, row) >= 0 {
+            return pack_kind(K_ENUM(), row)
+        }
+        return pack_kind(K_ST(), row)
+    }
+    return elem_value_kind(ek)
+}
+
 def walk_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
               mut mem: Array[int, 3741696], path: str, mut vm: VM,
               e: int) -> None {
@@ -855,6 +894,27 @@ def walk_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
     if k == 30 {
         walk_expr(nd, ty, mem, path, vm, nd[e * 10 + 2])
         walk_expr(nd, ty, mem, path, vm, nd[e * 10 + 3])
+        return
+    }
+    if k == 48 {
+        # `a if cond else b`: all three subexpressions are ordinary expressions
+        # and every name in them has to be bound; which arm runs is a run-time
+        # question.
+        walk_expr(nd, ty, mem, path, vm, nd[e * 10 + 1])
+        walk_expr(nd, ty, mem, path, vm, nd[e * 10 + 2])
+        walk_expr(nd, ty, mem, path, vm, nd[e * 10 + 3])
+        return
+    }
+    if k == 49 {
+        # the chain's first operand, then each link's rhs; the link nodes are
+        # not expressions (they carry an operator and one operand), so they are
+        # followed through their nx chain rather than handed to walk_expr.
+        walk_expr(nd, ty, mem, path, vm, nd[e * 10 + 1])
+        mut l: int = nd[e * 10 + 2]
+        while l > 0 {
+            walk_expr(nd, ty, mem, path, vm, nd[l * 10 + 2])
+            l = nd_nx(nd, l)
+        }
         return
     }
     if k == 31 {
@@ -1249,6 +1309,31 @@ def walk_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
         sc_push(mem, vm, name, SYM_LOCAL(), slot, K_INT(), -1)
         walk_body(nd, ty, mem, path, vm, nd[s * 10 + 8])
         vm.scn = mark
+        return
+    }
+    if k == 51 {
+        # `for x in it`: the iterable is resolved first and once.  The loop
+        # variable is an ordinary local of the loop's own scope -- so it may
+        # shadow an outer name, and `mut` is not in its spelling: it is
+        # read-only, exactly like the range loop's induction variable.  Its
+        # packed kind (element type) and frame slot travel on the statement
+        # node: NT_LIT and NT_SLOT, the same two words a declaration uses.
+        walk_expr(nd, ty, mem, path, vm, nd[s * 10 + 2])
+        elem: int = iter_elem_packed(nd, ty, mem, vm, nd[s * 10 + 2])
+        if unpack_kind(elem) == K_BAD() {
+            fail_kind(path, nd_line(nd, s), "type error",
+                      "a for loop iterates an array or a str, and this expression is neither")
+            return
+        }
+        mark2: int = vm.scn
+        name2: int = nd[s * 10 + 1]
+        slot2: int = vm.nlocal
+        vm.nlocal += 1
+        nt_put(mem, s, NT_SLOT(), slot2)
+        nt_put(mem, s, NT_LIT(), elem)
+        sc_push(mem, vm, name2, SYM_LOCAL(), slot2, elem, row_of_packed(elem))
+        walk_body(nd, ty, mem, path, vm, nd[s * 10 + 3])
+        vm.scn = mark2
         return
     }
     if k == 37 {

@@ -1075,6 +1075,59 @@ def eval_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.sp = mark4
         return
     }
+    if k == 48 {
+        # `a if cond else b`: evaluate the condition, then exactly one arm, into
+        # the caller's destination.  The not-taken arm is never evaluated.
+        markI: int = vm.sp
+        cc: int = cell_alloc(vm)
+        keepI: int = vm.dst
+        vm.dst = cc
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[e * 10 + 2])
+        vm.dst = keepI
+        takeI: bool = as_bool(path, vm, mem, cc)
+        if takeI {
+            eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                      vm, nd[e * 10 + 1])
+        } else {
+            eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                      vm, nd[e * 10 + 3])
+        }
+        vm.sp = markI
+        return
+    }
+    if k == 49 {
+        # `a < b < c`: the first operand is evaluated once, every rhs is
+        # evaluated only after the previous comparison held, and the value that
+        # was the rhs becomes the next comparison's lhs without being
+        # recomputed.  The first false link short-circuits the rest.
+        markC: int = vm.sp
+        keepC: int = vm.dst
+        mut prevC: int = cell_alloc(vm)
+        vm.dst = prevC
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[e * 10 + 1])
+        mut okC: bool = True
+        mut linkC: int = nd[e * 10 + 2]
+        while linkC > 0 {
+            curC: int = cell_alloc(vm)
+            vm.dst = curC
+            eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                      vm, nd[linkC * 10 + 2])
+            cmp_op_ok(path, vm, mem, prevC, nd[linkC * 10 + 1])
+            signC: int = cmp_sign(path, vm, mem, fmem, prevC, curC)
+            if not rel_ok(nd[linkC * 10 + 1], signC) {
+                okC = False
+                break
+            }
+            prevC = curC
+            linkC = nd_nx(nd, linkC)
+        }
+        vm.dst = keepC
+        set_bool(mem, fmem, keepC, okC)
+        vm.sp = markC
+        return
+    }
     if k == 31 {
         markA: int = vm.sp
         ac: int = cell_alloc(vm)
@@ -2295,6 +2348,75 @@ def exec_for(nd: Array[int, 1310720], ty: Array[int, 262144],
     return C_NEXT()
 }
 
+# `for x in it` over an array or a str.  The iterable is evaluated once into a
+# cell of its own.  A str yields one-byte `str` values (the same value `s[i]`
+# gives), an array yields its elements by the same `elem_load` every `a[i]`
+# read uses.  Each element is copied into the loop variable's own frame cell:
+# for a struct that is a fresh copy, so assigning to the loop variable's fields
+# cannot write back into the array (the loop variable is read-only anyway).
+def exec_foreach(nd: Array[int, 1310720], ty: Array[int, 262144],
+                 mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
+                 flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+                 mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+                 src: str, path: str, mut vm: VM, s: int) -> int {
+    mark: int = vm.sp
+    itc: int = cell_alloc(vm)
+    keep: int = vm.dst
+    vm.dst = itc
+    eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+              nd[s * 10 + 2])
+    vm.dst = keep
+    tag: int = mem[itc * 4 + 0]
+    slot: int = nt_get(mem, s, NT_SLOT())
+    var: int = vm.fp + slot
+    if tag == K_STR() {
+        text: str = interned(mem[itc * 4 + 1])
+        nstr: int = len(text)
+        mut si: int = 0
+        while si < nstr {
+            set_str(mem, fmem, var, intern(substr(text, si, si + 1)))
+            c: int = run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
+                              path, vm, nd[s * 10 + 3])
+            if c == C_RET() {
+                vm.sp = mark
+                return C_RET()
+            }
+            if c == C_BREAK() {
+                vm.sp = mark
+                return C_NEXT()
+            }
+            si += 1
+        }
+        vm.sp = mark
+        return C_NEXT()
+    }
+    if not is_array(tag) {
+        trap(path, vm.line, "a for loop iterates an array or a str")
+    }
+    lenA: int = mem[itc * 4 + 2]
+    mut ai: int = 0
+    while ai < lenA {
+        vm.sp = mark + 1
+        tmp: int = cell_alloc(vm)
+        elem_load(mem, fmem, ipool, fpool, bpool, path, vm, itc, ai, tmp)
+        copy_value(mem, fmem, path, vm, var, tmp)
+        vm.sp = mark + 1
+        c2: int = run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
+                           path, vm, nd[s * 10 + 3])
+        if c2 == C_RET() {
+            vm.sp = mark
+            return C_RET()
+        }
+        if c2 == C_BREAK() {
+            vm.sp = mark
+            return C_NEXT()
+        }
+        ai += 1
+    }
+    vm.sp = mark
+    return C_NEXT()
+}
+
 def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
               mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
               flt: Array[float, 262144], mut ipool: Array[int, 2097152],
@@ -2555,6 +2677,10 @@ def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
     if k == 12 {
         return exec_for(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
                         vm, s)
+    }
+    if k == 51 {
+        return exec_foreach(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
+                            path, vm, s)
     }
     if k == 13 {
         return C_BREAK()
@@ -3079,6 +3205,23 @@ def dbg_walk_body(mut recs: Array[int, 8192], mut n: int,
         if k == 12 {
             dbg_mark(recs, n, s, nt_get(mem, s, NT_SLOT()), mem, nd)
             dbg_walk_body(recs, n, mem, nd, nd[s * 10 + 8], upto)
+        }
+        if k == 51 {
+            # a foreach's loop variable is a foreach-node word (its name handle
+            # is +1), not a declaration node; the same record is filled in here.
+            slot51: int = nt_get(mem, s, NT_SLOT())
+            if slot51 >= 0 {
+                if n * D_REC() + 3 < 8192 {
+                    h51: int = nd[s * 10 + 1]
+                    nm51: str = interned(h51)
+                    recs[n * D_REC() + 0] = slot51 + 1
+                    recs[n * D_REC() + 1] = intern(substr(nm51, 0, 1))
+                    recs[n * D_REC() + 2] = intern(substr(nm51, 1, len(nm51)))
+                    recs[n * D_REC() + 3] = nd[s * 10 + 5]
+                    n += 1
+                }
+            }
+            dbg_walk_body(recs, n, mem, nd, nd[s * 10 + 3], upto)
         }
         if k == 10 {
             dbg_walk_body(recs, n, mem, nd, nd[s * 10 + 2], upto)

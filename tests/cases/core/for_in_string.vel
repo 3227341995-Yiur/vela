@@ -1,0 +1,46 @@
+# `for ch in s` over a str yields one-byte `str` values -- the same value
+# `s[i]` gives -- and evaluates the iterable once.  This is the array-free
+# companion of for_in_array.vel.
+def main() -> None {
+    mut count: int = 0
+    for ch in "hello" {
+        count += 1
+    }
+    print(count)
+    s: str = "abc"
+    mut rev: str = ""
+    for ch in s {
+        rev = ch + rev
+    }
+    print(rev)
+    mut digits: int = 0
+    for ch in "a1b2c3" {
+        if ch == "1" {
+            digits += 1
+        }
+        if ch == "2" {
+            digits += 1
+        }
+        if ch == "3" {
+            digits += 1
+        }
+    }
+    print(digits)
+    mut total: int = 0
+    for ch in "abcdef" {
+        if ch == "b" { continue }
+        if ch == "e" { break }
+        total += 1
+    }
+    print(total)
+    for ch in "" {
+        print("never")
+    }
+    print("done")
+    mut one: int = 0
+    for ch in "x" {
+        one += 1
+        print(ch)
+    }
+    print(one)
+}

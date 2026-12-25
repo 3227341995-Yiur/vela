@@ -1,0 +1,2 @@
+vela: type error: a for loop iterates an array or a str, and this expression is neither
+  at tests/cases/core/check_cases/for_in_type_error.vel:2

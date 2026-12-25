@@ -1,0 +1,5 @@
+def main() -> None {
+    for x in 5 {
+        print(x)
+    }
+}

@@ -1,0 +1,71 @@
+# Chained comparisons: `a < b < c` means `a < b and b < c` with the middle
+# operand evaluated exactly once, and the rest of the chain not evaluated when a
+# link is false.  The middle operand here is a call that bumps a counter, so
+# both properties are visible in the output.
+#
+# A single comparison stays the ordinary kind-30 node; a chain is one kind-49
+# node with kind-50 links.  Every adjacent pair is checked by the same rule as
+# the corresponding binary comparison, including the int-literal fit rule.
+def bump(mut c: Array[int, 1]) -> int {
+    c[0] += 1
+    return c[0]
+}
+
+def main() -> None {
+    n: int = 3
+    if 0 < n < 10 {
+        print("in range")
+    }
+    if 0 < n < 3 {
+        print("bad")
+    }
+    if 10 > n > 0 {
+        print("descending")
+    }
+    # the middle operand is evaluated once per chain...
+    mut c: Array[int, 1] = [0]
+    if 5 < bump(c) < 100 {
+        print("bad")
+    }
+    print(c[0])
+    if 0 < bump(c) < 100 {
+        print("ok")
+    }
+    print(c[0])
+    # ...and a false link does not evaluate the rhs of the next link
+    if 5 < bump(c) < bump(c) + 100 {
+        print("bad")
+    }
+    print(c[0])
+    if 0 < bump(c) < bump(c) + 100 {
+        print("twice")
+    }
+    print(c[0])
+    # all six comparison operators can be links
+    print(1 < 2 == 2 <= 3 < 4 != 5)
+    print(True == True != False)
+    a: str = "ab"
+    print(a == "ab" == "ab")
+    print("ab" == "cd" == "ab")
+    # the int-literal fit rule applies to a link whose other side is a u8
+    b: u8 = 200
+    print(0 < b < 210)
+    print(b < 210 < 255)
+    # floats, including a NaN middle: unordered makes both links false
+    print(0.5 < 1.5 < 2.5)
+    mut z: float = 0.0
+    mut inf: float = 1.0 / z
+    mut nan: float = inf - inf
+    print(nan < 1.0 < 2.0)
+    print(1.0 < nan < 2.0)
+    # a chain is a bool expression: it works as a loop condition and binding
+    mut k: int = 0
+    while k < 3 < 10 {
+        k += 1
+    }
+    print(k)
+    ok: bool = 0 < n < 10
+    print(ok)
+    print(ok and 1 < 2 < 3)
+    print(not (1 < 2 < 0))
+}

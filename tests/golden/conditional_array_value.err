@@ -1,0 +1,2 @@
+vela: type error: a conditional expression cannot have an array value in Vela 0.1: an array is reached through a named binding
+  at tests/cases/core/check_cases/conditional_array_value.vel:4

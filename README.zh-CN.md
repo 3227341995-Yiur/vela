@@ -69,6 +69,7 @@ build/                 构建产物（已忽略）
 
 - [架构](docs/ARCHITECTURE.zh-CN.md) · [English](docs/ARCHITECTURE.md)
 - [语言重设计（RFC）](docs/REDESIGN.zh-CN.md) · [English](docs/REDESIGN.md)
+- [便利语法：链式比较、条件表达式、for-in](docs/CONVENIENCE_SYNTAX.zh-CN.md) · [English](docs/CONVENIENCE_SYNTAX.md)
 - [全语言设计审计](docs/LANGUAGE_AUDIT.zh-CN.md)
 - [路线图与测量目标](docs/ROADMAP.zh-CN.md) · [English](docs/ROADMAP.md)
 - [贡献指南](CONTRIBUTING.md)
