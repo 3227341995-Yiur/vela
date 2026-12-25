@@ -6,7 +6,7 @@
 结论：当前标准库是原型级，不是成熟标准库。它的主要问题不是“少几个函数”，而是
 错误模型会吞掉失败、没有泛型容器（固定 64 槽的 list/map 玩具已删除）、字符串只有字节原语、没有通用
 迭代/格式化层；网络有 IPv4 TCP/UDP、主机名首个 IPv4 解析和 socket 收发超时的阻塞起步，
-编码有 UTF-8/UTF-16/percent/URL-safe Base64，时间有 UTC 公历转换与严格
+编码有 UTF-8/UTF-16/UTF-32/percent/URL-safe Base64，时间有 UTC 公历转换与严格
 YYYY-MM-DDTHH:MM:SSZ 子集；哈希、压缩、进程、同步、时区和泛型容器等域仍大面积缺失。
 
 ## 当前真实清单
@@ -16,7 +16,7 @@ YYYY-MM-DDTHH:MM:SSZ 子集；哈希、压缩、进程、同步、时区和泛�
 | 域 | 当前有什么 | 明确缺口 / 为什么还不成熟 |
 |---|---|---|
 | 字符串 | `str` 的字节索引、截取、查找、大小写 ASCII、split/join 固定 64 槽、格式化 int/float | 没有 Unicode 标量/字素处理、规范化、大小写折叠；不可变 `str` 的拼接可能反复复制；没有 builder/rope。`f"..."` 已支持任意表达式和 `{{`/`}}`，但还没有格式说明符，也没有把格式化统一委托给类型 |
-| 字节/编码 | 新增的 `bytes`（借用 `mem` 区域与文本互转）、`encoding`（hex、标准 Base64；UTF-8 严格校验/码点计数/单 Unicode scalar 编码；UTF-16LE/BE 显式端序编码与解码，含代理对，拒绝奇数字节、截断代理对、孤立低代理和坏代理对；percent-encoding 按 RFC 3986 unreserved/%HH 语义，`+` 不当空格，畸形 escape 带字节位置；URL-safe Base64 无 padding，解码拒绝 `+`/`/`/`=` 和长度余数 1；失败返回 `Decoded`/`Invalid` 并带字节位置） | 仍只有字节与基础编码层；UTF-16 没有 BOM 自动识别或流式转码；没有 UTF-32、完整 UTF-8 解码/码点迭代器、URL/CSV/TOML/YAML 编解码 |
+| 字节/编码 | 新增的 `bytes`（借用 `mem` 区域与文本互转）、`encoding`（hex、标准 Base64；UTF-8 严格校验/码点计数/单 Unicode scalar 编码；UTF-16LE/BE 显式端序编码与解码，含代理对，拒绝奇数字节、截断代理对、孤立低代理和坏代理对；UTF-32LE/BE 显式端序编解码，拒绝长度非 4 的倍数、超过 U+10FFFF 与 UTF-16 代理码点，错误带字节位置；percent-encoding 按 RFC 3986 unreserved/%HH 语义，`+` 不当空格，畸形 escape 带字节位置；URL-safe Base64 无 padding，解码拒绝 `+`/`/`/`=` 和长度余数 1；失败返回 `Decoded`/`Invalid` 并带字节位置） | 仍只有字节与基础编码层；UTF-16/UTF-32 没有 BOM 自动识别或流式转码；没有完整 UTF-8 解码/码点迭代器、URL/CSV/TOML/YAML 编解码 |
 | 容器/算法 | 固定 64 槽、int/str 专用的玩具 `list`/`map` 已删除；没有容器实现 | 等泛型和所有权/迭代协议后再提供真正的 Vec/Map/Set/Deque/Heap；不拿固定槽数组冒充泛型容器 |
 | 错误处理 | 各域 API 自带带载荷的错误枚举（如 `DecodeResult`、`StartupResult`、`SocketResult`）配合穷尽 `match` 和 `errdefer` 语法；固定 `Ok(int)`/`Err(str)` 的玩具 `result` 模块已删除 | 没有通用 `Result<T,E>`、错误来源/链，不能统一表达 IO/网络/DNS 错误；`io` 仍用 bool 和空串报告失败。通用 Result 要等泛型，不再用固定 int/str 的假 Result 冒充 |
 | 数学/数值 | `math`、int/float 基本运算、部分 `sqrt/pow` 等 | 没有随机数（更无 CSPRNG）、统计、矩阵、复数、大整数、常量集合；浮点转换和格式化语义不统一 |

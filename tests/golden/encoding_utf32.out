@@ -1,0 +1,16 @@
+le ascii 41000000
+be ascii 00000041
+le euro ac200000
+be euro 000020ac
+le emoji 00f60100
+be emoji 0001f600
+le max ffff1000
+be max 0010ffff
+le mixed 41000000ac20000000f60100
+be mixed 00000041000020ac0001f600
+le roundtrip True
+be roundtrip True
+length UTF-32 input length must be a multiple of 4 bytes
+surrogate UTF-32 surrogate code point at byte 0
+range UTF-32 code point out of range at byte 0
+source invalid UTF-8 source: invalid UTF-8 lead byte at byte 0

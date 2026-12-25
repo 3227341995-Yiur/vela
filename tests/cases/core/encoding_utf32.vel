@@ -1,0 +1,50 @@
+import std.encoding as encoding
+import std.str as str
+
+def bytes_of(r: encoding.DecodeResult) -> str {
+    mut out: str = ""
+    match r {
+        Decoded(value) {
+            out = value
+        }
+        Invalid(why) {
+            out = ""
+        }
+    }
+    return out
+}
+
+def hex_of(r: encoding.DecodeResult) -> str {
+    return encoding.hex_encode(bytes_of(r))
+}
+
+def main() -> None {
+    print(f"le ascii {hex_of(encoding.utf32le_encode("A"))}")
+    print(f"be ascii {hex_of(encoding.utf32be_encode("A"))}")
+    euro: str = bytes_of(encoding.hex_decode("e282ac"))
+    emoji: str = bytes_of(encoding.hex_decode("f09f9880"))
+    print(f"le euro {hex_of(encoding.utf32le_encode(euro))}")
+    print(f"be euro {hex_of(encoding.utf32be_encode(euro))}")
+    print(f"le emoji {hex_of(encoding.utf32le_encode(emoji))}")
+    print(f"be emoji {hex_of(encoding.utf32be_encode(emoji))}")
+    maxscalar: str = bytes_of(encoding.hex_decode("f48fbfbf"))
+    print(f"le max {hex_of(encoding.utf32le_encode(maxscalar))}")
+    print(f"be max {hex_of(encoding.utf32be_encode(maxscalar))}")
+    mixed: str = f"A{euro}{emoji}"
+    lebytes: str = bytes_of(encoding.utf32le_encode(mixed))
+    bebytes: str = bytes_of(encoding.utf32be_encode(mixed))
+    print(f"le mixed {encoding.hex_encode(lebytes)}")
+    print(f"be mixed {encoding.hex_encode(bebytes)}")
+    le_rt: bool = bytes_of(encoding.utf32le_decode(lebytes)) == mixed
+    be_rt: bool = bytes_of(encoding.utf32be_decode(bebytes)) == mixed
+    print(f"le roundtrip {le_rt}")
+    print(f"be roundtrip {be_rt}")
+    badlen: encoding.DecodeResult = encoding.utf32le_decode("A")
+    print(f"length {encoding.error_of(badlen)}")
+    surrogate: encoding.DecodeResult = encoding.utf32le_decode(bytes_of(encoding.hex_decode("00d80000")))
+    print(f"surrogate {encoding.error_of(surrogate)}")
+    outofrange: encoding.DecodeResult = encoding.utf32be_decode(bytes_of(encoding.hex_decode("00110000")))
+    print(f"range {encoding.error_of(outofrange)}")
+    badsource: encoding.DecodeResult = encoding.utf32le_encode(str.byte_of(255))
+    print(f"source {encoding.error_of(badsource)}")
+}

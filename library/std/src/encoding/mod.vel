@@ -452,6 +452,90 @@ def utf16le_decode(data: str) -> DecodeResult {
 def utf16be_decode(data: str) -> DecodeResult {
     return utf16_decode(data, True)
 }
+
+# ---------------------------------------------------------------- UTF-32
+#
+# Explicit little/big-endian UTF-32, no BOM guessing.  Encoding validates the
+# UTF-8 source first; decoding rejects a byte length that is not a multiple of
+# four, code points above U+10FFFF and UTF-16 surrogate code points, naming the
+# byte offset of the bad unit.
+def utf32_read_unit(data: str, i: int, big: bool) -> int {
+    a: int = bytes_at(data, i)
+    b: int = bytes_at(data, i + 1)
+    c: int = bytes_at(data, i + 2)
+    d: int = bytes_at(data, i + 3)
+    if big {
+        return (a << 24) | (b << 16) | (c << 8) | d
+    }
+    return (d << 24) | (c << 16) | (b << 8) | a
+}
+
+def utf32_unit(cp: int, big: bool) -> str {
+    if big {
+        return f"{str.byte_of((cp >> 24) & 255)}{str.byte_of((cp >> 16) & 255)}{str.byte_of((cp >> 8) & 255)}{str.byte_of(cp & 255)}"
+    }
+    return f"{str.byte_of(cp & 255)}{str.byte_of((cp >> 8) & 255)}{str.byte_of((cp >> 16) & 255)}{str.byte_of((cp >> 24) & 255)}"
+}
+
+def utf32_encode(text: str, big: bool) -> DecodeResult {
+    checked: DecodeResult = utf8_validate(text)
+    mut answer: DecodeResult = Invalid("")
+    match checked {
+        Decoded(value) {
+            mut out: str = ""
+            mut i: int = 0
+            while i < len(value) {
+                b: int = bytes_at(value, i)
+                cp: int = utf8_decode_at(value, i)
+                out = f"{out}{utf32_unit(cp, big)}"
+                i += utf8_width(b)
+            }
+            answer = Decoded(out)
+        }
+        Invalid(reason) {
+            answer = Invalid(f"invalid UTF-8 source: {reason}")
+        }
+    }
+    return answer
+}
+
+def utf32le_encode(text: str) -> DecodeResult {
+    return utf32_encode(text, False)
+}
+
+def utf32be_encode(text: str) -> DecodeResult {
+    return utf32_encode(text, True)
+}
+
+def utf32_decode(data: str, big: bool) -> DecodeResult {
+    n: int = len(data)
+    if n % 4 != 0 {
+        return Invalid("UTF-32 input length must be a multiple of 4 bytes")
+    }
+    mut out: str = ""
+    mut i: int = 0
+    while i < n {
+        cp: int = utf32_read_unit(data, i, big)
+        if cp > 1114111 {
+            return Invalid(f"UTF-32 code point out of range at byte {i}")
+        }
+        if cp >= 55296 and cp <= 57343 {
+            return Invalid(f"UTF-32 surrogate code point at byte {i}")
+        }
+        out = f"{out}{utf16_scalar_utf8(cp)}"
+        i += 4
+    }
+    return Decoded(out)
+}
+
+def utf32le_decode(data: str) -> DecodeResult {
+    return utf32_decode(data, False)
+}
+
+def utf32be_decode(data: str) -> DecodeResult {
+    return utf32_decode(data, True)
+}
+
 # ------------------------------------------------------- URL component layers
 #
 # RFC 3986 unreserved octets stay literal; every other byte becomes %HH with
