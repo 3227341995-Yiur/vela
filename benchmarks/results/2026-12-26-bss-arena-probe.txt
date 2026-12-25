@@ -1,0 +1,14 @@
+Arena probe: benchmarks-independent tiny program (mut a: Array[int, 300000] = [0]; a[299999] = 7; print(a[299999]))
+built with build\vela.exe (BSS runtime):
+
+--- default (no VELA_ARENA_MB -> cap 256 MB -> BSS path) ---
+7
+exit=0 
+--- VELA_ARENA_MB=257 (cap 257 MB -> VirtualAlloc reservation fallback) ---
+7
+exit=0 
+--- VELA_ARENA_MB=1 (cap 1 MB -> arena exhaustion check must still fire) ---
+
+vela: panic: arena exhausted (asked for 2400000 bytes, 0 of 1048576 used); raise it with VELA_ARENA_MB
+  at <runtime>:0
+exit=2 
