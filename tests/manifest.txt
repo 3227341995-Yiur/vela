@@ -289,3 +289,5 @@ panic         pow_overflow                           tests/cases/core/pow_overfl
 run           to_str_extremes                            tests/cases/core/to_str_extremes.vel
 
 run           encoding_utf8                           tests/cases/core/encoding_utf8.vel
+
+run           unescape_runtime                         tests/cases/core/unescape_runtime.vel

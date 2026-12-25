@@ -1,0 +1,23 @@
+newline 0a
+tab 09
+return 0d
+zero 00
+bell 07
+backspace 08
+formfeed 0c
+vtab 0b
+backslash 5c
+quote 22
+squote 27
+unknown 71
+trailing 415c
+hex41 41
+hex partial 047a
+hex none 005a5a
+u ascii 41
+u euro e282ac
+u cjk e4b8ad
+u surrogate eda080
+u partial 12
+u none 00
+double slash x 5c783431

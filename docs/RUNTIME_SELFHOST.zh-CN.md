@@ -12,7 +12,7 @@ Vela 写、由 Vela 编译器自编译；程序每次运行、每个用户标准
 | `stdlib/*.vel` | Vela | 可见 API 和库逻辑 | 部分；其下大量基础操作仍调用 C 内建，不能单独算 |
 | `compiler/bootstrap/vela.c` | C | 由旧编译器生成的引导快照 | 只允许作 bootstrap seed；它是 C，不能当生产后端或运行时 |
 | `runtime/vela_runtime.h` | C（1488 行） | 字符串、内存区域、数组、I/O、线程、panic 等语言语义 | **否，核心缺口** |
-| `runtime/vela_llvm_runtime.c` | C（393 行） | 把头文件实现导出给 LLVM 生成码，LLVM 入口/参数/运行时符号 | **否，核心缺口**（已删去 bool 文本、字符串比较、abs/移位、floor 除法取余、字节/字符索引、边界/窄化检查、range 加/减/乘、幂运算、str→C 串转换、字面量/切片/拼接、整数十进制文本 export 和三个死导出，见下） |
+| `runtime/vela_llvm_runtime.c` | C（390 行） | 把头文件实现导出给 LLVM 生成码，LLVM 入口/参数/运行时符号 | **否，核心缺口**（已删去 bool 文本、字符串比较、abs/移位、floor 除法取余、字节/字符索引、边界/窄化检查、range 加/减/乘、幂运算、str→C 串转换、字面量/切片/拼接、整数十进制文本、转义解析 export 和三个死导出，见下） |
 | `runtime/vela_llvm_shim.c/.h` | C（约 3465 行） | LLVM-C API 的 C ABI 绑定和编译器调用适配 | 属于 LLVM 后端的 FFI 薄边界，但应最小化、不得实现 Vela 语义 |
 | 系统库（UCRT、Windows API、`ws2_32` 等） | OS/C ABI | 内核/平台能力 | 任何原生语言都有这层外部边界，必须隔离，不算语言运行时实现 |
 
@@ -164,14 +164,34 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   **282 passed / 0 failed（283 checks，Fast 只 skip selfhost_fixpoint）**；
   随后单独跑 `selfhost_fixpoint` 通过（第 2 代 IR 逐字节一致）。digests 按新的
   `interpreter.vel`/`checker.vel` 源内容更新了 lexer/parser 锁。
+- `vela_llvm_unescape` 导出也已删除。Vela 后端生成完整转义字节循环：入口槽保存
+  input/output 游标、hex 值/位数/limit；简单转义用顺序 select 链，`\x`/`\u` 共
+  享最多 2/4 位的 hex 循环，`\u` 按原 header 的 `<0x80`/`<0x800`/其余写
+  1/2/3 字节（保持原实现，不额外改变代理码点语义）。内存来自 UCRT malloc，
+  结果写回 str 槽。构建暴露了两个真实问题并修掉：① A–F 十六进制值错误地减了
+  字符起点 65/97 而非 55/87，导致 stage2 编译器用新 unescape 解出的 256 字节
+  表在 A–F 组错位；② 把多个会发射 IR 的 builder 调用嵌套在参数里，C-bootstrap
+  与 LLVM 后端按不同顺序求值，造成 fixpoint 指令顺序差；已把 hex 比较、简单转义
+  select、2/3 字节 prefix/shift 组合全部拆成顺序局部变量。旧 `old-emitter.exe`
+  被失败构建清掉后，用 `build/compile-old-emitter.bat` 从 `original-seed.c` 恢复
+  再生成 seed。最终 IR fixpoint **40,497,066 字节一致**；C 运行时 390 行、29 个
+  导出。新增 `unescape_runtime`（24 行输出）覆盖简单转义、未知/尾随、`\x` 部分
+  与 0 位、`\u` ASCII/欧元/中文/代理码点/部分与 0 位、双反斜杠；官方 runner
+  编译+解释器通过。完整 Fast：**284 passed / 0 failed（285 checks）**，只按设计
+  skip `selfhost_fixpoint`（同一构建另行单跑通过）；`build/compiler.vel` 变化后
+  用 `-UpdateDigests` 刷新了 `vm` 的 lexer/parser 摘要。
 
 ## 配套事实
 
-- 当前 C 运行时规模：`vela_runtime.h` 1488 行、`vela_llvm_runtime.c` 393 行、
-  实际 C 导出 30 个（包括指针返回的 arena_alloc；此前统计漏算两个指针符号）；
+- 当前 C 运行时规模：`vela_runtime.h` 1488 行、`vela_llvm_runtime.c` 390 行、
+  实际 C 导出 29 个（包括指针返回的 arena_alloc；此前统计漏算两个指针符号）；
   `vela_llvm_shim.c`/`.h` 约 3465 行；bootstrap seed 是约 136 万字节的 C 快照。
 - 这轮**没有**完成 C 运行时移除，也没有提交网络实现；已提交的 `bytes`/
   `encoding`/`path` 是 Vela 源码基础模块，仍调用现有内建，不能当作运行时自举
   完成。去 C 导出目前完成 bool 文本、字符串相等、abs/移位、floor 除法取余、
-  字节/字符索引、边界/窄化检查、checked add/sub/mul、整数幂、str→C 串转换、字面量/切片/拼接、整数文本十三个迁移点，并删掉三个死导出；后续仍需按清单迁移字符串的
-  分配/拼接/切片、内存、IO、线程和扩展操作系统能力。
+  字节/字符索引、边界/窄化检查、checked add/sub/mul、整数幂、str→C 串转换、
+  字面量/切片/拼接、整数文本、runtime unescape 十四个迁移点，并删掉三个死导出。
+  当前剩余 29 个导出中，arena_alloc 与宿主边界（args/env/now/文件/命令/
+  print/emit/warn/runtime_init）属于仍需隔离的 ABI；interning 与 panic 路径
+  尚未迁移。字符串分配/拼接/切片/字节索引/整数文本已经迁到 Vela 后端，不再
+  列为待办。网络、成熟容器、日期时间、同步/错误体系等标准库缺口仍远未补齐。

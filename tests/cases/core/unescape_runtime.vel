@@ -1,0 +1,38 @@
+import encoding
+import str
+
+def after_slash(rest: str) -> str {
+    return encoding.hex_encode(unescape(concat(str.byte_of(92), rest)))
+}
+
+def one_escape(ch: str) -> str {
+    return after_slash(ch)
+}
+
+def main() -> None {
+    print(concat("newline ", one_escape("n")))
+    print(concat("tab ", one_escape("t")))
+    print(concat("return ", one_escape("r")))
+    print(concat("zero ", one_escape("0")))
+    print(concat("bell ", one_escape("a")))
+    print(concat("backspace ", one_escape("b")))
+    print(concat("formfeed ", one_escape("f")))
+    print(concat("vtab ", one_escape("v")))
+    print(concat("backslash ", one_escape(str.byte_of(92))))
+    print(concat("quote ", one_escape(str.byte_of(34))))
+    print(concat("squote ", one_escape(str.byte_of(39))))
+    print(concat("unknown ", one_escape("q")))
+    print(concat("trailing ",
+                 encoding.hex_encode(unescape(concat("A", str.byte_of(92))))))
+    print(concat("hex41 ", after_slash("x41")))
+    print(concat("hex partial ", after_slash("x4z")))
+    print(concat("hex none ", after_slash("xZZ")))
+    print(concat("u ascii ", after_slash("u0041")))
+    print(concat("u euro ", after_slash("u20ac")))
+    print(concat("u cjk ", after_slash("u4e2d")))
+    print(concat("u surrogate ", after_slash("uD800")))
+    print(concat("u partial ", after_slash("u12")))
+    print(concat("u none ", after_slash("u")))
+    print(concat("double slash x ",
+                 after_slash(concat(str.byte_of(92), "x41"))))
+}

@@ -138,9 +138,6 @@ vela_str vela_llvm_interned(int64_t h, const char *file, int line)
     return vela_interned(h, file, line);
 }
 
-vela_str vela_llvm_unescape(vela_str s) { return vela_unescape(s); }
-
-
 double vela_llvm_now(void) { return vela_now(); }
 
 vela_str vela_llvm_env(vela_str name) { return vela_env(name); }

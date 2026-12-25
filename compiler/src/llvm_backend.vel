@@ -1815,10 +1815,6 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
             vshim_fn_sret_param(lg.f_interned, 0, lg.t_str))
     ps[0] = lg.t_ptr
     ps[1] = lg.t_ptr
-    lg.f_unescape = ll_declare(lg, "vela_llvm_unescape", lg.t_void, ps, 2,
-                               "declaring vela_llvm_unescape")
-    ll_ckst(lg, "the sret on vela_llvm_unescape",
-            vshim_fn_sret_param(lg.f_unescape, 0, lg.t_str))
     ps[0] = lg.t_ptr
     lg.f_env = ll_declare(lg, "vela_llvm_env", lg.t_void, ps, 2,
                           "declaring vela_llvm_env")
@@ -3087,6 +3083,284 @@ def ll_int_text_into(mut lg: LG, dst: int, v: int) -> None {
     ll_set_str_slice(lg, dst, ad, al)
     ll_br(lg, fin)
     ll_at(lg, fin, "positioning the builder after integer text formatting")
+}
+
+def ll_raw_byte_load(mut lg: LG, data: int, i: int) -> int {
+    p: int = ll_ck(lg, "a raw byte address",
+                   vshim_build_gep(lg.m, lg.t_i8, data, i))
+    b: int = ll_ck(lg, "a raw byte", vshim_build_load(lg.m, lg.t_i8, p))
+    return ll_ck(lg, "a raw byte widened to int", vshim_build_zext(lg.m, lg.t_i64, b))
+}
+
+def ll_raw_byte_store(mut lg: LG, data: int, i: int, v: int) -> None {
+    p: int = ll_ck(lg, "a raw byte store address",
+                   vshim_build_gep(lg.m, lg.t_i8, data, i))
+    b: int = ll_ck(lg, "a raw byte value", vshim_build_trunc(lg.m, lg.t_i8, v))
+    ll_ckst(lg, "storing a raw byte", vshim_build_store(lg.m, b, p))
+}
+
+# Hex digit value with the header's `vela_hexval` contract: -1 for a non-digit.
+def ll_unesc_hexval(mut lg: LG, c: int) -> int {
+    mut res: int = ll_ck(lg, "no hex digit", vshim_const_i64(lg.m, 0 - 1))
+    lo0: int = ll_ck(lg, "zero", vshim_const_i64(lg.m, 48))
+    hi0: int = ll_ck(lg, "nine", vshim_const_i64(lg.m, 57))
+    lower0: int = ll_ck(lg, "a lower bound", vshim_build_icmp(lg.m, 5, c, lo0))
+    upper0: int = ll_ck(lg, "an upper bound", vshim_build_icmp(lg.m, 3, c, hi0))
+    c0: int = ll_ck(lg, "a zero-to-nine range", vshim_build_and(lg.m, lower0, upper0))
+    d0: int = ll_ck(lg, "a decimal digit", vshim_build_sub(lg.m, c, lo0))
+    res = ll_ck(lg, "a decimal digit maybe", vshim_build_select(lg.m, c0, d0, res))
+    loa: int = ll_ck(lg, "capital A", vshim_const_i64(lg.m, 65))
+    hia: int = ll_ck(lg, "capital F", vshim_const_i64(lg.m, 70))
+    lowera: int = ll_ck(lg, "a lower capital bound", vshim_build_icmp(lg.m, 5, c, loa))
+    uppera: int = ll_ck(lg, "an upper capital bound", vshim_build_icmp(lg.m, 3, c, hia))
+    ca: int = ll_ck(lg, "a capital hex range", vshim_build_and(lg.m, lowera, uppera))
+    aoff: int = ll_ck(lg, "capital A offset", vshim_const_i64(lg.m, 55))
+    da: int = ll_ck(lg, "a capital digit", vshim_build_sub(lg.m, c, aoff))
+    res = ll_ck(lg, "a capital digit maybe", vshim_build_select(lg.m, ca, da, res))
+    loA: int = ll_ck(lg, "small a", vshim_const_i64(lg.m, 97))
+    hiA: int = ll_ck(lg, "small f", vshim_const_i64(lg.m, 102))
+    lowerA: int = ll_ck(lg, "a lower small bound", vshim_build_icmp(lg.m, 5, c, loA))
+    upperA: int = ll_ck(lg, "an upper small bound", vshim_build_icmp(lg.m, 3, c, hiA))
+    cA: int = ll_ck(lg, "a small hex range", vshim_build_and(lg.m, lowerA, upperA))
+    aoff2: int = ll_ck(lg, "small a offset", vshim_const_i64(lg.m, 87))
+    dA: int = ll_ck(lg, "a small digit", vshim_build_sub(lg.m, c, aoff2))
+    res = ll_ck(lg, "a small digit maybe", vshim_build_select(lg.m, cA, dA, res))
+    return res
+}
+# Simple backslash escapes as select instructions; anything else stands for
+# itself (that is the header's `default: mem[o++] = c`).
+def ll_unesc_select(mut lg: LG, c: int, r: int, ch: int, val: int) -> int {
+    cv: int = ll_ck(lg, "an escape character", vshim_const_i64(lg.m, ch))
+    cond: int = ll_ck(lg, "an escape test", vshim_build_icmp(lg.m, 0, c, cv))
+    v: int = ll_ck(lg, "an escape byte", vshim_const_i64(lg.m, val))
+    return ll_ck(lg, "an escape mapping", vshim_build_select(lg.m, cond, v, r))
+}
+
+# Simple backslash escapes as select instructions; anything else stands for
+# itself (that is the header's `default: mem[o++] = c`).
+def ll_unesc_simple(mut lg: LG, c: int) -> int {
+    mut r: int = c
+    r = ll_unesc_select(lg, c, r, 110, 10)
+    r = ll_unesc_select(lg, c, r, 116, 9)
+    r = ll_unesc_select(lg, c, r, 114, 13)
+    r = ll_unesc_select(lg, c, r, 48, 0)
+    r = ll_unesc_select(lg, c, r, 97, 7)
+    r = ll_unesc_select(lg, c, r, 98, 8)
+    r = ll_unesc_select(lg, c, r, 102, 12)
+    r = ll_unesc_select(lg, c, r, 118, 11)
+    r = ll_unesc_select(lg, c, r, 92, 92)
+    r = ll_unesc_select(lg, c, r, 34, 34)
+    r = ll_unesc_select(lg, c, r, 39, 39)
+    return r
+}
+# Runtime `unescape(s)`.  The state lives in entry-block slots: i (input
+# cursor), o (output cursor), v and k (hex accumulator/digit count), and the
+# per-run hex limit.  The byte buffer is malloc'd to s.len + 1 like a persistent
+# string and returned through `dst`'s fields.  Semantics match `vela_unescape`
+# byte for byte, including partial `\x`/`\u` and the original 1/2/3-byte \u
+# encoding branches.
+def ll_unescape_into(mut lg: LG, dst: int, s: int) -> None {
+    data: int = ll_str_ptr(lg, s)
+    n: int = ll_str_len(lg, s)
+    zero: int = ll_ck(lg, "zero", vshim_const_i64(lg.m, 0))
+    one: int = ll_ck(lg, "one", vshim_const_i64(lg.m, 1))
+    two: int = ll_ck(lg, "two", vshim_const_i64(lg.m, 2))
+    four: int = ll_ck(lg, "four", vshim_const_i64(lg.m, 4))
+    sixteen: int = ll_ck(lg, "sixteen", vshim_const_i64(lg.m, 16))
+    backslash: int = ll_ck(lg, "a backslash", vshim_const_i64(lg.m, 92))
+    np: int = ll_ck(lg, "an unescape buffer size", vshim_build_add(lg.m, n, one))
+    mem: int = ll_ck(lg, "an unescape buffer", ll_call1(lg, lg.f_malloc, np))
+    islot: int = ll_ck(lg, "an unescape input cursor slot",
+                       vshim_build_entry_alloca(lg.m, lg.t_i64, 8))
+    oslot: int = ll_ck(lg, "an unescape output cursor slot",
+                       vshim_build_entry_alloca(lg.m, lg.t_i64, 8))
+    vslot: int = ll_ck(lg, "an unescape hex value slot",
+                       vshim_build_entry_alloca(lg.m, lg.t_i64, 8))
+    kslot: int = ll_ck(lg, "an unescape hex count slot",
+                       vshim_build_entry_alloca(lg.m, lg.t_i64, 8))
+    limslot: int = ll_ck(lg, "an unescape hex limit slot",
+                         vshim_build_entry_alloca(lg.m, lg.t_i64, 8))
+    ll_ckst(lg, "initialising an unescape input cursor", vshim_build_store(lg.m, zero, islot))
+    ll_ckst(lg, "initialising an unescape output cursor", vshim_build_store(lg.m, zero, oslot))
+    here: int = lg.cur
+    loopb: int = ll_new(lg, "unesc-loop")
+    fetchb: int = ll_new(lg, "unesc-fetch")
+    plainb: int = ll_new(lg, "unesc-plain")
+    parseb: int = ll_new(lg, "unesc-parse")
+    hexloop: int = ll_new(lg, "unesc-hex-loop")
+    hexlen: int = ll_new(lg, "unesc-hex-len")
+    hexdigit: int = ll_new(lg, "unesc-hex-digit")
+    hexaccept: int = ll_new(lg, "unesc-hex-accept")
+    hexdone: int = ll_new(lg, "unesc-hex-done")
+    xstoreb: int = ll_new(lg, "unesc-x-store")
+    uenc1b: int = ll_new(lg, "unesc-u-1")
+    oneb: int = ll_new(lg, "unesc-u-1-byte")
+    uenc2b: int = ll_new(lg, "unesc-u-2-check")
+    u2b: int = ll_new(lg, "unesc-u-2")
+    u3b: int = ll_new(lg, "unesc-u-3")
+    unextb: int = ll_new(lg, "unesc-u-next")
+    simpleb: int = ll_new(lg, "unesc-simple")
+    doneb: int = ll_new(lg, "unesc-done")
+    ll_at(lg, here, "positioning the builder at the unescape entry")
+    ll_br(lg, loopb)
+    ll_at(lg, loopb, "positioning the builder at the unescape loop test")
+    li: int = ll_ck(lg, "loading an unescape input cursor",
+                    vshim_build_load(lg.m, lg.t_i64, islot))
+    more: int = ll_ck(lg, "an unescape remaining-input test", vshim_build_icmp(lg.m, 2, li, n))
+    ll_cbr(lg, more, fetchb, doneb)
+    ll_at(lg, fetchb, "positioning the builder at an unescape byte fetch")
+    fi: int = ll_ck(lg, "loading an unescape fetch cursor",
+                    vshim_build_load(lg.m, lg.t_i64, islot))
+    fc: int = ll_raw_byte_load(lg, data, fi)
+    nexti: int = ll_ck(lg, "an unescape next cursor", vshim_build_add(lg.m, fi, one))
+    atend: int = ll_ck(lg, "an unescape trailing-backslash test", vshim_build_icmp(lg.m, 9, nexti, n))
+    notbs: int = ll_ck(lg, "a non-backslash test", vshim_build_icmp(lg.m, 1, fc, backslash))
+    plaincond: int = ll_ck(lg, "an unescape plain-copy test", vshim_build_or(lg.m, notbs, atend))
+    ll_cbr(lg, plaincond, plainb, parseb)
+    ll_at(lg, plainb, "positioning the builder at the unescape plain-copy block")
+    po: int = ll_ck(lg, "loading an unescape plain output cursor",
+                    vshim_build_load(lg.m, lg.t_i64, oslot))
+    ll_raw_byte_store(lg, mem, po, fc)
+    po1: int = ll_ck(lg, "an incremented plain output cursor", vshim_build_add(lg.m, po, one))
+    ll_ckst(lg, "storing a plain unescape cursor", vshim_build_store(lg.m, po1, oslot))
+    ll_ckst(lg, "storing a plain unescape input cursor", vshim_build_store(lg.m, nexti, islot))
+    ll_br(lg, loopb)
+    ll_at(lg, parseb, "positioning the builder at the unescape parse block")
+    after: int = ll_ck(lg, "an unescape parsed cursor", vshim_build_add(lg.m, nexti, one))
+    ll_ckst(lg, "storing an unescape parsed input cursor", vshim_build_store(lg.m, after, islot))
+    esc: int = ll_raw_byte_load(lg, data, nexti)
+    xeq: int = ll_ck(lg, "an x escape test", vshim_build_icmp(lg.m, 0, esc, ll_ck(lg, "x", vshim_const_i64(lg.m, 120))))
+    ueq: int = ll_ck(lg, "a u escape test", vshim_build_icmp(lg.m, 0, esc, ll_ck(lg, "u", vshim_const_i64(lg.m, 117))))
+    ishex: int = ll_ck(lg, "a hex escape test", vshim_build_or(lg.m, xeq, ueq))
+    limv: int = ll_ck(lg, "an unescape hex digit limit", vshim_build_select(lg.m, xeq, two, four))
+    ll_ckst(lg, "storing an unescape hex limit", vshim_build_store(lg.m, limv, limslot))
+    ll_ckst(lg, "initialising an unescape hex value", vshim_build_store(lg.m, zero, vslot))
+    ll_ckst(lg, "initialising an unescape hex count", vshim_build_store(lg.m, zero, kslot))
+    ll_cbr(lg, ishex, hexloop, simpleb)
+    ll_at(lg, hexloop, "positioning the builder at the unescape hex loop")
+    hk: int = ll_ck(lg, "loading an unescape hex count",
+                    vshim_build_load(lg.m, lg.t_i64, kslot))
+    hlim: int = ll_ck(lg, "loading an unescape hex limit",
+                      vshim_build_load(lg.m, lg.t_i64, limslot))
+    hkm: int = ll_ck(lg, "an unescape hex-count test", vshim_build_icmp(lg.m, 2, hk, hlim))
+    ll_cbr(lg, hkm, hexlen, hexdone)
+    ll_at(lg, hexlen, "positioning the builder at the unescape hex length test")
+    hi: int = ll_ck(lg, "loading an unescape hex cursor",
+                    vshim_build_load(lg.m, lg.t_i64, islot))
+    hlen: int = ll_ck(lg, "an unescape hex input-remaining test", vshim_build_icmp(lg.m, 9, hi, n))
+    ll_cbr(lg, hlen, hexdone, hexdigit)
+    ll_at(lg, hexdigit, "positioning the builder at a unescape hex digit")
+    hdi: int = ll_ck(lg, "loading an unescape hex digit cursor",
+                     vshim_build_load(lg.m, lg.t_i64, islot))
+    hc: int = ll_raw_byte_load(lg, data, hdi)
+    hv: int = ll_unesc_hexval(lg, hc)
+    hbad: int = ll_ck(lg, "a non-hex digit test", vshim_build_icmp(lg.m, 2, hv, zero))
+    ll_cbr(lg, hbad, hexdone, hexaccept)
+    ll_at(lg, hexaccept, "positioning the builder at a unescape hex accept")
+    av: int = ll_ck(lg, "loading an unescape hex value",
+                    vshim_build_load(lg.m, lg.t_i64, vslot))
+    ak: int = ll_ck(lg, "loading an unescape hex count to advance",
+                    vshim_build_load(lg.m, lg.t_i64, kslot))
+    ai: int = ll_ck(lg, "loading an unescape hex cursor to advance",
+                    vshim_build_load(lg.m, lg.t_i64, islot))
+    scaled: int = ll_ck(lg, "a scaled unescape hex value", vshim_build_mul(lg.m, av, sixteen))
+    nv: int = ll_ck(lg, "a new unescape hex value", vshim_build_add(lg.m, scaled, hv))
+    nk: int = ll_ck(lg, "a new unescape hex count", vshim_build_add(lg.m, ak, one))
+    ni: int = ll_ck(lg, "a new unescape hex cursor", vshim_build_add(lg.m, ai, one))
+    ll_ckst(lg, "storing a new unescape hex value", vshim_build_store(lg.m, nv, vslot))
+    ll_ckst(lg, "storing a new unescape hex count", vshim_build_store(lg.m, nk, kslot))
+    ll_ckst(lg, "storing a new unescape hex cursor", vshim_build_store(lg.m, ni, islot))
+    ll_br(lg, hexloop)
+    ll_at(lg, hexdone, "positioning the builder after a unescape hex loop")
+    hv2: int = ll_ck(lg, "loading a finished unescape hex value",
+                     vshim_build_load(lg.m, lg.t_i64, vslot))
+    ll_cbr(lg, xeq, xstoreb, uenc1b)
+    ll_at(lg, xstoreb, "positioning the builder at an x escape store")
+    ho: int = ll_ck(lg, "loading an x escape output cursor",
+                    vshim_build_load(lg.m, lg.t_i64, oslot))
+    ll_raw_byte_store(lg, mem, ho, hv2)
+    ho1: int = ll_ck(lg, "an incremented x escape cursor", vshim_build_add(lg.m, ho, one))
+    ll_ckst(lg, "storing an x escape cursor", vshim_build_store(lg.m, ho1, oslot))
+    ll_br(lg, loopb)
+    ll_at(lg, uenc1b, "positioning the builder at the u escape length test")
+    uv: int = ll_ck(lg, "loading a u escape value",
+                    vshim_build_load(lg.m, lg.t_i64, vslot))
+    u1: int = ll_ck(lg, "a one-byte u escape test", vshim_build_icmp(lg.m, 2, uv, ll_ck(lg, "one hundred twenty eight", vshim_const_i64(lg.m, 128))))
+    ll_cbr(lg, u1, oneb, uenc2b)
+    ll_at(lg, oneb, "positioning the builder at a one-byte u escape")
+    uv1: int = ll_ck(lg, "loading a one-byte u escape value",
+                     vshim_build_load(lg.m, lg.t_i64, vslot))
+    op1: int = ll_ck(lg, "loading a one-byte u escape output cursor",
+                     vshim_build_load(lg.m, lg.t_i64, oslot))
+    ll_raw_byte_store(lg, mem, op1, uv1)
+    op2: int = ll_ck(lg, "a next one-byte u escape cursor", vshim_build_add(lg.m, op1, one))
+    ll_ckst(lg, "storing a one-byte u escape cursor", vshim_build_store(lg.m, op2, oslot))
+    ll_br(lg, unextb)
+    ll_at(lg, uenc2b, "positioning the builder at the u escape second length test")
+    uv2: int = ll_ck(lg, "loading a u escape value for two-byte test",
+                     vshim_build_load(lg.m, lg.t_i64, vslot))
+    u2: int = ll_ck(lg, "a two-byte u escape test", vshim_build_icmp(lg.m, 2, uv2, ll_ck(lg, "two thousand forty eight", vshim_const_i64(lg.m, 2048))))
+    ll_cbr(lg, u2, uenc2b, u3b)
+    ll_at(lg, u2b, "positioning the builder at a two-byte u escape")
+    uv3: int = ll_ck(lg, "loading a two-byte u escape value",
+                     vshim_build_load(lg.m, lg.t_i64, vslot))
+    o3: int = ll_ck(lg, "loading a two-byte u escape output cursor",
+                    vshim_build_load(lg.m, lg.t_i64, oslot))
+    six1: int = ll_ck(lg, "six", vshim_const_i64(lg.m, 6))
+    pre2: int = ll_ck(lg, "a two-byte prefix", vshim_const_i64(lg.m, 192))
+    sh2: int = ll_ck(lg, "a shifted u escape value", vshim_build_ashr(lg.m, uv3, six1))
+    b0: int = ll_ck(lg, "a first two-byte u escape byte", vshim_build_or(lg.m, pre2, sh2))
+    cont2: int = ll_ck(lg, "a continuation prefix", vshim_const_i64(lg.m, 128))
+    sixbits2: int = ll_ck(lg, "six bits", vshim_const_i64(lg.m, 63))
+    low2: int = ll_ck(lg, "a masked u escape value", vshim_build_and(lg.m, uv3, sixbits2))
+    b1: int = ll_ck(lg, "a second two-byte u escape byte", vshim_build_or(lg.m, cont2, low2))
+    ll_raw_byte_store(lg, mem, o3, b0)
+    o4: int = ll_ck(lg, "a second two-byte u escape cursor", vshim_build_add(lg.m, o3, one))
+    ll_raw_byte_store(lg, mem, o4, b1)
+    o5: int = ll_ck(lg, "a next two-byte u escape cursor", vshim_build_add(lg.m, o4, one))
+    ll_ckst(lg, "storing a two-byte u escape cursor", vshim_build_store(lg.m, o5, oslot))
+    ll_br(lg, unextb)
+    ll_at(lg, u3b, "positioning the builder at a three-byte u escape")
+    uv4: int = ll_ck(lg, "loading a three-byte u escape value",
+                     vshim_build_load(lg.m, lg.t_i64, vslot))
+    o6: int = ll_ck(lg, "loading a three-byte u escape output cursor",
+                    vshim_build_load(lg.m, lg.t_i64, oslot))
+    six2: int = ll_ck(lg, "six", vshim_const_i64(lg.m, 6))
+    twelve: int = ll_ck(lg, "twelve", vshim_const_i64(lg.m, 12))
+    pre3: int = ll_ck(lg, "a three-byte prefix", vshim_const_i64(lg.m, 224))
+    sh3: int = ll_ck(lg, "a shifted three-byte value", vshim_build_ashr(lg.m, uv4, twelve))
+    c0: int = ll_ck(lg, "a first three-byte u escape byte", vshim_build_or(lg.m, pre3, sh3))
+    cont3: int = ll_ck(lg, "a continuation prefix", vshim_const_i64(lg.m, 128))
+    sixbits3: int = ll_ck(lg, "six bits", vshim_const_i64(lg.m, 63))
+    seg3: int = ll_ck(lg, "a shifted six-byte segment", vshim_build_ashr(lg.m, uv4, six2))
+    mseg3: int = ll_ck(lg, "a masked second value", vshim_build_and(lg.m, seg3, sixbits3))
+    c1: int = ll_ck(lg, "a second three-byte u escape byte", vshim_build_or(lg.m, cont3, mseg3))
+    cont4: int = ll_ck(lg, "a continuation prefix", vshim_const_i64(lg.m, 128))
+    sixbits4: int = ll_ck(lg, "six bits", vshim_const_i64(lg.m, 63))
+    low4: int = ll_ck(lg, "a masked third value", vshim_build_and(lg.m, uv4, sixbits4))
+    c2: int = ll_ck(lg, "a third three-byte u escape byte", vshim_build_or(lg.m, cont4, low4))
+    ll_raw_byte_store(lg, mem, o6, c0)
+    o7: int = ll_ck(lg, "a second three-byte u escape cursor", vshim_build_add(lg.m, o6, one))
+    ll_raw_byte_store(lg, mem, o7, c1)
+    o8: int = ll_ck(lg, "a third three-byte u escape cursor", vshim_build_add(lg.m, o7, one))
+    ll_raw_byte_store(lg, mem, o8, c2)
+    o9: int = ll_ck(lg, "a next three-byte u escape cursor", vshim_build_add(lg.m, o8, one))
+    ll_ckst(lg, "storing a three-byte u escape cursor", vshim_build_store(lg.m, o9, oslot))
+    ll_br(lg, unextb)
+    ll_at(lg, unextb, "positioning the builder after a u escape")
+    ll_br(lg, loopb)
+    ll_at(lg, simpleb, "positioning the builder at a simple escape")
+    sm: int = ll_unesc_simple(lg, esc)
+    so: int = ll_ck(lg, "loading a simple escape output cursor",
+                    vshim_build_load(lg.m, lg.t_i64, oslot))
+    ll_raw_byte_store(lg, mem, so, sm)
+    so1: int = ll_ck(lg, "an incremented simple escape cursor", vshim_build_add(lg.m, so, one))
+    ll_ckst(lg, "storing a simple escape cursor", vshim_build_store(lg.m, so1, oslot))
+    ll_br(lg, loopb)
+    ll_at(lg, doneb, "positioning the builder after the unescape loop")
+    finalo: int = ll_ck(lg, "loading the final unescape length",
+                        vshim_build_load(lg.m, lg.t_i64, oslot))
+    ll_set_str_slice(lg, dst, mem, finalo)
 }
 
 def ll_panic_dynamic(mut lg: LG, slot: int, path: str, line: int) -> None {
@@ -4369,7 +4643,7 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                 bn = 4
             }
             if b == B_UNESCAPE() {
-                ll_call_n(lg, lg.f_unescape, bs, bn)
+                ll_unescape_into(lg, bs[0], bs[1])
             } else if b == B_ENV() {
                 ll_call_n(lg, lg.f_env, bs, bn)
             } else if b == B_INTERNED() {
