@@ -1282,9 +1282,18 @@ def ck_row_of(nd: Array[int, 1310720], mem: Array[int, 3741696], vm: VM,
     if k == 26 {
         callee: int = nd[e * 10 + 1]
         if nd_kind(nd, callee) == 25 {
-            if nt_get(mem, callee, NT_SYM()) == SYM_VARIANT() {
+            sk: int = nt_get(mem, callee, NT_SYM())
+            if sk == SYM_VARIANT() {
                 vi: int = nt_get(mem, callee, NT_VAL())
                 return enb_get(mem, vrb_get(mem, vi, VRB_ENUM()), ENB_SID())
+            }
+            if sk == SYM_FUNC() {
+                f: int = nt_get(mem, callee, NT_VAL())
+                defn: int = ft_get(mem, f, FT_DEF())
+                pk: int = nt_get(mem, defn, NT_TY())
+                if unpack_kind(pk) == K_ENUM() {
+                    return unpack_len(pk)
+                }
             }
         }
     }

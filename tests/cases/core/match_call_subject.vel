@@ -1,0 +1,22 @@
+enum Choice {
+    One
+    Two(v: int)
+}
+
+def pick(n: int) -> Choice {
+    if n == 1 {
+        return One
+    }
+    return Two(n)
+}
+
+def main() -> None {
+    match pick(1) {
+        One { print("first one") }
+        Two(v) { print(f"first two {v}") }
+    }
+    match pick(7) {
+        One { print("second one") }
+        Two(v) { print(f"second two {v}") }
+    }
+}
