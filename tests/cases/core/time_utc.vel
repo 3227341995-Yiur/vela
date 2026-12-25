@@ -4,13 +4,13 @@ def fmt(seconds: int) -> str {
     mut out: str = ""
     r: time.UtcResult = time.format_utc(seconds)
     match r {
-        UtcText(text) {
+        time.UtcText(text) {
             out = text
         }
-        UtcError(reason) {
+        time.UtcError(reason) {
             out = f"error {reason}"
         }
-        UtcTimestamp(v) {
+        time.UtcTimestamp(v) {
             out = "unexpected timestamp"
         }
     }
@@ -21,13 +21,13 @@ def secs(text: str) -> str {
     mut out: str = ""
     r: time.UtcResult = time.parse_utc(text)
     match r {
-        UtcTimestamp(value) {
+        time.UtcTimestamp(value) {
             out = to_str(value)
         }
-        UtcError(reason) {
+        time.UtcError(reason) {
             out = f"error {reason}"
         }
-        UtcText(t) {
+        time.UtcText(t) {
             out = "unexpected text"
         }
     }

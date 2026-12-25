@@ -9,11 +9,11 @@
 # OS to resolve links, normalize `..`, or check that a path exists.
 import std.str as str
 
-def is_separator(ch: str) -> bool {
+pub def is_separator(ch: str) -> bool {
     return ch == "\\" or ch == "/"
 }
 
-def is_absolute(p: str) -> bool {
+pub def is_absolute(p: str) -> bool {
     if len(p) == 0 {
         return False
     }
@@ -28,13 +28,13 @@ def is_absolute(p: str) -> bool {
     return False
 }
 
-def separator() -> str {
+pub def separator() -> str {
     return "\\"
 }
 
 # Removes trailing separators for the lexical operations below, while keeping
 # a root such as "/" or "C:\\" intact.
-def without_trailing(p: str) -> str {
+pub def without_trailing(p: str) -> str {
     mut n: int = len(p)
     while n > 1 {
         if not is_separator(str.char_at(p, n - 1)) {
@@ -49,7 +49,7 @@ def without_trailing(p: str) -> str {
     return substr(p, 0, n)
 }
 
-def basename(p: str) -> str {
+pub def basename(p: str) -> str {
     p2: str = without_trailing(p)
     n: int = len(p2)
     if n == 0 {
@@ -68,7 +68,7 @@ def basename(p: str) -> str {
     return p2
 }
 
-def dirname(p: str) -> str {
+pub def dirname(p: str) -> str {
     p2: str = without_trailing(p)
     n: int = len(p2)
     if n == 0 {
@@ -95,7 +95,7 @@ def dirname(p: str) -> str {
 
 # The suffix beginning at the last dot of the basename; dotfiles have no
 # extension (matching the useful Python `PurePath.suffix` rule).
-def extension(p: str) -> str {
+pub def extension(p: str) -> str {
     base: str = basename(p)
     dot: int = str.last_index_of(base, ".")
     if dot <= 0 {
@@ -104,7 +104,7 @@ def extension(p: str) -> str {
     return substr(base, dot, len(base))
 }
 
-def stem(p: str) -> str {
+pub def stem(p: str) -> str {
     base: str = basename(p)
     ext: str = extension(p)
     if len(ext) == 0 {
@@ -113,7 +113,7 @@ def stem(p: str) -> str {
     return substr(base, 0, len(base) - len(ext))
 }
 
-def combine(parent: str, child: str) -> str {
+pub def combine(parent: str, child: str) -> str {
     if len(child) == 0 {
         return parent
     }
@@ -126,7 +126,7 @@ def combine(parent: str, child: str) -> str {
     return f"{parent}\\{child}"
 }
 
-def is_relative(p: str) -> bool {
+pub def is_relative(p: str) -> bool {
     return not is_absolute(p)
 }
 
@@ -135,7 +135,7 @@ def is_relative(p: str) -> bool {
 # filesystem access): `..` never climbs above an absolute root, while a
 # relative path keeps the `..` components it cannot cancel.  Both separators
 # are accepted; a drive root, a single root and a leading UNC `\\` are kept.
-def normalize(p: str) -> str {
+pub def normalize(p: str) -> str {
     n: int = len(p)
     mut prefix: str = ""
     mut start: int = 0

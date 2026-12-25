@@ -1,7 +1,7 @@
 struct Pt {
-    x: int
+    pub x: int
 
-    def dot(self: Pt, o: Pt) -> int {
+    pub def dot(self: Pt, o: Pt) -> int {
         return self.x + o.x
     }
 }

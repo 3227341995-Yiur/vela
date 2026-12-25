@@ -2,6 +2,6 @@
 # when cycle_a.vel is the program.
 import cycle_a
 
-def value() -> int {
+pub def value() -> int {
     return 3
 }

@@ -1,0 +1,6 @@
+import visibility_lib as lib
+
+def main() -> None {
+    x: lib.Secret = lib.Secret(1)
+    print(x.n)
+}

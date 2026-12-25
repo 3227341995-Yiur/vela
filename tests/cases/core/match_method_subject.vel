@@ -4,9 +4,9 @@ enum Choice {
 }
 
 struct Picker {
-    base: int
+    pub base: int
 
-    def pick(self: Picker, n: int) -> Choice {
+    pub def pick(self: Picker, n: int) -> Choice {
         if n == self.base {
             return One
         }

@@ -2,5 +2,5 @@
 import bad_helper
 
 def main() -> None {
-    print(broken(1))
+    print(bad_helper.broken(1))
 }

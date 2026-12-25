@@ -142,9 +142,8 @@ def perr(mut cx: Ctx, msg: str, line: int) -> None {
 # Returns True when it reported, so each call site reads as one `if` above its generic message.
 def kw_as_name(tk: Array[int, 1572864], mut cx: Ctx, line: int) -> bool {
     if at_kw(tk, cx, 26) {
-        mut msg: str = concat("`import` is a keyword since MODULES_PLAN.md step 1 (SPEC.md 1.3",
-                             " reserves it for the module system), so it is not a name here")
-        msg = concat(msg, " -- rename this binding")
+        mut msg: str = f"{"`import` is a keyword since MODULES_PLAN.md step 1 (SPEC.md 1.3"}{" reserves it for the module system), so it is not a name here"}"
+        msg = f"{msg}{" -- rename this binding"}"
         perr_kind(cx, "syntax error", msg, line)
         return True
     }
@@ -441,6 +440,7 @@ def parse_type(src: str, tk: Array[int, 1572864], mut ty: Array[int, 262144],
     # Per-module type namespaces would be a bigger feature than this spelling, and are
     # not claimed here.
     mut last: int = base
+    mut qname: str = interned(base)
     while at_op(tk, cx, 13) {
         cx.ti += 1
         if not at_name(tk, cx) {
@@ -449,6 +449,7 @@ def parse_type(src: str, tk: Array[int, 1572864], mut ty: Array[int, 262144],
         }
         last = name_id(src, tk, cx)
         cx.ti += 1
+        qname = f"{qname}{"."}{interned(last)}"
     }
     mut elem: int = -1
     mut size: int = -1
@@ -473,7 +474,7 @@ def parse_type(src: str, tk: Array[int, 1572864], mut ty: Array[int, 262144],
         }
         cx.ti += 1
     }
-    return ty_add(ty, cx, last, elem, size, line)
+    return ty_add(ty, cx, intern(qname), elem, size, line)
 }
 
 # ---------------------------------------------------------------------------
@@ -493,8 +494,7 @@ def end_of_stmt(src: str, tk: Array[int, 1572864], mut cx: Ctx) -> None {
     if at_eof(tk, cx) {
         return
     }
-    perr(cx, concat(concat("expected a newline between statements, found '",
-                           tok_text(src, tk, cx)), "'"), ti_line(tk, cx))
+    perr(cx, f"{"expected a newline between statements, found '"}{tok_text(src, tk, cx)}{"'"}", ti_line(tk, cx))
 }
 
 # Consumes '{' statements '}' and returns the first statement of the chain.
@@ -509,8 +509,7 @@ def parse_body(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
         return -1
     }
     if not at_op(tk, cx, 33) {
-        perr(cx, concat(concat("expected '{' to open a block, found '",
-                               tok_text(src, tk, cx)), "'"), ti_line(tk, cx))
+        perr(cx, f"{"expected '{' to open a block, found '"}{tok_text(src, tk, cx)}{"'"}", ti_line(tk, cx))
         return -1
     }
     cx.ti += 1
@@ -649,10 +648,7 @@ def parse_import(src: str, tk: Array[int, 1572864], mut nd: Array[int, 1310720],
         # whole point of having modules.  The refusal quotes the path so a reader
         # migrating an old file sees exactly which token to replace.
         perr_kind(cx, "syntax error",
-                  concat(concat("`import \"",
-                                substr(src, tk_off(tk, cx.ti),
-                                       tk_off(tk, cx.ti) + tk_len(tk, cx.ti))),
-                         "\"`: a path is not a module name -- write `import geometry` (and `import vela.io` for a package)"),
+                  f"{"`import \""}{substr(src, tk_off(tk, cx.ti), tk_off(tk, cx.ti) + tk_len(tk, cx.ti))}{"\"`: a path is not a module name -- write `import geometry` (and `import vela.io` for a package)"}",
                   line)
         return -1
     }
@@ -963,6 +959,28 @@ def parse_stmt(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
         return -1
     }
     line: int = ti_line(tk, cx)
+    if (top == 1 or cx.instruct == 1) and at_name(tk, cx) and tok_text(src, tk, cx) == "pub" {
+        cx.ti += 1
+        d: int = parse_stmt(src, tk, tkf, nd, ty, flt, cx, top)
+        if d > 0 {
+            kd: int = nd_kind(nd, d)
+            if top == 1 {
+                if kd == 2 or kd == 4 or kd == 35 {
+                    nd[d * 10 + 6] = nd[d * 10 + 6] | 32
+                    return d
+                }
+            } else {
+                if kd == 2 or kd == 5 or kd == 6 {
+                    nd[d * 10 + 6] = nd[d * 10 + 6] | 32
+                    return d
+                }
+            }
+        }
+        if cx.err == 0 {
+            perr(cx, "`pub` applies only to a top-level def, struct or enum, or a struct field or method", line)
+        }
+        return -1
+    }
     # `import` is keyword 26 as of MODULES_PLAN.md step 1 (vela.vel's keyword_id), and it is
     # recognised here, above every expression and assignment arm, so the shape `import "b.vel"`
     # never reaches the expression grammar: before this arm existed it came out as "expected a
@@ -1017,9 +1035,20 @@ def parse_stmt(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
                  line)
             return -1
         }
-        # the name list, checked for shape only: `a`, `b as c`, `a, b`
+        # Every imported name records a kind-45 pair on the import node's slot
+        # 8, chained through pair slot 7.  The loader turns each pair into the
+        # target module's unique private symbol name.
+        mut head: int = 0
+        mut tail: int = 0
         mut more: int = 1
         while more == 1 {
+            if not at_name(tk, cx) {
+                perr(cx, "expected a name to import after ',' in this `from` import", line)
+                return -1
+            }
+            imported: int = intern(substr(src, tk_off(tk, cx.ti),
+                                          tk_off(tk, cx.ti) + tk_len(tk, cx.ti)))
+            mut local: int = imported
             cx.ti += 1
             if at_name(tk, cx) {
                 if tok_text(src, tk, cx) == "as" {
@@ -1028,44 +1057,22 @@ def parse_stmt(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
                         perr(cx, "expected a name after `as` in this `from` import", line)
                         return -1
                     }
-                    # `from geometry import area as a`, one alias: record the pair as a
-                    # kind-45 child of the import node (+1 imported, +2 local) and answer
-                    # the statement here.  `ti - 2` is `area`, `ti - 1` is `as`, `ti` is
-                    # `a` -- measured, because `ti - 3` recorded a neighbouring token and
-                    # the loader then rewrote the wrong name.  What follows this return is
-                    # the refusal it replaces, left as dead text for the moment.
-                    an2: int = new_node(nd, cx, 45, line)
-                    nd[an2 * 10 + 1] = intern(substr(src, tk_off(tk, cx.ti - 2),
-                                                     tk_off(tk, cx.ti - 2) + tk_len(tk, cx.ti - 2)))
-                    nd[an2 * 10 + 2] = intern(substr(src, tk_off(tk, cx.ti),
-                                                     tk_off(tk, cx.ti) + tk_len(tk, cx.ti)))
+                    local = intern(substr(src, tk_off(tk, cx.ti),
+                                          tk_off(tk, cx.ti) + tk_len(tk, cx.ti)))
                     cx.ti += 1
-                    n2: int = new_node(nd, cx, 40, line)
-                    nd[n2 * 10 + 1] = off
-                    nd[n2 * 10 + 2] = end - off
-                    nd[n2 * 10 + 3] = 0
-                    nd[n2 * 10 + 4] = 0
-                    nd[n2 * 10 + 6] = 0
-                    nd[n2 * 10 + 8] = an2
-                    return n2
-                    # An alias is accepted by the shape and then refused here, because
-                    # nothing would rebind it: the module is what gets bound, so `b` in
-                    # `from geometry import area as b` would be a name that resolves to
-                    # nothing.  Accepting it and doing nothing is the one answer worse than
-                    # refusing, and this is measured: before this refusal the same program
-                    # parsed, ran, and `b` was "undeclared" at the call site.
-                    perr(cx,
-                         "`from ... import name as alias` does not rebind yet: the module is what gets bound, so write `from geometry import name` and call `name(...)`",
-                         line)
-                    return -1
                 }
             }
+            pr: int = new_node(nd, cx, 45, line)
+            nd[pr * 10 + 1] = imported
+            nd[pr * 10 + 2] = local
+            if head == 0 {
+                head = pr
+            } else {
+                nd[tail * 10 + 7] = pr
+            }
+            tail = pr
             if at_op(tk, cx, 11) {
                 cx.ti += 1
-                if not at_name(tk, cx) {
-                    perr(cx, "expected a name after ',' in this `from` import", line)
-                    return -1
-                }
             } else {
                 more = 0
             }
@@ -1076,7 +1083,7 @@ def parse_stmt(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
         nd[n * 10 + 3] = 0
         nd[n * 10 + 4] = 0
         nd[n * 10 + 6] = 0
-        nd[n * 10 + 8] = 0
+        nd[n * 10 + 8] = head
         return n
     }
 
@@ -1253,8 +1260,7 @@ def parse_funcdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
             pnm: int = name_id(src, tk, cx)
             cx.ti += 1
             if not at_op(tk, cx, 12) {
-                perr(cx, concat(concat(concat("parameter '", interned(pnm)), "'"),
-                                " has no type annotation"), pline)
+                perr(cx, f"{"parameter '"}{interned(pnm)}{"'"}{" has no type annotation"}", pline)
                 return -1
             }
             cx.ti += 1
@@ -1286,8 +1292,7 @@ def parse_funcdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     }
     cx.ti += 1
     if not at_op(tk, cx, 26) {
-        perr(cx, concat(concat("function '", interned(nm)),
-                        "' has no return type annotation"), ti_line(tk, cx))
+        perr(cx, f"{"function '"}{interned(nm)}{"' has no return type annotation"}", ti_line(tk, cx))
         return -1
     }
     cx.ti += 1
@@ -1305,12 +1310,15 @@ def parse_funcdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
         mut savedfn: int = cx.fndef
         mut savedd: int = cx.dfirst
         mut savede: int = cx.efirst
+        mut savedin: int = cx.instruct
         cx.fndef = 1
         cx.dfirst = -1
         cx.efirst = -1
+        cx.instruct = 0
         body = parse_body(src, tk, tkf, nd, ty, flt, cx)
         bcount = cx.rslot
         cx.fndef = savedfn
+        cx.instruct = savedin
         # `defer`: the records were collected most-recent-first while the body was
         # parsed.  One chain per kind serves every exit, and the appended copy is what
         # makes the block part of the body for everybody who *walks* it -- resolve
@@ -1393,7 +1401,10 @@ def parse_structdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144]
     }
     nm: int = name_id(src, tk, cx)
     cx.ti += 1
+    mut savedin: int = cx.instruct
+    cx.instruct = 1
     body: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
+    cx.instruct = savedin
     bcount: int = cx.rslot
     n: int = new_node(nd, cx, 4, line)
     nd[n * 10 + 1] = nm
@@ -1424,8 +1435,7 @@ def parse_enumdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     nm: int = name_id(src, tk, cx)
     cx.ti += 1
     if not at_op(tk, cx, 33) {
-        perr(cx, concat(concat("expected '{' to open the enum body, found '",
-                               tok_text(src, tk, cx)), "'"), ti_line(tk, cx))
+        perr(cx, f"{"expected '{' to open the enum body, found '"}{tok_text(src, tk, cx)}{"'"}", ti_line(tk, cx))
         return -1
     }
     cx.ti += 1
@@ -1479,8 +1489,7 @@ def parse_variant(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
         if kw_as_name(tk, cx, line) {
             return -1
         }
-        perr(cx, concat(concat("expected a variant name, found '",
-                               tok_text(src, tk, cx)), "'"), line)
+        perr(cx, f"{"expected a variant name, found '"}{tok_text(src, tk, cx)}{"'"}", line)
         return -1
     }
     nm: int = name_id(src, tk, cx)
@@ -1494,15 +1503,13 @@ def parse_variant(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
             while cx.err == 0 {
                 fl: int = ti_line(tk, cx)
                 if not at_name(tk, cx) {
-                    perr(cx, concat(concat("expected a payload field name, found '",
-                                           tok_text(src, tk, cx)), "'"), fl)
+                    perr(cx, f"{"expected a payload field name, found '"}{tok_text(src, tk, cx)}{"'"}", fl)
                     return -1
                 }
                 fn: int = name_id(src, tk, cx)
                 cx.ti += 1
                 if not at_op(tk, cx, 12) {
-                    perr(cx, concat(concat(concat("payload field '", interned(fn)),
-                                           "'"), " has no type annotation"), fl)
+                    perr(cx, f"{"payload field '"}{interned(fn)}{"'"}{" has no type annotation"}", fl)
                     return -1
                 }
                 cx.ti += 1
@@ -1708,8 +1715,7 @@ def parse_match(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
         return -1
     }
     if not at_op(tk, cx, 33) {
-        perr(cx, concat(concat("expected '{' to open the match body, found '",
-                               tok_text(src, tk, cx)), "'"), ti_line(tk, cx))
+        perr(cx, f"{"expected '{' to open the match body, found '"}{tok_text(src, tk, cx)}{"'"}", ti_line(tk, cx))
         return -1
     }
     cx.ti += 1
@@ -1776,14 +1782,23 @@ def parse_arm(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     } else if at_name(tk, cx) {
         pat = name_id(src, tk, cx)
         cx.ti += 1
+        if at_op(tk, cx, 13) {
+            cx.ti += 1
+            if not at_name(tk, cx) {
+                perr(cx, "expected a variant name after '.'", line)
+                return -1
+            }
+            member: int = name_id(src, tk, cx)
+            cx.ti += 1
+            pat = intern(f"{interned(pat)}.{interned(member)}")
+        }
         if at_op(tk, cx, 9) {
             cx.ti += 1
             if not at_op(tk, cx, 10) {
                 while cx.err == 0 {
                     bl: int = ti_line(tk, cx)
                     if not at_name(tk, cx) {
-                        perr(cx, concat(concat("expected a binding name, found '",
-                                               tok_text(src, tk, cx)), "'"), bl)
+                        perr(cx, f"{"expected a binding name, found '"}{tok_text(src, tk, cx)}{"'"}", bl)
                         return -1
                     }
                     bn: int = name_id(src, tk, cx)
@@ -1805,16 +1820,13 @@ def parse_arm(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
                 }
             }
             if not at_op(tk, cx, 10) {
-                perr(cx, concat(concat(
-                    "nested patterns are not supported in Vela 0.1; a pattern binds plain names, and '",
-                    tok_text(src, tk, cx)), "' is where one would start"), ti_line(tk, cx))
+                perr(cx, f"{"nested patterns are not supported in Vela 0.1; a pattern binds plain names, and '"}{tok_text(src, tk, cx)}{"' is where one would start"}", ti_line(tk, cx))
                 return -1
             }
             cx.ti += 1
         }
     } else {
-        perr(cx, concat(concat("expected a variant name or 'else' to open a match arm, found '",
-                               tok_text(src, tk, cx)), "'"), line)
+        perr(cx, f"{"expected a variant name or 'else' to open a match arm, found '"}{tok_text(src, tk, cx)}{"'"}", line)
         return -1
     }
     body: int = parse_body(src, tk, tkf, nd, ty, flt, cx)

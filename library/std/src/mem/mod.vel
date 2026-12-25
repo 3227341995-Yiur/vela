@@ -26,15 +26,15 @@ extern c def vela_copy(dst: int, src: int, n: int) -> int
 
 # A block of `n` bytes, or 0 when the host refuses.  0 is the only failure this can
 # report, so a caller checks it once instead of trusting an exception that does not exist.
-def block(n: int) -> int {
+pub def block(n: int) -> int {
     return vela_alloc(n)
 }
 
-def release(p: int) -> bool {
+pub def release(p: int) -> bool {
     return vela_release(p) == 0
 }
 
-def load_i64(p: int, offset: int) -> int {
+pub def load_i64(p: int, offset: int) -> int {
     if offset < 0 {
         return 0
     }
@@ -42,21 +42,21 @@ def load_i64(p: int, offset: int) -> int {
 }
 
 # True when the word was written.
-def store_i64(p: int, offset: int, v: int) -> bool {
+pub def store_i64(p: int, offset: int, v: int) -> bool {
     if offset < 0 {
         return False
     }
     return vela_store_i64(p + offset, v) != 0
 }
 
-def load_byte(p: int, offset: int) -> int {
+pub def load_byte(p: int, offset: int) -> int {
     if offset < 0 {
         return 0
     }
     return vela_load_u8(p + offset)
 }
 
-def store_byte(p: int, offset: int, v: int) -> bool {
+pub def store_byte(p: int, offset: int, v: int) -> bool {
     if offset < 0 {
         return False
     }
@@ -64,13 +64,13 @@ def store_byte(p: int, offset: int, v: int) -> bool {
 }
 
 # Copies `n` bytes from `src` to `dst`; the destination, or 0 when it could not.
-def copy(dst: int, src: int, n: int) -> int {
+pub def copy(dst: int, src: int, n: int) -> int {
     return vela_copy(dst, src, n)
 }
 
 # Fills `n` bytes with one value, one store at a time: a `memset` wrapper would be one
 # more symbol for a loop this short, and the loop is what a reader can check.
-def fill(p: int, n: int, v: int) -> bool {
+pub def fill(p: int, n: int, v: int) -> bool {
     if p == 0 {
         return False
     }

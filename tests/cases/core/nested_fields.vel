@@ -24,16 +24,16 @@
 #     7
 #     99
 struct Leaf {
-    x: int
+    pub x: int
 }
 
 struct Wrap {
-    l: Leaf
+    pub l: Leaf
 }
 
 struct Outer {
-    w: Wrap
-    n: int
+    pub w: Wrap
+    pub n: int
 }
 
 def build(v: int) -> Outer {

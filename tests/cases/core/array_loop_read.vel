@@ -11,7 +11,7 @@
 #     2
 #     3
 struct Item {
-    n: int
+    pub n: int
 }
 
 def main() -> None {

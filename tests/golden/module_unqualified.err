@@ -1,0 +1,2 @@
+vela: type error: undeclared name 'twice'
+  at tests/cases/core/modules/unqualified.vel:6

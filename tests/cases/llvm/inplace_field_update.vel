@@ -1,7 +1,7 @@
 struct Counter {
-    n: int
+    pub n: int
 
-    def bump(mut self: Counter, by: int) -> None {
+    pub def bump(mut self: Counter, by: int) -> None {
         self.n += by
     }
 }

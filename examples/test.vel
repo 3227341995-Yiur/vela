@@ -3,7 +3,7 @@
 import std.test as test
 
 def main() -> None {
-    mut t: Tally = test.tally()
+    mut t: test.Tally = test.tally()
     test.check_int(t, "one plus one", 1 + 1, 2)
     test.check_int(t, "subtraction", 5 - 8, 0 - 3)
     test.check_int(t, "deliberate failure", 3, 4)

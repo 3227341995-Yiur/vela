@@ -12,7 +12,7 @@ import std.str as str
 # region really holds `count` bytes; a block from `mem.block` establishes that
 # for the length the caller passed.  A zero address or non-positive count is
 # the empty string, matching the other no-result boundaries.
-def text_at(address: int, count: int) -> str {
+pub def text_at(address: int, count: int) -> str {
     if address == 0 or count <= 0 {
         return ""
     }
@@ -38,7 +38,7 @@ def text_at(address: int, count: int) -> str {
 # value is the bytes written.  All returns are >= 0; a null address is checked
 # before the loop.  A destination offset is an address operation the caller
 # makes explicitly (`address + n`), not a second ambiguous offset argument.
-def store_text(address: int, text: str, capacity: int) -> int {
+pub def store_text(address: int, text: str, capacity: int) -> int {
     if address == 0 or capacity <= 0 or len(text) == 0 {
         return 0
     }
@@ -56,16 +56,16 @@ def store_text(address: int, text: str, capacity: int) -> int {
     return n
 }
 
-def count(text: str) -> int {
+pub def count(text: str) -> int {
     return len(text)
 }
 
 # Borrowed-region indexed access, kept here so callers that already hold a
 # `bytes` region do not need to import the lower-level `mem` module too.
-def load_u8(address: int, index: int) -> int {
+pub def load_u8(address: int, index: int) -> int {
     return mem.load_byte(address, index)
 }
 
-def store_u8(address: int, index: int, value: int) -> bool {
+pub def store_u8(address: int, index: int, value: int) -> bool {
     return mem.store_byte(address, index, value)
 }

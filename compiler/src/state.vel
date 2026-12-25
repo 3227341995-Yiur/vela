@@ -141,9 +141,15 @@ def SCOPE_MAX() -> int { return 62000 }         # entries of stride 4
 def MEM_SRCS() -> int { return 1300000 }
 def MEM_LDECL() -> int { return 1310000 }
 def MEM_LSTK() -> int { return 1320000 }
+def MEM_LPUB() -> int { return 1330000 }
 def SRC_MAX() -> int { return 512 }
 def LDECL_MAX() -> int { return 4096 }
 def LSTK_MAX() -> int { return 64 }
+def LPUB_MAX() -> int { return 4096 }
+def MEM_FPUB() -> int { return 1340000 }
+def FPUB_MAX() -> int { return 8192 }
+def MEM_MPUB() -> int { return 1350000 }
+def MPUB_MAX() -> int { return 8192 }
 
 # Which file a line number belongs to (D7).
 #

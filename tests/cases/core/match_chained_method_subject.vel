@@ -3,8 +3,8 @@ enum Choice {
     Two(v: int)
 }
 struct Picker {
-    base: int
-    def pick(self: Picker, n: int) -> Choice {
+    pub base: int
+    pub def pick(self: Picker, n: int) -> Choice {
         if n == self.base {
             return One
         }
@@ -12,8 +12,8 @@ struct Picker {
     }
 }
 struct Factory {
-    base: int
-    def make(self: Factory) -> Picker {
+    pub base: int
+    pub def make(self: Factory) -> Picker {
         return Picker(self.base)
     }
 }

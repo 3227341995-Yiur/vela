@@ -1,6 +1,6 @@
 struct P {
-    name: str
-    n: int
+    pub name: str
+    pub n: int
 }
 def main() -> None {
     p: P = P("z", 3)

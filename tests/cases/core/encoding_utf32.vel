@@ -4,10 +4,10 @@ import std.str as str
 def bytes_of(r: encoding.DecodeResult) -> str {
     mut out: str = ""
     match r {
-        Decoded(value) {
+        encoding.Decoded(value) {
             out = value
         }
-        Invalid(why) {
+        encoding.Invalid(why) {
             out = ""
         }
     }

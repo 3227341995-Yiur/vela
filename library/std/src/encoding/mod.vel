@@ -6,16 +6,16 @@
 # character-set decoding are separate layers and are not guessed at here.
 import std.str as str
 
-enum DecodeResult {
+pub enum DecodeResult {
     Decoded(value: str)
     Invalid(reason: str)
 }
 
-def hex_digit(n: int) -> str {
+pub def hex_digit(n: int) -> str {
     return substr("0123456789abcdef", n, n + 1)
 }
 
-def hex_value(ch: str) -> int {
+pub def hex_value(ch: str) -> int {
     if len(ch) != 1 {
         return -1
     }
@@ -32,7 +32,7 @@ def hex_value(ch: str) -> int {
     return -1
 }
 
-def hex_encode(text: str) -> str {
+pub def hex_encode(text: str) -> str {
     mut out: str = ""
     mut i: int = 0
     while i < len(text) {
@@ -43,7 +43,7 @@ def hex_encode(text: str) -> str {
     return out
 }
 
-def hex_decode(text: str) -> DecodeResult {
+pub def hex_decode(text: str) -> DecodeResult {
     if len(text) % 2 != 0 {
         return Invalid("hex input must have an even number of digits")
     }
@@ -61,7 +61,7 @@ def hex_decode(text: str) -> DecodeResult {
     return Decoded(out)
 }
 
-def b64_value(ch: str) -> int {
+pub def b64_value(ch: str) -> int {
     if len(ch) != 1 {
         return -1
     }
@@ -84,7 +84,7 @@ def b64_value(ch: str) -> int {
     return -1
 }
 
-def base64_encode(text: str) -> str {
+pub def base64_encode(text: str) -> str {
     alphabet: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
     mut out: str = ""
     mut i: int = 0
@@ -118,7 +118,7 @@ def base64_encode(text: str) -> str {
     return out
 }
 
-def base64_decode(text: str) -> DecodeResult {
+pub def base64_decode(text: str) -> DecodeResult {
     n: int = len(text)
     if n % 4 != 0 {
         return Invalid("base64 input must have a multiple of four characters")
@@ -166,7 +166,7 @@ def base64_decode(text: str) -> DecodeResult {
     return Decoded(out)
 }
 
-def is_ok(r: DecodeResult) -> bool {
+pub def is_ok(r: DecodeResult) -> bool {
     mut answer: bool = False
     match r {
         Decoded(v) { answer = True }
@@ -175,7 +175,7 @@ def is_ok(r: DecodeResult) -> bool {
     return answer
 }
 
-def error_of(r: DecodeResult) -> str {
+pub def error_of(r: DecodeResult) -> str {
     mut answer: str = ""
     match r {
         Decoded(v) { answer = "" }
@@ -191,15 +191,15 @@ def error_of(r: DecodeResult) -> str {
 # have the right shape.  Count counts scalar values only on valid input (-1 is
 # the invalid-input sentinel); encode accepts scalar values only.
 
-def utf8_cont(b: int) -> bool {
+pub def utf8_cont(b: int) -> bool {
     return b >= 128 and b <= 191
 }
 
-def utf8_fail(i: int, what: str) -> DecodeResult {
+pub def utf8_fail(i: int, what: str) -> DecodeResult {
     return Invalid(f"{what} at byte {i}")
 }
 
-def utf8_validate(text: str) -> DecodeResult {
+pub def utf8_validate(text: str) -> DecodeResult {
     n: int = len(text)
     mut i: int = 0
     while i < n {
@@ -264,11 +264,11 @@ def utf8_validate(text: str) -> DecodeResult {
     return Decoded(text)
 }
 
-def utf8_valid(text: str) -> bool {
+pub def utf8_valid(text: str) -> bool {
     return is_ok(utf8_validate(text))
 }
 
-def utf8_codepoint_count(text: str) -> int {
+pub def utf8_codepoint_count(text: str) -> int {
     mut answer: int = -1
     result: DecodeResult = utf8_validate(text)
     match result {
@@ -296,7 +296,7 @@ def utf8_codepoint_count(text: str) -> int {
     return answer
 }
 
-def utf8_encode_codepoint(cp: int) -> DecodeResult {
+pub def utf8_encode_codepoint(cp: int) -> DecodeResult {
     if cp < 0 or cp > 1114111 or (cp >= 55296 and cp <= 57343) {
         return Invalid("not a Unicode scalar value")
     }
@@ -319,7 +319,7 @@ def utf8_encode_codepoint(cp: int) -> DecodeResult {
 # counts, truncated pairs, unpaired low surrogates and bad pairs with the byte
 # offset of the problem.  These functions work on byte strings, so `len` is a
 # byte count, not a code-unit or scalar count.
-def utf8_width(first: int) -> int {
+pub def utf8_width(first: int) -> int {
     if first < 128 {
         return 1
     }
@@ -333,7 +333,7 @@ def utf8_width(first: int) -> int {
 }
 
 # Only called after `utf8_validate`; the inputs here are well-formed sequences.
-def utf8_decode_at(text: str, i: int) -> int {
+pub def utf8_decode_at(text: str, i: int) -> int {
     b: int = bytes_at(text, i)
     if b < 128 {
         return b
@@ -349,7 +349,7 @@ def utf8_decode_at(text: str, i: int) -> int {
     return ((b & 7) << 18) | tail2
 }
 
-def utf16_read_unit(data: str, i: int, big: bool) -> int {
+pub def utf16_read_unit(data: str, i: int, big: bool) -> int {
     a: int = bytes_at(data, i)
     b: int = bytes_at(data, i + 1)
     if big {
@@ -358,14 +358,14 @@ def utf16_read_unit(data: str, i: int, big: bool) -> int {
     return (b << 8) | a
 }
 
-def utf16_unit(unit: int, big: bool) -> str {
+pub def utf16_unit(unit: int, big: bool) -> str {
     if big {
         return f"{str.byte_of((unit >> 8) & 255)}{str.byte_of(unit & 255)}"
     }
     return f"{str.byte_of(unit & 255)}{str.byte_of((unit >> 8) & 255)}"
 }
 
-def utf16_scalar_utf8(cp: int) -> str {
+pub def utf16_scalar_utf8(cp: int) -> str {
     if cp <= 127 {
         return str.byte_of(cp)
     }
@@ -378,7 +378,7 @@ def utf16_scalar_utf8(cp: int) -> str {
     return f"{str.byte_of(240 | (cp >> 18))}{str.byte_of(128 | ((cp >> 12) & 63))}{str.byte_of(128 | ((cp >> 6) & 63))}{str.byte_of(128 | (cp & 63))}"
 }
 
-def utf16_encode(text: str, big: bool) -> DecodeResult {
+pub def utf16_encode(text: str, big: bool) -> DecodeResult {
     checked: DecodeResult = utf8_validate(text)
     mut answer: DecodeResult = Invalid("")
     match checked {
@@ -407,15 +407,15 @@ def utf16_encode(text: str, big: bool) -> DecodeResult {
     return answer
 }
 
-def utf16le_encode(text: str) -> DecodeResult {
+pub def utf16le_encode(text: str) -> DecodeResult {
     return utf16_encode(text, False)
 }
 
-def utf16be_encode(text: str) -> DecodeResult {
+pub def utf16be_encode(text: str) -> DecodeResult {
     return utf16_encode(text, True)
 }
 
-def utf16_decode(data: str, big: bool) -> DecodeResult {
+pub def utf16_decode(data: str, big: bool) -> DecodeResult {
     n: int = len(data)
     if n % 2 != 0 {
         return Invalid("UTF-16 input must have an even number of bytes")
@@ -445,11 +445,11 @@ def utf16_decode(data: str, big: bool) -> DecodeResult {
     return Decoded(out)
 }
 
-def utf16le_decode(data: str) -> DecodeResult {
+pub def utf16le_decode(data: str) -> DecodeResult {
     return utf16_decode(data, False)
 }
 
-def utf16be_decode(data: str) -> DecodeResult {
+pub def utf16be_decode(data: str) -> DecodeResult {
     return utf16_decode(data, True)
 }
 
@@ -459,7 +459,7 @@ def utf16be_decode(data: str) -> DecodeResult {
 # UTF-8 source first; decoding rejects a byte length that is not a multiple of
 # four, code points above U+10FFFF and UTF-16 surrogate code points, naming the
 # byte offset of the bad unit.
-def utf32_read_unit(data: str, i: int, big: bool) -> int {
+pub def utf32_read_unit(data: str, i: int, big: bool) -> int {
     a: int = bytes_at(data, i)
     b: int = bytes_at(data, i + 1)
     c: int = bytes_at(data, i + 2)
@@ -470,14 +470,14 @@ def utf32_read_unit(data: str, i: int, big: bool) -> int {
     return (d << 24) | (c << 16) | (b << 8) | a
 }
 
-def utf32_unit(cp: int, big: bool) -> str {
+pub def utf32_unit(cp: int, big: bool) -> str {
     if big {
         return f"{str.byte_of((cp >> 24) & 255)}{str.byte_of((cp >> 16) & 255)}{str.byte_of((cp >> 8) & 255)}{str.byte_of(cp & 255)}"
     }
     return f"{str.byte_of(cp & 255)}{str.byte_of((cp >> 8) & 255)}{str.byte_of((cp >> 16) & 255)}{str.byte_of((cp >> 24) & 255)}"
 }
 
-def utf32_encode(text: str, big: bool) -> DecodeResult {
+pub def utf32_encode(text: str, big: bool) -> DecodeResult {
     checked: DecodeResult = utf8_validate(text)
     mut answer: DecodeResult = Invalid("")
     match checked {
@@ -499,15 +499,15 @@ def utf32_encode(text: str, big: bool) -> DecodeResult {
     return answer
 }
 
-def utf32le_encode(text: str) -> DecodeResult {
+pub def utf32le_encode(text: str) -> DecodeResult {
     return utf32_encode(text, False)
 }
 
-def utf32be_encode(text: str) -> DecodeResult {
+pub def utf32be_encode(text: str) -> DecodeResult {
     return utf32_encode(text, True)
 }
 
-def utf32_decode(data: str, big: bool) -> DecodeResult {
+pub def utf32_decode(data: str, big: bool) -> DecodeResult {
     n: int = len(data)
     if n % 4 != 0 {
         return Invalid("UTF-32 input length must be a multiple of 4 bytes")
@@ -528,11 +528,11 @@ def utf32_decode(data: str, big: bool) -> DecodeResult {
     return Decoded(out)
 }
 
-def utf32le_decode(data: str) -> DecodeResult {
+pub def utf32le_decode(data: str) -> DecodeResult {
     return utf32_decode(data, False)
 }
 
-def utf32be_decode(data: str) -> DecodeResult {
+pub def utf32be_decode(data: str) -> DecodeResult {
     return utf32_decode(data, True)
 }
 
@@ -542,11 +542,11 @@ def utf32be_decode(data: str) -> DecodeResult {
 # uppercase hex.  '+' is not space here: that is form encoding, a different
 # layer.  Decoding accepts literal bytes and %HH only; malformed escapes name
 # the byte offset where the escape started.
-def percent_hex(n: int) -> str {
+pub def percent_hex(n: int) -> str {
     return substr("0123456789ABCDEF", n, n + 1)
 }
 
-def percent_unreserved(b: int) -> bool {
+pub def percent_unreserved(b: int) -> bool {
     if b >= 48 and b <= 57 {
         return True
     }
@@ -559,7 +559,7 @@ def percent_unreserved(b: int) -> bool {
     return b == 45 or b == 46 or b == 95 or b == 126
 }
 
-def percent_encode(text: str) -> str {
+pub def percent_encode(text: str) -> str {
     mut out: str = ""
     mut i: int = 0
     while i < len(text) {
@@ -574,7 +574,7 @@ def percent_encode(text: str) -> str {
     return out
 }
 
-def percent_decode(text: str) -> DecodeResult {
+pub def percent_decode(text: str) -> DecodeResult {
     mut out: str = ""
     mut i: int = 0
     while i < len(text) {
@@ -603,7 +603,7 @@ def percent_decode(text: str) -> DecodeResult {
 # remainder (len % 4 == 1) can never encode a whole byte and is refused before
 # digit validation; every other length gets the ordinary base64 decoder with
 # padding restored, so error byte offsets keep their meaning.
-def base64url_encode(text: str) -> str {
+pub def base64url_encode(text: str) -> str {
     mut out: str = base64_encode(text)
     out = str.replace(out, "+", "-")
     out = str.replace(out, "/", "_")
@@ -614,7 +614,7 @@ def base64url_encode(text: str) -> str {
     return substr(out, 0, n)
 }
 
-def base64url_decode(text: str) -> DecodeResult {
+pub def base64url_decode(text: str) -> DecodeResult {
     n: int = len(text)
     if n % 4 == 1 {
         return Invalid("base64url input has an invalid length remainder")

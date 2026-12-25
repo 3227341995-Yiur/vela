@@ -1,9 +1,9 @@
 struct Inner {
-    x: int
+    pub x: int
 }
 
 struct Outer {
-    inner: Inner
+    pub inner: Inner
 }
 
 def main() -> None {

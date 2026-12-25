@@ -1,3 +1,3 @@
-def greet(who: str) -> str {
+pub def greet(who: str) -> str {
     return concat("hello, ", who)
 }

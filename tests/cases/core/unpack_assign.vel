@@ -20,14 +20,14 @@
 # a gap in a different feature, and a case for unpacking is not where it should be
 # discovered.
 struct Pair {
-    a: int
-    b: float
+    pub a: int
+    pub b: float
 }
 
 struct Label {
-    text: str
-    count: i32
-    on: bool
+    pub text: str
+    pub count: i32
+    pub on: bool
 }
 
 def pair() -> Pair {

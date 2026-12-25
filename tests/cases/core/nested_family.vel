@@ -11,12 +11,12 @@
 # (both compiled back ends refuse) and an enum field inside a struct (both refuse); see
 # tests/llvm-gaps.txt and the shapes beside it.
 struct Leaf {
-    label: str
-    x: int
+    pub label: str
+    pub x: int
 }
 
 struct Wrap {
-    l: Leaf
+    pub l: Leaf
 }
 
 def make(v: int) -> Wrap {

@@ -17,8 +17,8 @@ enum Shape {
 }
 
 struct Drawing {
-    name: str
-    kind: Shape
+    pub name: str
+    pub kind: Shape
 }
 
 def main() -> None {

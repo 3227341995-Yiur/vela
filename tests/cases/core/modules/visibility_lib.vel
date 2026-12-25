@@ -1,0 +1,11 @@
+def helper(x: int) -> int {
+    return x + 1
+}
+
+struct Secret {
+    pub n: int
+}
+
+pub def open(x: int) -> int {
+    return helper(x) * 2
+}

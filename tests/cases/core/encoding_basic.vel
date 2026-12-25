@@ -15,10 +15,10 @@ def main() -> None {
     print("b64 bad", encoding.error_of(encoding.base64_decode("Zm9v!w==")))
     r: encoding.DecodeResult = encoding.base64_decode(encoding.base64_encode("foobar"))
     match r {
-        Decoded(value) {
+        encoding.Decoded(value) {
             print("b64 roundtrip", value)
         }
-        Invalid(reason) {
+        encoding.Invalid(reason) {
             print("b64 roundtrip failed", reason)
         }
     }

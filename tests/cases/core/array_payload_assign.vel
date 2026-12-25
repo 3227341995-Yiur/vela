@@ -13,7 +13,7 @@
 #     zz
 #     bb
 struct Box {
-    n: int
+    pub n: int
 }
 
 enum Holder {

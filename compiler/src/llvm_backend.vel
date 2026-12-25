@@ -331,7 +331,7 @@ def ll_buf(s: str) -> bool {
 # byte it says it is: a literal's escapes are decoded by the back end that emits
 # it (see `ll_table`), so no `unescape` is needed or wanted here.
 def ll_cstr(s: str) -> str {
-    return concat(s, "\0")
+    return f"{s}{"\0"}"
 }
 
 def ll_err_byte(lg: LG, b: int) -> None {
@@ -434,7 +434,7 @@ def ll_sty_of(mut lg: LG, mem: Array[int, 3741696], vm: VM,
     if sty[s] != 0 {
         return sty[s]
     }
-    if not ll_buf(concat("vl_", interned(stb_get(mem, sid, STB_NAME())))) {
+    if not ll_buf(f"{"vl_"}{interned(stb_get(mem, sid, STB_NAME()))}") {
         ll_fail(lg, "naming a struct type")
     }
     t: int = ll_ck(lg, "an opaque struct type", vshim_struct_type_opaque_buf(lg.m))
@@ -668,7 +668,7 @@ def ll_enum_ty(mut lg: LG, mem: Array[int, 3741696], vm: VM,
     if eid < 0 {
         trap(path, line, "this enum has no layout row")
     }
-    if not ll_buf(concat("vl_", interned(stb_get(mem, sid, STB_NAME())))) {
+    if not ll_buf(f"{"vl_"}{interned(stb_get(mem, sid, STB_NAME()))}") {
         ll_fail(lg, "naming an enum type")
     }
     t: int = ll_ck(lg, "an opaque enum type", vshim_struct_type_opaque_buf(lg.m))
@@ -1877,11 +1877,9 @@ def ll_fn_name(nd: Array[int, 1310720], mem: Array[int, 3741696], vm: VM,
         if owner >= vm.nstruct {
             trap(path, nd_line(nd, d), "this method's struct has no id this back end knows")
         }
-        return concat("vl_",
-                      concat(interned(stb_get(mem, owner, STB_NAME())),
-                             concat("__", interned(nd[d * 10 + 1]))))
+        return f"{"vl_"}{interned(stb_get(mem, owner, STB_NAME()))}{"__"}{interned(nd[d * 10 + 1])}"
     }
-    return concat("vl_", interned(nd[d * 10 + 1]))
+    return f"{"vl_"}{interned(nd[d * 10 + 1])}"
 }
 
 # A result that is a 16-byte struct, and the shape the Microsoft x86-64 ABI gives
@@ -4664,8 +4662,7 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
             return dst
         }
         trap(path, nd_line(nd, e),
-             concat(concat("this builtin (`", ll_builtin_name(b)),
-                    "`) is not compiled by the LLVM back end yet"))
+             f"{"this builtin (`"}{ll_builtin_name(b)}{"`) is not compiled by the LLVM back end yet"}")
     }
     if sk == SYM_LOCAL() {
         return ll_call_value(lg, nd, ty, flt, src, path, mem, vm, slots,

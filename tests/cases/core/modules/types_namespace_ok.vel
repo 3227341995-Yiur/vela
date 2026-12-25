@@ -1,0 +1,8 @@
+import types_a as a
+import types_b as b
+
+def main() -> None {
+    x: a.Box = a.Box(3)
+    y: b.Box = b.Box(4)
+    print(x.v, y.v)
+}

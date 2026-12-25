@@ -1,0 +1,2 @@
+vela: type error: cannot access private type 'Secret': it is not exported by the imported module
+  at tests/cases/core/modules/visibility_type_private.vel:4

@@ -1,5 +1,5 @@
 struct Leaf {
-    n: int
+    pub n: int
 }
 
 def main() -> None {

@@ -6,7 +6,7 @@
 # *id*, not its spelling.  It is still the right verdict, and the line is the
 # declaration's, which is where the fix goes.
 struct P {
-    x: int
+    pub x: int
 }
 
 extern c def take_p(p: P) -> i32

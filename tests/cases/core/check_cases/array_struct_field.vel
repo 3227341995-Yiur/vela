@@ -1,5 +1,5 @@
 struct Bad {
-    data: Array[int, 4]
+    pub data: Array[int, 4]
 }
 
 def main() -> None {

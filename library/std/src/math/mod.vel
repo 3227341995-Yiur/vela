@@ -8,21 +8,21 @@
 #
 # Integers only, deliberately: a float version of `min` would have to answer what happens
 # with NaN, and that answer belongs in a program that knows its data, not in a library.
-def abs(n: int) -> int {
+pub def abs(n: int) -> int {
     if n < 0 {
         return 0 - n
     }
     return n
 }
 
-def min(a: int, b: int) -> int {
+pub def min(a: int, b: int) -> int {
     if a < b {
         return a
     }
     return b
 }
 
-def max(a: int, b: int) -> int {
+pub def max(a: int, b: int) -> int {
     if a > b {
         return a
     }
@@ -31,7 +31,7 @@ def max(a: int, b: int) -> int {
 
 # `clamp(v, lo, hi)`: v, or the nearer bound.  Written with two comparisons and no swap,
 # because the caller passing lo > hi is a bug worth seeing rather than silently fixing.
-def clamp(v: int, lo: int, hi: int) -> int {
+pub def clamp(v: int, lo: int, hi: int) -> int {
     if v < lo {
         return lo
     }
@@ -41,16 +41,16 @@ def clamp(v: int, lo: int, hi: int) -> int {
     return v
 }
 
-def is_even(n: int) -> bool {
+pub def is_even(n: int) -> bool {
     return n // 2 * 2 == n
 }
 
-def is_odd(n: int) -> bool {
+pub def is_odd(n: int) -> bool {
     return n // 2 * 2 != n
 }
 
 # -1, 0 or 1: the shape a sort comparator wants, and the reason it is not a bool.
-def sign(n: int) -> int {
+pub def sign(n: int) -> int {
     if n < 0 {
         return 0 - 1
     }
@@ -61,7 +61,7 @@ def sign(n: int) -> int {
 }
 
 # Euclid.  Negative inputs are normalised first, so gcd(-6, 4) is 2 and not -2.
-def gcd(a: int, b: int) -> int {
+pub def gcd(a: int, b: int) -> int {
     mut x: int = abs(a)
     mut y: int = abs(b)
     while y != 0 {
@@ -74,7 +74,7 @@ def gcd(a: int, b: int) -> int {
 
 # 0 when either side is 0: the lcm of 0 and anything is 0, and a division by zero here
 # would be a crash where the answer is known.
-def lcm(a: int, b: int) -> int {
+pub def lcm(a: int, b: int) -> int {
     if a == 0 {
         return 0
     }
@@ -87,7 +87,7 @@ def lcm(a: int, b: int) -> int {
 
 # `n` to the power `e` by squaring.  e < 0 is 0: an integer power with a negative exponent
 # is a fraction, and this library does not return one.
-def pow_int(n: int, e: int) -> int {
+pub def pow_int(n: int, e: int) -> int {
     if e < 0 {
         return 0
     }
@@ -106,7 +106,7 @@ def pow_int(n: int, e: int) -> int {
 
 # `part` as a percentage of `whole`, rounded down.  `whole` of 0 is 0 rather than a crash,
 # and the comment says so because the alternative reading (an error) is also defensible.
-def percent(part: int, whole: int) -> int {
+pub def percent(part: int, whole: int) -> int {
     if whole == 0 {
         return 0
     }

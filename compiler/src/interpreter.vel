@@ -893,8 +893,7 @@ def combine(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
             # drift, and the checked arithmetic above is not involved: joining two
             # strings cannot overflow, and cannot fail.
             set_str(mem, fmem, dst,
-                    intern(concat(interned(mem[l * 4 + 1]),
-                                  interned(mem[r * 4 + 1]))))
+                    intern(f"{interned(mem[l * 4 + 1])}{interned(mem[r * 4 + 1])}"))
             return
         }
         trap(path, vm.line, "this operator does not apply to two strings")
@@ -1215,11 +1214,11 @@ def ev_int_text(n: int) -> str {
         if d == 7 { ch = "7" }
         if d == 8 { ch = "8" }
         if d == 9 { ch = "9" }
-        out = concat(ch, out)
+        out = f"{ch}{out}"
         v = v // 10
     }
     if neg {
-        return concat("-", out)
+        return f"{"-"}{out}"
     }
     return out
 }
@@ -1444,8 +1443,7 @@ def do_builtin(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         arg_cell(mem, fmem, path, vm, argbase, K_STR())
         arg_cell(mem, fmem, path, vm, argbase + 1, K_STR())
         set_str(mem, fmem, dst,
-                intern(concat(interned(mem[argbase * 4 + 1]),
-                              interned(mem[(argbase + 1) * 4 + 1]))))
+                intern(f"{interned(mem[argbase * 4 + 1])}{interned(mem[(argbase + 1) * 4 + 1])}"))
         return
     }
     if b == B_RUN_CMD() {
@@ -2065,7 +2063,7 @@ def narrow_check(mem: Array[int, 3741696], path: str, vm: VM, dstp: int,
         return
     }
     trap(path, vm.line,
-         concat(concat(ck_int_text(v), " does not fit in "), ck_kind_name(k)))
+         f"{ck_int_text(v)}{" does not fit in "}{ck_kind_name(k)}")
 }
 
 def store_name(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
@@ -2778,9 +2776,9 @@ def dbg_component(n: int) -> str {
     mut s: str = dbg_digit(d)
     rest = rest - d * 100
     d = rest // 10
-    s = concat(s, dbg_digit(d))
+    s = f"{s}{dbg_digit(d)}"
     d = rest - d * 10
-    return concat(s, dbg_digit(d))
+    return f"{s}{dbg_digit(d)}"
 }
 
 def dbg_digit(d: int) -> str {
@@ -2797,7 +2795,7 @@ def dbg_digit(d: int) -> str {
 }
 
 def dbg_cmd_path(vm: VM, dir: str) -> str {
-    return concat(concat(dir, "/cmd."), dbg_component(vm.dbg_cur + 1))
+    return f"{dir}{"/cmd."}{dbg_component(vm.dbg_cur + 1)}"
 }
 
 # Blocks until the driver has written the next command file.  There is no sleep

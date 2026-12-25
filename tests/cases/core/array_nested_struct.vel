@@ -9,12 +9,12 @@
 #     2
 #     20
 struct Inner {
-    v: int
+    pub v: int
 }
 
 struct Outer {
-    i: Inner
-    tag: int
+    pub i: Inner
+    pub tag: int
 }
 
 def main() -> None {

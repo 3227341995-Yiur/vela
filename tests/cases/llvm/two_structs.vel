@@ -5,10 +5,10 @@
 # point of keeping both: a gate that only ever asks the arena question would have called
 # the struct side of the back end covered.
 struct Box {
-    n: int
-    m: int
+    pub n: int
+    pub m: int
 
-    def add(mut self: Box, by: int) -> None {
+    pub def add(mut self: Box, by: int) -> None {
         self.n += by
     }
 }

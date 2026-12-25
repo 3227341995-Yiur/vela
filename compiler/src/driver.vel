@@ -90,7 +90,7 @@ def dump_nodes(nd: Array[int, 1310720], n: int) -> None {
 # program is compiled by this path without a line that says so.
 
 def quoted(s: str) -> str {
-    return concat(concat("\"", s), "\"")
+    return f"{"\""}{s}{"\""}"
 }
 
 def find_in(s: str, needle: str) -> int {
@@ -186,7 +186,7 @@ def rstrip_sep(s: str) -> str {
 }
 
 def join(a: str, b: str) -> str {
-    return concat(concat(rstrip_sep(a), "/"), b)
+    return f"{rstrip_sep(a)}{"/"}{b}"
 }
 
 # The separator the path itself already uses, so a joined path reads like a path
@@ -245,7 +245,7 @@ def join_with(a: str, b: str) -> str {
     if len(a) == 0 {
         return b
     }
-    return concat(concat(rstrip_sep(a), sep_of(a)), b)
+    return f"{rstrip_sep(a)}{sep_of(a)}{b}"
 }
 
 # The directory the running compiler lives in.  `arg(0)` is whatever the caller
@@ -277,7 +277,7 @@ def on_windows() -> bool {
 # or the executable name arrives with a stray quote and nothing is found.
 def shell(c: str) -> str {
     if on_windows() {
-        return concat(concat("\"", c), "\"")
+        return f"{"\""}{c}{"\""}"
     }
     return c
 }
@@ -358,9 +358,9 @@ def flat_name(path: str) -> str {
     while i < len(path) {
         c: int = bytes_at(path, i)
         if c == 92 or c == 47 or c == 58 {
-            out = concat(out, "_")
+            out = f"{out}{"_"}"
         } else {
-            out = concat(out, substr(path, i, i + 1))
+            out = f"{out}{substr(path, i, i + 1)}"
         }
         i += 1
     }
@@ -375,20 +375,20 @@ def build_scratch(path: str, ext: str) -> str {
     if len(t) == 0 {
         t = "."
     }
-    d: str = concat(concat(t, "\\vela-build\\"), flat_name(path))
+    d: str = f"{t}{"\\vela-build\\"}{flat_name(path)}"
     if on_windows() {
-        run_command(concat(concat("mkdir ", quoted(d)), " >nul 2>&1"))
+        run_command(f"{"mkdir "}{quoted(d)}{" >nul 2>&1"}")
     } else {
-        run_command(concat("mkdir -p ", quoted(d)))
+        run_command(f"{"mkdir -p "}{quoted(d)}")
     }
-    return concat(d, ext)
+    return f"{d}{ext}"
 }
 
 def write_ll(self: str, path: str, irfile: str) -> None {
-    mut c: str = concat(quoted(self), " emit-llvm ")
-    c = concat(c, quoted(path))
-    c = concat(c, " > ")
-    c = concat(c, quoted(irfile))
+    mut c: str = f"{quoted(self)}{" emit-llvm "}"
+    c = f"{c}{quoted(path)}"
+    c = f"{c}{" > "}"
+    c = f"{c}{quoted(irfile)}"
     if run_command(shell(c)) != 0 {
         panic("build: the LLVM back end refused this program (its reason is above)")
     }
@@ -516,46 +516,46 @@ def find_llvm_rt(rt: str) -> str {    want: str = env("VELA_LLVM_RT")
 # no `.c` file exists anywhere on this path.
 def link_llvm(vcv: str, lld: str, obj: str, rtobj: str, exe: str,
               tag: str, shimobj: str, lvmlib: str) -> int {
-    mut c: str = concat(quoted(lld), " /nologo /subsystem:console /out:")
-    c = concat(c, quoted(exe))
-    c = concat(c, " ")
-    c = concat(c, quoted(obj))
-    c = concat(c, " ")
-    c = concat(c, quoted(rtobj))
+    mut c: str = f"{quoted(lld)}{" /nologo /subsystem:console /out:"}"
+    c = f"{c}{quoted(exe)}"
+    c = f"{c}{" "}"
+    c = f"{c}{quoted(obj)}"
+    c = f"{c}{" "}"
+    c = f"{c}{quoted(rtobj)}"
     # The two inputs a program that calls the shim needs and nobody else does.  Empty
     # strings mean "this program does not call the shim", and then the command is
     # character for character what it always was -- which matters: a program that does
     # not need the shim must not pay for it, and that is a claim about this line.
     if len(shimobj) > 0 {
-        c = concat(c, " ")
-        c = concat(c, quoted(shimobj))
+        c = f"{c}{" "}"
+        c = f"{c}{quoted(shimobj)}"
     }
     if len(lvmlib) > 0 {
-        c = concat(c, " ")
-        c = concat(c, quoted(lvmlib))
+        c = f"{c}{" "}"
+        c = f"{c}{quoted(lvmlib)}"
     }
     # the operating system's desktop entry points (import libraries: nothing is
     # imported unless a symbol in them is referenced)
     if on_windows() {
-        c = concat(c, " user32.lib gdi32.lib winmm.lib ws2_32.lib")
+        c = f"{c}{" user32.lib gdi32.lib winmm.lib ws2_32.lib"}"
     }
-    log: str = concat(tag, "_lld_cmd.txt")
+    log: str = f"{tag}{"_lld_cmd.txt"}"
     warn_str("vela: link: ")
     warn_str(c)
     warn_nl()
-    if not write_text(log, concat(c, "\n")) {
+    if not write_text(log, f"{c}{"\n"}") {
         warn_str("vela: link: could not write the link log ")
         warn_str(log)
         warn_nl()
     }
-    bat: str = concat(tag, "_lld.bat")
+    bat: str = f"{tag}{"_lld.bat"}"
     mut text: str = "@echo off\r\n"
     if len(vcv) > 0 {
-        text = concat(text, concat(concat("call ", quoted(vcv)), " >nul 2>&1\r\n"))
+        text = f"{text}{"call "}{quoted(vcv)}{" >nul 2>&1\r\n"}"
     }
-    text = concat(text, "set VSLANG=1033\r\n")
-    text = concat(text, c)
-    text = concat(text, "\r\n")
+    text = f"{text}{"set VSLANG=1033\r\n"}"
+    text = f"{text}{c}"
+    text = f"{text}{"\r\n"}"
     if not write_text(bat, text) {
         return run_command(shell(c))
     }
@@ -566,7 +566,7 @@ def link_llvm(vcv: str, lld: str, obj: str, rtobj: str, exe: str,
 def do_build_llvm(self: str, path: str, rt: str, nd: Array[int, 1310720],
                   ty: Array[int, 262144], flt: Array[float, 262144], src: str,
                   mut mem: Array[int, 3741696], mut vm: VM) -> None {
-    exe: str = concat(strip_vel(path), ".exe")
+    exe: str = f"{strip_vel(path)}{".exe"}"
     # both intermediates go to the scratch directory, and their names carry the
     # whole source *path* flattened, so two builds of the same file name in two
     # directories cannot share a file (the C back end learned this the same way)
@@ -576,9 +576,9 @@ def do_build_llvm(self: str, path: str, rt: str, nd: Array[int, 1310720],
     # language, so "the file exists" only proves freshness if nothing was there
     # before
     if on_windows() {
-        run_command(concat(concat("del /q ", quoted(exe)), " >nul 2>&1"))
+        run_command(f"{"del /q "}{quoted(exe)}{" >nul 2>&1"}")
     } else {
-        run_command(concat(concat("rm -f ", quoted(exe)), " >nul 2>&1"))
+        run_command(f"{"rm -f "}{quoted(exe)}{" >nul 2>&1"}")
     }
     # 1. the module, built and verified inside this process, written as a COFF
     #    object.  This is where a program the back end cannot compile yet is
@@ -743,12 +743,12 @@ def cycle_text(mem: Array[int, 3741696], from: int, name: int) -> str {
     mut n: int = mem[MEM_LSTK()]
     while i < n {
         if i > from {
-            s = concat(s, " -> ")
+            s = f"{s}{" -> "}"
         }
-        s = concat(s, interned(mem[MEM_LSTK() + 1 + i]))
+        s = f"{s}{interned(mem[MEM_LSTK() + 1 + i])}"
         i += 1
     }
-    return concat(concat(s, " -> "), interned(name))
+    return f"{s}{" -> "}{interned(name)}"
 }
 
 def decl_owner(mem: Array[int, 3741696], name: int) -> int {
@@ -785,13 +785,96 @@ def rename_refs(mut nd: Array[int, 1310720], first: int, last: int, old: int,
     }
 }
 
-def decl_record(mut mem: Array[int, 3741696], name: int, file: int) -> None {    mut i: int = mem[MEM_LDECL()]
+def rename_params(mut nd: Array[int, 1310720], first: int, last: int,
+                  old: int, fresh: int) -> None {
+    mut i: int = first
+    while i < last {
+        if nd_kind(nd, i) == 2 {
+            mut p: int = nd[i * 10 + 3]
+            while p > 0 {
+                if nd[p * 10 + 1] == old {
+                    nd[p * 10 + 1] = fresh
+                }
+                p = nd[p * 10 + 7]
+            }
+        }
+        i += 1
+    }
+}
+
+def rename_arm_refs(mut nd: Array[int, 1310720], first: int, last: int,
+                    old: int, fresh: int) -> None {
+    mut i: int = first
+    while i < last {
+        if nd_kind(nd, i) == 38 {
+            if nd[i * 10 + 1] == old {
+                nd[i * 10 + 1] = fresh
+            }
+        }
+        i += 1
+    }
+}
+
+def rename_ty(mut ty: Array[int, 262144], first: int, last: int, old: int,
+              fresh: int) -> None {
+    mut i: int = first
+    while i < last {
+        if interned(ty[i * 4 + 1]) == "fn" {
+            i = i + 1 + ty[i * 4 + 3]
+            continue
+        }
+        if ty[i * 4 + 1] == old {
+            ty[i * 4 + 1] = fresh
+        }
+        i += 1
+    }
+}
+
+def decl_record(mut mem: Array[int, 3741696], name: int, file: int, kind: int,
+                exported: int) -> None {
+    mut i: int = mem[MEM_LDECL()]
     if i >= LDECL_MAX() {
         panic("vela: compiler: too many top-level names to check")
     }
     mem[MEM_LDECL() + 1 + i * 2] = name
     mem[MEM_LDECL() + 2 + i * 2] = file
+    mem[MEM_LPUB() + 1 + i] = kind * 2 + exported
     mem[MEM_LDECL()] = i + 1
+}
+
+def decl_pub(mem: Array[int, 3741696], name: int) -> bool {
+    mut i: int = 0
+    mut n: int = mem[MEM_LDECL()]
+    while i < n {
+        if mem[MEM_LDECL() + 1 + i * 2] == name {
+            return (mem[MEM_LPUB() + 1 + i] & 1) != 0
+        }
+        i += 1
+    }
+    return False
+}
+
+def decl_kind(mem: Array[int, 3741696], name: int) -> int {
+    mut i: int = 0
+    mut n: int = mem[MEM_LDECL()]
+    while i < n {
+        if mem[MEM_LDECL() + 1 + i * 2] == name {
+            return mem[MEM_LPUB() + 1 + i] >> 1
+        }
+        i += 1
+    }
+    return 0
+}
+
+def decl_kind_name(mem: Array[int, 3741696], name: int) -> str {
+    k: int = decl_kind(mem, name)
+    if k == 4 or k == 35 {
+        return "type"
+    }
+    if k == 36 {
+        return "variant"
+    }
+    return "function"
 }
 
 # A top-level declaration's name, once.  A name declared by *another file* is
@@ -811,15 +894,19 @@ def note_decl(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
     owner: int = decl_owner(mem, name)
     if owner >= 0 {
         if owner != file {
-            mut msg: str = concat("duplicate definition of '", interned(name))
-            msg = concat(msg, "' -- also declared in '")
-            msg = concat(msg, src_path(mem, owner))
-            msg = concat(msg, "'")
+            mut msg: str = f"{"duplicate definition of '"}{interned(name)}"
+            msg = f"{msg}{"' -- also declared in '"}"
+            msg = f"{msg}{src_path(mem, owner)}"
+            msg = f"{msg}{"'"}"
             load_fail(path, nd_line(nd, s), msg)
         }
         return
     }
-    decl_record(mem, name, file)
+    mut exported: int = 0
+    if (nd[s * 10 + 6] & 32) != 0 {
+        exported = 1
+    }
+    decl_record(mem, name, file, nd_kind(nd, s), exported)
 }
 
 def is_abs_path(p: str) -> bool {
@@ -874,7 +961,7 @@ def module_in(dir: str, rel: str) -> str {
     if len(dir) <= 0 {
         return ""
     }
-    cand: str = join_with(dir, concat(rel, ".vel"))
+    cand: str = join_with(dir, f"{rel}{".vel"}")
     if len(read_text(cand)) > 0 {
         return cand
     }
@@ -895,7 +982,7 @@ def module_rel(name: str) -> str {
             rel = join_with(rel, comp)
             comp = ""
         } else {
-            comp = concat(comp, c)
+            comp = f"{comp}{c}"
         }
         i += 1
     }
@@ -962,7 +1049,7 @@ def alias_name(name: str, alias: str) -> str {
         if c == "." {
             return first
         }
-        first = concat(first, c)
+        first = f"{first}{c}"
         i += 1
     }
     return first
@@ -979,7 +1066,7 @@ def alias_name(name: str, alias: str) -> str {
 # is the next step; the syntax and the call shape are this one's.
 def bind_alias(mut nd: Array[int, 1310720], mem: Array[int, 3741696],
                path: str, alias: int,
-               from: int, to: int) -> None {
+               from: int, to: int, target: int) -> None {
     # Descending: the outermost member of `vela.io.read` is the node created last, and
     # rewriting it first is what collapses the whole chain, leaving the inner nodes
     # orphaned rather than half-rewritten into `attr(name=read, name=read)`.
@@ -1006,35 +1093,21 @@ def bind_alias(mut nd: Array[int, 1310720], mem: Array[int, 3741696],
                 }
             }
             if root_ok == 1 {
-                # Two modules may declare one name: the loader renames the loser to
-                # `name$<file>`, so `alias.name` is ambiguous and folding it to the plain
-                # name silently calls whichever file kept it.  That was measured:
-                # `same_a.same(1)` answered with the *root's* `same`.  Until the alias can
-                # carry its module through to the resolver, the ambiguous spelling is
-                # refused -- a wrong answer is the one outcome worth trading for a refusal.
                 mn: int = nd[n * 10 + 2]
-                mut amb: int = 0
-                mut k: int = 1
-                while k < src_count(mem) {
-                    mh: int = intern(concat(concat(interned(mn), "$"), ck_int_text(k)))
-                    if decl_owner(mem, mh) >= 0 {
-                        amb = 1
-                        k = src_count(mem)
-                    } else {
-                        k += 1
+                cand: int = intern(f"{interned(mn)}${target}")
+                if decl_owner(mem, cand) >= 0 {
+                    if not decl_pub(mem, cand) {
+                        what: str = decl_kind_name(mem, cand)
+                        load_fail(path, nd_line(nd, n),
+                                  f"cannot access private {what} '{interned(mn)}': it is not exported by the imported module")
                     }
-                }
-                if amb == 1 {
-                    mut msg: str = concat("`", interned(alias))
-                    msg = concat(msg, ".")
-                    msg = concat(msg, interned(mn))
-                    msg = concat(msg, "`: more than one module declares '")
-                    msg = concat(msg, interned(mn))
-                    msg = concat(msg, "', and the module-qualified spelling cannot say which one yet -- rename one of them, or call it unqualified")
-                    load_fail(path, nd_line(nd, n), msg)
+                    nd[n * 10 + 1] = cand
+                } else {
+                    # Struct and enum names are not namespaced yet; a qualified type
+                    # path still lands on the global type spelling.
+                    nd[n * 10 + 1] = mn
                 }
                 nd[n * 10] = 25
-                nd[n * 10 + 1] = nd[n * 10 + 2]
                 nd[n * 10 + 2] = 0
                 nd[n * 10 + 3] = 0
             }
@@ -1051,12 +1124,12 @@ def refuse_multifile(mem: Array[int, 3741696], path: str, mode: str) -> None {
     if mem[MEM_SRCS()] <= 1 {
         return
     }
-    mut msg: str = concat("`", mode)
-    msg = concat(msg, "` takes one file, and '")
-    msg = concat(msg, path)
-    msg = concat(msg, "' imports '")
-    msg = concat(msg, src_path(mem, 1))
-    msg = concat(msg, "' (MODULES_PLAN.md D8: the C and LLVM back ends learn in steps 3 and 4)")
+    mut msg: str = f"{"`"}{mode}"
+    msg = f"{msg}{"` takes one file, and '"}"
+    msg = f"{msg}{path}"
+    msg = f"{msg}{"' imports '"}"
+    msg = f"{msg}{src_path(mem, 1)}"
+    msg = f"{msg}{"' (MODULES_PLAN.md D8: the C and LLVM back ends learn in steps 3 and 4)"}"
     load_fail(path, 1, msg)
 }
 
@@ -1071,11 +1144,11 @@ def encode_sources(mem: Array[int, 3741696]) -> str {
     mut n: int = mem[MEM_SRCS()]
     while i < n {
         if i > 0 {
-            s = concat(s, "\n")
+            s = f"{s}{"\n"}"
         }
-        s = concat(s, ck_int_text(mem[MEM_SRCS() + 1 + i * 2]))
-        s = concat(s, "\t")
-        s = concat(s, interned(mem[MEM_SRCS() + 2 + i * 2]))
+        s = f"{s}{ck_int_text(mem[MEM_SRCS() + 1 + i * 2])}"
+        s = f"{s}{"\t"}"
+        s = f"{s}{interned(mem[MEM_SRCS() + 2 + i * 2])}"
         i += 1
     }
     return s
@@ -1111,7 +1184,7 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
     # address the right bytes.  Measured: before this, an imported file's `str`
     # printed as `str ""` in `vm.exe parse` and reached `print` as "".
     mut at: int = len(ld.all)
-    ld.all = concat(ld.all, src)
+    ld.all = f"{ld.all}{src}"
     lex(src, tk, tkf, cx)
     if cx.err == 1 {
         panic("the front end stopped after an error")
@@ -1123,10 +1196,12 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
     }
 
     cx.ti = start
+    mut ty0: int = cx.sp
     mut m: int = parse_module(src, tk, tkf, nd, ty, flt, cx)
     if cx.err == 1 {
         panic("the front end stopped after an error")
     }
+    mut ty1: int = cx.sp
 
     # This file's own nodes are `ni0 .. cx.ni`, and the literals among them are moved
     # onto the buffer **here**, before the import pass walks them -- while the range is
@@ -1163,10 +1238,10 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
         if nd_kind(nd, s) == 2 {
             if nd[s * 10 + 1] == intern("main") {
                 if depth > 0 {
-                    mut msg: str = concat("a second `main` in '", path)
-                    msg = concat(msg, "': the program's `main` belongs to '")
-                    msg = concat(msg, src_path(mem, 0))
-                    msg = concat(msg, "' (MODULES_PLAN.md D5)")
+                    mut msg: str = f"{"a second `main` in '"}{path}"
+                    msg = f"{msg}{"': the program's `main` belongs to '"}"
+                    msg = f"{msg}{src_path(mem, 0)}"
+                    msg = f"{msg}{"' (MODULES_PLAN.md D5)"}"
                     load_fail(path, nd_line(nd, s), msg)
                 }
             }
@@ -1204,13 +1279,13 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
             at: int = stack_at(mem, tname)
             if at >= 0 {
                 load_fail(path, nd_line(nd, s),
-                          concat("import cycle: ", cycle_text(mem, at, tname)))
+                          f"{"import cycle: "}{cycle_text(mem, at, tname)}")
             }
             if loaded_before(mem, tname) < 0 {
                 text: str = read_text(target)
                 if len(text) == 0 {
-                    mut msg: str = concat("no module at '", target)
-                    msg = concat(msg, "' -- the path is read relative to the file it is written in")
+                    mut msg: str = f"{"no module at '"}{target}"
+                    msg = f"{msg}{"' -- the path is read relative to the file it is written in"}"
                     load_fail(path, nd_line(nd, s), msg)
                 }
                 stack_push(mem, tname)
@@ -1218,13 +1293,112 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
                           tk, tkf, nd, ty, flt, cx, mem, ld)
                 stack_pop(mem)
             }
-            # `import vela.io as io` binds `io`, and `import vela.io` binds the last
-            # component (`io`), the way Python does.  A reference written `io.read(...)`
-            # is the imported `read`, so the member node becomes a plain name here --
-            # once, over this file's own nodes, before anything downstream sees them.
-            bind_alias(nd, mem, path, intern(alias_name(lit, alias)), ni0, mine_end)
+            fi: int = loaded_before(mem, tname)
+            nd[s * 10 + 9] = fi
+            # `from M import x` is resolved after this file's own functions are
+            # renamed.  A plain `import M as m` binds only the qualified spelling.
+            if nd[s * 10 + 8] <= 0 {
+                bind_alias(nd, mem, path, intern(alias_name(lit, alias)),
+                           ni0, mine_end, fi)
+            }
         }
         s = nd[s * 10 + 7]
+    }
+
+    # Qualified type annotations keep their complete dotted spelling in the
+    # parser now; resolve the qualifier to the imported module's target file and
+    # replace the annotation's base name with that module's unique type name.
+    # This runs after imports are loaded and before their spans are shifted.
+    mut qt: int = ty0
+    while qt < ty1 {
+        tn: int = ty[qt * 4 + 1]
+        ts: str = interned(tn)
+        if ts == "fn" {
+            qt = qt + 1 + ty[qt * 4 + 3]
+            continue
+        }
+        dot: int = find_in(ts, ".")
+        if dot > 0 {
+            alias_s: str = substr(ts, 0, dot)
+            member: str = substr(ts, dot + 1, len(ts))
+            mut imp: int = m * 10 + 1
+            while imp >= 0 {
+                if nd_kind(nd, imp) == 40 and nd[imp * 10 + 8] == 0 {
+                    lit: str = substr(src, nd[imp * 10 + 1],
+                                      nd[imp * 10 + 1] + nd[imp * 10 + 2])
+                    mut alias2: str = ""
+                    if nd[imp * 10 + 4] > 0 {
+                        alias2 = substr(src, nd[imp * 10 + 3],
+                                       nd[imp * 10 + 3] + nd[imp * 10 + 4])
+                    }
+                    if alias_name(lit, alias2) == alias_s {
+                        fi2: int = nd[imp * 10 + 9]
+                        candt: int = intern(f"{member}${fi2}")
+                        if decl_owner(mem, candt) >= 0 {
+                            if not decl_pub(mem, candt) {
+                                load_fail(path, nd_line(nd, imp),
+                                          f"cannot access private type '{member}': it is not exported by the imported module")
+                            }
+                            ty[qt * 4 + 1] = candt
+                        }
+                        imp = -1
+                    }
+                }
+                if imp >= 0 {
+                    imp = nd[imp * 10 + 7]
+                }
+            }
+        }
+        qt += 1
+    }
+
+    # `alias.Variant(...)` in a match pattern: the parser keeps the dotted
+    # spelling in the arm's pattern handle.  Imports are loaded and their
+    # qualified targets are recorded now, before literal offsets move, so the
+    # alias can be resolved to `Variant$<target file>` exactly like a name
+    # expression.  (A `from M import Variant` binding is already renamed by the
+    # from-import pass later.)
+    mut varm: int = ni0
+    while varm < ni1 {
+        if nd_kind(nd, varm) == 38 {
+            vpat: int = nd[varm * 10 + 1]
+            if vpat >= 0 {
+                vpts: str = interned(vpat)
+                vdot: int = find_in(vpts, ".")
+                if vdot > 0 {
+                    vas: str = substr(vpts, 0, vdot)
+                    vmem: str = substr(vpts, vdot + 1, len(vpts))
+                    mut vimp: int = m * 10 + 1
+                    while vimp >= 0 {
+                        if nd_kind(nd, vimp) == 40 and nd[vimp * 10 + 8] == 0 {
+                            vlit: str = substr(src, nd[vimp * 10 + 1],
+                                               nd[vimp * 10 + 1] + nd[vimp * 10 + 2])
+                            mut valias: str = ""
+                            if nd[vimp * 10 + 4] > 0 {
+                                valias = substr(src, nd[vimp * 10 + 3],
+                                                nd[vimp * 10 + 3] + nd[vimp * 10 + 4])
+                            }
+                            if alias_name(vlit, valias) == vas {
+                                vfi: int = nd[vimp * 10 + 9]
+                                vcand: int = intern(f"{vmem}${vfi}")
+                                if decl_owner(mem, vcand) >= 0 {
+                                    if not decl_pub(mem, vcand) {
+                                        load_fail(path, nd_line(nd, varm),
+                                                  f"cannot access private {decl_kind_name(mem, vcand)} '{vmem}': it is not exported by the imported module")
+                                    }
+                                    nd[varm * 10 + 1] = vcand
+                                }
+                                vimp = -1
+                            }
+                        }
+                        if vimp >= 0 {
+                            vimp = nd[vimp * 10 + 7]
+                        }
+                    }
+                }
+            }
+        }
+        varm += 1
     }
 
     # every literal in this file now addresses the buffer instead of this file's own
@@ -1241,44 +1415,25 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
         }
     }
 
-    # ------------------------------------------- two files may name one function
-    #
-    # Until this pass, a top-level name belonged to the *program*: a second file that
-    # declared `helper` was refused ("duplicate definition of 'helper' -- also declared
-    # in ..."), and that is the one thing a library cannot live with -- `library/std/src/io/mod.vel`
-    # and `library/std/src/fs/mod.vel` both wanting an `open` is not a mistake, it is two modules.
-    #
-    # So a **function** whose name is already taken by another file is renamed here,
-    # before anything downstream sees it: `helper` becomes `helper$<file>`, and the
-    # suffix is the loader's own file index, so two modules cannot collide by
-    # construction.  A name is the handle the resolver will look up, and every
-    # reference in *this* file is rewritten with it (`rename_refs`), so each module
-    # keeps calling its own.
-    #
-    # What this deliberately does not do, and the refusal it keeps:
-    #
-    #   * `struct` and `enum` names are not renamed.  Their names are already in the
-    #     type table by the time this pass runs (`add_struct`/`add_enum_names` read
-    #     them from the AST during resolve), and a rename would have to rewrite type
-    #     records, layout rows and every annotation -- a different, larger pass.  Two
-    #     files declaring one struct are still refused by name.
-    #   * an `extern c` declaration is never renamed: its name *is* the C symbol.
-    #   * `main` is never renamed: it is how the entry point is found.
-    #
-    # The suffix is `$<index>`, not the path, because the name becomes a C identifier
-    # (`vl_` + the interned text): a path would put `/` and `.` in a symbol name.
+    # Every top-level function in a multi-file program is private to its module by
+    # construction: the loader gives it `name$<file>` and rewrites every reference
+    # in the same file.  Import bindings above were already rewritten to the target
+    # module's unique name.  `main` stays plain; extern c declarations have no body
+    # and are not renamed.  Struct/enum names are still a global type table: that is
+    # the next visibility slice, not something this pass pretends to have done.
     s = nd[m * 10 + 1]
     while s >= 0 {
-        if nd_kind(nd, s) == 2 {
-            if nd[s * 10 + 8] >= 0 {
+        kd: int = nd_kind(nd, s)
+        if kd == 2 or kd == 4 or kd == 35 {
+            if (kd != 2) or nd[s * 10 + 8] >= 0 {
                 old: int = nd[s * 10 + 1]
-                owner: int = decl_owner(mem, old)
-                if owner >= 0 and owner != file {
-                    if interned(old) != "main" {
-                        fresh: int = intern(concat(concat(interned(old), "$"),
-                                                   ck_int_text(file)))
-                        nd[s * 10 + 1] = fresh
-                        rename_refs(nd, ni0, ni1, old, fresh)
+                if interned(old) != "main" and (file > 0 or src_count(mem) > 1) {
+                    fresh: int = intern(f"{interned(old)}${file}")
+                    nd[s * 10 + 1] = fresh
+                    rename_refs(nd, ni0, ni1, old, fresh)
+                    rename_params(nd, ni0, ni1, old, fresh)
+                    if kd == 4 or kd == 35 {
+                        rename_ty(ty, ty0, ty1, old, fresh)
                     }
                 }
             }
@@ -1286,16 +1441,69 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
         s = nd[s * 10 + 7]
     }
 
-    # `from m import area as a`: rewrite this file's references to `a` into the module's own
-    # `area`, after the rename pass above so a name it rewrote is the name this lands on.
-    # The pair was recorded by the parser on the import node's slot 8 (kind 45: +1 the
-    # imported name, +2 the local one).
+    # Enum variants are namespaced like functions and types.  An enum's
+    # declaration node owns its variants in the parser; its kind is the module,
+    # not a flat program-global spelling.  Every variant gets `name$<file>` and
+    # both expression references and match-arm patterns are rewritten in this
+    # file.  The variant is also entered in the loader's declaration table with
+    # kind 36 and the enum's own public bit, so `from M import Variant` and
+    # `alias.Variant` go through the same private/exported check as every other
+    # module item.
+    if file > 0 or src_count(mem) > 1 {
+        s = nd[m * 10 + 1]
+        while s >= 0 {
+            if nd_kind(nd, s) == 35 {
+                mut enumpub: int = 0
+                if (nd[s * 10 + 6] & 32) != 0 {
+                    enumpub = 1
+                }
+                mut v: int = nd[s * 10 + 2]
+                while v > 0 {
+                    vo: int = nd[v * 10 + 1]
+                    vf: int = intern(f"{interned(vo)}${file}")
+                    nd[v * 10 + 1] = vf
+                    rename_refs(nd, ni0, ni1, vo, vf)
+                    rename_params(nd, ni0, ni1, vo, vf)
+                    rename_arm_refs(nd, ni0, ni1, vo, vf)
+                    decl_record(mem, vf, file, 36, enumpub)
+                    v = nd[v * 10 + 7]
+                }
+            }
+            s = nd[s * 10 + 7]
+        }
+    }
+
+    # `from m import area as a`: rewrite this file's references to `a` into the
+    # target module's unique function name (or its global type spelling when the
+    # imported item is not a function).  Slot 9 recorded the target file index.
     s = nd[m * 10 + 1]
     while s >= 0 {
         if nd_kind(nd, s) == 40 {
             if nd[s * 10 + 8] > 0 {
-                pr: int = nd[s * 10 + 8]
-                rename_refs(nd, ni0, ni1, nd[pr * 10 + 2], nd[pr * 10 + 1])
+                mut pr: int = nd[s * 10 + 8]
+                while pr > 0 {
+                    orig_import: int = nd[pr * 10 + 1]
+                    local_name: int = nd[pr * 10 + 2]
+                    mut imported: int = nd[pr * 10 + 1]
+                    tf: int = nd[s * 10 + 9]
+                    cand2: int = intern(f"{interned(imported)}${tf}")
+                    if decl_owner(mem, cand2) >= 0 {
+                        if not decl_pub(mem, cand2) {
+                            what2: str = decl_kind_name(mem, cand2)
+                            load_fail(path, nd_line(nd, s),
+                                      f"cannot import private {what2} '{interned(imported)}': it is not exported by the imported module")
+                        }
+                        imported = cand2
+                    }
+                    rename_refs(nd, ni0, ni1, local_name, imported)
+                    rename_params(nd, ni0, ni1, local_name, imported)
+                    rename_arm_refs(nd, ni0, ni1, local_name, imported)
+                    if decl_owner(mem, cand2) >= 0 {
+                        rename_ty(ty, ty0, ty1, orig_import, imported)
+                        rename_ty(ty, ty0, ty1, local_name, imported)
+                    }
+                    pr = nd[pr * 10 + 7]
+                }
             }
         }
         s = nd[s * 10 + 7]
@@ -1348,7 +1556,7 @@ def main() -> None {
     mut nd: Array[int, 1310720]
     mut ty: Array[int, 262144]
     mut flt: Array[float, 262144]
-    mut cx: Ctx = Ctx(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0)
+    mut cx: Ctx = Ctx(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0)
     # the arena is allocated here rather than inside each mode, because the
     # loader's tables live in it (vm_state.vel MEM_SRCS/MEM_LDECL/MEM_LSTK) and
     # the stages that print locations read them from there

@@ -3,10 +3,10 @@ import std.net as net
 def show(r: net.Ipv4ParseResult) -> str {
     mut out: str = ""
     match r {
-        Parsed(value) {
+        net.Parsed(value) {
             out = f"parsed {value} text={net.format_ipv4(value)}"
         }
-        Invalid(reason) {
+        net.Invalid(reason) {
             out = f"invalid {reason}"
         }
     }

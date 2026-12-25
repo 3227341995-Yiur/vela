@@ -1,0 +1,2 @@
+vela: type error: cannot import private function 'helper': it is not exported by the imported module
+  at tests/cases/core/modules/visibility_from_private.vel:1

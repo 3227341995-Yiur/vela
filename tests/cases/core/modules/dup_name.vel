@@ -17,7 +17,7 @@
 #     6
 import helper
 
-def twice(x: int) -> int {
+pub def twice(x: int) -> int {
     return x * 3
 }
 

@@ -4,5 +4,5 @@
 import greeting
 
 def main() -> None {
-    print(greeting())
+    print(greeting.greeting())
 }

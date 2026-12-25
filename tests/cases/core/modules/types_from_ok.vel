@@ -1,0 +1,6 @@
+from types_a import Box
+
+def main() -> None {
+    x: Box = Box(3)
+    print(x.v)
+}

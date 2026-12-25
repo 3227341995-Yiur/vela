@@ -1,0 +1,6 @@
+from visibility_lib import Secret
+
+def main() -> None {
+    x: Secret = Secret(1)
+    print(x.n)
+}

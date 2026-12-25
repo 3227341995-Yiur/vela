@@ -25,7 +25,7 @@ extern c def vela_llvm_file_remove(path: str) -> int
 extern c def vela_llvm_file_rename(from: str, to: str) -> int
 
 # The whole listing as text, one name per line, `.` and `..` left out.
-def listing(path: str) -> str {
+pub def listing(path: str) -> str {
     scratch: str = "tests/.work/.vela_listing.txt"
     quoted: str = f"\"{path}\""
     cmd: str = f"cmd /c dir /b /a {quoted} > {scratch}"
@@ -42,7 +42,7 @@ def listing(path: str) -> str {
 # A directory that does not open answers 0, which is also what an empty one answers --
 # `read_file`'s rule for one file, kept for one directory: the runtime cannot tell
 # "missing" from "empty", so this module does not pretend it can.
-def names_of(path: str, mut out: Array[str, 64]) -> int {
+pub def names_of(path: str, mut out: Array[str, 64]) -> int {
     text: str = listing(path)
     if len(text) == 0 {
         return 0
@@ -59,7 +59,7 @@ def names_of(path: str, mut out: Array[str, 64]) -> int {
 }
 
 # How many entries the directory holds.
-def count(path: str) -> int {
+pub def count(path: str) -> int {
     mut buf: Array[str, 64]
     return names_of(path, buf)
 }
@@ -68,7 +68,7 @@ def count(path: str) -> int {
 # listing is a set of lines and a substring search wrapped in newlines is exactly that
 # question, while reading an element of the caller's array here would mean trusting a
 # slot nobody promised to fill.
-def contains(dir: str, name: str) -> bool {
+pub def contains(dir: str, name: str) -> bool {
     text: str = listing(dir)
     if len(text) == 0 {
         return False
@@ -80,12 +80,12 @@ def contains(dir: str, name: str) -> bool {
 
 # Removes a file, or an empty directory.  False when the name is not there or the
 # directory is not empty -- never a silent success.
-def remove(path: str) -> bool {
+pub def remove(path: str) -> bool {
     return vela_llvm_file_remove(path) != 0
 }
 
 # Renames or moves a name inside one filesystem.  False when the destination exists: a
 # rename that silently replaced a file would be data loss with a friendly return value.
-def rename(from: str, to: str) -> bool {
+pub def rename(from: str, to: str) -> bool {
     return vela_llvm_file_rename(from, to) != 0
 }

@@ -28,42 +28,42 @@ extern c def vela_cpu_count() -> int
 # Start `entry` on a new thread, with `arg` as its argument.  The value handed across
 # is an `int` because that is what the runtime's trampoline carries -- a thread entry
 # takes exactly one word, and a program that needs more puts it behind an address.
-def spawn(entry: (int) -> None, arg: int) -> int {
+pub def spawn(entry: (int) -> None, arg: int) -> int {
     return vela_thread_spawn(entry, arg)
 }
 
-def join(handle: int) -> bool {
+pub def join(handle: int) -> bool {
     return vela_thread_join(handle) != 0
 }
 
 # How many threads the machine can run at once: the number a pool sizes itself by.
-def cpus() -> int {
+pub def cpus() -> int {
     return vela_cpu_count()
 }
 
 # A lock is an opaque handle.  0 means the OS could not make one, and every function
 # below answers False for it rather than trapping: a program that cannot lock cannot
 # safely continue, and it is the caller that knows what to do about that.
-def lock_new() -> int {
+pub def lock_new() -> int {
     return vela_lock_new()
 }
 
-def lock_enter(l: int) -> bool {
+pub def lock_enter(l: int) -> bool {
     return vela_lock_enter(l) != 0
 }
 
-def lock_leave(l: int) -> bool {
+pub def lock_leave(l: int) -> bool {
     return vela_lock_leave(l) != 0
 }
 
-def lock_free(l: int) -> bool {
+pub def lock_free(l: int) -> bool {
     return vela_lock_free(l) != 0
 }
 
 # `enter`, run the block, `leave` -- the shape every caller wants, and the reason
 # `defer` exists.  A panic inside `body` still releases the lock, because the cleanup
 # runs on the way out of the function that took it.
-def locked(l: int, body: () -> None) -> bool {
+pub def locked(l: int, body: () -> None) -> bool {
     if not lock_enter(l) {
         return False
     }

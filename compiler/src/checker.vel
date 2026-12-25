@@ -55,7 +55,7 @@ def ck_safety(path: str, line: int, msg: str) -> None {
 # "': it was declared immutable")` �?so the name lands *between* them and the
 # helper never has to guess which of the two was meant.
 def ck_quoted(prefix: str, name: int, suffix: str) -> str {
-    return concat(concat(prefix, interned(name)), suffix)
+    return f"{prefix}{interned(name)}{suffix}"
 }
 
 # The spelling stage 0 puts in its messages: `Array[int, 4]`, `Array[float, 8]`.
@@ -107,19 +107,19 @@ def ck_int_text(v: int) -> str {
     while n > 0 {
         d: int = n % 10
         n = n // 10
-        digits = concat(substr("0123456789", d, d + 1), digits)
+        digits = f"{substr("0123456789", d, d + 1)}{digits}"
     }
     if neg {
-        return concat("-", digits)
+        return f"{"-"}{digits}"
     }
     return digits
 }
 
 def ck_spell_array(ck: int) -> str {
-    mut s: str = concat("Array[", ck_elem_name(elem_kind_of(unpack_kind(ck))))
-    s = concat(s, ", ")
-    s = concat(s, ck_int_text(unpack_len(ck)))
-    return concat(s, "]")
+    mut s: str = f"{"Array["}{ck_elem_name(elem_kind_of(unpack_kind(ck)))}"
+    s = f"{s}{", "}"
+    s = f"{s}{ck_int_text(unpack_len(ck))}"
+    return f"{s}{"]"}"
 }
 
 def ck_spell_ck(ck: int) -> str {
@@ -518,18 +518,18 @@ def ck_op_text(op: int) -> str {
 # operator's own spelling is composed by the caller, because stage 0 puts it in
 # two places: sometimes as `operator '+'` and sometimes as `'/' is ...`.
 def ck_op_msg(pre: str, mid: str, lt: int, rt: int) -> str {
-    mut m: str = concat(pre, mid)
-    m = concat(m, ck_spell_ck(lt))
-    m = concat(m, " and ")
-    return concat(m, ck_spell_ck(rt))
+    mut m: str = f"{pre}{mid}"
+    m = f"{m}{ck_spell_ck(lt)}"
+    m = f"{m}{" and "}"
+    return f"{m}{ck_spell_ck(rt)}"
 }
 
 def ck_op_pre(op: int) -> str {
-    return concat(concat("operator '", ck_op_text(op)), "'")
+    return f"{"operator '"}{ck_op_text(op)}{"'"}"
 }
 
 def ck_op_quoted(op: int) -> str {
-    return concat(concat("'", ck_op_text(op)), "'")
+    return f"{"'"}{ck_op_text(op)}{"'"}"
 }
 
 # `_arith_result` (checker.py:1308-1356), the table that makes "no implicit
@@ -836,8 +836,7 @@ def ck_binop(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
 # rest of this pass makes.
 
 def ck_unop_msg(op: int, t: int) -> str {
-    return concat(concat(ck_op_pre(op), " cannot be applied to "),
-                  ck_spell_ck(t))
+    return f"{ck_op_pre(op)}{" cannot be applied to "}{ck_spell_ck(t)}"
 }
 
 # Kind 28.  `not` (keyword 15) takes a bool, `~` (32) takes an integer, and `-`/`+`
@@ -1047,12 +1046,24 @@ def ck_recv_ck(nd: Array[int, 1310720], mem: Array[int, 3741696], vm: VM,
     return 0
 }
 
+def ck_public_name(name: int) -> str {
+    s: str = interned(name)
+    mut i: int = len(s) - 1
+    while i >= 0 and bytes_at(s, i) >= 48 and bytes_at(s, i) <= 57 {
+        i -= 1
+    }
+    if i >= 0 and bytes_at(s, i) == 36 {
+        return substr(s, 0, i)
+    }
+    return s
+}
+
 def ck_member_msg(mem: Array[int, 3741696], sid: int, what: str,
                   name: int) -> str {
-    mut m: str = interned(stb_get(mem, sid, STB_NAME()))
-    m = concat(m, what)
-    m = concat(m, interned(name))
-    return concat(m, "'")
+    mut m: str = ck_public_name(stb_get(mem, sid, STB_NAME()))
+    m = f"{m}{what}"
+    m = f"{m}{interned(name)}"
+    return f"{m}{"'"}"
 }
 
 # `{bt} has no fields` / `{bt} has no method '{attr.attr}'`: the receiver is not a
@@ -1060,33 +1071,86 @@ def ck_member_msg(mem: Array[int, 3741696], sid: int, what: str,
 # itself is what the message has to name.
 def ck_no_struct_msg(rc: int, what: str) -> str {
     mut m: str = ck_spell_ck(rc)
-    return concat(m, what)
+    return f"{m}{what}"
 }
 
 # The same shape with the member name quoted on the end.
 def ck_no_struct_name_msg(rc: int, what: str, name: int) -> str {
     mut m: str = ck_spell_ck(rc)
-    m = concat(m, what)
-    m = concat(m, interned(name))
-    return concat(m, "'")
+    m = f"{m}{what}"
+    m = f"{m}{interned(name)}"
+    return f"{m}{"'"}"
 }
 
 # `Pt.dot() takes 1 argument(s), got 3` �?the struct, the method, what the
 # declaration takes past the receiver, and what the call site wrote.
 def ck_member_arity_msg(mem: Array[int, 3741696], sid: int, name: int,
                         want: int, got: int) -> str {
-    mut m: str = interned(stb_get(mem, sid, STB_NAME()))
-    m = concat(m, ".")
-    m = concat(m, interned(name))
-    m = concat(m, "() takes ")
-    m = concat(m, ck_int_text(want))
-    m = concat(m, " argument(s), got ")
-    return concat(m, ck_int_text(got))
+    mut m: str = ck_public_name(stb_get(mem, sid, STB_NAME()))
+    m = f"{m}{"."}"
+    m = f"{m}{interned(name)}"
+    m = f"{m}{"() takes "}"
+    m = f"{m}{ck_int_text(want)}"
+    m = f"{m}{" argument(s), got "}"
+    return f"{m}{ck_int_text(got)}"
 }
 
 # `p.f`, and `p.f` where `f` is a method: the second is not refused here, because a
 # method name used as a value is a different (and equally real) gap, and refusing
 # it would be a rule nobody asked for.
+def ck_struct_module(mem: Array[int, 3741696], sid: int) -> int {
+    return decl_owner(mem, stb_get(mem, sid, STB_NAME()))
+}
+
+def ck_node_module(mem: Array[int, 3741696], path: str,
+                   nd: Array[int, 1310720], node: int) -> int {
+    return loaded_before(mem, intern(path_for_line(path, nd_line(nd, node))))
+}
+
+def ck_private_field(path: str, nd: Array[int, 1310720], node: int,
+                     name: int) -> None {
+    ck_type(path, nd_line(nd, node),
+            f"private field '{interned(name)}' is not accessible outside its declaring module")
+}
+
+def ck_private_method(path: str, nd: Array[int, 1310720], node: int,
+                      name: int) -> None {
+    ck_type(path, nd_line(nd, node),
+            f"private method '{interned(name)}' is not accessible outside its declaring module")
+}
+
+def ck_struct_has_private_field(mem: Array[int, 3741696], sid: int) -> bool {
+    mut i: int = 0
+    n: int = stb_get(mem, sid, STB_NFIELD())
+    while i < n {
+        if not field_is_pub(mem, sid, i) {
+            return True
+        }
+        i += 1
+    }
+    return False
+}
+
+def ck_ctor_privacy(nd: Array[int, 1310720], mem: Array[int, 3741696],
+                    path: str, e: int) -> None {
+    callee: int = nd[e * 10 + 1]
+    if nd_kind(nd, callee) != 25 {
+        return
+    }
+    if nt_get(mem, callee, NT_SYM()) != SYM_STRUCT() {
+        return
+    }
+    sid: int = nt_get(mem, callee, NT_VAL())
+    if not ck_struct_has_private_field(mem, sid) {
+        return
+    }
+    if ck_node_module(mem, path, nd, e) != ck_struct_module(mem, sid) {
+        sname: str = ck_public_name(stb_get(mem, sid, STB_NAME()))
+        ck_type(path, nd_line(nd, e),
+                f"cannot construct struct '{sname}' outside its declaring module: it has private fields")
+    }
+}
+
 def ck_member_read(nd: Array[int, 1310720], mem: Array[int, 3741696],
                    path: str, vm: VM, e: int) -> None {
     rc: int = ck_recv_ck(nd, mem, vm, nd[e * 10 + 1])
@@ -1106,10 +1170,18 @@ def ck_member_read(nd: Array[int, 1310720], mem: Array[int, 3741696],
         return
     }
     sid: int = unpack_len(rc)
-    if find_field(mem, sid, nm) >= 0 {
+    f: int = find_field(mem, sid, nm)
+    if f >= 0 {
+        if not field_is_pub(mem, sid, f) and ck_node_module(mem, path, nd, e) != ck_struct_module(mem, sid) {
+            ck_private_field(path, nd, e, nm)
+        }
         return
     }
-    if find_method(mem, sid, nm) >= 0 {
+    mi: int = find_method(mem, sid, nm)
+    if mi >= 0 {
+        if not method_is_pub(mem, mi) and ck_node_module(mem, path, nd, e) != ck_struct_module(mem, sid) {
+            ck_private_method(path, nd, e, nm)
+        }
         return
     }
     ck_type(path, nd_line(nd, e),
@@ -1139,6 +1211,10 @@ def ck_member_call(nd: Array[int, 1310720], mem: Array[int, 3741696],
     if mi < 0 {
         ck_type(path, nd_line(nd, callee),
                 ck_member_msg(mem, sid, " has no method '", nm))
+        return
+    }
+    if not method_is_pub(mem, mi) and ck_node_module(mem, path, nd, callee) != ck_struct_module(mem, sid) {
+        ck_private_method(path, nd, callee, nm)
         return
     }
     # rule 127, and the one the resolver cannot state: it resolves a method by
@@ -1181,14 +1257,12 @@ def ck_shift_count(nd: Array[int, 1310720], path: str, line: int,
     }
     if v < 0 {
         ck_safety(path, line,
-                  concat(concat("shift by constant ", ck_int_text(v)),
-                         " is out of range 0..63"))
+                  f"{"shift by constant "}{ck_int_text(v)}{" is out of range 0..63"}")
         return
     }
     if v > 63 {
         ck_safety(path, line,
-                  concat(concat("shift by constant ", ck_int_text(v)),
-                         " is out of range 0..63"))
+                  f"{"shift by constant "}{ck_int_text(v)}{" is out of range 0..63"}")
     }
 }
 
@@ -1438,21 +1512,14 @@ def ck_match(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
             }
             if vrb_get(mem, vi, VRB_ENUM()) != eid {
                 ck_type(path, nd_line(nd, a),
-                        concat(concat(concat(concat(concat(
-                                   "variant '", interned(pat)),
-                                   "' belongs to enum '"),
-                                   interned(enb_get(mem, vrb_get(mem, vi, VRB_ENUM()),
-                                                    ENB_NAME()))),
-                                   "', and the subject of this match is '"),
-                               concat(interned(enb_get(mem, eid, ENB_NAME())), "'")))
+                        f"{"variant '"}{ck_public_name(pat)}{"' belongs to enum '"}{ck_public_name(enb_get(mem, vrb_get(mem, vi, VRB_ENUM()), ENB_NAME()))}{"', and the subject of this match is '"}{ck_public_name(enb_get(mem, eid, ENB_NAME()))}{"'"}")
                 return
             }
             mut p2: int = nd[s * 10 + 2]
             while p2 != a {
                 if nd[p2 * 10 + 1] == pat {
                     ck_type(path, nd_line(nd, a),
-                            concat(concat("variant '", interned(pat)),
-                                   "' already has an arm in this match"))
+                            f"{"variant '"}{ck_public_name(pat)}{"' already has an arm in this match"}")
                     return
                 }
                 p2 = nd_nx(nd, p2)
@@ -1466,12 +1533,7 @@ def ck_match(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
             vi2: int = enb_get(mem, eid, ENB_VOFF()) + i
             if not ck_arm_covers(nd, s, vrb_get(mem, vi2, VRB_NAME())) {
                 ck_type(path, nd_line(nd, s),
-                        concat(concat(concat(concat(
-                                   "this match does not handle variant '",
-                                   interned(vrb_get(mem, vi2, VRB_NAME()))),
-                                   "' of enum '"),
-                                   interned(enb_get(mem, eid, ENB_NAME()))),
-                               "': name it, or add an else arm"))
+                        f"{"this match does not handle variant '"}{ck_public_name(vrb_get(mem, vi2, VRB_NAME()))}{"' of enum '"}{ck_public_name(enb_get(mem, eid, ENB_NAME()))}{"': name it, or add an else arm"}")
                 return
             }
             i += 1
@@ -1547,8 +1609,7 @@ def ck_condition(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         return
     }
     ck_type(path, nd_line(nd, e),
-            concat(concat(concat(concat("'", word), "' condition must be bool, got "),
-                          ck_kind_name(k)), ""))
+            f"{"'"}{word}{"' condition must be bool, got "}{ck_kind_name(k)}{""}")
 }
 
 def ck_index(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
@@ -1586,16 +1647,12 @@ def ck_index(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
     }
     if v < 0 {
         ck_safety(path, nd_line(nd, e),
-                  concat(concat("constant index ", ck_int_text(v)),
-                         concat(" is out of range for ",
-                                ck_spell_array(ck))))
+                  f"{"constant index "}{ck_int_text(v)}{" is out of range for "}{ck_spell_array(ck)}")
         return
     }
     if v >= ln {
         ck_safety(path, nd_line(nd, e),
-                  concat(concat("constant index ", ck_int_text(v)),
-                         concat(" is out of range for ",
-                                ck_spell_array(ck))))
+                  f"{"constant index "}{ck_int_text(v)}{" is out of range for "}{ck_spell_array(ck)}")
     }
 }
 
@@ -1707,6 +1764,7 @@ def ck_expr(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
     }
     if k == 26 {
         callee: int = nd[e * 10 + 1]
+        ck_ctor_privacy(nd, mem, path, e)
         if nd_kind(nd, callee) == 32 {
             # a method call is not a field *read*: walking the attribute here
             # would refuse `P(1).scale(2.0)`, which is a call on a temporary
@@ -1789,12 +1847,7 @@ def ck_expr(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
             vi: int = nt_get(mem, e, NT_VAL())
             if vrb_get(mem, vi, VRB_NFIELD()) != 0 {
                 ck_type(path, nd_line(nd, e),
-                        concat(concat(concat(concat(concat(
-                                   "variant '", interned(nd[e * 10 + 1])),
-                                   "' carries "),
-                                   ck_int_text(vrb_get(mem, vi, VRB_NFIELD()))),
-                                   " payload value(s)"),
-                               ", so naming it without them is not a value"))
+                        f"{"variant '"}{ck_public_name(nd[e * 10 + 1])}{"' carries "}{ck_int_text(vrb_get(mem, vi, VRB_NFIELD()))}{" payload value(s)"}{", so naming it without them is not a value"}")
             }
         }
         return
@@ -1911,8 +1964,7 @@ def ck_narrow_store(nd: Array[int, 1310720], mem: Array[int, 3741696],
         return
     }
     ck_type(path, nd_line(nd, s),
-            concat(concat(ck_int_text(val), " does not fit in "),
-                   ck_kind_name(k)))
+            f"{ck_int_text(val)}{" does not fit in "}{ck_kind_name(k)}")
 }
 
 def ck_store(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
@@ -2014,7 +2066,11 @@ def ck_member_write(nd: Array[int, 1310720], mem: Array[int, 3741696],
         return
     }
     sid: int = unpack_len(rc)
-    if find_field(mem, sid, nm) >= 0 {
+    f: int = find_field(mem, sid, nm)
+    if f >= 0 {
+        if not field_is_pub(mem, sid, f) and ck_node_module(mem, path, nd, tgt) != ck_struct_module(mem, sid) {
+            ck_private_field(path, nd, tgt, nm)
+        }
         return
     }
     ck_type(path, nd_line(nd, tgt),
@@ -2149,9 +2205,7 @@ def ck_kind_pair(path: str, line: int, d: int, a: int) -> None {
         return
     }
     ck_type(path, line,
-            concat(concat("this binding is declared ", ck_kind_name(d)),
-                   concat(concat(" but the value given to it is ", ck_kind_name(a)),
-                          "; Vela converts nothing implicitly -- write to_int(...) or to_float(...)")))
+            f"{"this binding is declared "}{ck_kind_name(d)}{" but the value given to it is "}{ck_kind_name(a)}{"; Vela converts nothing implicitly -- write to_int(...) or to_float(...)"}")
 }
 
 def ck_bind_kind(nd: Array[int, 1310720], mem: Array[int, 3741696],
@@ -2477,21 +2531,21 @@ def ck_record_decls(nd: Array[int, 1310720], ty: Array[int, 262144],
 # but parameter 'x' has type i32" is the whole of what a reader needs, and the
 # constant that does not fit says so in the words the literal rule already uses.
 def ck_extern_mismatch(fn: int, par: int, ak: int, pk: int) -> str {
-    mut m: str = concat("'extern c' argument to '", interned(fn))
-    m = concat(m, "' has type ")
-    m = concat(m, ck_spell_ck(ak))
-    m = concat(m, ", but parameter '")
-    m = concat(m, interned(par))
-    m = concat(m, "' has type ")
-    return concat(m, ck_spell_ck(pk))
+    mut m: str = f"{"'extern c' argument to '"}{interned(fn)}"
+    m = f"{m}{"' has type "}"
+    m = f"{m}{ck_spell_ck(ak)}"
+    m = f"{m}{", but parameter '"}"
+    m = f"{m}{interned(par)}"
+    m = f"{m}{"' has type "}"
+    return f"{m}{ck_spell_ck(pk)}"
 }
 
 def ck_extern_too_big(fn: int, v: int, pk: int) -> str {
-    mut m: str = concat("'extern c' argument ", ck_int_text(v))
-    m = concat(m, " to '")
-    m = concat(m, interned(fn))
-    m = concat(m, "' does not fit in ")
-    return concat(m, ck_spell_ck(pk))
+    mut m: str = f"{"'extern c' argument "}{ck_int_text(v)}"
+    m = f"{m}{" to '"}"
+    m = f"{m}{interned(fn)}"
+    m = f"{m}{"' does not fit in "}"
+    return f"{m}{ck_spell_ck(pk)}"
 }
 
 # One argument against the parameter it is going to.
@@ -2606,7 +2660,7 @@ def ck_function(nd: Array[int, 1310720], ty: Array[int, 262144],
         # the caller memory that is released as the frame unwinds
         ck_safety(path, nd_line(nd, d),
                   ck_quoted("function '", nd[d * 10 + 1],
-                            concat("' returns ", ck_spell_array(retp))))
+                            f"{"' returns "}{ck_spell_array(retp)}"))
         return
     }
     # a foreign function is the one with no body (`FT_BODY` is -1, which is what
@@ -2619,7 +2673,7 @@ def ck_function(nd: Array[int, 1310720], ty: Array[int, 262144],
         if not ck_extern_ok(retp) {
             ck_type(path, nd_line(nd, d),
                     ck_quoted("'extern c' function '", nd[d * 10 + 1],
-                              concat("' may not return ", ck_spell_ck(retp))))
+                              f"{"' may not return "}{ck_spell_ck(retp)}"))
             return
         }
     }
@@ -2638,7 +2692,7 @@ def ck_function(nd: Array[int, 1310720], ty: Array[int, 262144],
             if not ck_is_extern_param(pk) {
                 ck_type(path, nd_line(nd, p),
                         ck_quoted("'extern c' parameter '", name,
-                                  concat("' has type ", ck_spell_ck(pk))))
+                                  f"{"' has type "}{ck_spell_ck(pk)}"))
                 return
             }
         }
@@ -2656,8 +2710,7 @@ def ck_function(nd: Array[int, 1310720], ty: Array[int, 262144],
         if not ck_always_returns(nd, mem, vm, body) {
             ck_type(path, nd_line(nd, d),
                     ck_quoted("function '", nd[d * 10 + 1],
-                              concat("' may finish without returning ",
-                                     ck_spell_ck(retp))))
+                              f"{"' may finish without returning "}{ck_spell_ck(retp)}"))
         }
     }
     vm.cret = saved
@@ -2681,12 +2734,12 @@ def ck_struct_fields(mem: Array[int, 3741696], path: str, vm: VM,
 }
 
 def ck_conflict_msg(name: int, first: int, second: int) -> str {
-    mut m: str = concat("conflicting declarations of '", interned(name))
-    m = concat(m, "': the one on line ")
-    m = concat(m, ck_int_text(first))
-    m = concat(m, " and the one on line ")
-    m = concat(m, ck_int_text(second))
-    return concat(m, " disagree")
+    mut m: str = f"{"conflicting declarations of '"}{interned(name)}"
+    m = f"{m}{"': the one on line "}"
+    m = f"{m}{ck_int_text(first)}"
+    m = f"{m}{" and the one on line "}"
+    m = f"{m}{ck_int_text(second)}"
+    return f"{m}{" disagree"}"
 }
 
 # Two `extern c` declarations of one name are two prototypes for one C symbol, and

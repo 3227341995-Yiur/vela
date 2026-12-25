@@ -7,7 +7,7 @@
 # spell the struct's *name* — so this is the one place the boundary asks for the
 # bare word "struct", which is all the message needs.
 struct P {
-    x: int
+    pub x: int
 }
 
 extern c def abs(x: i32) -> i32

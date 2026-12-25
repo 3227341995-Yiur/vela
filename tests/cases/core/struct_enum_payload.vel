@@ -9,7 +9,7 @@
 # Expected stdout, byte for byte:
 #     3
 struct Leaf {
-    x: int
+    pub x: int
 }
 
 enum Shape {

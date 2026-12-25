@@ -51,7 +51,7 @@ def fail(path: str, line: int, msg: str) -> None {
 
 def fail_name(path: str, line: int, msg: str, name: str) -> None {
     fail_kind(path, line, "type error",
-              concat(concat(msg, " '"), concat(name, "'")))
+              f"{msg}{" '"}{name}{"'"}")
 }
 
 # --------------------------------------------------------------- scope stack
@@ -380,6 +380,18 @@ def type_packed(ty: Array[int, 262144], t: int,
 
 # ---------------------------------------------------------- registering shapes
 
+def res_public_name(name: int) -> str {
+    s: str = interned(name)
+    mut i: int = len(s) - 1
+    while i >= 0 and bytes_at(s, i) >= 48 and bytes_at(s, i) <= 57 {
+        i -= 1
+    }
+    if i >= 0 and bytes_at(s, i) == 36 {
+        return substr(s, 0, i)
+    }
+    return s
+}
+
 def add_field(nd: Array[int, 1310720], ty: Array[int, 262144],
               mut mem: Array[int, 3741696], path: str,
               mut vm: VM, sid: int, f: int) -> None {
@@ -396,6 +408,15 @@ def add_field(nd: Array[int, 1310720], ty: Array[int, 262144],
     # a field record is two words: the name, and the packed kind of its type,
     # which the back end needs to spell the member in C
     ft: int = nd[f * 10 + 3]
+    fi: int = vm.sfln >> 1
+    if fi >= FPUB_MAX() {
+        fail(path, nd_line(nd, f), "too many struct fields")
+    }
+    mut fpub: int = 0
+    if (nd[f * 10 + 6] & 32) != 0 {
+        fpub = 1
+    }
+    mem[MEM_FPUB() + 1 + fi] = fpub
     sfl_put(mem, vm.sfln, h)
     sfl_put(mem, vm.sfln + 1, type_packed(ty, ft, mem, vm))
     vm.sfln += 2
@@ -403,6 +424,15 @@ def add_field(nd: Array[int, 1310720], ty: Array[int, 262144],
     stb_put(mem, sid, STB_NFIELD(), n + 1)
     # every field is one cell, so the size of an instance is its field count
     stb_put(mem, sid, STB_SIZE(), n + 1)
+}
+
+def field_is_pub(mem: Array[int, 3741696], sid: int, f: int) -> bool {
+    fi: int = (stb_get(mem, sid, STB_FOFF()) >> 1) + f
+    return mem[MEM_FPUB() + 1 + fi] != 0
+}
+
+def method_is_pub(mem: Array[int, 3741696], mi: int) -> bool {
+    return mem[MEM_MPUB() + mi] != 0
 }
 
 def add_function(nd: Array[int, 1310720], mut mem: Array[int, 3741696], path: str,
@@ -460,6 +490,14 @@ def add_struct(nd: Array[int, 1310720], ty: Array[int, 262144],
             met_put(mem, mi, MET_NAME(), nd[m * 10 + 1])
             met_put(mem, mi, MET_FN(), fn)
             met_put(mem, mi, MET_MUTSELF(), 0)
+            if mi >= MPUB_MAX() {
+                fail(path, nd_line(nd, m), "too many struct methods")
+            }
+            mut mpub: int = 0
+            if (nd[m * 10 + 6] & 32) != 0 {
+                mpub = 1
+            }
+            mem[MEM_MPUB() + mi] = mpub
             pn: int = nd[m * 10 + 3]
             if pn > 0 {
                 if (nd[pn * 10 + 6] & 1) == 1 {
@@ -593,11 +631,7 @@ def add_variant(nd: Array[int, 1310720], ty: Array[int, 262144],
     prev: int = find_variant(mem, vm, name)
     if prev >= 0 {
         fail_kind(path, nd_line(nd, v), "type error",
-                  concat(concat(concat(concat("variant '", interned(name)),
-                                       "' is already declared by enum '"),
-                                interned(enb_get(mem, vrb_get(mem, prev, VRB_ENUM()),
-                                                 ENB_NAME()))),
-                         "': a variant name must be unique in a file"))
+                  f"{"variant '"}{res_public_name(name)}{"' is already declared by enum '"}{res_public_name(enb_get(mem, vrb_get(mem, prev, VRB_ENUM()), ENB_NAME()))}{"': a variant name must be unique in a file"}")
     }
     if builtin_id(name) > 0 {
         fail_name(path, nd_line(nd, v),
@@ -620,20 +654,11 @@ def add_variant(nd: Array[int, 1310720], ty: Array[int, 262144],
         fk: int = type_kind(ty, ft, mem, vm)
         if fk == K_BAD() {
             fail_kind(path, nd_line(nd, f), "type error",
-                      concat(concat(concat(concat("payload field '",
-                                                  interned(fh)),
-                                           "' has type '"),
-                                    interned(ty_base(ty, ft))),
-                             "', which is not a type"))
+                      f"{"payload field '"}{interned(fh)}{"' has type '"}{interned(ty_base(ty, ft))}{"', which is not a type"}")
         }
         if enum_of_type(ty, ft, mem, vm) == eid {
             fail_kind(path, nd_line(nd, v), "type error",
-                      concat(concat(concat(concat("enum '",
-                                                  interned(enb_get(mem, eid,
-                                                                   ENB_NAME()))),
-                                           "' cannot carry itself in a payload: variant '"),
-                                    interned(name)),
-                             "' has a field of that same enum type, and a value type cannot contain itself"))
+                      f"{"enum '"}{res_public_name(enb_get(mem, eid, ENB_NAME()))}{"' cannot carry itself in a payload: variant '"}{res_public_name(name)}{"' has a field of that same enum type, and a value type cannot contain itself"}")
         }
         vfl_put(mem, vm.vfln, fh)
         vfl_put(mem, vm.vfln + 1, type_packed(ty, ft, mem, vm))
@@ -653,8 +678,7 @@ def check_variants_visible(mem: Array[int, 3741696], path: str, vm: VM) -> None 
         h: int = vrb_get(mem, i, VRB_NAME())
         if sc_find(mem, vm, h) >= 0 {
             fail_kind(path, 1, "type error",
-                      concat(concat("the variant name '", interned(h)),
-                             "' is also a function or a struct, which would make the variant unreachable"))
+                      f"{"the variant name '"}{res_public_name(h)}{"' is also a function or a struct, which would make the variant unreachable"}")
         }
         i += 1
     }
@@ -707,9 +731,7 @@ def check_call(nd: Array[int, 1310720], ty: Array[int, 262144],
         ft: int = unpack_len(ckfn)
         if ty_farity(ty, ft) != nargs {
             fail_kind(path, nd_line(nd, e), "type error",
-                      concat(concat("this function value takes ",
-                                    ck_int_text(ty_farity(ty, ft))),
-                             concat(" argument(s), not ", ck_int_text(nargs))))
+                      f"{"this function value takes "}{ck_int_text(ty_farity(ty, ft))}{" argument(s), not "}{ck_int_text(nargs)}")
         }
         return
     }
@@ -734,13 +756,7 @@ def check_call(nd: Array[int, 1310720], ty: Array[int, 262144],
         nf: int = vrb_get(mem, sv, VRB_NFIELD())
         if nf != nargs {
             fail_kind(path, nd_line(nd, e), "type error",
-                      concat(concat(concat(concat(concat("variant '",
-                                                        interned(vrb_get(mem, sv,
-                                                                         VRB_NAME()))),
-                                               "' carries "),
-                                        ck_int_text(nf)),
-                                 concat(" payload value(s), so it takes ", ck_int_text(nf))),
-                              concat(", not ", ck_int_text(nargs))))
+                      f"{"variant '"}{res_public_name(vrb_get(mem, sv, VRB_NAME()))}{"' carries "}{ck_int_text(nf)}{" payload value(s), so it takes "}{ck_int_text(nf)}{", not "}{ck_int_text(nargs)}")
         }
         return
     }
@@ -795,8 +811,7 @@ def bind_name(nd: Array[int, 1310720], mut mem: Array[int, 3741696], path: str,
         # `Shape` alone is not a value, and "undeclared name 'Shape'" would send
         # the reader looking for a typo in a name the compiler knows perfectly well
         fail_kind(path, nd_line(nd, e), "type error",
-                  concat(concat("enum '", interned(h)),
-                         "' is a type, not a value: name one of its variants"))
+                  f"{"enum '"}{interned(h)}{"' is a type, not a value: name one of its variants"}")
     }
     fail_name(path, nd_line(nd, e), "undeclared name", interned(h))
 }
@@ -1001,19 +1016,13 @@ def walk_arm(nd: Array[int, 1310720], ty: Array[int, 262144],
         vi = find_variant(mem, vm, pat)
         if vi < 0 {
             fail_kind(path, nd_line(nd, a), "type error",
-                      concat(concat("no variant named '", interned(pat)),
-                             "' in this program"))
+                      f"{"no variant named '"}{res_public_name(pat)}{"' in this program"}")
         }
         nf: int = vrb_get(mem, vi, VRB_NFIELD())
         nb: int = nd[a * 10 + 3]
         if nf != nb {
             fail_kind(path, nd_line(nd, a), "type error",
-                      concat(concat(concat(concat(concat("variant '",
-                                                        interned(pat)),
-                                               "' carries "), ck_int_text(nf)),
-                                    concat(" payload value(s), so its pattern binds ",
-                                           ck_int_text(nf))),
-                             concat(" name(s), not ", ck_int_text(nb))))
+                      f"{"variant '"}{res_public_name(pat)}{"' carries "}{ck_int_text(nf)}{" payload value(s), so its pattern binds "}{ck_int_text(nf)}{" name(s), not "}{ck_int_text(nb)}")
         }
     }
     mark: int = vm.scn
@@ -1144,8 +1153,7 @@ def walk_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
         if want46 > nf46 {
             fail_kind(path, nd_line(nd, s), "type error",
                       ck_quoted("'", stb_get(mem, sid46, STB_NAME()),
-                                concat(concat("' has ", ck_int_text(nf46)),
-                                       " field(s), so this unpacking names too many variables")))
+                                f"{"' has "}{ck_int_text(nf46)}{" field(s), so this unpacking names too many variables"}"))
         }
         # The row travels in the *node table*, not in the node: this pass never
         # writes `nd` (see the header), and `NT_ROW` is the word a name node already

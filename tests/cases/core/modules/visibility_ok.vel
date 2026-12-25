@@ -1,0 +1,5 @@
+import visibility_lib as lib
+
+def main() -> None {
+    print(lib.open(20))
+}

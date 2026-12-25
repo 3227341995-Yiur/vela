@@ -3,9 +3,9 @@
 # call was accepted and the write went through in all three engines, which made "mut
 # owns its contents" true everywhere except at the one place that mattered.
 struct Box {
-    v: int
+    pub v: int
 
-    def bump(mut self: Box, k: int) -> None {
+    pub def bump(mut self: Box, k: int) -> None {
         self.v = self.v + k
     }
 }

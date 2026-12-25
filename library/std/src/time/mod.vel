@@ -1,38 +1,38 @@
 # library/std/src/time/mod.vel -- the clock, and the arithmetic a program needs around it.
 # The runtime gives exactly one primitive: now(), UTC seconds as a float.
 
-struct CivilDate {
-    year: int
-    month: int
-    day: int
+pub struct CivilDate {
+    pub year: int
+    pub month: int
+    pub day: int
 }
 
-enum UtcResult {
+pub enum UtcResult {
     UtcText(text: str)
     UtcTimestamp(seconds: int)
     UtcError(reason: str)
 }
 
-def now_seconds() -> float {
+pub def now_seconds() -> float {
     return now()
 }
 
-def elapsed(start: float) -> float {
+pub def elapsed(start: float) -> float {
     return now() - start
 }
 
-def since_ms(start: float) -> int {
+pub def since_ms(start: float) -> int {
     return to_int((now() - start) * 1000.0)
 }
 
-def whole_seconds(d: float) -> int {
+pub def whole_seconds(d: float) -> int {
     if d <= 0.0 {
         return 0
     }
     return to_int(d)
 }
 
-def two_digits(v: int) -> str {
+pub def two_digits(v: int) -> str {
     if v < 0 {
         return "00"
     }
@@ -42,7 +42,7 @@ def two_digits(v: int) -> str {
     return to_str(v)
 }
 
-def hms(total_seconds: int) -> str {
+pub def hms(total_seconds: int) -> str {
     mut s: int = total_seconds
     if s < 0 {
         s = 0
@@ -54,7 +54,7 @@ def hms(total_seconds: int) -> str {
     return f"{out}:{two_digits(sec)}"
 }
 
-def mss(seconds_value: int) -> str {
+pub def mss(seconds_value: int) -> str {
     mut s: int = seconds_value
     if s < 0 {
         s = 0
@@ -66,7 +66,7 @@ def mss(seconds_value: int) -> str {
 
 # Proleptic Gregorian calendar arithmetic, days counted from 1970-01-01 UTC.
 # These functions are timezone-free: they never call the OS clock or localtime.
-def is_leap_year(year: int) -> bool {
+pub def is_leap_year(year: int) -> bool {
     if year % 4 != 0 {
         return False
     }
@@ -76,7 +76,7 @@ def is_leap_year(year: int) -> bool {
     return year % 400 == 0
 }
 
-def days_in_month(year: int, month: int) -> int {
+pub def days_in_month(year: int, month: int) -> int {
     if month < 1 or month > 12 {
         return 0
     }
@@ -95,7 +95,7 @@ def days_in_month(year: int, month: int) -> int {
 # Howard Hinnant's civil-from-days algorithms, valid for the proleptic
 # Gregorian calendar.  Callers validate month/day before calling days_from_civil;
 # parse_utc below does so.
-def days_from_civil(year: int, month: int, day: int) -> int {
+pub def days_from_civil(year: int, month: int, day: int) -> int {
     mut y: int = year
     if month <= 2 {
         y -= 1
@@ -111,7 +111,7 @@ def days_from_civil(year: int, month: int, day: int) -> int {
     return era * 146097 + doe - 719468
 }
 
-def civil_from_days(days: int) -> CivilDate {
+pub def civil_from_days(days: int) -> CivilDate {
     z: int = days + 719468
     era: int = z // 146097
     doe: int = z - era * 146097
@@ -131,11 +131,11 @@ def civil_from_days(days: int) -> CivilDate {
 }
 
 # 0 = Sunday, 1 = Monday, ... 6 = Saturday.  1970-01-01 was a Thursday.
-def weekday_from_days(days: int) -> int {
+pub def weekday_from_days(days: int) -> int {
     return (days + 4) % 7
 }
 
-def four_digits(v: int) -> str {
+pub def four_digits(v: int) -> str {
     if v < 0 {
         return "0000"
     }
@@ -151,7 +151,7 @@ def four_digits(v: int) -> str {
     return to_str(v)
 }
 
-def format_utc(seconds: int) -> UtcResult {
+pub def format_utc(seconds: int) -> UtcResult {
     days: int = seconds // 86400
     rem: int = seconds - days * 86400
     date: CivilDate = civil_from_days(days)
@@ -164,7 +164,7 @@ def format_utc(seconds: int) -> UtcResult {
     return UtcText(f"{four_digits(date.year)}-{two_digits(date.month)}-{two_digits(date.day)}T{two_digits(hour)}:{two_digits(minute)}:{two_digits(second)}Z")
 }
 
-def parse_digits(text: str, start: int, count: int) -> int {
+pub def parse_digits(text: str, start: int, count: int) -> int {
     mut value: int = 0
     mut i: int = 0
     while i < count {
@@ -178,7 +178,7 @@ def parse_digits(text: str, start: int, count: int) -> int {
     return value
 }
 
-def parse_utc(text: str) -> UtcResult {
+pub def parse_utc(text: str) -> UtcResult {
     if len(text) != 20 {
         return UtcError("UTC timestamp must be YYYY-MM-DDTHH:MM:SSZ")
     }

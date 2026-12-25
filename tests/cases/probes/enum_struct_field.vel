@@ -13,7 +13,7 @@ enum E {
 }
 
 struct S {
-    e: E
+    pub e: E
 }
 
 def main() -> None {

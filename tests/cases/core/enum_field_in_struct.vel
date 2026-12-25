@@ -18,7 +18,7 @@ enum Shape {
 }
 
 struct Holder {
-    sh: Shape
+    pub sh: Shape
 }
 
 def main() -> None {

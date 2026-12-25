@@ -3,8 +3,8 @@
 # reading of `a, b = f()` that this slice does not take.  The refusal says so and
 # names the spelling that works.
 struct Pair {
-    a: int
-    b: float
+    pub a: int
+    pub b: float
 }
 
 def pair() -> Pair {

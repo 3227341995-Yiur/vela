@@ -5,11 +5,11 @@ def main() -> None {
     boot: net.StartupResult = net.startup()
     mut ctx: int = 0
     match boot {
-        Started(context) {
+        net.Started(context) {
             ctx = context
             print("started")
         }
-        StartupFailed(code) {
+        net.StartupFailed(code) {
             print("startup failed")
             return
         }
@@ -17,10 +17,10 @@ def main() -> None {
     lr: net.SocketResult = net.tcp_listen("127.0.0.1", 0, 16)
     mut listener: int = -1
     match lr {
-        Opened(handle) {
+        net.Opened(handle) {
             listener = handle
         }
-        SocketFailed(code) {
+        net.SocketFailed(code) {
             print("listen failed")
             shut0: int = net.shutdown(ctx)
             return
@@ -30,10 +30,10 @@ def main() -> None {
     cr: net.SocketResult = net.tcp_connect("127.0.0.1", port)
     mut client: int = -1
     match cr {
-        Opened(handle) {
+        net.Opened(handle) {
             client = handle
         }
-        SocketFailed(code) {
+        net.SocketFailed(code) {
             print("connect failed")
             c0: int = net.close_socket(listener)
             shut1: int = net.shutdown(ctx)
@@ -43,10 +43,10 @@ def main() -> None {
     ar: net.SocketResult = net.tcp_accept(listener)
     mut server: int = -1
     match ar {
-        Opened(handle) {
+        net.Opened(handle) {
             server = handle
         }
-        SocketFailed(code) {
+        net.SocketFailed(code) {
             print("accept failed")
             c1: int = net.close_socket(client)
             c2: int = net.close_socket(listener)
@@ -56,43 +56,43 @@ def main() -> None {
     }
     tr: net.TimeoutResult = net.set_recv_timeout(client, 150)
     match tr {
-        TimeoutSet {
+        net.TimeoutSet {
             print("timeout set")
         }
-        TimeoutFailed(code) {
+        net.TimeoutFailed(code) {
             print("timeout set failed")
         }
     }
     rr: net.RecvResult = net.recv_text(client, 16)
     match rr {
-        RecvFailed(code) {
+        net.RecvFailed(code) {
             print(f"recv timed out {to_str(code == 10060)}")
         }
-        Received(text) {
+        net.Received(text) {
             print(f"unexpected data {text}")
         }
-        PeerClosed {
+        net.PeerClosed {
             print("unexpected close")
         }
     }
     sr: net.SendResult = net.send_text(server, "after")
     match sr {
-        Sent(count) {
+        net.Sent(count) {
             print(f"server sent {to_str(count)}")
         }
-        SendFailed(code) {
+        net.SendFailed(code) {
             print("server send failed")
         }
     }
     rr2: net.RecvResult = net.recv_text(client, 16)
     match rr2 {
-        Received(text) {
+        net.Received(text) {
             print(f"after timeout {text}")
         }
-        RecvFailed(code) {
+        net.RecvFailed(code) {
             print("second receive failed")
         }
-        PeerClosed {
+        net.PeerClosed {
             print("closed after timeout")
         }
     }

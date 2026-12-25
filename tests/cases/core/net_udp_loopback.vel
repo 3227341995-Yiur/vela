@@ -13,11 +13,11 @@ def main() -> None {
     boot: net.StartupResult = net.startup()
     mut ctx: int = 0
     match boot {
-        Started(context) {
+        net.Started(context) {
             ctx = context
             print("started")
         }
-        StartupFailed(code) {
+        net.StartupFailed(code) {
             print("startup failed")
             return
         }
@@ -25,10 +25,10 @@ def main() -> None {
     rb: net.SocketResult = net.udp_bind("127.0.0.1", 0)
     mut receiver: int = -1
     match rb {
-        Opened(handle) {
+        net.Opened(handle) {
             receiver = handle
         }
-        SocketFailed(code) {
+        net.SocketFailed(code) {
             print("receiver bind failed")
             cleanup(ctx, receiver, -1)
             return
@@ -38,10 +38,10 @@ def main() -> None {
     sb: net.SocketResult = net.udp_bind("127.0.0.1", 0)
     mut sender: int = -1
     match sb {
-        Opened(handle) {
+        net.Opened(handle) {
             sender = handle
         }
-        SocketFailed(code) {
+        net.SocketFailed(code) {
             print("sender bind failed")
             cleanup(ctx, receiver, sender)
             return
@@ -51,66 +51,66 @@ def main() -> None {
     print(f"ports positive {to_str(rport > 0 and sport > 0)}")
     s1: net.SendResult = net.udp_send_to(sender, "ping", "127.0.0.1", rport)
     match s1 {
-        Sent(count) {
+        net.Sent(count) {
             print(f"sender sent {to_str(count)}")
         }
-        SendFailed(code) {
+        net.SendFailed(code) {
             print("sender send failed")
         }
     }
     r1: net.UdpRecvResult = net.udp_recv_from(receiver, 64)
     match r1 {
-        UdpReceived(text, host, port) {
+        net.UdpReceived(text, host, port) {
             print(f"receiver got {text}")
             print(f"source host {host}")
             print(f"source port matches {to_str(port == sport)}")
             reply: net.SendResult = net.udp_send_to(receiver, "pong", host, port)
             match reply {
-                Sent(count) {
+                net.Sent(count) {
                     print(f"replied {to_str(count)}")
                 }
-                SendFailed(code) {
+                net.SendFailed(code) {
                     print("reply send failed")
                 }
             }
         }
-        UdpReceiveFailed(code) {
+        net.UdpReceiveFailed(code) {
             print("receiver receive failed")
         }
     }
     r2: net.UdpRecvResult = net.udp_recv_from(sender, 64)
     match r2 {
-        UdpReceived(text, host, port) {
+        net.UdpReceived(text, host, port) {
             print(f"sender got {text}")
         }
-        UdpReceiveFailed(code) {
+        net.UdpReceiveFailed(code) {
             print("sender receive failed")
         }
     }
     z1: net.SendResult = net.udp_send_to(sender, "", "127.0.0.1", rport)
     match z1 {
-        Sent(count) {
+        net.Sent(count) {
             print(f"zero sent {to_str(count)}")
         }
-        SendFailed(code) {
+        net.SendFailed(code) {
             print("zero send failed")
         }
     }
     zr: net.UdpRecvResult = net.udp_recv_from(receiver, 16)
     match zr {
-        UdpReceived(text, host, port) {
+        net.UdpReceived(text, host, port) {
             print(f"zero got {to_str(len(text))}")
         }
-        UdpReceiveFailed(code) {
+        net.UdpReceiveFailed(code) {
             print("zero receive failed")
         }
     }
     bad: net.SendResult = net.udp_send_to(sender, "x", "not-an-ip", 80)
     match bad {
-        Sent(count) {
+        net.Sent(count) {
             print("bad target sent")
         }
-        SendFailed(code) {
+        net.SendFailed(code) {
             print("bad target failed")
         }
     }

@@ -2,8 +2,8 @@
 # with the count, rather than binding two names and leaving the third unbound -- and
 # rather than silently ignoring the extra one.
 struct Pair {
-    a: int
-    b: float
+    pub a: int
+    pub b: float
 }
 
 def pair() -> Pair {

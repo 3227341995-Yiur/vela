@@ -1,5 +1,5 @@
 struct P {
-    x: int
+    pub x: int
 }
 
 def main() -> None {

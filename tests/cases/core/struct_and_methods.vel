@@ -1,12 +1,12 @@
 struct Vec2 {
-    x: float
-    y: float
+    pub x: float
+    pub y: float
 
-    def dot(self: Vec2, o: Vec2) -> float {
+    pub def dot(self: Vec2, o: Vec2) -> float {
         return self.x * o.x + self.y * o.y
     }
 
-    def scale(mut self: Vec2, k: float) -> None {
+    pub def scale(mut self: Vec2, k: float) -> None {
         self.x = self.x * k
         self.y = self.y * k
     }

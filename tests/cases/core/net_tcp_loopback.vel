@@ -5,11 +5,11 @@ def main() -> None {
     boot: net.StartupResult = net.startup()
     mut ctx: int = 0
     match boot {
-        Started(context) {
+        net.Started(context) {
             ctx = context
             print("started")
         }
-        StartupFailed(code) {
+        net.StartupFailed(code) {
             print("startup failed")
             return
         }
@@ -17,10 +17,10 @@ def main() -> None {
     lr: net.SocketResult = net.tcp_listen("127.0.0.1", 0, 16)
     mut listener: int = -1
     match lr {
-        Opened(handle) {
+        net.Opened(handle) {
             listener = handle
         }
-        SocketFailed(code) {
+        net.SocketFailed(code) {
             print("listen failed")
             shut1: int = net.shutdown(ctx)
             return
@@ -31,10 +31,10 @@ def main() -> None {
     cr: net.SocketResult = net.tcp_connect("127.0.0.1", port)
     mut client: int = -1
     match cr {
-        Opened(handle) {
+        net.Opened(handle) {
             client = handle
         }
-        SocketFailed(code) {
+        net.SocketFailed(code) {
             print("connect failed")
             c1: int = net.close_socket(listener)
             shut2: int = net.shutdown(ctx)
@@ -44,10 +44,10 @@ def main() -> None {
     ar: net.SocketResult = net.tcp_accept(listener)
     mut server: int = -1
     match ar {
-        Opened(handle) {
+        net.Opened(handle) {
             server = handle
         }
-        SocketFailed(code) {
+        net.SocketFailed(code) {
             print("accept failed")
             c2: int = net.close_socket(client)
             c3: int = net.close_socket(listener)
@@ -57,53 +57,53 @@ def main() -> None {
     }
     sr1: net.SendResult = net.send_text(client, "ping")
     match sr1 {
-        Sent(count) {
+        net.Sent(count) {
             print(f"client sent {to_str(count)}")
         }
-        SendFailed(code) {
+        net.SendFailed(code) {
             print("client send failed")
         }
     }
     rr1: net.RecvResult = net.recv_text(server, 16)
     match rr1 {
-        Received(text) {
+        net.Received(text) {
             print(f"server got {text}")
         }
-        PeerClosed {
+        net.PeerClosed {
             print("server closed")
         }
-        RecvFailed(code) {
+        net.RecvFailed(code) {
             print("server receive failed")
         }
     }
     sr2: net.SendResult = net.send_text(server, "pong")
     match sr2 {
-        Sent(count) {
+        net.Sent(count) {
             print(f"server sent {to_str(count)}")
         }
-        SendFailed(code) {
+        net.SendFailed(code) {
             print("server send failed")
         }
     }
     rr2: net.RecvResult = net.recv_text(client, 16)
     match rr2 {
-        Received(text) {
+        net.Received(text) {
             print(f"client got {text}")
         }
-        PeerClosed {
+        net.PeerClosed {
             print("client closed")
         }
-        RecvFailed(code) {
+        net.RecvFailed(code) {
             print("client receive failed")
         }
     }
     bad: net.SocketResult = net.tcp_connect("not-an-ip", 80)
     match bad {
-        Opened(handle) {
+        net.Opened(handle) {
             badclose: int = net.close_socket(handle)
             print("bad address opened")
         }
-        SocketFailed(code) {
+        net.SocketFailed(code) {
             print("bad address failed")
         }
     }

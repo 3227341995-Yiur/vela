@@ -11,7 +11,7 @@
 #     77
 #     2
 struct Box {
-    n: int
+    pub n: int
 }
 
 enum Holder {
@@ -20,7 +20,7 @@ enum Holder {
 }
 
 struct Leaf {
-    x: int
+    pub x: int
 }
 
 def main() -> None {

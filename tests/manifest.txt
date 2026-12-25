@@ -49,7 +49,6 @@ run           fn_type                                  tests/cases/core/fn_type.
 run           fstring_basic                            tests/cases/core/fstring_basic.vel
 run           fstring_braces                           tests/cases/core/fstring_braces.vel
 run           fstring_call_args                        examples/fstring.vel
-run           hello                                    examples/hello.vel
 run           host_roundtrip                           tests/cases/probes/host_roundtrip.vel
 run           int_width_literals                       tests/cases/core/int_width_literals.vel
 run           io_module                                examples/io.vel
@@ -65,7 +64,7 @@ run           module_struct_array                      tests/cases/core/modules/
 run           module_twin                              tests/cases/core/modules/twin.vel
 run           module_two_aliases                       tests/cases/core/modules/two_aliases.vel
 run           module_two_files                         tests/cases/core/modules/two_files.vel
-run           module_unqualified                       tests/cases/core/modules/unqualified.vel
+refuse        module_unqualified                       tests/cases/core/modules/unqualified.vel
 run           mut_parameter_needs_no_mut_argument      tests/cases/core/mut_parameter_needs_no_mut_argument.vel
 run           nested_family                            tests/cases/core/nested_family.vel
 run           nested_fields                            tests/cases/core/nested_fields.vel
@@ -127,7 +126,7 @@ refuse        bind_builtin_float_to_int                tests/cases/core/bind_bui
 refuse        bind_float_to_int                        tests/cases/core/bind_float_to_int.vel
 refuse        bind_str_to_int                          tests/cases/core/bind_str_to_int.vel
 refuse        chained_comparison                       tests/cases/core/check_cases/chained_comparison.vel
-refuse        collide_qualified                        tests/cases/core/modules/collide_qualified.vel
+run           collide_qualified                        tests/cases/core/modules/collide_qualified.vel
 refuse        compound_float_to_int                    tests/cases/core/compound_float_to_int.vel
 refuse        const_index_out_of_range                 tests/cases/core/check_cases/const_index_out_of_range.vel
 refuse        const_index_zero_length                  tests/cases/core/check_cases/const_index_zero_length.vel
@@ -224,7 +223,6 @@ panic         str_index_out_of_range                   tests/cases/core/str_inde
 ok            enum_in_array                            tests/cases/core/enum_in_array.vel
 ok            extern_u8_argument_in_range              tests/cases/probes/extern_u8_argument_in_range.vel
 ok            extern_void_call_accepted                tests/cases/probes/extern_void_call_accepted.vel
-ok            hello_accepted                           examples/hello.vel
 ok            run_tests_accepted                       tests/run_tests.vel
 ok            sieve_accepted                           benchmarks/sieve.vel
 ok            vela_lexer_accepted                      compiler/src/lexer.vel
@@ -239,7 +237,6 @@ dumps         control_flow                             tests/cases/core/control_
 dumps         enum_exhaustive_switch                   tests/cases/core/enum_exhaustive_switch.vel
 dumps         extern_c_probe                           tests/cases/core/extern/extern_c_probe.vel
 dumps         float_and_math                           tests/cases/core/float_and_math.vel
-dumps         hello                                    examples/hello.vel
 dumps         int_width_literals                       tests/cases/core/int_width_literals.vel
 dumps         python_floor_semantics                   tests/cases/core/python_floor_semantics.vel
 dumps         recursion_fib                            tests/cases/core/recursion_fib.vel
@@ -320,3 +317,11 @@ run           path_normalize                            tests/cases/core/path_no
 run           encoding_utf32                           tests/cases/core/encoding_utf32.vel
 
 run           net_ipv4_value                           tests/cases/core/net_ipv4_value.vel
+
+run           module_visibility_ok                     tests/cases/core/modules/visibility_ok.vel
+refuse        module_visibility_private                tests/cases/core/modules/visibility_private.vel
+refuse        module_visibility_from_private           tests/cases/core/modules/visibility_from_private.vel
+refuse        module_visibility_type_private            tests/cases/core/modules/visibility_type_private.vel
+run           module_types_namespace_ok                tests/cases/core/modules/types_namespace_ok.vel
+run           module_types_from_ok                     tests/cases/core/modules/types_from_ok.vel
+refuse        module_types_from_private                tests/cases/core/modules/types_from_private.vel

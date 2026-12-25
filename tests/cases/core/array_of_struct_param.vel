@@ -8,7 +8,7 @@
 # Expected stdout, byte for byte:
 #     4
 struct Leaf {
-    x: int
+    pub x: int
 }
 
 def first(xs: Array[Leaf, 2]) -> int {

@@ -15,7 +15,7 @@
 #     9
 #     3 7
 struct Leaf {
-    x: int
+    pub x: int
 }
 
 def main() -> None {

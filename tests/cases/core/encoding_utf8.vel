@@ -16,8 +16,8 @@ def bytes4(a: int, b: int, c: int, d: int) -> str {
 def enc_hex(r: encoding.DecodeResult) -> str {
     mut out: str = ""
     match r {
-        Decoded(value) { out = encoding.hex_encode(value) }
-        Invalid(why) { out = f"error: {why}" }
+        encoding.Decoded(value) { out = encoding.hex_encode(value) }
+        encoding.Invalid(why) { out = f"error: {why}" }
     }
     return out
 }
