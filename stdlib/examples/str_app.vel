@@ -1,5 +1,5 @@
 # The run that proves `stdlib/str.vel`: one line per function, expected output beside it.
-import str
+import stdlib.str as str
 
 def main() -> None {
     text3: str = concat("one\n", concat("two\n", "three"))

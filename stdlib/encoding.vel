@@ -4,7 +4,7 @@
 # answers `Decoded` or `Invalid` with a reason; malformed padding, digits and
 # length are not silently turned into an empty string.  URL-safe Base64 and
 # character-set decoding are separate layers and are not guessed at here.
-import str
+import stdlib.str as str
 
 enum DecodeResult {
     Decoded(value: str)

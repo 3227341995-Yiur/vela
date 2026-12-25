@@ -1,6 +1,6 @@
 # The run that proves stdlib/json.vel: one flat object, read by key.
-import json
-import str
+import stdlib.json as json
+import stdlib.str as str
 
 def main() -> None {
     body: str = "{\"id\": 42, \"name\": \"vela\", \"ok\": true, \"no\": false, \"ratio\": 1.25, \"note\": \"a\\tb\"}"

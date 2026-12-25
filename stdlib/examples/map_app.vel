@@ -1,5 +1,5 @@
 # The run that proves stdlib/map.vel.
-import map
+import stdlib.map as map
 
 def main() -> None {
     mut keys: Array[str, 64]

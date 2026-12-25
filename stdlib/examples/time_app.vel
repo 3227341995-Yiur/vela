@@ -1,4 +1,4 @@
-import time
+import stdlib.time as time
 
 def main() -> None {
     print(time.two_digits(0))

@@ -18,8 +18,8 @@
 # follow links, and `remove` will not delete a directory that has anything in it.  A
 # recursive delete is a decision with consequences and belongs to the program that wants
 # it, written out, not to a one-word call in a library.
-import io
-import str
+import stdlib.io as io
+import stdlib.str as str
 
 extern c def vela_llvm_file_remove(path: str) -> int
 extern c def vela_llvm_file_rename(from: str, to: str) -> int

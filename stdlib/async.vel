@@ -17,8 +17,8 @@
 #
 # Both are built out of `stdlib/thread.vel` and `stdlib/mem.vel`, so both are ordinary Vela
 # code: no compiler support, no special case in either back end.
-import thread
-import mem
+import stdlib.thread as thread
+import stdlib.mem as mem
 
 # A future, as one 40-byte record in the host's memory:
 #     +0   the function value (an address, carried as an `int`)

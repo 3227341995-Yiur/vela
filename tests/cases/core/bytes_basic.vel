@@ -1,6 +1,6 @@
-import bytes
-import mem
-import str
+import stdlib.bytes as bytes
+import stdlib.mem as mem
+import stdlib.str as str
 
 def main() -> None {
     p: int = mem.block(32)

@@ -2,7 +2,7 @@
 # namespace, so `result.Result` means the same type as `Result` -- the qualifier is
 # decoration, and the last component is the name.  That is the rule `import vela.io`
 # already follows when it binds `io`, and it is why this file can be read on its own.
-import result
+import stdlib.result as result
 
 def check(r: result.Result) -> bool {
     return result.is_ok(r)

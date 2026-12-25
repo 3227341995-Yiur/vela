@@ -80,7 +80,7 @@ source files
 
 ### 3.3 模块系统现状
 
-Vela 还没有完成的用户级模块系统。为了自举，`tools/link-compiler.vel` 把 `compiler/src` 的各部件按依赖顺序拼成 `build/compiler.vel`（不提交）。这是**编译器构建工具**，不是库系统设计。标准库模块由 `driver.vel` 的模块装载器解析；查找顺序为：导入者目录、`VELA_STDLIB` 覆盖、从根程序目录向上找到的 `stdlib/`。参数、可见性、命名空间隔离将随 0.2 重设计一并处理。
+Vela 还没有完成的用户级模块系统。为了自举，`tools/link-compiler.vel` 把 `compiler/src` 的各部件按依赖顺序拼成 `build/compiler.vel`（不提交）。这是**编译器构建工具**，不是库系统设计。标准库模块由 `driver.vel` 的模块装载器解析，并显式使用 `stdlib.` 命名空间（如 `import stdlib.str as str`、`import stdlib.net as net`）；只有带该前缀的名字才在标准库根查找（`VELA_STDLIB` 覆盖，或从根程序目录向上找到的 `stdlib/`），裸模块名只查导入者同目录，不会隐式落进标准库。参数、可见性、命名空间隔离仍将随 0.2 重设计一并处理。
 
 ## 4. 自举与标记
 

@@ -1,0 +1,66 @@
+import stdlib.net as net
+import stdlib.str as str
+
+def main() -> None {
+    boot: net.StartupResult = net.startup()
+    mut ctx: int = 0
+    match boot {
+        Started(context) {
+            ctx = context
+            print("started")
+        }
+        StartupFailed(code) {
+            print("startup failed")
+            return
+        }
+    }
+    lr: net.SocketResult = net.tcp_listen("127.0.0.1", 0, 16)
+    mut listener: int = -1
+    match lr {
+        Opened(handle) {
+            listener = handle
+        }
+        SocketFailed(code) {
+            print("listen failed")
+            shut0: int = net.shutdown(ctx)
+            return
+        }
+    }
+    port: int = net.local_port(listener)
+    dns: net.ResolveResult = net.resolve_ipv4("localhost")
+    match dns {
+        Resolved(host) {
+            print(concat("localhost ", host))
+        }
+        ResolveFailed(code) {
+            print("resolve failed")
+        }
+    }
+    cr: net.SocketResult = net.tcp_connect_host("localhost", port)
+    mut client: int = -1
+    match cr {
+        Opened(handle) {
+            client = handle
+            print("host connected")
+        }
+        SocketFailed(code) {
+            print("host connect failed")
+        }
+    }
+    ar: net.SocketResult = net.tcp_accept(listener)
+    mut server: int = -1
+    match ar {
+        Opened(handle) {
+            server = handle
+            print("host accepted")
+        }
+        SocketFailed(code) {
+            print("accept failed")
+        }
+    }
+    c1: int = net.close_socket(client)
+    c2: int = net.close_socket(server)
+    c3: int = net.close_socket(listener)
+    shut1: int = net.shutdown(ctx)
+    print("stopped")
+}

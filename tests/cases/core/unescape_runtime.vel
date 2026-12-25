@@ -1,5 +1,5 @@
-import encoding
-import str
+import stdlib.encoding as encoding
+import stdlib.str as str
 
 def after_slash(rest: str) -> str {
     return encoding.hex_encode(unescape(concat(str.byte_of(92), rest)))

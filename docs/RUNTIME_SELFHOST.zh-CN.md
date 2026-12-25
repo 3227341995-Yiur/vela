@@ -192,6 +192,10 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   （SO_RCVTIMEO=0x1006/SO_SNDTIMEO=0x1005，SOL_SOCKET=0xffff）；native
   `net_tcp_timeout` 验证没有数据时 recv 在 150ms 后返回 `RecvFailed(10060)`
   （WSAETIMEDOUT），且同一 socket 随后仍能收到 server 发来的 “after”。
+  随后补主机名解析：`resolve_ipv4` 调 Winsock getaddrinfo（AF_INET /
+  SOCK_STREAM / IPPROTO_TCP hints）只取第一个 IPv4 转成点分文本，
+  `tcp_connect_host` 解析后连接；native `net_dns_local` 用 localhost 验证解析
+  为 127.0.0.1 并连接到监听器成功；没有地址列表、服务解析或 IPv6。
   driver 只在 Windows 的 lld-link 参数里加 `ws2_32.lib`（import library 无引用
   即不导入）。同时修了 LLVM 后端的 `ll_fit`：i32→i32 等窄源赋值先
   `ll_wide(srck,v)` 成 i64 再做 U8/I32 范围比较，否则
@@ -199,10 +203,20 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   `net_tcp_loopback` 完成同线程回环：绑定 127.0.0.1:0 → local_port →
   connect/accept → 双向 ping/pong → 非法地址失败 → 四个资源清理与 shutdown；
   新增 native `net_udp_loopback` 覆盖临时端口、ping/pong 来源地址回包、源端口
-  匹配、零长度数据报与坏地址失败。完整 Fast：**287 passed / 0 failed（288 checks）**，Fast 仅 skip
-  selfhost_fixpoint，同构建另行单跑通过；构建 IR fixpoint **40,497,331 字节一致**。
-  网络仍明确局限：Windows-only、阻塞、数值 IPv4，无 DNS/IPv6/非阻塞/连接超时/取消/
+  匹配、零长度数据报与坏地址失败。上一轮完整 Fast：**287 passed / 0 failed（288 checks）**
+  （Fast 仅 skip selfhost_fixpoint，同构建另行单跑通过）。本轮加入 net_dns_local
+  与显式 stdlib 导入命名空间后，按用户“快速开发”要求未等待全量重跑；定向回归
+  net_ 4、encoding 2、module 18 通过，并执行 -UpdateDigests 刷新摘要。构建 IR
+  fixpoint **40,501,762 字节一致**。
+  网络仍明确局限：Windows-only、阻塞、以 IPv4 为主，解析只有 OS getaddrinfo
+  的首个 IPv4；无地址列表/IPv6/非阻塞/连接超时/取消/
   TLS/HTTP，不是成熟网络库。
+- **导入命名空间修正**：此前 `stdlib/` 是隐式搜索根，`import net` 与用户自己的
+  `net.vel` 混在同一层，缺少归属。本轮修改 `module_path`：只有 `stdlib.` 前缀
+  才查标准库根（`VELA_STDLIB` 或从根程序目录向上找到的 `stdlib/`），裸名字
+  只在导入者同目录查找。34 个文件（stdlib 模块、examples、tests）迁成
+  `import stdlib.xxx as xxx`，保留调用点 `xxx.foo()` 不变；ARCHITECTURE 同步。
+  定向回归包括 module 18 项、encoding 2 项和 net_ 4 项，全部通过。
 
 ## 配套事实
 

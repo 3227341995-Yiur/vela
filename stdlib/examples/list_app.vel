@@ -1,5 +1,5 @@
 # The run that proves stdlib/list.vel.
-import list
+import stdlib.list as list
 
 def main() -> None {
     mut items: Array[int, 64]

@@ -14,7 +14,7 @@
 # Anything else answers "" (or 0 / False for the typed readers), and `has_key` is how a
 # caller tells "absent" from "empty" -- that is the one place a silent empty answer
 # would be a lie.
-import str
+import stdlib.str as str
 
 # The raw text of a value, or "" when the key is not in the object.
 def raw_value(text: str, key: str) -> str {

@@ -3,7 +3,7 @@
 # `index_of` answers only from the start, so "the next field after this one" and "the last
 # segment of this path" had no library call -- and the second one is the shape a dotted
 # name and a file path both need.
-import str
+import stdlib.str as str
 
 def main() -> None {
     text: str = "a:b:c:d"

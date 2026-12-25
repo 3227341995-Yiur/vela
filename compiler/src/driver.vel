@@ -885,9 +885,7 @@ def module_in(dir: str, rel: str) -> str {
     return ""
 }
 
-def module_path(mem: Array[int, 3741696], importer: str, name: str) -> str {
-    # `vela.io` becomes `vela<sep>io`, with the importer's own separator (`\` on
-    # Windows, `/` elsewhere), so a name cannot produce a path the platform cannot open
+def module_rel(name: str) -> str {
     mut rel: str = ""
     mut comp: str = ""
     mut i: int = 0
@@ -901,13 +899,28 @@ def module_path(mem: Array[int, 3741696], importer: str, name: str) -> str {
         }
         i += 1
     }
-    rel = join_with(rel, comp)
-    # the importer's own directory first: a program's sibling module wins
-    mut found: str = module_in(dir_of(importer), rel)
-    if len(found) > 0 {
-        return found
+    return join_with(rel, comp)
+}
+
+# `stdlib.` is an explicit namespace for the standard library, resolved ONLY at
+# the standard-library root: VELA_STDLIB when set (it names the directory that
+# contains str.vel, net.vel, ...), else `stdlib/` beside the root program or an
+# ancestor.  A bare name searches only the importing file's directory, so a
+# project's own module is never silently replaced by a standard one.
+def module_path(mem: Array[int, 3741696], importer: str, name: str) -> str {
+    mut lib: int = 0
+    mut bare: str = name
+    if len(name) > 7 {
+        if substr(name, 0, 7) == "stdlib." {
+            lib = 1
+            bare = substr(name, 7, len(name))
+        }
     }
-    # An explicit library root wins over discovery.
+    if lib == 0 {
+        return module_in(dir_of(importer), module_rel(name))
+    }
+    rel: str = module_rel(bare)
+    mut found: str = ""
     want: str = env("VELA_STDLIB")
     if len(want) > 0 {
         found = module_in(want, rel)
@@ -915,9 +928,6 @@ def module_path(mem: Array[int, 3741696], importer: str, name: str) -> str {
             return found
         }
     }
-    # Then look for `stdlib/` in the root program's directory and its ancestors.
-    # This lets programs under stdlib/examples and tests/cases use the library
-    # without depending on the process working directory.
     if mem[MEM_SRCS()] > 0 {
         root: str = src_path(mem, 0)
         mut rd: str = dir_of(root)

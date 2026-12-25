@@ -1,5 +1,5 @@
-import encoding
-import str
+import stdlib.encoding as encoding
+import stdlib.str as str
 
 def main() -> None {
     print("hex", encoding.hex_encode("Vela"))

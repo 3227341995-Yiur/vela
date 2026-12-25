@@ -1,8 +1,8 @@
 # The run that proves stdlib/fs.vel: a scratch directory the program makes itself with
 # io's write_file, then the three questions the module answers about it.
-import fs
-import io
-import str
+import stdlib.fs as fs
+import stdlib.io as io
+import stdlib.str as str
 
 def main() -> None {
     dir: str = "tests/build/fs_scratch"

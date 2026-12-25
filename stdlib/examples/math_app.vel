@@ -1,5 +1,5 @@
 # The run that proves stdlib/math.vel.
-import math
+import stdlib.math as math
 
 def main() -> None {
     print(math.abs(0 - 7))

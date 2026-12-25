@@ -15,8 +15,8 @@
 #     pool 16 jobs on 4 threads
 #     pool sum 1240
 #     slice 0 1 4 9 16 225
-import async
-import mem
+import stdlib.async as async
+import stdlib.mem as mem
 
 # A future's work: the square of its one argument.
 def square(x: int) -> int {

@@ -5,8 +5,8 @@
 # `mem.block`.  These helpers are the one place that turns a region into text
 # for printing or parsing, and text into a region for a socket or file format.
 # The region is borrowed: the caller keeps ownership and releases it.
-import mem
-import str
+import stdlib.mem as mem
+import stdlib.str as str
 
 # The bytes in [0, count) as a Vela string.  The caller promises that the
 # region really holds `count` bytes; a block from `mem.block` establishes that

@@ -297,3 +297,5 @@ native        net_tcp_loopback                        tests/cases/core/net_tcp_l
 native        net_udp_loopback                        tests/cases/core/net_udp_loopback.vel
 
 native        net_tcp_timeout                         tests/cases/core/net_tcp_timeout.vel
+
+native        net_dns_local                          tests/cases/core/net_dns_local.vel

@@ -1,4 +1,4 @@
-import path
+import stdlib.path as path
 
 def main() -> None {
     print("basename", path.basename("C:\\Users\\vela\\main.vel"))

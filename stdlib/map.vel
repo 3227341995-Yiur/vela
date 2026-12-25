@@ -19,7 +19,7 @@
 # Keys are compared with `==` on `str`, which is byte equality; duplicates are refused
 # by `put`'s contract (a second put on the same key replaces the value, it does not add
 # an entry), so the arrays can never disagree about which entry a key names.
-import str
+import stdlib.str as str
 
 def find(keys: Array[str, 64], n: int, key: str) -> int {
     mut i: int = 0

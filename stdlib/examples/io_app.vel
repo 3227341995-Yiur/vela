@@ -7,7 +7,7 @@
 # It writes a scratch file under `tests/.work/`, which git ignores, so a run leaves
 # the tree clean.  `shell` runs `cmd`, like every other gate in this repository: the
 # toolchain is Windows-first by construction (`lld-link`, `cl`, `vcvars64`).
-import io
+import stdlib.io as io
 
 def main() -> None {
     path: str = "tests/.work/io_scratch.txt"

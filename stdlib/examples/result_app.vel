@@ -5,7 +5,7 @@
 # annotation: Vela has no dotted *type* names yet (`result.Result` is a name the
 # parser does not read as a type), so the shape that works -- and the one the
 # `unwrap`/`or_else`/`error_of` API was designed for -- is the chain.
-import result
+import stdlib.result as result
 
 def main() -> None {
     print(result.is_ok(result.ok(42)))

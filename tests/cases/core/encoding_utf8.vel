@@ -1,5 +1,5 @@
-import encoding
-import str
+import stdlib.encoding as encoding
+import stdlib.str as str
 
 def bytes2(a: int, b: int) -> str {
     return concat(str.byte_of(a), str.byte_of(b))

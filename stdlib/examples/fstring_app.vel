@@ -4,7 +4,7 @@
 # to the module's int formatter and passed it a `str`.  The LLVM back end said it
 # plainly ("the callee takes i64 but the list has ptr"), the interpreter panicked on a
 # comparison of two kinds.  The module's function is `int_text` now.
-import str
+import stdlib.str as str
 
 def main() -> None {
     print(f"a{str.trim("  ab  ")}b")

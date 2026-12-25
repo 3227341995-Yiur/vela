@@ -1,5 +1,5 @@
-import net
-import str
+import stdlib.net as net
+import stdlib.str as str
 
 def main() -> None {
     boot: net.StartupResult = net.startup()

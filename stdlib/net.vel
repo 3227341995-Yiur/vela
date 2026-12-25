@@ -6,16 +6,17 @@
 # and no C state: `startup` hands back a WSAData block as an explicit context,
 # and the caller passes it back to `shutdown`.
 #
-# Scope, honestly: numeric IPv4 addresses only, TCP and UDP, blocking calls with
-# optional socket receive/send timeouts, no DNS, no TLS, no connect timeout or
-# cancellation, no errno-like global beyond `last_error`.  Each call returns an
-# explicit `...Result` enum with a Winsock error code on failure.
+# Scope, honestly: IPv4 TCP and UDP, blocking calls with optional socket
+# receive/send timeouts, and `resolve_ipv4` for a single hostname's first IPv4
+# address via the OS resolver.  No address list, IPv6, TLS, no connect timeout
+# or cancellation, no errno-like global beyond `last_error`.  Each call returns
+# an explicit `...Result` enum with a Winsock/resolver error code on failure.
 #
 # The Windows x64 ABI passes SOCKET as 64 bits; `int` is Vela's 64-bit int, so
 # socket handles and raw addresses are `int`.  C `int` parameters are `i32`,
 # exactly as the header prototypes declare (see `extern c` in tests).
-import mem
-import bytes
+import stdlib.mem as mem
+import stdlib.bytes as bytes
 
 extern c def WSAStartup(version: i32, data: int) -> i32
 extern c def WSACleanup() -> i32
@@ -33,6 +34,8 @@ extern c def sendto(s: int, buf: str, length: i32, flags: i32, to: int, to_len: 
 extern c def recvfrom(s: int, buf: int, length: i32, flags: i32, from: int, from_len: int) -> i32
 extern c def setsockopt(s: int, level: i32, optname: i32, optval: int, optlen: i32) -> i32
 extern c def inet_pton(family: i32, text: str, out: int) -> i32
+extern c def getaddrinfo(name: str, service: int, hints: int, result: int) -> i32
+extern c def freeaddrinfo(result: int) -> None
 
 enum StartupResult {
     Started(context: int)
@@ -63,6 +66,11 @@ enum UdpRecvResult {
 enum TimeoutResult {
     TimeoutSet
     TimeoutFailed(code: i32)
+}
+
+enum ResolveResult {
+    Resolved(host: str)
+    ResolveFailed(code: i32)
 }
 
 def last_error() -> int {
@@ -430,4 +438,82 @@ def close_socket(s: int) -> int {
     }
     rc: i32 = closesocket(s)
     return to_int(rc)
+}
+
+# One numeric IPv4 result from the OS resolver (getaddrinfo with AF_INET,
+# SOCK_STREAM, IPPROTO_TCP).  Windows ADDRINFOA x64 layout: ai_addr at +32,
+# ai_next at +40; the returned sockaddr_in has its address bytes at +4.
+# This is a first address only: no list, no IPv6, no service resolution.
+def resolve_ipv4(name: str) -> ResolveResult {
+    hints: int = mem.block(48)
+    resultp: int = mem.block(8)
+    if hints == 0 or resultp == 0 {
+        if hints != 0 {
+            mem.release(hints)
+        }
+        if resultp != 0 {
+            mem.release(resultp)
+        }
+        return ResolveFailed(-1)
+    }
+    if not mem.fill(hints, 48, 0) {
+        mem.release(hints)
+        mem.release(resultp)
+        return ResolveFailed(-1)
+    }
+    # little-endian pair (ai_flags=0, ai_family=AF_INET=2), then
+    # (ai_socktype=SOCK_STREAM=1, ai_protocol=IPPROTO_TCP=6)
+    if not mem.store_i64(hints, 0, 8589934592) {
+        mem.release(hints)
+        mem.release(resultp)
+        return ResolveFailed(-1)
+    }
+    if not mem.store_i64(hints, 8, 25769803777) {
+        mem.release(hints)
+        mem.release(resultp)
+        return ResolveFailed(-1)
+    }
+    if not mem.store_i64(resultp, 0, 0) {
+        mem.release(hints)
+        mem.release(resultp)
+        return ResolveFailed(-1)
+    }
+    rc: i32 = getaddrinfo(name, 0, hints, resultp)
+    if rc != 0 {
+        mem.release(hints)
+        mem.release(resultp)
+        return ResolveFailed(rc)
+    }
+    ai: int = mem.load_i64(resultp, 0)
+    if ai == 0 {
+        mem.release(hints)
+        mem.release(resultp)
+        return ResolveFailed(-1)
+    }
+    addr: int = mem.load_i64(ai, 32)
+    if addr == 0 {
+        freeaddrinfo(ai)
+        mem.release(hints)
+        mem.release(resultp)
+        return ResolveFailed(-1)
+    }
+    host: str = ipv4_text(addr + 4)
+    freeaddrinfo(ai)
+    mem.release(hints)
+    mem.release(resultp)
+    return Resolved(host)
+}
+
+def tcp_connect_host(host: str, port: int) -> SocketResult {
+    mut answer: SocketResult = SocketFailed(10022)
+    got: ResolveResult = resolve_ipv4(host)
+    match got {
+        Resolved(address) {
+            answer = tcp_connect(address, port)
+        }
+        ResolveFailed(code) {
+            answer = SocketFailed(code)
+        }
+    }
+    return answer
 }

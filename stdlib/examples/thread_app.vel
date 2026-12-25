@@ -25,8 +25,8 @@
 #     counter 16000
 #     threads 8 sum 36
 #     all joined
-import thread
-import mem
+import stdlib.thread as thread
+import stdlib.mem as mem
 
 def work(rec: int) -> None {
     lock: int = mem.load_i64(rec, 0)
