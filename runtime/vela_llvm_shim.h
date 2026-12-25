@@ -163,7 +163,7 @@ enum {
 #define VSHIM_NAME_CAP    256     /* an LLVM name: 255 bytes + NUL */
 #define VSHIM_PATH_CAP    1024    /* an output path: 1023 bytes + NUL */
 #define VSHIM_IR_CAP      65536   /* the whole-module IR dump */
-#define VSHIM_MAX_PARAMS  16      /* parameters in one signature */
+#define VSHIM_MAX_PARAMS  20      /* 16 user parameters + optional sret + closure env, with margin */
 
 /* --------------------------------------------------------- comparison kinds
  *
@@ -284,6 +284,11 @@ int64_t vshim_type_f64(int64_t module);   /* `float` */
 int64_t vshim_type_f32(int64_t module);   /* `f32`, the element of `Array[f32, N]` */
 int64_t vshim_type_ptr(int64_t module);   /* an opaque pointer, address space 0 */
 int64_t vshim_type_str(int64_t module);   /* `{ ptr, i64 }` -- the ABI type of `str` */
+/* The ABI byte size of a type in this module: a closure copies a captured
+ * value by value into its environment, and the copy needs the number of bytes
+ * the type actually occupies in the module's own data layout (a struct of a
+ * `bool` and an `i64` is not the sum of its fields). */
+int64_t vshim_type_size(int64_t module, int64_t type);
 
 /* A signature, built one parameter at a time; see design note 4 at the top of this
  * file.  `vshim_sig_finish` returns a function *type* handle, and consumes the
@@ -321,6 +326,12 @@ int64_t vshim_fn_param(int64_t function, int64_t index);
  * attribute kind, which is a fact about the toolchain, not a caller mistake). */
 int32_t vshim_fn_sret_param(int64_t function, int64_t index, int64_t sret_type);
 
+/* Give a function internal linkage.  The compiler emits a few helpers for its
+ * own lowered builtins as LLVM IR; they are implementation details of that
+ * object and must not become exported symbols.  The function must belong to a
+ * live module and have been declared or defined through this shim. */
+int32_t vshim_fn_set_internal(int64_t function);
+
 /* ==================================================== constants and globals ===
  *
  * M1 needs exactly two of these: a string literal and the folded constant `1 + 2`.
@@ -339,6 +350,13 @@ int64_t vshim_const_bool(int64_t module, bool value);
  * with opaque pointers that value goes straight into a `ptr` parameter, which is
  * what `str_lit`'s second argument is. */
 int64_t vshim_string_global(int64_t module, vela_str name, vela_str bytes);
+
+/* A mutable, zero-initialised global array of `count` values of `element_type`.
+ * The name is the caller's debugging identity (LLVM will uniquify a collision)
+ * and the returned handle is a pointer to the first element.  This is an LLVM
+ * builder primitive, not a language allocation: the emitter decides what the
+ * storage means and when it is read or written. */
+int64_t vshim_global_zero(int64_t module, vela_str name, int64_t element_type, int64_t count);
 
 /* ================================================= basic blocks, flow, body ===
  *
@@ -665,6 +683,9 @@ int64_t vshim_fn_define_buf(int64_t module, int64_t signature_type);
  * silently handing back the first one's bytes, which would be a wrong answer.  The
  * returned handle is the identity; the name is a debugging aid. */
 int64_t vshim_string_global_buf(int64_t module, int64_t index);
+
+/* `vshim_global_zero(module, buffer as the global's name, element_type, count)`. */
+int64_t vshim_global_zero_buf(int64_t module, int64_t element_type, int64_t count);
 
 /* The same, for a constant the *emitter itself* needs (not an AST literal):
  * the bytes are the buffer and the name suffix is `.t<id>`.  The `.t` prefix

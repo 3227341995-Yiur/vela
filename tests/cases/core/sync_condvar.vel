@@ -1,0 +1,89 @@
+# Real OS-thread handshake for std.sync condition variables.
+#
+# Four workers pass a two-phase gate:
+#   1. under the mutex each increments `ready` and wakes the only waiter on the
+#      ready condvar (the main thread);
+#   2. each then waits on `go` until main has observed all four ready.
+# Main cannot reacquire the mutex after a waiter's wakeup until that worker has
+# released it inside condvar_wait.  When main observes ready == 4, therefore,
+# all four workers are really blocked on `go`; wake_all must release every one.
+
+import std.thread as thread
+import std.sync as sync
+import std.mem as mem
+
+# shared block:
+#   +0 mutex   +8 ready condvar   +16 go condvar
+#   +24 ready count               +32 go flag
+#
+# worker record:
+#   +0 shared block   +8 observed go flag
+def cond_waiter(rec: int) -> None {
+    shared: int = mem.load_i64(rec, 0)
+    mu: int = mem.load_i64(shared, 0)
+    ready_cv: int = mem.load_i64(shared, 8)
+    go_cv: int = mem.load_i64(shared, 16)
+    sync.mutex_lock(mu)
+    mem.store_i64(shared, 24, mem.load_i64(shared, 24) + 1)
+    sync.condvar_wake_one(ready_cv)
+    while mem.load_i64(shared, 32) == 0 {
+        sync.condvar_wait(go_cv, mu)
+    }
+    mem.store_i64(rec, 8, mem.load_i64(shared, 32))
+    sync.mutex_unlock(mu)
+}
+
+def main() -> None {
+    shared: int = mem.block(40)
+    mu: int = sync.mutex_new()
+    ready_cv: int = sync.condvar_new()
+    go_cv: int = sync.condvar_new()
+    mem.store_i64(shared, 0, mu)
+    mem.store_i64(shared, 8, ready_cv)
+    mem.store_i64(shared, 16, go_cv)
+    mem.store_i64(shared, 24, 0)
+    mem.store_i64(shared, 32, 0)
+
+    mut recs: Array[int, 4]
+    mut hs: Array[int, 4]
+
+    # Holding the mutex while creating workers makes every worker block at its
+    # first lock acquisition.  Main gives the mutex up inside condvar_wait.
+    sync.mutex_lock(mu)
+    mut i: int = 0
+    while i < 4 {
+        recs[i] = mem.block(16)
+        mem.store_i64(recs[i], 0, shared)
+        mem.store_i64(recs[i], 8, 0)
+        hs[i] = thread.spawn(cond_waiter, recs[i])
+        i += 1
+    }
+    while mem.load_i64(shared, 24) < 4 {
+        sync.condvar_wait(ready_cv, mu)
+    }
+    mem.store_i64(shared, 32, 1)
+    sync.condvar_wake_all(go_cv)
+    sync.mutex_unlock(mu)
+
+    mut joined: int = 0
+    mut woken: int = 0
+    mut j: int = 0
+    while j < 4 {
+        if thread.join(hs[j]) {
+            joined += 1
+        }
+        woken += mem.load_i64(recs[j], 8)
+        j += 1
+    }
+    print("condvar waiters", mem.load_i64(shared, 24), "joined", joined, "woken", woken)
+
+    sync.condvar_free(go_cv)
+    sync.condvar_free(ready_cv)
+    sync.mutex_free(mu)
+    mem.release(shared)
+    mut k: int = 0
+    while k < 4 {
+        mem.release(recs[k])
+        k += 1
+    }
+}

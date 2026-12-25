@@ -96,7 +96,7 @@ match r {
 
 ## 5. 实现位置（便于继续扩展）
 
-- 词法/解析：`?` 是新的后置运算符（节点 kind 48）；`Option[T]`、
+- 词法/解析：`?` 是新的后置运算符（节点 kind 51；kind 48 已是 lambda）；`Option[T]`、
   `Result[T, E]` 的注解在 `parse_type` 里解析成带实参的临时类型记录；
   `Option.Some` / `Result.Ok` 这类限定构造器与模式被折叠成带点的名字句柄。
 - 解析器（resolver）：`prelude_materialize` 在顶层名字注册之后、成员类型

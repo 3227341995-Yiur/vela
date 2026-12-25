@@ -14,7 +14,7 @@
 # int64_t -> int, int32_t -> i32, uint8_t -> u8, double -> float,
 # bool -> bool, vela_str -> str, void -> None.
 #
-# 92 declarations, in the header's order.
+# 96 declarations, in the header's order.
 # ============================================================================
 
 # Handles (modules, types, functions, blocks, values) are `int` here because
@@ -37,6 +37,7 @@ extern c def vshim_type_f64(module: int) -> int
 extern c def vshim_type_f32(module: int) -> int
 extern c def vshim_type_ptr(module: int) -> int
 extern c def vshim_type_str(module: int) -> int
+extern c def vshim_type_size(module: int, type: int) -> int
 extern c def vshim_sig_begin(module: int, return_type: int) -> int
 extern c def vshim_sig_param(signature: int, parameter_type: int) -> i32
 extern c def vshim_sig_finish(signature: int) -> int
@@ -45,11 +46,13 @@ extern c def vshim_sig_abandon(signature: int) -> i32
 # omitted: vshim_fn_define  (takes or returns a str; the scalar form is vshim_fn_define_buf, below)
 extern c def vshim_fn_param(function: int, index: int) -> int
 extern c def vshim_fn_sret_param(function: int, index: int, sret_type: int) -> i32
+extern c def vshim_fn_set_internal(function: int) -> i32
 extern c def vshim_const_i64(module: int, value: int) -> int
 extern c def vshim_const_i32(module: int, value: int) -> int
 extern c def vshim_const_f64(module: int, value: float) -> int
 extern c def vshim_const_bool(module: int, value: bool) -> int
 # omitted: vshim_string_global  (takes or returns a str; the scalar form is vshim_string_global_buf, below)
+# omitted: vshim_global_zero  (takes or returns a str; the scalar form is vshim_global_zero_buf, below)
 # omitted: vshim_block_append  (takes or returns a str; the scalar form is vshim_block_append_buf, below)
 extern c def vshim_pos_at_end(module: int, block: int) -> i32
 extern c def vshim_build_br(module: int, block: int) -> i32
@@ -106,6 +109,7 @@ extern c def vshim_module_open_buf() -> int
 extern c def vshim_fn_declare_buf(module: int, signature_type: int) -> int
 extern c def vshim_fn_define_buf(module: int, signature_type: int) -> int
 extern c def vshim_string_global_buf(module: int, index: int) -> int
+extern c def vshim_global_zero_buf(module: int, element_type: int, count: int) -> int
 extern c def vshim_string_constant_buf(module: int, id: int) -> int
 extern c def vshim_cstring_constant_buf(module: int, id: int) -> int
 extern c def vshim_block_append_buf(module: int, function: int) -> int

@@ -1,0 +1,5 @@
+import std.encoding as encoding
+
+def main() -> None {
+    print(encoding.utf8_cont(128))
+}

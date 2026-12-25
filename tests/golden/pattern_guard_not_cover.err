@@ -1,0 +1,2 @@
+vela: type error: this match does not cover every value of enum 'Color': its unguarded patterns are not exhaustive
+  at tests/cases/core/pattern_guard_not_cover.vel:11

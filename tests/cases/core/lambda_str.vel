@@ -1,0 +1,18 @@
+# A lambda can carry and return `str` values; the closure ABI has the same
+# hidden result pointer a `def` returning `str` uses.
+def make_tag(prefix: str) -> (int) -> str {
+    return lambda(n: int) -> str: prefix + "#" + to_str(n)
+}
+
+def main() -> None {
+    t: (int) -> str = make_tag("id")
+    print(t(7))
+    f: (int) -> str = lambda(n: int) -> str {
+        label: str = "n="
+        return label + to_str(n * n)
+    }
+    print(f(9))
+    mut g: (int) -> str = lambda(x: int) -> str: "idle"
+    g = lambda(x: int) -> str: "v=" + to_str(x + 1)
+    print(g(41))
+}

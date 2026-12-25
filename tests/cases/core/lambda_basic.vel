@@ -1,0 +1,44 @@
+# Lambdas are function values with explicit, `def`-like annotations and a
+# `lambda` keyword so they read differently from types and grouped expressions.
+#
+#   lambda(x: int) -> int: x * 2          # expression body
+#   lambda(x: int) -> int { ... }         # block body
+#   lambda() -> int: 42                   # zero parameters
+#
+# A lambda has function type `(T1, ..., Tn) -> R` and works as a local, an
+# argument, and a result.  Calling through a value needs a name, so the value is
+# bound before it is called -- the same rule every function value follows.
+def apply(f: (int) -> int, x: int) -> int {
+    return f(x)
+}
+
+def twice(f: (int) -> int, x: int) -> int {
+    return f(f(x))
+}
+
+def make_adder(n: int) -> (int) -> int {
+    return lambda(x: int) -> int: x + n
+}
+
+def main() -> None {
+    double: (int) -> int = lambda(x: int) -> int: x * 2
+    print(double(21))
+    print(apply(double, 5))
+    print(apply(lambda(x: int) -> int: x + 1, 41))
+    print(twice(double, 3))
+    inc: (int) -> int = make_adder(1)
+    print(inc(41))
+    block: (int) -> int = lambda(x: int) -> int {
+        y: int = x * 3
+        return y + 1
+    }
+    print(block(7))
+    zero: () -> int = lambda() -> int: 42
+    print(zero())
+    mut op: (int, int) -> int = lambda(a: int, b: int) -> int: a * b
+    print(op(6, 7))
+    op = lambda(a: int, b: int) -> int: a + b
+    print(op(6, 7))
+    paren: (int) -> int = lambda(x: int) -> int: (x + 10) * 2
+    print(paren(1))
+}

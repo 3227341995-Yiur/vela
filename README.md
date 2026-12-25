@@ -47,7 +47,7 @@ runtime/               C runtime for generated programs + LLVM shim
 library/
   std/src/
     <module>/mod.vel   std.* packages: bytes, encoding, fs, io, math, mem,
-                       net, path, str, test, thread, time; no examples,
+                       net, path, str, sync, test, thread, time; no examples,
                        demos or build outputs live here
 examples/              runnable examples: library walks and standalone programs
 benchmarks/            runtime benchmark programs and harness

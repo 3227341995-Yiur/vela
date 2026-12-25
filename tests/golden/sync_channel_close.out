@@ -1,0 +1,19 @@
+empty
+sent 10
+sent 20
+full 2
+full send refused
+got 10
+queued 30
+close accepted
+closed true
+blocking send closed
+got 20
+got 30
+recv closed
+close again accepted
+drained len 0
+filled one
+blocked senders closed 4 joined 4
+buffered 777
+buffer drained

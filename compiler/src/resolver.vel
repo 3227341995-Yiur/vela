@@ -79,6 +79,10 @@ def sc_push(mut mem: Array[int, 3741696], mut vm: VM, name: int, kind: int,
     # the wrong variant list -- a wrong answer, which is the one outcome this
     # project refuses.  `-1` is the honest answer for a scalar and for a function.
     mem[SCOPE_SHAPE() + vm.scn] = shape
+    # which frame owns this binding: 0 for a top-level function's frame, or the
+    # encoded lambda id + 1 while a lambda body is being resolved.  `bind_name`
+    # uses it to tell a lambda-local binding from one that must be captured.
+    mem[MEM_SOWN() + vm.scn] = vm.lam_cur
     vm.scn += 1
 }
 
@@ -365,6 +369,12 @@ def struct_of_type(ty: Array[int, 262144], t: int,
 def type_packed(ty: Array[int, 262144], t: int,
                 mem: Array[int, 3741696], vm: VM) -> int {
     k: int = type_kind(ty, t, mem, vm)
+    if k == K_FN() {
+        # a function type's payload is the signature type index, the same word
+        # `declare_local` and `param_packed` put in a binding -- not `ty_len`,
+        # which for a signature is its parameter count
+        return pack_kind(K_FN(), t)
+    }
     if k == K_ST() {
         return pack_kind(K_ST(), struct_of_type(ty, t, mem, vm))
     }
@@ -973,6 +983,18 @@ def bind_name(nd: Array[int, 1310720], mut mem: Array[int, 3741696], path: str,
     h: int = nd[e * 10 + 1]
     i: int = sc_find(mem, vm, h)
     if i >= 0 {
+        if vm.lam_cur != 0 and sc_kind(mem, i) == SYM_LOCAL() and sc_owner(mem, i) != vm.lam_cur {
+            # A name owned by an enclosing function or lambda: this lambda
+            # captures it by value.  The capture is a hidden local of this
+            # lambda's own frame, so the node gets that slot and kind and the
+            # same name resolution a local declaration gets.
+            ensure_lambda_binding(mem, path, vm, vm.lam_cur, h, i, nd_line(nd, e))
+            nt_put(mem, e, NT_SYM(), SYM_LOCAL())
+            nt_put(mem, e, NT_VAL(), vm.cap_slot)
+            nt_put(mem, e, NT_LIT(), vm.cap_packed)
+            nt_put(mem, e, NT_ROW(), vm.cap_shape)
+            return
+        }
         nt_put(mem, e, NT_SYM(), sc_kind(mem, i))
         nt_put(mem, e, NT_VAL(), sc_val(mem, i))
         # a name carries its own kind, so the back end can print its C type
@@ -1019,6 +1041,15 @@ def walk_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
         return
     }
     k: int = nd_kind(nd, e)
+    if k == 48 {
+        # A lambda expression: resolve its own function record and body once,
+        # in the enclosing scope, so its captures are lexical.  marker 6 in
+        # NT_SYM is what makes the resolution idempotent.
+        if nt_get(mem, e, NT_SYM()) != 6 {
+            resolve_lambda(nd, ty, mem, path, vm, e)
+        }
+        return
+    }
     if k == 25 {
         bind_name(nd, mem, path, vm, e)
         return
@@ -1086,7 +1117,7 @@ def walk_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
         walk_expr(nd, ty, mem, path, vm, nd[e * 10 + 2])
         walk_expr(nd, ty, mem, path, vm, nd[e * 10 + 3])
     }
-    if k == 48 {
+    if k == 51 {
         # `expr?`: the operand is an ordinary expression and has to be resolved
         # like any other -- the checker reads its static type, which is filed on
         # the nodes `bind_name` touches here.
@@ -1205,94 +1236,275 @@ def row_of_packed(packed: int) -> int {
     return -1
 }
 
-# One arm: `Circle(r) { ... }`, or `else { ... }` with no pattern at all.
+# One arm's pattern, and the bindings it introduces.
 #
-# The bindings are the *variant's* payload fields, positionally, and each one
-# becomes an ordinary local of the arm's block: the same frame slot a declaration
-# gets, so neither the interpreter nor either back end needs a new notion of
-# "bound".  Which variant a pattern names, and how many names it must bind, is
-# decided here because this is the first pass that has the variant table; whether
-# that variant belongs to the *subject's* enum is the checker's question, since
-# only a type can answer it.
+# A pattern is now a tree (kinds 47, 49, 50).  Which name is a variant and which
+# is a binding is decided here, with the *expected* payload type in hand: a bare
+# name in a payload position is a variant when it names a variant of the expected
+# enum and a binding otherwise (`Variant(...)` with parentheses is always a
+# constructor).  The resolver records the decision in NT_SYM so every later pass
+# reads one answer: SYM_VARIANT + NT_VAL = variant index, or SYM_LOCAL + the
+# NT_SLOT / NT_LIT / NT_ROW triple a declaration carries.  Bindings become
+# ordinary locals of the arm's block -- the same frame slot a declaration gets,
+# so neither interpreter nor LLVM needs a new notion of "bound".
+#
+# The expected type of a payload field is the packed kind the variant record
+# already stores (`VRB_FOFF`), which is all the type-directed part needs.
+def pat_bind_find(names: Array[int, 64], n: int, name: int) -> int {
+    mut i: int = 0
+    while i < n {
+        if names[i] == name {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
 # The qualified constructors of the built-in generic enums (`Option.Some`,
-# `Option.None`, `Result.Ok`, `Result.Err`) are resolved here, because the
-# pattern's variant record belongs to the concrete instantiation the subject
-# has: `seid` is the enum of the match subject, worked out by `walk_stmt` from
-# the subject's packed type.  The chosen variant index is filed in the arm's
-# `NT_VAL` word, which is what the checker, the interpreter and the LLVM back
-# end now read instead of looking the pattern up by spelling.
-def prelude_variant_of(mem: Array[int, 3741696], vm: VM, seid: int,
-                       pat: int) -> int {
+# `Option.None`, `Result.Ok`, `Result.Err`) name a variant of the *concrete*
+# instantiation the expected enum is.  They are not in the global variant-name
+# table -- that holds one entry per instantiation under a synthetic spelling
+# (`Some@Option<int>`) -- so a pattern naming one is resolved here, against the
+# enum its position expects: the match subject's enum for a whole-arm pattern,
+# or the payload field's enum for a nested one.  Return the encoded
+# (family, tag) pair, or -1 when `pat` is not one of the four.
+def prelude_pattern_part(pat: int) -> int {
     ps: str = interned(pat)
-    mut want: int = 0
-    mut tag: int = 0
-    if ps == "Option.Some" {
-        want = 1
-        tag = 1
-    } else if ps == "Option.None" {
-        want = 1
-        tag = 0
-    } else if ps == "Result.Ok" {
+    if ps == "Option.None" { return 100 }
+    if ps == "Option.Some" { return 101 }
+    if ps == "Result.Ok" { return 200 }
+    if ps == "Result.Err" { return 201 }
+    return -1
+}
+
+# `eid` is the enum this pattern position expects, or -1 when it is not known.
+# A prelude pattern is only a variant when the expected enum is the matching
+# synthetic instantiation; otherwise the caller refuses by name.
+def prelude_pattern_variant(mem: Array[int, 3741696], vm: VM, eid: int,
+                            part: int) -> int {
+    if part < 0 or eid < 0 {
+        return -1
+    }
+    mut want: int = 1
+    mut tag: int = part - 100
+    if part >= 200 {
         want = 2
-        tag = 0
-    } else if ps == "Result.Err" {
-        want = 2
-        tag = 1
+        tag = part - 200
+    }
+    if enum_prelude_kind(mem, eid) != want {
+        return -1
+    }
+    return enb_get(mem, eid, ENB_VOFF()) + tag
+}
+
+def walk_pat(nd: Array[int, 1310720], ty: Array[int, 262144],
+             mut mem: Array[int, 3741696], path: str, mut vm: VM,
+             p: int, expect: int, seid: int, firstalt: int,
+             mut names: Array[int, 64], mut firstn: Array[int, 64],
+             mut state: Array[int, 8], mut altnames: Array[int, 64]) -> None {
+    # state[0] is the number of distinct bindings so far, state[1] the number of
+    # binding occurrences in the current top-level alternative.  They live in an
+    # array because a `mut int` parameter is a local copy, not an out-parameter:
+    # arrays are the language's reference-shaped values, so writes through one
+    # come back to the caller.
+    k: int = nd_kind(nd, p)
+    if k == 47 {
+        return
+    }
+    if k != 49 {
+        fail_kind(path, nd_line(nd, p), "type error",
+                  "this pattern is not a name, a variant or a wildcard")
+    }
+    line: int = nd_line(nd, p)
+    name: int = nd[p * 10 + 1]
+    mut vi: int = find_variant(mem, vm, name)
+    if vi < 0 {
+        part: int = prelude_pattern_part(name)
+        if part >= 0 {
+            mut peid: int = -1
+            if expect < 0 {
+                peid = seid
+            } else if unpack_kind(expect) == K_ENUM() {
+                peid = enum_of_row(mem, vm, unpack_len(expect))
+            }
+            if peid < 0 {
+                if expect < 0 {
+                    fail_kind(path, line, "type error",
+                              f"{"cannot tell which enum '"}{res_public_name(name)}{"' belongs to in this match: bind the subject to a typed local first, so its enum type is known before the pattern is resolved"}")
+                } else {
+                    fail_kind(path, line, "type error",
+                              f"{"variant pattern '"}{res_public_name(name)}{"' cannot match this payload: the field is not an enum"}")
+                }
+                return
+            }
+            pv: int = prelude_pattern_variant(mem, vm, peid, part)
+            if pv < 0 {
+                fail_kind(path, line, "type error",
+                          f"{"variant '"}{res_public_name(name)}{"' does not belong to the expected enum '"}{interned(enb_get(mem, peid, ENB_NAME()))}{"' -- the two generic families do not cross"}")
+                return
+            }
+            vi = pv
+        }
+    }
+    mut is_var: int = 0
+    if expect < 0 {
+        # A whole-arm pattern has no expected payload type: it must name a
+        # variant, exactly as before.  `else` and `_` are the wildcards.
+        if vi < 0 {
+            fail_kind(path, line, "type error",
+                      f"{"no variant named '"}{res_public_name(name)}{"' in this program"}")
+        }
+        is_var = 1
+    } else if unpack_kind(expect) == K_ENUM() {
+        ee: int = enum_of_row(mem, vm, unpack_len(expect))
+        if vi >= 0 and vrb_get(mem, vi, VRB_ENUM()) == ee {
+            is_var = 1
+        } else if (nd[p * 10 + 6] & 1) == 1 {
+            # A bare name in a payload position that is not a variant of this
+            # enum is a binding -- the rule every typed pattern language uses,
+            # and what makes `Some(x)` bind `x` while `Some(Zero)` matches the
+            # nullary variant `Zero`.
+            is_var = 0
+        } else if vi < 0 {
+            fail_kind(path, line, "type error",
+                      f"{"no variant named '"}{res_public_name(name)}{"' in this program"}")
+        } else {
+            fail_kind(path, line, "type error",
+                      f"{"variant '"}{res_public_name(name)}{"' does not belong to the payload field's enum"}")
+        }
     } else {
-        return -1
+        if (nd[p * 10 + 6] & 1) == 1 {
+            is_var = 0
+        } else {
+            fail_kind(path, line, "type error",
+                      f"{"variant pattern '"}{res_public_name(name)}{"' cannot match this payload: the field is not an enum"}")
+            return
+        }
     }
-    if seid < 0 {
-        return -2
+    if is_var == 1 {
+        nt_put(mem, p, NT_SYM(), SYM_VARIANT())
+        nt_put(mem, p, NT_VAL(), vi)
+        nt_put(mem, p, NT_ROW(), enb_get(mem, vrb_get(mem, vi, VRB_ENUM()), ENB_SID()))
+        nf: int = vrb_get(mem, vi, VRB_NFIELD())
+        nch: int = nd[p * 10 + 3]
+        if nf != nch {
+            fail_kind(path, line, "type error",
+                      f"{"variant '"}{res_public_name(name)}{"' carries "}{ck_int_text(nf)}{" payload value(s), so its pattern binds "}{ck_int_text(nf)}{" name(s), not "}{ck_int_text(nch)}")
+        }
+        foff: int = vrb_get(mem, vi, VRB_FOFF())
+        mut ch: int = nd[p * 10 + 2]
+        mut j: int = 0
+        while ch > 0 {
+            fck: int = vfl_get(mem, foff + j * 2 + 1)
+            walk_pat(nd, ty, mem, path, vm, ch, fck, seid, firstalt, names, firstn,
+                     state, altnames)
+            ch = nd_nx(nd, ch)
+            j += 1
+        }
+        return
     }
-    if enum_prelude_kind(mem, seid) != want {
-        return -1
+    # A binding: allocate one frame slot per distinct name in the arm; every
+    # alternative occurrence of the same name reuses that slot and its kind, so
+    # the guard and the body see one binding no matter which alternative matched.
+    if pat_bind_find(altnames, state[1], name) >= 0 {
+        fail_kind(path, line, "type error",
+                  f"{"the name '"}{res_public_name(name)}{"' is bound more than once in this pattern"}")
     }
-    return enb_get(mem, seid, ENB_VOFF()) + tag
+    idx: int = pat_bind_find(names, state[0], name)
+    if idx < 0 {
+        if firstalt == 0 {
+            fail_kind(path, line, "type error",
+                      f"{"or-pattern alternatives must bind the same names: '"}{res_public_name(name)}{"' is not bound by the first alternative"}")
+        }
+        if vm.nlocal >= CELL_STACK_MAX() {
+            fail(path, line, "a function has too many local variables")
+        }
+        slot: int = vm.nlocal
+        vm.nlocal += 1
+        nt_put(mem, p, NT_SYM(), SYM_LOCAL())
+        nt_put(mem, p, NT_VAL(), slot)
+        nt_put(mem, p, NT_SLOT(), slot)
+        nt_put(mem, p, NT_LIT(), expect)
+        nt_put(mem, p, NT_ROW(), row_of_packed(expect))
+        names[state[0]] = name
+        firstn[state[0]] = p
+        state[0] += 1
+    } else {
+        srcn: int = firstn[idx]
+        nt_put(mem, p, NT_SYM(), SYM_LOCAL())
+        nt_put(mem, p, NT_VAL(), nt_get(mem, srcn, NT_SLOT()))
+        nt_put(mem, p, NT_SLOT(), nt_get(mem, srcn, NT_SLOT()))
+        nt_put(mem, p, NT_LIT(), nt_get(mem, srcn, NT_LIT()))
+        nt_put(mem, p, NT_ROW(), nt_get(mem, srcn, NT_ROW()))
+    }
+    altnames[state[1]] = name
+    state[1] += 1
 }
 
 def walk_arm(nd: Array[int, 1310720], ty: Array[int, 262144],
              mut mem: Array[int, 3741696], path: str, mut vm: VM,
              a: int, seid: int) -> None {
-    pat: int = nd[a * 10 + 1]
-    mut vi: int = -1
-    if pat >= 0 {
-        vi = find_variant(mem, vm, pat)
-        if vi < 0 {
-            vi = prelude_variant_of(mem, vm, seid, pat)
-            if vi == -2 {
-                fail_kind(path, nd_line(nd, a), "type error",
-                          f"{"cannot tell which enum '"}{res_public_name(pat)}{"' belongs to in this match: bind the subject to a typed local first, so its enum type is known before the arm is resolved"}")
-            }
-            if vi < 0 {
-                fail_kind(path, nd_line(nd, a), "type error",
-                          f"{"no variant named '"}{res_public_name(pat)}{"' in this program"}")
-            }
-        }
-        nf: int = vrb_get(mem, vi, VRB_NFIELD())
-        nb: int = nd[a * 10 + 3]
-        if nf != nb {
-            fail_kind(path, nd_line(nd, a), "type error",
-                      f"{"variant '"}{res_public_name(pat)}{"' carries "}{ck_int_text(nf)}{" payload value(s), so its pattern binds "}{ck_int_text(nf)}{" name(s), not "}{ck_int_text(nb)}")
-        }
+    mut names: Array[int, 64]
+    mut firstn: Array[int, 64]
+    mut state: Array[int, 8]
+    state[0] = 0
+    state[1] = 0
+    root: int = nd[a * 10 + 1]
+    mut alt: int = root
+    if nd_kind(nd, root) == 50 {
+        alt = nd[root * 10 + 1]
     }
-    nt_put(mem, a, NT_VAL(), vi)
-    mark: int = vm.scn
-    mut b: int = nd[a * 10 + 2]
-    mut i: int = 0
-    while b > 0 {
-        fck: int = vfl_get(mem, vrb_get(mem, vi, VRB_FOFF()) + i * 2 + 1)
-        frow: int = row_of_packed(fck)
-        if vm.nlocal >= CELL_STACK_MAX() {
-            fail(path, nd_line(nd, a), "a function has too many local variables")
+    mut ai: int = 0
+    while alt > 0 {
+        mut altnames: Array[int, 64]
+        state[1] = 0
+        mut fa: int = 0
+        if ai == 0 {
+            fa = 1
         }
-        slot: int = vm.nlocal
-        vm.nlocal += 1
-        sc_push(mem, vm, nd[b * 10 + 1], SYM_LOCAL(), slot, fck, frow)
-        nt_put(mem, b, NT_SLOT(), slot)
-        nt_put(mem, b, NT_LIT(), fck)
-        nt_put(mem, b, NT_ROW(), frow)
+        walk_pat(nd, ty, mem, path, vm, alt, -1, seid, fa, names, firstn, state,
+                 altnames)
+        if ai > 0 and state[1] != state[0] {
+            mut mi: int = 0
+            mut missing: int = -1
+            while mi < state[0] {
+                if pat_bind_find(altnames, state[1], names[mi]) < 0 {
+                    missing = names[mi]
+                }
+                mi += 1
+            }
+            if missing >= 0 {
+                fail_kind(path, nd_line(nd, alt), "type error",
+                          f"{"or-pattern alternatives must bind the same names: this alternative does not bind '"}{res_public_name(missing)}{"'"}") 
+            } else {
+                fail_kind(path, nd_line(nd, alt), "type error",
+                          "or-pattern alternatives must bind the same names")
+            }
+        }
+        if nd_kind(nd, root) == 50 {
+            alt = nd_nx(nd, alt)
+        } else {
+            alt = 0
+        }
+        ai += 1
+    }
+    mark: int = vm.scn
+    # One scope entry per distinct binding name.  Every occurrence node already
+    # carries the same slot and kind, so the guard and the body see one binding
+    # no matter which alternative matched; later passes walk the pattern tree to
+    # find the binding nodes (the later passes cannot write `nd`, and a unique
+    # binding list is derivable from the tree anyway).
+    mut i: int = 0
+    while i < state[0] {
+        b: int = firstn[i]
+        sc_push(mem, vm, names[i], SYM_LOCAL(), nt_get(mem, b, NT_SLOT()),
+                nt_get(mem, b, NT_LIT()), nt_get(mem, b, NT_ROW()))
         i += 1
-        b = nd_nx(nd, b)
+    }
+    g: int = nd[a * 10 + 2]
+    if g > 0 {
+        walk_expr(nd, ty, mem, path, vm, g)
     }
     walk_body(nd, ty, mem, path, vm, nd[a * 10 + 4])
     vm.scn = mark
@@ -1553,9 +1765,179 @@ def walk_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
 # defined below it — and a language where the order of definitions decides
 # which ones are visible is a language with a trap in it.
 
+# ------------------------------------------------ lambdas and their captures
+#
+# A lambda is a function record plus an environment of captured bindings.  The
+# resolver walks its body *inside* the enclosing scope, so a reference to an
+# enclosing local is found exactly as every other name is; because the stack
+# entry belongs to another frame (`sc_owner`), the reference becomes a hidden
+# local of the lambda's own frame and a capture record tells the creating code
+# which binding to copy into the environment by value.
+#
+# Capture chains are per function (`FT_CAP`).  A capture record is:
+#   0 next   1 name   2 source slot in the creating frame
+#   3 hidden local slot in the lambda's frame   4 source packed kind
+#   5 destination packed kind
+#
+# If a lambda nested inside another lambda refers to a binding two frames out,
+# the enclosing lambda captures it too (`ensure_lambda_binding` recurses through
+# `MEM_LPARENT`); at run time creating the inner closure reads the value from
+# the enclosing lambda's hidden slot, which its own prologue filled from its
+# environment.  That is ordinary closure conversion, not a fixed set of slots.
+
+def find_capture(mem: Array[int, 3741696], fid: int, name: int) -> int {
+    mut c: int = ft_get(mem, fid, FT_CAP())
+    while c > 0 {
+        if cap_get(mem, c, CAP_NAME()) == name {
+            return c
+        }
+        c = cap_get(mem, c, CAP_NEXT())
+    }
+    return 0
+}
+
+def add_lambda_capture(mut mem: Array[int, 3741696], path: str, line: int,
+                       mut vm: VM, fid: int, name: int, src_slot: int,
+                       dst_slot: int, dstp: int, srcp: int) -> None {
+    if vm.ncap + 1 >= CAP_MAX() {
+        fail(path, line, "this program has too many closure captures")
+    }
+    vm.ncap += 1
+    c: int = vm.ncap
+    cap_put(mem, c, CAP_NEXT(), ft_get(mem, fid, FT_CAP()))
+    cap_put(mem, c, CAP_NAME(), name)
+    cap_put(mem, c, CAP_SRC(), src_slot)
+    cap_put(mem, c, CAP_DST(), dst_slot)
+    cap_put(mem, c, CAP_SRCP(), srcp)
+    cap_put(mem, c, CAP_DSTP(), dstp)
+    ft_put(mem, fid, FT_CAP(), c)
+}
+
+# Find (or create) this lambda's binding for a name owned by an enclosing
+# frame.  The answer is written to vm.cap_slot/cap_packed/cap_shape.
+def ensure_lambda_binding(mut mem: Array[int, 3741696], path: str,
+                          mut vm: VM, lfn: int, name: int, scope_i: int,
+                          line: int) -> None {
+    if sc_owner(mem, scope_i) == lfn {
+        vm.cap_slot = sc_val(mem, scope_i)
+        vm.cap_packed = sc_ckind(mem, scope_i)
+        vm.cap_shape = sc_shape(mem, scope_i)
+        return
+    }
+    fid: int = lfn - 1
+    c: int = find_capture(mem, fid, name)
+    if c > 0 {
+        dp: int = cap_get(mem, c, CAP_DSTP())
+        vm.cap_slot = cap_get(mem, c, CAP_DST())
+        vm.cap_packed = dp
+        vm.cap_shape = row_of_packed(dp)
+        return
+    }
+    parent: int = mem[MEM_LPARENT() + lfn]
+    mut src_slot: int = -1
+    mut src_packed: int = 0
+    if parent == 0 {
+        src_slot = sc_val(mem, scope_i)
+        src_packed = sc_ckind(mem, scope_i)
+    } else {
+        ensure_lambda_binding(mem, path, vm, parent, name, scope_i, line)
+        src_slot = vm.cap_slot
+        src_packed = vm.cap_packed
+    }
+    mut dst_slot: int = 0
+    if vm.lam_cur == lfn {
+        if vm.nlocal >= CELL_STACK_MAX() {
+            fail(path, line, "this function has too many local variables")
+        }
+        dst_slot = vm.nlocal
+        vm.nlocal += 1
+    } else {
+        dst_slot = ft_get(mem, fid, FT_NLOCAL())
+        if dst_slot >= CELL_STACK_MAX() {
+            fail(path, line, "this function has too many local variables")
+        }
+        ft_put(mem, fid, FT_NLOCAL(), dst_slot + 1)
+    }
+    # A hidden local is always a value binding: the pointer bit says that a
+    # `mut` struct parameter is an alias in the compiled frame, and a capture is
+    # by value, so it does not travel into the lambda.
+    mut dstp: int = src_packed
+    if is_ptr_binding(dstp) {
+        dstp = dstp - 1099511627776
+    }
+    add_lambda_capture(mem, path, line, vm, fid, name, src_slot, dst_slot, dstp,
+                       src_packed)
+    vm.cap_slot = dst_slot
+    vm.cap_packed = dstp
+    vm.cap_shape = row_of_packed(dstp)
+}
+
+def add_lambda_function(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
+                        path: str, mut vm: VM, lam: int) -> int {
+    if vm.nfn >= 4096 {
+        fail(path, nd_line(nd, lam), "too many functions")
+    }
+    fn: int = vm.nfn
+    vm.nfn += 1
+    ft_put(mem, fn, FT_DEF(), lam)
+    ft_put(mem, fn, FT_OWNER(), -2)
+    ft_put(mem, fn, FT_NPARAM(), nd[lam * 10 + 4])
+    ft_put(mem, fn, FT_RETTY(), nd[lam * 10 + 2])
+    ft_put(mem, fn, FT_PARAM(), nd[lam * 10 + 3])
+    ft_put(mem, fn, FT_BODY(), nd[lam * 10 + 8])
+    ft_put(mem, fn, FT_NLOCAL(), 0)
+    ft_put(mem, fn, FT_CAP(), 0)
+    return fn
+}
+
+def resolve_lambda(nd: Array[int, 1310720], ty: Array[int, 262144],
+                   mut mem: Array[int, 3741696], path: str, mut vm: VM,
+                   lam: int) -> None {
+    f: int = add_lambda_function(nd, mem, path, vm, lam)
+    nt_put(mem, lam, NT_SYM(), 6)
+    nt_put(mem, lam, NT_VAL(), f)
+    saved_cur: int = vm.lam_cur
+    mem[MEM_LPARENT() + (f + 1)] = saved_cur
+    saved_nlocal: int = vm.nlocal
+    if saved_cur != 0 {
+        # The enclosing lambda's slot cursor is live: captures discovered while
+        # this inner lambda is resolved may allocate hidden slots in it through
+        # FT_NLOCAL.
+        ft_put(mem, saved_cur - 1, FT_NLOCAL(), saved_nlocal)
+    }
+    mark: int = vm.scn
+    vm.lam_cur = f + 1
+    vm.nlocal = 0
+    mut p: int = nd[lam * 10 + 3]
+    while p > 0 {
+        if vm.nlocal >= CELL_STACK_MAX() {
+            fail(path, nd_line(nd, p), "too many parameters")
+        }
+        sc_push(mem, vm, nd[p * 10 + 1], SYM_LOCAL(), vm.nlocal,
+                param_packed(nd, ty, mem, vm, p),
+                shape_of_type(ty, nd[p * 10 + 2], mem, vm))
+        vm.nlocal += 1
+        p = nd_nx(nd, p)
+    }
+    if lam_is_expr(nd, lam) {
+        walk_expr(nd, ty, mem, path, vm, nd[lam * 10 + 8])
+    } else {
+        walk_body(nd, ty, mem, path, vm, nd[lam * 10 + 8])
+    }
+    ft_put(mem, f, FT_NLOCAL(), vm.nlocal)
+    vm.scn = mark
+    vm.lam_cur = saved_cur
+    if saved_cur != 0 {
+        vm.nlocal = ft_get(mem, saved_cur - 1, FT_NLOCAL())
+    } else {
+        vm.nlocal = saved_nlocal
+    }
+}
+
 def resolve_function(nd: Array[int, 1310720], ty: Array[int, 262144],
                      mut mem: Array[int, 3741696], path: str, mut vm: VM,
                      fn: int) -> None {
+    vm.lam_cur = 0
     vm.scn = vm.nglob
     vm.nlocal = 0
     mut p: int = ft_get(mem, fn, FT_PARAM())
@@ -1584,6 +1966,87 @@ def resolve_function(nd: Array[int, 1310720], ty: Array[int, 262144],
         walk_body(nd, ty, mem, path, vm, body)
     }
     ft_put(mem, fn, FT_NLOCAL(), vm.nlocal)
+}
+
+def enum_reaches_enum(mem: Array[int, 3741696], vm: VM, eid: int, target: int,
+                      depth: int) -> bool {
+    if depth > 64 {
+        return True
+    }
+    nv: int = enb_get(mem, eid, ENB_NVAR())
+    voff: int = enb_get(mem, eid, ENB_VOFF())
+    mut i: int = 0
+    while i < nv {
+        vi: int = voff + i
+        nf: int = vrb_get(mem, vi, VRB_NFIELD())
+        foff: int = vrb_get(mem, vi, VRB_FOFF())
+        mut j: int = 0
+        while j < nf {
+            fk: int = vfl_get(mem, foff + j * 2 + 1)
+            if unpack_kind(fk) == K_ENUM() {
+                e2: int = enum_of_row(mem, vm, unpack_len(fk))
+                if e2 == target {
+                    return True
+                }
+                if e2 >= 0 and enum_reaches_enum(mem, vm, e2, target, depth + 1) {
+                    return True
+                }
+            } else if unpack_kind(fk) == K_ST() {
+                if struct_reaches_enum(mem, vm, unpack_len(fk), target, depth + 1) {
+                    return True
+                }
+            }
+            j += 1
+        }
+        i += 1
+    }
+    return False
+}
+
+def struct_reaches_enum(mem: Array[int, 3741696], vm: VM, sid: int,
+                        target: int, depth: int) -> bool {
+    if depth > 64 {
+        return True
+    }
+    n: int = stb_get(mem, sid, STB_NFIELD())
+    off: int = stb_get(mem, sid, STB_FOFF())
+    mut i: int = 0
+    while i < n {
+        fk: int = sfl_get(mem, off + i * 2 + 1)
+        k: int = unpack_kind(fk)
+        if k == K_ENUM() {
+            e2: int = enum_of_row(mem, vm, unpack_len(fk))
+            if e2 == target {
+                return True
+            }
+            if e2 >= 0 and enum_reaches_enum(mem, vm, e2, target, depth + 1) {
+                return True
+            }
+        } else if k == K_ST() {
+            if struct_reaches_enum(mem, vm, unpack_len(fk), target, depth + 1) {
+                return True
+            }
+        }
+        i += 1
+    }
+    return False
+}
+
+# An enum payload is laid out by value in the LLVM backend, so a payload cycle
+# (even one that only runs through a struct, e.g. A -> S -> A) would make the
+# layout infinite.  The interpreter's one-cell-per-field layout could hold such
+# a cycle, which is exactly why this is refused in the resolver instead of being
+# left for one backend to trip over.  Direct self-payload is refused above with
+# the older, more specific message; this catches the transitive rings.
+def check_enum_cycles(mem: Array[int, 3741696], path: str, vm: VM) -> None {
+    mut e: int = 0
+    while e < vm.nenum {
+        if enum_reaches_enum(mem, vm, e, e, 0) {
+            fail_kind(path, 1, "type error",
+                      f"{"enum '"}{res_public_name(enb_get(mem, e, ENB_NAME()))}{"' cannot carry itself in a payload through another enum or struct: a value type cannot contain itself"}")
+        }
+        e += 1
+    }
 }
 
 def resolve_module(nd: Array[int, 1310720], mut ty: Array[int, 262144],
@@ -1627,11 +2090,15 @@ def resolve_module(nd: Array[int, 1310720], mut ty: Array[int, 262144],
         }
         s = nd_nx(nd, s)
     }
+    check_enum_cycles(mem, path, vm)
     vm.nglob = vm.scn
     check_variants_visible(mem, path, vm)
     mut f: int = 0
     while f < vm.nfn {
-        resolve_function(nd, ty, mem, path, vm, f)
+        # lambda function records were resolved when their expression was met
+        if ft_get(mem, f, FT_OWNER()) != -2 {
+            resolve_function(nd, ty, mem, path, vm, f)
+        }
         f += 1
     }
 }
