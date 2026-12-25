@@ -1,44 +1,95 @@
+# A release-train schedule built from std.time: UTC instants are formatted and
+# parsed without a local timezone, durations are rendered as h:m:s and m:ss,
+# and the proleptic Gregorian calendar answers leap-year and weekday questions.
 import std.time as time
 
-def utc_text(r: time.UtcResult) -> str {
-    mut out: str = ""
-    match r {
+def stamp(seconds: int) -> str {
+    match time.format_utc(seconds) {
         time.UtcText(text) {
-            out = text
+            return text
         }
         time.UtcError(reason) {
-            out = f"error {reason}"
+            return f"invalid ({reason})"
         }
-        time.UtcTimestamp(value) {
-            out = "unexpected timestamp"
+        time.UtcTimestamp(_) {
+            return "unexpected timestamp"
         }
     }
-    return out
+}
+
+def instant(text: str) -> Result[int, str] {
+    match time.parse_utc(text) {
+        time.UtcTimestamp(seconds) {
+            return Result.Ok(seconds)
+        }
+        time.UtcError(reason) {
+            return Result.Err(reason)
+        }
+        time.UtcText(_) {
+            return Result.Err("unexpected text")
+        }
+    }
+}
+
+# `?` turns either parse failure into the Err result of this helper.
+def window(start: str, stop: str) -> Result[int, str] {
+    first: int = instant(start)?
+    last: int = instant(stop)?
+    if last < first {
+        return Result.Err("window ends before it starts")
+    }
+    return Result.Ok(last - first)
 }
 
 def main() -> None {
-    print(utc_text(time.format_utc(0)))
-    print(utc_text(time.format_utc(951827696)))
-    print(utc_text(time.format_utc(-1)))
-    print(time.hms(0))
-    print(time.hms(59))
-    print(time.hms(3599))
-    print(time.hms(3600))
-    print(time.hms(3661))
-    print(time.hms(360000))
-    print(time.mss(0))
-    print(time.mss(61))
-    print(time.whole_seconds(0.0 - 3.0))
-    print(time.whole_seconds(2.9))
-    start: float = time.now_seconds()
+    print(f"epoch: {stamp(0)}")
+    print(f"leap day: {stamp(951827696)}")
+    print(f"before epoch: {stamp(0 - 1)}")
+    print(f"out of range: {stamp(253402300800)}")
+
+    start: str = "2026-03-01T08:00:00Z"
+    until: str = "2026-03-01T09:30:15Z"
+    match window(start, until) {
+        Result.Ok(seconds) {
+            print(f"window {start} -> {until}: {time.hms(seconds)} ({time.mss(seconds)})")
+        }
+        Result.Err(reason) {
+            print(f"window refused: {reason}")
+        }
+    }
+    reversed_window: Result[int, str] = window(until, start)
+    match reversed_window {
+        Result.Ok(seconds) {
+            print(f"unexpected window {seconds}")
+        }
+        Result.Err(reason) {
+            print(f"reversed window refused: {reason}")
+        }
+    }
+    invalid: Result[int, str] = instant("2023-02-29T00:00:00Z")
+    match invalid {
+        Result.Ok(seconds) {
+            print(f"unexpected instant {seconds}")
+        }
+        Result.Err(reason) {
+            print(f"bad date refused: {reason}")
+        }
+    }
+
+    print(f"leap years: 2000 {time.is_leap_year(2000)}, 1900 {time.is_leap_year(1900)}, 2026 {time.is_leap_year(2026)}")
+    print(f"days: Feb 2026 {time.days_in_month(2026, 2)}, Feb 2024 {time.days_in_month(2024, 2)}, Apr {time.days_in_month(2026, 4)}")
+    day_number: int = time.days_from_civil(2026, 3, 1)
+    date: time.CivilDate = time.civil_from_days(day_number)
+    print(f"day {day_number} is {date.year}-{date.month}-{date.day}, weekday index {time.weekday_from_days(day_number)}")
+    print(f"duration rounding: 2.9s -> {time.whole_seconds(2.9)}s, negative -> {time.whole_seconds(0.0 - 3.0)}s")
+
+    # Clock checks print only orderings, never the moving value itself.
+    started: float = time.now_seconds()
     later: float = time.now_seconds()
-    if later >= start {
-        print("the clock does not go backwards")
+    if later >= started {
+        print("clock: reading did not go backwards")
     }
-    if time.elapsed(start) >= 0.0 {
-        print("an interval is not negative")
-    }
-    if time.since_ms(start) >= 0 {
-        print("elapsed milliseconds is not negative")
+    if time.elapsed(started) >= 0.0 {
+        print("clock: elapsed interval is not negative")
     }
 }

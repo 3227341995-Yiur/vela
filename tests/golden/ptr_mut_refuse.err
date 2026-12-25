@@ -1,0 +1,2 @@
+vela: type error: `ptr_store` needs a `*mut T` pointer; a `*const T` cannot write
+  at tests/cases/core/check_cases/ptr_mut_refuse.vel:2

@@ -1,0 +1,2 @@
+vela: safety error: 'abs' is an `extern c` function: calling it requires an `unsafe` context -- wrap the call in `unsafe { ... }` or declare the enclosing function `unsafe def ...`
+  at tests/cases/core/check_cases/unsafe_extern_call_outside.vel:6

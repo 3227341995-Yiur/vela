@@ -25,10 +25,10 @@ powershell -ExecutionPolicy Bypass -File tools\fetch-llvm.ps1
 # No generated C compiler and no cl.exe bootstrap step are involved.
 powershell -ExecutionPolicy Bypass -File tools\build.ps1
 
-# Run or compile a program.
-.\build\vela.exe run   examples\hello.vel
-.\build\vela.exe build examples\hello.vel
-.\examples\hello.exe
+# Run or compile a program.  examples/README.md indexes the showcase programs.
+.\build\vela.exe run   examples\ledger\main.vel
+.\build\vela.exe build examples\ledger\main.vel
+.\examples\ledger\main.exe
 
 # Full conformance run (the fixpoint self-build is included).
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Tests
@@ -44,7 +44,8 @@ asset is the compressed native compiler seed. See
 ```text
 compiler/
   src/                 Vela compiler: lexer, parser, resolver, checker,
-                       interpreter, LLVM backend, driver and diagnostics
+                       interpreter, LLVM backend, driver, diagnostics and
+                       pkgctx.vel (package-context loader / package imports)
   bootstrap/vela-seed.exe.gz
                        checked-in native bootstrap seed: a gzip-compressed Vela
                        compiler executable built by this LLVM backend from Vela
@@ -55,14 +56,19 @@ library/
     <module>/mod.vel   std.* packages: bytes, encoding, fs, io, math, mem,
                        net, path, str, sync, test, thread, time; no examples,
                        demos or build outputs live here
-examples/              runnable examples: library walks and standalone programs
+examples/              runnable showcase programs (modules, generics, text and
+                       IO, async, native threads); see examples/README.md
 benchmarks/            runtime benchmark programs and harness
 tests/
   manifest.txt         every conformance case and its expected mode
   run_tests.vel        test runner, written in Vela
   cases/               corpus (core, llvm, modules, probes)
+  fixtures/pkg/        package/workspace/lock fixtures and negative manifests
   golden/              expectations and lexer/parser digest locks
-tools/                 build, test, LLVM fetch, source linker and repository checks
+tools/                 build, test, LLVM fetch, source linker and repository checks;
+                       vela-pkg.vel is the package/workspace/lock CLI source
+                       (built as build/vela-pkg.exe; build/vela.exe delegates
+                       package commands to it)
 docs/                  architecture, redesign, roadmap (English + 中文)
 build/                 generated outputs (ignored)
 ```
@@ -90,7 +96,9 @@ redesign at [docs/REDESIGN.zh-CN.md](docs/REDESIGN.zh-CN.md).
 - [Convenience syntax: comparison chains and conditional expressions](docs/CONVENIENCE_SYNTAX.md) · [中文](docs/CONVENIENCE_SYNTAX.zh-CN.md)
 - [Full language design audit (Chinese)](docs/LANGUAGE_AUDIT.zh-CN.md)
 - [Generics and trait constraints, first slice (Chinese)](docs/GENERICS.zh-CN.md)
+- [Memory and typed raw pointers slice (Chinese)](docs/MEMORY_MODEL.zh-CN.md) — `*const T`/`*mut T`, `unsafe def`, pointer primitives, typed `std.mem` allocation and FFI pointer ABI; native-only and explicit limits
 - [Standard-library maturity audit (Chinese)](docs/STD_AUDIT.zh-CN.md)
+- [Packages, workspaces, manifests and project layout (Chinese)](docs/PACKAGES.zh-CN.md)
 - [Runtime self-hosting audit (Chinese)](docs/RUNTIME_SELFHOST.zh-CN.md)
 - [Performance and memory-safety baseline (2026-12-25)](docs/PERFORMANCE_SAFETY_BASELINE.md) — measured numbers, raw data, unsupported guarantees
 - [Roadmap and measurement targets](docs/ROADMAP.md) · [中文](docs/ROADMAP.zh-CN.md)

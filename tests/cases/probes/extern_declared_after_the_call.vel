@@ -6,7 +6,9 @@
 # argument rule that depended on it would refuse the same call in one file and
 # accept it in another.
 def main() -> None {
-    print("abs(-7) =", abs(-7))
+    unsafe {
+        print("abs(-7) =", abs(-7))
+    }
 }
 
-extern c def abs(x: i32) -> i32
+unsafe extern c def abs(x: i32) -> i32

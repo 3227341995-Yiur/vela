@@ -1,0 +1,6 @@
+quote for 2: 3348 cents
+delivery: ship 7500 cents, free postage
+quote for 0: declined: units must be positive
+recover: -1
+flat_map: postage 600 on 3750 cents of goods
+callback: standard: 1850 cents

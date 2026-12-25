@@ -20,7 +20,7 @@ def driver_marker() -> str { return "\n# driver\n" }
 
 # The parts, in dependency order. Vela currently needs the compiler to be linked
 # from source files at build time; this script is the temporary module linker.
-def part_count() -> int { return 11 }
+def part_count() -> int { return 12 }
 
 def part_name(i: int) -> str {
     if i == 0 { return "state.vel" }
@@ -33,7 +33,8 @@ def part_name(i: int) -> str {
     if i == 7 { return "llvm_shim.vel" }
     if i == 8 { return "llvm_backend.vel" }
     if i == 9 { return "dump.vel" }
-    if i == 10 { return "driver.vel" }
+    if i == 10 { return "pkgctx.vel" }
+    if i == 11 { return "driver.vel" }
     return ""
 }
 

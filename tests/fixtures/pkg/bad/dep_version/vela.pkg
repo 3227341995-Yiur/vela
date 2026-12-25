@@ -1,0 +1,13 @@
+format = 1
+
+[package]
+name = "dep_version"
+version = "0.1.0"
+edition = "2026"
+
+[lib]
+path = "src/lib.vel"
+
+[dependency.util]
+path = "../../util"
+version = "9.9.9"

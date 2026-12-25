@@ -1,11 +1,12 @@
-# Vela Promise / async-await 设计（已批准方向；实现状态：核心闭环已落地）
+# Vela Promise / async-await 设计（实现状态：核心 + 取消/结构化 TaskGroup 已落地）
 
-状态（2026-12-25）：第 1–3 节的共享 Promise / 单线程 FIFO 执行器、`Future[T]` /
-`Promise[T]` 类型、`Error` / `fail`、`then`/`map`/`flat_map`/`recover`、`block_on`
-与 `async def main` 根入口已在**解释器和 LLVM 编译路径同时实现**并通过 parity
-测试。旧 one-shot 线程/worker-pool 方案已从 `async` lowering 中移除；`wait_timeout` /
-`future_is_done` 轮询与具名回调约束均不存在。结构化取消 / `TaskGroup`、async 方法和
-`async lambda` 是第 3/6 节明确记录的后续 gap，不在本 commit 中冒充完成。
+状态（2026-12-26）：共享 Promise / 单线程 FIFO 执行器、`Future[T]` / `Promise[T]`、
+`Error` / `fail`、`then`/`map`/`flat_map`/`recover`、`block_on`、`async def main`、
+`cancel(p)` 协作取消与 `TaskGroup`（`group_new/adopt/cancel/wait`）已在**解释器和
+LLVM 编译路径同时实现**并通过 compiled+interpreted parity 测试。旧 one-shot
+线程/worker-pool 方案与 `wait_timeout` / `future_is_done` 轮询均不存在。async 方法与
+`async lambda` 仍是第 4/6 节明确记录的受限 gap（checker 拒绝/无语法），不被本阶段
+冒充完成；C runtime 债务见第 5 节。
 
 ## 0. 用户速查：`async def` / `await` / `block_on`
 
@@ -33,6 +34,27 @@ async def main() -> None {
 - `fail("msg")` 仅在 `async def` 体内拒绝当前任务；`recover(p, on_err)` 或
   `then(p, on_ok, on_err)` 的 `Error` 回调可用 `error_kind(e)`、`error_line(e)`、
   `error_message(e)` 读取原因。`Error` 当前携带 kind/行号/消息，根诊断会打印源文件位置。
+- `cancel(p)` 是协作取消请求：返回 true 表示请求被记录（目标仍 pending），已结算返回
+  false；排队任务**立即**以 kind=1 的 cancelled Error 拒绝且函数体永不运行，运行中
+  任务在下一个 `await` / `group_wait` 或任务结束点观察并中止，子任务与自有 group 被级联。
+
+```vela
+async def main() -> None {
+    p: Future[int] = work()
+    requested: bool = cancel(p)
+    r: Future[int] = recover(p, lambda(e: Error) -> int: error_kind(e))
+    g: TaskGroup = group_new()
+    group_adopt(g, work())
+    group_wait(g)          # 等待全部；首个失败/取消向当前任务传播
+    print(requested, await r, "\n")
+}
+```
+
+- `TaskGroup` 是显式的 Swift 式结构化 scope 句柄：`group_adopt(g, p)` 显式收编子
+  Future，`group_cancel(g)` 协作取消全部，`group_wait(g)` 等待全部；未显式 wait 的
+  group 也会由创建它的任务在正常完成前等待。`group_wait` 只能写在 `async def` 内；
+  同步 `block_on` 边界仍只属于同步调用方。错误种类用 `error_kind(e)` 区分：0 普通失败，
+  1 取消。
 
 ## 1. 模型：共享 Promise + FIFO job
 
@@ -76,65 +98,149 @@ async def main() -> None {
 - 回调的 lambda/闭包按值捕获状态；编译路径通过 closure-ABI invoker 调用，解释器
   通过 K_FN 闭包环境调用。类型不匹配、错误 arity/结果类型在编译期拒绝。
 
-## 3. 错误与取消
+## 3. 错误、取消与结构化 TaskGroup（已实现）
 
 - `Error` 是类型化拒绝原因：`error_kind(e) -> int`（0=rejected，1=cancelled）、
-  `error_line(e) -> int`、`error_message(e) -> str`。普通失败保留消息/文件/行号；
-  取消使用独立的 cancelled 错误种类，可由 `recover`/`on_err` 显式处理。
-- `fail(msg)` 显式中止当前 async 任务并以 Error 拒绝其 Promise（仅 async 函数体
-  合法）；未观察的拒绝在 `block_on`/根入口打印原始错误并退出 2。
-- 取消与结构化 scope 作为第二个 commit：`cancel(p) -> bool` 协作式请求；取消已
-  排队未开始的任务立即拒绝为 cancelled；运行任务在下一个 await 观察点中止并级联
-  到它创建的子任务；`TaskGroup`（`group_new/adopt/cancel/wait`）显式 adopt 子任务、
-  取消全部、等待全部，首个失败/取消沿 group completion 传播；父任务取消级联到它
-  创建的 group，任务正常结束前等待自己创建的 group（Swift 式结构化 scope）。
+  `error_line(e) -> int`、`error_message(e) -> str`。普通失败保留消息/行号；取消使用
+  独立的 kind=1 Error，消息为 `"cancelled"`，行号取首次 `cancel`/`group_cancel` 请求
+  （group 首错自动取消兄弟时取首个错误的行号）。`recover`/`then` 的 on_err 收到该
+  Error 后可显式恢复或变换；`map`/`flat_map` 原样传播；同一 cancelled Future 可被多个
+  观察者读取，取消不会把 Error 变成不可捕获的 panic。
+- `fail(msg)` 显式中止当前 async 任务并以 kind=0 Error 拒绝其 Promise（仅 async
+  函数体合法）；未观察的根拒绝在 `block_on`/根入口打印原始消息并退出 2。
+- `cancel(p: Future[T]) -> bool` 是协作请求，不是线程抢占：
+  - 取消 queued 未开始的任务：Promise **立即**以 cancelled Error 拒绝，观察者回调仍只
+    入队 FIFO job；START job 留在队列中但观察到 Promise 已结算后跳过，函数体永不运行。
+    首次返回 true，已结算后再取消返回 false。取消 queued 任务不会释放其已捕获参数
+    cell 以外的任何 Vela 资源（解释器 arena / C runtime 见第 5 节）。
+  - 取消 running 任务：置 cancel 标志并创建/复用一个 cancelled Error，立即级联取消它
+    创建的所有子任务与自有 TaskGroup；任务本身在下一个 `await`（进入 await 前、每驱动
+    一个 job 后）或结构化结束点中止。若 await 的 Future 刚好在同一 job 中成功，取消
+    仍优先：运行中任务不会在取消请求之后继续消费成功结果。任务尚未到达观察点时，
+    显式 `fail` 的 kind=0 错误可先中止它；已在 body 返回后到达的取消由结束点拒绝。
+  - 取消非任务的 pending 派生 Future（map/then/flat_map/recover 的结果）：该 Future
+    立即以 cancelled Error 拒绝，上游任务不因此停止；其已注册回调若目标已结算会被
+    跳过，避免二次结算。要传播到上游任务应保留 async def 返回的 Future 或 TaskGroup
+    的成员句柄。
+  - 取消运行的父任务时，其自有 group 立即 `group_cancel`，其创建的子任务递归级联；
+    取消期间新创建的子任务/自有 group 继承取消状态（queued 子任务立即拒绝，新 group
+    标记 cancelled，新 adopt 的子项立即取消）。
+- `TaskGroup` 是内建不透明 `TaskGroup` 类型（i64 句柄）与四个内建操作：
+  - `group_new() -> TaskGroup`：在当前运行任务下创建 scope 并登记为该任务自有 group；
+    在任务外创建时没有 owner，不会自动等待，只能显式操作（`group_wait` 仍被 checker
+    限定在 async 体内）。
+  - `group_adopt(g, p: Future[T]) -> None`：把一个 Future（通常是 async def 任务）
+    收编进 group；登记内部 FIFO 完成观察者并增加 pending。可收编已结算 Future（其
+    完成观察者 job 会按 FIFO 入队处理）。group 已取消/已记录首错时，新 adopt 的 pending
+    项立即被取消。类型检查要求 Future[T] 的 T 为具体值类型。
+  - `group_cancel(g) -> bool`：若 group 仍有 pending 子项则记录取消并逐个协作取消，
+    返回 true（仍 pending 时重复调用也是 true）；没有 pending 子项返回 false。子任务
+    若忽略取消并正常完成，group 不会凭空失败——取消是协作的，首错/取消沿完成传播。
+  - `group_wait(g) -> None`（仅 async def 内）：驱动同一 FIFO job 队列直到 group 全部
+    子项完成（先等完再做取消/错误判断，符合 Swift scope 清理）；然后按 group 首个
+    failure/cancelled Error 抛回当前任务；若 group 无错误但当前任务本身已 cancel_requested，
+    则以当前任务的 cancelled Error 中止。当前任务在等待期间被取消会先级联 group，再
+    等所有子项完成，最后传播取消；不会留下未等待的子任务。
+  - **首错/取消传播**：group 中第一个以 Error 拒绝的子项被记录为 `first_error`（不覆盖），
+    并立即取消其余 pending 兄弟（queued 立即拒绝，running 在下一 await 中止）。当
+    pending 归零，group 完成；`group_wait`/父任务完成点传播该 first_error。后续错误
+    不会替换首错，但各子任务自己的 Future/observer 仍可各自 recover。
+  - **父任务结构化完成**：任务正常返回前等待其创建的全部 group；若任一 group 有
+    first_error，则以首错拒绝父任务 Promise 而非返回 body 结果；若 body 已失败/取消，
+    仍先取消并等待自有 group（清理），再保留 body 的既有错误。根 `async def main` 同样
+    遵守，故 `block_on`/根入口只在任务结构化清理完成后结算。解释器与编译路径用同一
+    FIFO 状态机与相同 Error 种类/消息；结构化测试见 `async_cancel`、`async_group`。
 
 ## 4. 同步边界与语言功能
 
-- `await` 仅 async def 体内；`block_on(p)` 只在非 async 代码中合法（checker +
-  运行时均拒绝重入）。不提供 `wait_timeout`/`future_is_done` 轮询 API，也不设 join。
-- `async def` 参数在调用点按值捕获（`mut` 参数被 checker 拒绝）；异步方法是后续
-  gap，checker 以明确消息拒绝，不生成错误的 ABI。闭包/lambda 作为回调与普通函数值
-  工作；`async lambda` 语法不支持（记为 gap）。
-- `Future[T]` / `Error` 可作为局部/参数/返回值/struct 字段；`Array[Promise[T], N]`
-  暂不支持（数组元素 kind 仅限现有标量/struct/enum/str），记为 gap。
+- `await`、`group_wait` 仅 async def 体内；`block_on(p)` 只在非 async 代码中合法
+  （checker + 运行时均拒绝重入）。`cancel`/`group_new`/`group_adopt`/`group_cancel`
+  可在 async 体内、同步辅助函数或回调中调用（取消目标和 group 状态由句柄/任务记录
+  决定）；`group_wait` 是任务的结构化挂起点，故不允许在同步函数/闭包中偷用。
+- `async def` 参数在调用点按值捕获（`mut` 参数被 checker 拒绝）；async 方法仍是
+  后续 gap，checker 以明确消息拒绝（不生成错误 ABI）。设计理由：方法的接收者按值/
+  引用所有权、`self` 在任务启动时的捕获规则、以及 trait/泛型实例化后的 async 方法
+  分发尚未定稿；把它们硬塞进自由函数 runner 的闭包环境会造成与所有权/可变性模型
+  冲突的隐式拷贝，因此当前明确拒绝而不是半实现。
+- `async lambda` 无语法支持（记为 gap）：lambda 的 `inasync=0`，不能在 lambda 体内
+  `await`/`group_wait`；回调是普通同步函数值，可在其中创建/取消任务或返回 Future，
+  但异步闭包 ABI、返回类型与取消捕获需要单独设计，避免发明不一致的 `async |...|`
+  规则。
+- `Future[T]` / `Error` 可作为局部/参数/返回值/struct 字段；`TaskGroup` 是 i64
+  句柄，可作为局部与同步辅助函数参数/捕获值传递，但不作为 Future 载荷或 `None`
+  替代品。`Array[Promise[T], N]`、`Future[Future[T]]`、`Array[Future[T], N]` 暂不支持
+  （数组元素 kind 仅限现有标量/struct/enum/str），记为 gap。
 
 ## 5. 执行器与 C runtime 债务（诚实说明）
 
-- 编译路径的 job 调度器与 Promise/observer/handler 状态机在
-  `runtime/vela_llvm_runtime.c` 中，新增 13 个 `vela_*` 导出：
-  `promise_new`、`promise_fulfill`、`async_start`、`future_await`、`async_fail`、
-  `then`、`map`、`flat_map`、`recover`、`block_on`、`error_kind`/`error_line`/
-  `error_message`。LLVM 为每个 `async def` 生成 runner、为每个组合子注册点生成
-  closure-ABI handler trampoline；payload 在边界上按编译期字节大小复制，闭包仍是
-  普通 Vela 函数值。解释器有独立的 Vela 表实现（`af_*`），不依赖 C runtime。
-- 旧的 legacy future/args/dispatch **导出**（`vela_future_start`/`wait`、`vela_args_*`、
-  `vela_disp0..4`）已从 `runtime/vela_llvm_runtime.c` 的链接符号面移除，新的 async
-  lowering 不再调用它们。仍保留的 `vela_thread_*` / lock / cond 是同步 `std.thread`
-  特性而非 async 执行器。诚实债务：`runtime/vela_runtime.h` 中旧的
-  `vela_impl_future_*` / `vela_impl_args_*` / `vela_impl_disp*` 静态实现尚未物理删除
-  （已无导出、无调用者），属于后续 C runtime 清理，不声称 self-host 或零遗留完成。
-- 非阻塞仅指 await 不阻塞 OS 线程等待（它驱动同一线程上的 job 队列）；CPU/阻塞
-  `std.sync` 调用仍阻塞整个执行器线程；没有并行、M:N、跨平台或 Send/Sync 检查。
+- 编译路径的 job 调度器、Promise/observer/handler 状态机、任务树与 TaskGroup 在
+  `runtime/vela_llvm_runtime.c` 中；LLVM 为每个 `async def` 生成 runner、为每个组合子
+  注册点生成 closure-ABI handler trampoline，payload 在边界上按编译期字节大小复制，
+  闭包仍是普通 Vela 函数值。解释器有独立的 Vela 表实现（`af_*`），不依赖 C runtime。
+- task-18 把取消/group 的 5 个导出合并为单一 `vela_task_ctl(op,a,b,c)`，并把
+  `error_kind`/`error_line`/`error_message` 三个导出移到生成 IR 直接读取 Error 的固定
+  四字布局（`kind,line,msg,len`）；**async 执行器 C 导出从 13+5=18 个降到 11 个**：
+  `vela_promise_new`、`vela_promise_fulfill`、`vela_async_start`、`vela_future_await`、
+  `vela_async_fail`、`vela_then`、`vela_map`、`vela_flat_map`、`vela_recover`、
+  `vela_block_on`、`vela_task_ctl`。`vela_promise_fulfill` 同时是任务的结构化完成钩子
+  （等待自有 group/首错传播后才结算）；`vela_task_ctl` 的 op 0..4 依次为
+  cancel/group_new/group_adopt/group_cancel/group_wait。源文件诊断位置设置
+  `vela_async_set_file` 不属于 Promise 执行器导出。
+- task-18 同时合并 main `4a968b7` 的 selfhost/FFI 切片：7 个 raw memory 导出
+  （alloc/release/load/store/copy）迁入 LLVM 生成的 `vl$mem_*`，raw 33→26、
+  `vela_runtime.h` 1556→1269 行、`vela_llvm_runtime.c` 764→718 行；在其之上
+  task-18 再把 raw 26→24（async/Promise 12 = 执行器 11 + `vela_async_set_file`，
+  加 thread/lock/condvar/cpu 12）。最终导出面 **12 个 `vela_llvm_*` + 24 个 raw
+  `vela_*` = 36**，`vela_llvm_runtime.c` 1057 行、`vela_runtime.h` 1269 行。
+  合并 FFI `unsafe` 边界（`unsafe def`/`unsafe {}`）与取消/TaskGroup 后重建原生
+  seed `2,341,257` 字节；`tools/build.ps1 -RegenerateSeed` fixpoint
+  **45,379,506 bytes identical**，完整套件与 FFI/digests 同最终 seed 验证。
+- 旧的 legacy future/args/dispatch **导出与头文件静态 helper**（`vela_future_start`/
+  `wait`、`vela_args_*`、`vela_disp0..4`、`vela_impl_future_*`、`vela_impl_args_*`、
+  `vela_impl_disp*`）已从 runtime 与 `vela_runtime.h` 物理移除。`runtime/vela_runtime.h`
+  仍为 C shim/同步原语/输出保留 static helper，剩余 `vela_llvm_*`/raw `vela_*` 导出是
+  task-17 的自举清理范围；本切片只收掉 async 自己新增/遗留的债务，不声称 C runtime
+  已完全迁到 Vela 或零导出。
+- 资源模型诚实说明：C runtime 的 Promise、task、group、observer、Error 记录在进程
+  生命周期内不回收（arena-like，无 GC/引用计数）；queued 取消会释放其 START job 的
+  env 并跳过 body，但不会归还已分配的 Promise/task/Error 内存。解释器有固定表上限
+  （Promise 4096、observer 8192、error 4095、job ring 8192、task 4096、TaskGroup 1024）
+  并在越界时给出明确 trap；`async_cancel` 的 64 个 queued 取消压力用例验证跳过与清理
+  秩序，但这不是内存安全/零泄漏证明。长期运行程序与 M:N 需要后续回收/任务本地存储
+  设计。
+- 非阻塞仅指 await/group_wait 不阻塞 OS 线程（它们驱动同一线程上的 FIFO job 队列）；
+  CPU/阻塞 `std.sync` 调用仍阻塞整个执行器线程；没有并行、M:N、跨平台或 Send/Sync
+  检查。TaskGroup/cancel 是单线程协作式 API，不提供跨线程 `Send`/`Sync` 契约。
 
-## 6. 已落地范围与诚实 gap（2026-12-25）
+## 6. 已落地范围与诚实 gap（2026-12-26）
 
 - **已实现**：`async def`/`await`/`Future[T]`/`Promise[T]`；`then`/`map`/`flat_map`/
   `recover`；`Error` + `error_kind`/`error_line`/`error_message`；`fail`；`block_on`；
+  `cancel(p)`；`TaskGroup` + `group_new`/`group_adopt`/`group_cancel`/`group_wait`；
   `async def main` 根入口；lambda/闭包/具名 def/函数类型参数回调；多观察者共享
-  Promise；handler 始终由 FIFO 队列入队执行（即使源已结算）。按值捕获的局部变量、
-  helper 返回的闭包用作回调及 rejection 上的捕获回调由 `async_closure` 的
-  compiled+interpreted parity 覆盖。
+  Promise；handler 始终由 FIFO 队列入队执行（即使源已结算）。`async_await`、
+  `async_block_on`、`async_closure`、`async_cancel`、`async_group` 为
+  compiled+interpreted parity 用例；`async_mut_param`、`async_callback_type`、
+  `async_block_on_in_task`、`await_outside_async`、`group_wait_outside_async`、
+  `async_cancel_not_future` 为 checker/parser 拒绝例。
+- **取消/结构化范围**：queued 取消立即拒绝并跳过 body；running 取消在下一 await/
+  group_wait/结束点协作中止并递归级联子任务和自有 group；首错自动取消 group 兄弟并
+  在 group_wait/父任务完成处传播；父任务正常完成前等待全部自有 group，失败/取消路径
+  也先清理等待；cancelled Error kind=1 可经 recover/then on_err 观察，与 fail kind=0
+  区分；同步辅助函数参数/回调捕获可持有 TaskGroup/Future 句柄。这些都在两后端同输出。
 - **类型范围**：T/U 支持具体标量、`str`、`struct`、`enum` 和 `None` 载荷；嵌套
   `Future[Future[T]]`、把数组/函数类型作为异步载荷、`Array[Future[T], N]` 由
-  checker 拒绝或记录为 gap。函数类型的回调签名比较、`Future` 赋值/返回兼容性和
-  `block_on`/`fail` 的位置检查由 `checker.vel` 末尾的 typed async pass 完成，并把
-  推导出的 packed 结果写入调用节点 `NT_TY` 供两个后端读取。
-- **错误处理**：普通失败保留消息与行号；取消种类 1 已保留在 `Error`/runtime 协议
-  中但尚无取消 API。`block_on` 根拒绝打印诊断并以状态 2 结束；解释器经 `afail`
-  显式传播（与 `?` 的 `unwind` 分开），编译路径经 runtime `longjmp` 到当前任务
-  job frame，二者都让任务 Promise reject 而不是刺杀进程。
-- **未实现（后续 commit，不声称完成）**：`cancel(p)` / `TaskGroup` 结构化取消级联；
-  async 方法；`async lambda`；并行/M:N/跨线程 Send-Sync；`Array[Future[T], N]`；
-  self-host runtime。错误行号目前取 `fail(...)` 调用所在源行；取消级联和 TaskGroup
-  的完整契约仍以第 3 节为设计目标，而不是本 commit 的已宣称能力。
+  checker 拒绝或记录为 gap。TaskGroup 是具体不透明句柄，不是 async def 参数/结果载荷。
+  函数类型的回调签名比较、`Future` 赋值/返回兼容性和 `block_on`/`fail`/`group_wait`
+  的位置检查由 `checker.vel` 末尾的 typed async pass 完成，并把推导出的 packed 结果
+  写入调用节点 `NT_TY` 供两个后端读取。
+- **错误/资源处理**：普通失败保留消息与行号，取消用独立 kind=1；`block_on` 根拒绝
+  打印诊断并以状态 2 结束；解释器经 `afail` 显式传播（与 `?` 的 `unwind` 分开），
+  编译路径经 runtime `longjmp` 到当前任务 job frame，二者都在结构化完成后让任务
+  Promise reject/fulfill 而不是刺杀进程。
+- **未实现/后续 gap（不声称完成）**：async 方法（checker 明确拒绝）；`async lambda`
+  （无语法）；并行/M:N/跨线程 Send-Sync；`Array[Future[T], N]` / `Future[Future[T]]`；
+  结构化取消的超时/截止时间、取消原因枚举、任务本地 `is_cancelled()` 查询、可恢复的
+  group 返回值流（当前 group 只传播首个 failure/cancelled，子结果由各自 Future 读取）；
+  阻塞 `std.sync` 调用中的取消检查点；C runtime 记录回收/GC；解释器固定表扩容；
+  self-host runtime。取消级联与 TaskGroup 的契约以第 3 节为准，均已在两执行器实现。

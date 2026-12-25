@@ -1,0 +1,10 @@
+message   Vela & friends
+hex       56656c61202620667269656e6473
+base64    VmVsYSAmIGZyaWVuZHM=
+percent   caf%C3%A9%20au%20lait
+hex back  ok [Vela & friends]
+b64 back  ok [Vela & friends]
+url back  ok [café au lait]
+bad hex   invalid (not a hex digit at byte 0)
+bad b64   invalid (base64 input must have a multiple of four characters)
+utf8      True False

@@ -1,0 +1,35 @@
+# Portable encodings for one short message.  `encoding.DecodeResult` is a
+# module-qualified type name, and every decoder returns the same public enum,
+# so one `decoded` helper can pattern-match success and failure uniformly.
+import std.encoding as encoding
+import std.str as str
+
+def decoded(r: encoding.DecodeResult) -> str {
+    match r {
+        encoding.Decoded(value) {
+            return f"ok [{value}]"
+        }
+        encoding.Invalid(reason) {
+            return f"invalid ({reason})"
+        }
+    }
+}
+
+def main() -> None {
+    message: str = "Vela & friends"
+    hex: str = encoding.hex_encode(message)
+    b64: str = encoding.base64_encode(message)
+    escaped: str = encoding.percent_encode("café au lait")
+    bad_bytes: str = f"{str.byte_of(192)}{str.byte_of(175)}"
+
+    print(f"message   {message}")
+    print(f"hex       {hex}")
+    print(f"base64    {b64}")
+    print(f"percent   {escaped}")
+    print(f"hex back  {decoded(encoding.hex_decode(hex))}")
+    print(f"b64 back  {decoded(encoding.base64_decode(b64))}")
+    print(f"url back  {decoded(encoding.percent_decode(escaped))}")
+    print(f"bad hex   {decoded(encoding.hex_decode("0g"))}")
+    print(f"bad b64   {decoded(encoding.base64_decode("not base64!"))}")
+    print(f"utf8      {encoding.utf8_valid(message)} {encoding.utf8_valid(bad_bytes)}")
+}

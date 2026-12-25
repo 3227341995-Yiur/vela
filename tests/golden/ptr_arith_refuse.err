@@ -1,0 +1,2 @@
+vela: type error: operator '+' cannot be applied to a raw pointer and int
+  at tests/cases/core/check_cases/ptr_arith_refuse.vel:2

@@ -1,0 +1,5 @@
+import core
+
+pub def use_core() -> int {
+    return core.value()
+}

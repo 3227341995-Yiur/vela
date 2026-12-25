@@ -1,0 +1,2 @@
+vela: syntax error: an `extern c` declaration is an unsafe boundary: write `unsafe extern c def ...`
+  at line 2

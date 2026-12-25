@@ -1,24 +1,9 @@
-7
-7
-3
-9
-4
-1
-2
-True
-False
-True
--1
-0
-1
-6
-2
-7
-12
-0
-1024
-1
-0
-25
-0
-87
+wall 180 x 72 cm -> aspect 5:2
+tiles 15 x 6 = 90
+spares 9 = 10% of the field
+order 99 tiles: 90 in the grid plus 9 spares
+kit span 120 cm; trim 7 cm from the left edge
+test patch 32 tiles; each sample box holds 8
+full rows pair evenly
+the last column takes the accent strip
+border pattern repeats every 24 cm; widest common unit 4 cm

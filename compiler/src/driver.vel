@@ -14,6 +14,8 @@
 # There is one code generation backend: in-process libLLVM, emitted to a native object,
 # linked with lld-link. Generator and interpreter share the same front end and checker.
 
+unsafe extern c def _exit(code: int) -> None
+
 def dump_tokens(tk: Array[int, 1572864], cx: Ctx) -> None {
     mut i: int = 0
     while i < cx.ntok {
@@ -57,7 +59,7 @@ def usage() -> None {
 # The raw pool, one line per node, in index order.  The canonical dump shows the
 # tree as it should be read; this shows the ten words it is actually made of 閳?# two words per number, which is what a disagreement about a chain or a
 # terminator has to be debugged against.
-def dump_nodes(nd: Array[int, 1310720], n: int) -> None {
+def dump_nodes(nd: Array[int, 1392640], n: int) -> None {
     mut i: int = 0
     while i < n {
         emit_int(i)
@@ -286,7 +288,7 @@ def shell(c: str) -> str {
 # asks the same question of the name `main`; this asks it of a name given here,
 # because the debug driver's exit event has to be reached by the number the
 # resolver handed out 閳?Vela 0.1 has no function values to pass instead.
-def find_function(nd: Array[int, 1310720], mem: Array[int, 3741696], vm: VM,
+def find_function(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
                   name: str) -> int {
     h: int = intern(name)
     mut f: int = 0
@@ -563,10 +565,14 @@ def link_llvm(vcv: str, lld: str, obj: str, rtobj: str, exe: str,
     return rc
 }
 
-def do_build_llvm(self: str, path: str, rt: str, nd: Array[int, 1310720],
+def do_build_llvm(self: str, path: str, rt: str, nd: Array[int, 1392640],
                   ty: Array[int, 1048576], flt: Array[float, 262144], src: str,
-                  mut mem: Array[int, 3741696], mut vm: VM) -> None {
-    exe: str = f"{strip_vel(path)}{".exe"}"
+                  mut mem: Array[int, 3741696], mut vm: VM,
+                  out_exe: str, emit_ir: int) -> None {
+    mut exe: str = out_exe
+    if len(exe) == 0 {
+        exe = f"{strip_vel(path)}{".exe"}"
+    }
     # both intermediates go to the scratch directory, and their names carry the
     # whole source *path* flattened, so two builds of the same file name in two
     # directories cannot share a file (the C back end learned this the same way)
@@ -585,7 +591,9 @@ def do_build_llvm(self: str, path: str, rt: str, nd: Array[int, 1310720],
     #    refused, by name, with nothing written.
     ll_emit_object(nd, ty, flt, src, path, mem, vm, obj)
     # 2. the same module as text, for a human - see `write_ll`
-    write_ll(self, path, ir)
+    if emit_ir != 0 {
+        write_ll(self, path, ir)
+    }
     # 3. and the link.  From here on the only external program is lld-link.
     lld: str = find_lld()
     if len(lld) == 0 {
@@ -772,7 +780,7 @@ def decl_owner(mem: Array[int, 3741696], name: int) -> int {
 # A local variable that happens to be spelled `same` is renamed too, with its
 # declaration, so what a program *means* does not change: the rename is a
 # consistent substitution inside one file, not a scope-aware pass.
-def rename_refs(mut nd: Array[int, 1310720], first: int, last: int, old: int,
+def rename_refs(mut nd: Array[int, 1392640], first: int, last: int, old: int,
                 fresh: int) -> None {
     mut i: int = first
     while i < last {
@@ -785,7 +793,7 @@ def rename_refs(mut nd: Array[int, 1310720], first: int, last: int, old: int,
     }
 }
 
-def rename_params(mut nd: Array[int, 1310720], first: int, last: int,
+def rename_params(mut nd: Array[int, 1392640], first: int, last: int,
                   old: int, fresh: int) -> None {
     mut i: int = first
     while i < last {
@@ -802,7 +810,7 @@ def rename_params(mut nd: Array[int, 1310720], first: int, last: int,
     }
 }
 
-def rename_arm_refs(mut nd: Array[int, 1310720], first: int, last: int,
+def rename_arm_refs(mut nd: Array[int, 1392640], first: int, last: int,
                     old: int, fresh: int) -> None {
     mut i: int = first
     while i < last {
@@ -825,7 +833,7 @@ def rename_arm_refs(mut nd: Array[int, 1310720], first: int, last: int,
 # the same rule functions and types follow, so those two places are rewritten
 # here -- and the from-import pass uses the same helper when a local imported
 # spelling is bound to the target module's name.
-def rename_trait_refs(mut nd: Array[int, 1310720], first: int, last: int,
+def rename_trait_refs(mut nd: Array[int, 1392640], first: int, last: int,
                       old: int, fresh: int) -> None {
     mut i: int = first
     while i < last {
@@ -929,7 +937,7 @@ def decl_kind_name(mem: Array[int, 3741696], name: int) -> str {
 # (`extern_conflicting_prototypes` in the corpus), which is a better diagnostic than
 # "duplicate definition" could be.  This pass only adds the question a file could
 # not ask before: is this name already taken by a file I imported?
-def note_decl(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
+def note_decl(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
               path: str, s: int, file: int) -> None {
     name: int = nd[s * 10 + 1]
     owner: int = decl_owner(mem, name)
@@ -956,7 +964,7 @@ def note_decl(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
 # (`Ord$<target file>`), refusing a private trait by name.  Bounds and impl
 # heads are the only places a trait is named; from-import bindings are handled
 # later by the from-import pass through `rename_trait_refs`.
-def resolve_qualified_traits(mut nd: Array[int, 1310720],
+def resolve_qualified_traits(mut nd: Array[int, 1392640],
                              mem: Array[int, 3741696], path: str, src: str,
                              m: int, first: int, last: int) -> None {
     mut n: int = first
@@ -1097,13 +1105,34 @@ def module_path(mem: Array[int, 3741696], importer: str, name: str) -> str {
         }
     }
     if lib == 0 {
-        return module_in(dir_of(importer), module_rel(name))
+        relpath: str = module_rel(name)
+        beside: str = module_in(dir_of(importer), relpath)
+        if len(beside) > 0 {
+            return beside
+        }
+        # Not beside the importer: a package namespace declared by the resolved
+        # manifest/workspace (`import util`, `import hello.model`) is next.
+        return pkg_import_path(mem, importer, name)
     }
     rel: str = module_rel(bare)
     mut found: str = ""
     want: str = env("VELA_STD")
     if len(want) > 0 {
         found = module_in(want, rel)
+        if len(found) > 0 {
+            return found
+        }
+    }
+    # A workspace may carry a project-local standard-library overlay in
+    # `<workspace-root>/stdlib/<module>/mod.vel`; it is searched before the
+    # toolchain root (but after an explicit VELA_STD).
+    if mem[PKG_MEM() + PH_MODE()] != 0 {
+        wsr: str = interned(mem[PKG_MEM() + PH_WSROOT()])
+        mut lroot: str = "stdlib"
+        if len(wsr) > 0 {
+            lroot = join_with(wsr, "stdlib")
+        }
+        found = module_in(lroot, rel)
         if len(found) > 0 {
             return found
         }
@@ -1157,7 +1186,7 @@ def alias_name(name: str, alias: str) -> str {
 # every file into one scope, so an unqualified `read(...)` also resolves, and two
 # modules exporting the same name still collide.  Real namespacing is mangling, and it
 # is the next step; the syntax and the call shape are this one's.
-def bind_alias(mut nd: Array[int, 1310720], mem: Array[int, 3741696],
+def bind_alias(mut nd: Array[int, 1392640], mem: Array[int, 3741696],
                path: str, alias: int,
                from: int, to: int, target: int) -> None {
     # Descending: the outermost member of `vela.io.read` is the node created last, and
@@ -1249,7 +1278,7 @@ def encode_sources(mem: Array[int, 3741696]) -> str {
 
 def load_file(path: str, src: str, base: int, depth: int, file: int,
               mut tk: Array[int, 1572864], mut tkf: Array[float, 262144],
-              mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+              mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
               mut flt: Array[float, 262144], mut cx: Ctx,
               mut mem: Array[int, 3741696], mut ld: Load) -> None {
     # D7: this file's first line number, and the path every diagnostic about it
@@ -1360,7 +1389,10 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
             target: str = module_path(mem, path, lit)
             if len(target) == 0 {
                 mut m2: str = ""
-                if len(lit) > 4 and substr(lit, 0, 4) == "std." {
+                pmsg: str = pkg_import_error(mem, path, lit)
+                if len(pmsg) > 0 {
+                    m2 = pmsg
+                } elif len(lit) > 4 and substr(lit, 0, 4) == "std." {
                     missing: str = substr(lit, 4, len(lit))
                     m2 = f"no module named '{lit}': looked for '{missing}.vel' under the standard library root (library/std/src/ or VELA_STD)"
                 } else {
@@ -1649,13 +1681,83 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
     }
 }
 
+def pkg_delegate() -> None {
+    tool: str = join(exe_dir(), "vela-pkg.exe")
+    if not exists(tool) {
+        warn_str("vela: package commands need ")
+        warn_str(tool)
+        warn_str(" (built by tools/build.ps1)\n")
+        panic("the package tool was not found beside the compiler")
+    }
+    mut cmdline: str = quoted(tool)
+    mut i: int = 1
+    while i < argc() {
+        cmdline = concat(cmdline, " ")
+        cmdline = concat(cmdline, quoted(arg(i)))
+        i += 1
+    }
+    rc: int = run_command(shell(cmdline))
+    unsafe {
+        _exit(rc)
+    }
+}
+
 def main() -> None {
-    if argc() < 3 {
+    if argc() < 2 {
         usage()
         panic("the front end needs a mode and a file")
     }
     mode: str = arg(1)
+    if mode == "new" or mode == "test" or mode == "lock" or mode == "manifest" {
+        pkg_delegate()
+        return
+    }
+    # `build`, `run` and `check` accept either a single `.vel` file (the
+    # original compiler commands) or a package directory / vela.pkg. A `.vel`
+    # argument keeps the single-file path exactly; anything else is a package.
+    mut raw_mode: int = 1
+    if mode == "build" or mode == "run" or mode == "check" {
+        if argc() >= 3 and pkg_ends(arg(2), ".vel") {
+            raw_mode = 1
+        } else {
+            raw_mode = 0
+        }
+    }
+    if raw_mode == 0 {
+        pkg_delegate()
+        return
+    }
+    if argc() < 3 {
+        usage()
+        panic("the front end needs a mode and a file")
+    }
     path: str = arg(2)
+    mut ctx_file: str = ""
+    mut out_exe: str = ""
+    mut lib_root: int = 0
+    if mode == "check" or mode == "build" {
+        mut ai: int = 3
+        while ai < argc() {
+            a: str = arg(ai)
+            if a == "--pkg-context" and ai + 1 < argc() {
+                ai += 1
+                ctx_file = arg(ai)
+            } elif a == "--out" and ai + 1 < argc() {
+                ai += 1
+                out_exe = arg(ai)
+            } elif a == "--lib-root" {
+                if mode != "check" {
+                    usage()
+                    panic("--lib-root is only valid with check")
+                }
+                lib_root = 1
+            } else {
+                usage()
+                panic(f"unknown {mode} option '{a}'")
+            }
+            ai += 1
+        }
+    }
     src: str = read_text(path)
     if len(src) == 0 {
         warn_str("vela: cannot read ")
@@ -1666,7 +1768,7 @@ def main() -> None {
 
     mut tk: Array[int, 1572864]
     mut tkf: Array[float, 262144]
-    mut nd: Array[int, 1310720]
+    mut nd: Array[int, 1392640]
     mut ty: Array[int, 1048576]
     mut flt: Array[float, 262144]
     mut cx: Ctx = Ctx(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0)
@@ -1675,6 +1777,12 @@ def main() -> None {
     # the stages that print locations read them from there
     mut mem: Array[int, 3741696]
     mut ld: Load = Load(-1, -1, 0, 1, "")
+    if len(ctx_file) > 0 {
+        pkg_ctx_load(mem, ctx_file)
+    }
+    if lib_root != 0 {
+        mem[MEM_LIBROOT()] = 1
+    }
 
     # `lex` and `count` are questions about *one file's bytes* -- what tokens it
     # has -- so they stay one file.  Every other mode takes the program, which is
@@ -1804,7 +1912,11 @@ def main() -> None {
         gen_expand(nd, ty, mem, diag, cx)
         resolve_module(nd, ty, mem, diag, vmD)
         ck_module(nd, ty, mem, diag, vmD)
-        do_build_llvm(arg(0), path, "", nd, ty, flt, prog, mem, vmD)
+        mut ir_wanted: int = 1
+        if len(out_exe) > 0 {
+            ir_wanted = 0
+        }
+        do_build_llvm(arg(0), path, "", nd, ty, flt, prog, mem, vmD, out_exe, ir_wanted)
         return
     }
     usage()

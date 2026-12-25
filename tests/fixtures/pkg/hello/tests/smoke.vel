@@ -1,0 +1,12 @@
+import hello
+import util
+
+def main() -> None {
+    if hello.answer() != 42 {
+        panic("answer")
+    }
+    if util.double(4) != 8 {
+        panic("double")
+    }
+    print("smoke ok")
+}

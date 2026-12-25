@@ -1,0 +1,2 @@
+vela: type error: `ptr_store` value does not match the pointee type
+  at tests/cases/core/check_cases/ptr_value_refuse.vel:2

@@ -46,7 +46,6 @@
  */
 
 #define VELA_NO_LLVM_WRAPPERS
-#define VELA_NO_MEM_WRAPPERS
 #define VELA_NO_THREAD_WRAPPERS
 #include "vela_runtime.h"
 
@@ -247,56 +246,55 @@ int64_t vela_llvm_run_command(vela_str cmd)
  *     order shown at the top of this file.
  */
 
-/* The raw-memory wrappers, exported for the IR to call.  They are the header's own
- * functions under the same names -- the header compiles them out here (VELA_NO_MEM_WRAPPERS)
- * so this file is the one definition of each -- which is what keeps the C back end and the
- * LLVM back end from disagreeing about what a store means. */
-int64_t vela_alloc(int64_t n)
+/* The raw-memory primitives (vela_alloc, vela_release, vela_load_i64,
+ * vela_store_i64, vela_load_u8, vela_store_u8, vela_copy) are no longer exported
+ * here.  The LLVM back end generates them as internal `vl$mem_*` helpers
+ * (`ll_emit_mem_helpers`) calling only the UCRT's malloc/free/memmove. */
+
+/* Typed raw-pointer slice (team/pointer): the C ABI side of *mut T / *const T.
+ * `std.mem` declares these with pointer types, so LLVM emits a real `ptr`
+ * parameter/return and the C side receives the same machine pointer.  Sizes
+ * use this slice's scalar layout (int 8, u8 1, i32 4, float 8).  team/selfhost
+ * retired the integer raw-memory C wrappers, so these typed allocators call
+ * malloc directly. */
+int64_t *vela_ptr_alloc_int(int64_t n)
 {
-    void *p;
-    if (n <= 0) return 0;
-    p = malloc((size_t)n);
-    return (int64_t)(intptr_t)p;
+    if (n <= 0) return (int64_t *)0;
+    return (int64_t *)malloc((size_t)n * 8);
 }
 
-int64_t vela_release(int64_t p)
+uint8_t *vela_ptr_alloc_u8(int64_t n)
 {
-    if (p != 0) free((void *)(intptr_t)p);
-    return 0;
+    if (n <= 0) return (uint8_t *)0;
+    return (uint8_t *)malloc((size_t)n);
 }
 
-int64_t vela_load_i64(int64_t p)
+int32_t *vela_ptr_alloc_i32(int64_t n)
 {
-    if (p == 0) return 0;
-    return *(int64_t *)(intptr_t)p;
+    if (n <= 0) return (int32_t *)0;
+    return (int32_t *)malloc((size_t)n * 4);
 }
 
-int64_t vela_store_i64(int64_t p, int64_t v)
+double *vela_ptr_alloc_float(int64_t n)
 {
-    if (p == 0) return 0;
-    *(int64_t *)(intptr_t)p = v;
-    return 1;
+    if (n <= 0) return (double *)0;
+    return (double *)malloc((size_t)n * 8);
 }
 
-int64_t vela_load_u8(int64_t p)
+int64_t *vela_ptr_null_int(void) { return (int64_t *)0; }
+uint8_t *vela_ptr_null_u8(void) { return (uint8_t *)0; }
+int32_t *vela_ptr_null_i32(void) { return (int32_t *)0; }
+double *vela_ptr_null_float(void) { return (double *)0; }
+
+/* A read through a typed pointer parameter, used by the FFI ABI case. */
+int64_t vela_ptr_sum_i64(const int64_t *p, int64_t n)
 {
-    if (p == 0) return 0;
-    return (int64_t)(*(unsigned char *)(intptr_t)p);
+    int64_t i, s = 0;
+    if (p == 0 || n <= 0) return 0;
+    for (i = 0; i < n; i++) s += p[i];
+    return s;
 }
 
-int64_t vela_store_u8(int64_t p, int64_t v)
-{
-    if (p == 0) return 0;
-    *(unsigned char *)(intptr_t)p = (unsigned char)(v & 0xFF);
-    return 1;
-}
-
-int64_t vela_copy(int64_t dst, int64_t src, int64_t n)
-{
-    if (dst == 0 || src == 0 || n <= 0) return 0;
-    memmove((void *)(intptr_t)dst, (void *)(intptr_t)src, (size_t)n);
-    return dst;
-}
 /* ---------------------------------------------------------------- threads */
 
 /* The header's thread block is `static` (one translation unit per program, and the
@@ -345,6 +343,9 @@ int64_t vela_cpu_count(void) { return vela_impl_cpu_count(); }
  * active task's job frame, which rejects that task's Promise.
  */
 
+/* Layout contract: the four 64-bit fields sit at byte offsets 0, 8, 16, 24.
+   Generated LLVM IR reads kind/line/message through the opaque Error handle
+   at those words (no error accessor C exports); keep them first and in order. */
 typedef struct vela_async_error {
     int64_t kind;             /* 0 rejected, 1 cancelled */
     int64_t line;
@@ -354,11 +355,13 @@ typedef struct vela_async_error {
 
 typedef struct vela_promise vela_promise;
 typedef struct vela_observer vela_observer;
+typedef struct vela_task vela_task;
+typedef struct vela_group vela_group;
 
 typedef void (*vela_async_cb)(int64_t closure, void *in_ptr, void *out_ptr);
 
 struct vela_observer {
-    int kind;                 /* 0 then, 1 map, 2 flat_map, 3 recover, 4 adopt */
+    int kind;                 /* 0 then, 1 map, 2 flat_map, 3 recover, 4 adopt, 5 group child */
     vela_promise *src;
     vela_promise *dest;
     int64_t okc;
@@ -366,6 +369,8 @@ struct vela_observer {
     int64_t errc;
     vela_async_cb errt;
     vela_observer *next;
+    vela_group *group;        /* kind 5: adopted scope */
+    vela_observer *group_next;/* kind 5: link in group->child_head */
 };
 
 struct vela_promise {
@@ -376,6 +381,29 @@ struct vela_promise {
     vela_async_error *err;
     vela_observer *head;
     vela_observer *tail;
+    vela_task *task;          /* non-NULL only for an `async def` task Promise */
+};
+
+struct vela_group {
+    vela_task *owner;          /* task that created the scope, or NULL */
+    vela_group *next_owned;    /* link in owner->first_group */
+    int pending;               /* adopted Futures not yet settled */
+    int cancel_requested;
+    int64_t cancel_line;
+    vela_async_error *first_error;
+    vela_observer *child_head; /* kind-5 observers, newest first */
+};
+
+struct vela_task {
+    vela_promise *promise;
+    vela_task *parent;
+    vela_task *first_child;
+    vela_task *next_sibling;
+    vela_group *first_group;
+    int state;                 /* 0 queued, 1 running, 2 done */
+    int cancel_requested;
+    vela_async_error *cancel_error;
+    vela_async_error *first_group_error;
 };
 
 typedef struct vela_async_job vela_async_job;
@@ -385,6 +413,7 @@ struct vela_async_job {
     vela_promise *promise;
     void *env;
     vela_observer *obs;
+    vela_task *task;
     vela_async_job *next;
 };
 
@@ -399,6 +428,13 @@ static vela_async_job *g_ajob_tail;
 static vela_async_frame *g_aframe;
 static int g_adept;
 static const char *g_afile = "<async>";
+static vela_task *g_current_task = NULL;
+
+static void va_drain_one(void);
+static bool va_cancel_promise(vela_promise *p, int64_t line);
+static bool va_group_cancel(vela_group *g, int64_t line);
+static void va_task_complete(vela_promise *p, vela_task *t, void *src,
+                             int64_t size, vela_async_error *body_err);
 
 void vela_async_set_file(const char *p)
 {
@@ -487,10 +523,8 @@ int64_t vela_promise_new(int64_t expect)
     return (int64_t)(intptr_t)p;
 }
 
-void vela_promise_fulfill(int64_t ph, void *src, int64_t size)
+static void va_fulfill_value(vela_promise *p, void *src, int64_t size)
 {
-    vela_promise *p = (vela_promise *)(intptr_t)ph;
-    if (p == NULL || p->state != 0) return;
     if (size < 0) size = 0;
     p->data = malloc((size_t)(size > 0 ? size : 1));
     if (p->data == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
@@ -498,6 +532,20 @@ void vela_promise_fulfill(int64_t ph, void *src, int64_t size)
     p->size = size;
     p->state = 1;
     va_notify(p);
+}
+
+void vela_promise_fulfill(int64_t ph, void *src, int64_t size)
+{
+    vela_promise *p = (vela_promise *)(intptr_t)ph;
+    if (p == NULL || p->state != 0) return;
+    if (p->task != NULL) {
+        /* A task Promise settles only after its structured cleanup: cancel
+           owned groups on failure/cancellation, wait every owned group, then
+           propagate the body error or the first child failure. */
+        va_task_complete(p, p->task, src, size, NULL);
+        return;
+    }
+    va_fulfill_value(p, src, size);
 }
 
 static void va_reject(vela_promise *p, vela_async_error *e)
@@ -508,14 +556,174 @@ static void va_reject(vela_promise *p, vela_async_error *e)
     va_notify(p);
 }
 
+static vela_async_error *va_cancelled_error(int64_t line)
+{
+    return va_error_new(1, line, "cancelled", 9);
+}
+
+static vela_async_error *va_task_cancel_error(vela_task *t, int64_t line)
+{
+    if (t->cancel_error == NULL) t->cancel_error = va_cancelled_error(line);
+    return t->cancel_error;
+}
+
+static bool va_task_groups_pending(vela_task *t)
+{
+    vela_group *g = t->first_group;
+    while (g != NULL) {
+        if (g->pending > 0) return true;
+        g = g->next_owned;
+    }
+    return false;
+}
+
+static bool va_group_cancel(vela_group *g, int64_t line)
+{
+    if (g == NULL || g->pending <= 0) return false;
+    g->cancel_requested = 1;
+    g->cancel_line = line;
+    vela_observer *ob = g->child_head;
+    while (ob != NULL) {
+        vela_promise *src = ob->src;
+        if (src != NULL && src->state == 0) va_cancel_promise(src, line);
+        ob = ob->group_next;
+    }
+    return true;
+}
+
+/* Cooperative cancellation.  A queued task is rejected at once (its START job
+   stays queued only to be skipped).  A running task gets the flag and its
+   cancelled Error; it is observed by the next await/group_wait or by its
+   completion, while its children and owned groups are cascaded immediately. */
+static bool va_cancel_promise(vela_promise *p, int64_t line)
+{
+    if (p == NULL || p->state != 0) return false;
+    if (p->task == NULL) {
+        va_reject(p, va_cancelled_error(line));
+        return true;
+    }
+    vela_task *t = p->task;
+    if (t->state == 0) {
+        t->cancel_requested = 1;
+        t->state = 2;
+        va_reject(p, va_task_cancel_error(t, line));
+        return true;
+    }
+    if (t->state == 1) {
+        bool first = t->cancel_requested == 0;
+        if (first) {
+            t->cancel_requested = 1;
+            (void)va_task_cancel_error(t, line);
+        }
+        if (first) {
+            int64_t cline = t->cancel_error != NULL ? t->cancel_error->line : line;
+            vela_group *g = t->first_group;
+            while (g != NULL) {
+                if (g->pending > 0) va_group_cancel(g, cline);
+                g = g->next_owned;
+            }
+            vela_task *c = t->first_child;
+            while (c != NULL) {
+                if (c->promise != NULL && c->promise->state == 0) {
+                    va_cancel_promise(c->promise, cline);
+                }
+                c = c->next_sibling;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+static void va_group_child_done(vela_observer *ob)
+{
+    vela_group *g = ob->group;
+    vela_promise *src = ob->src;
+    if (g == NULL || src == NULL) return;
+    if (g->pending > 0) g->pending--;
+    if (src->state != 2 || src->err == NULL) return;
+    if (g->first_error != NULL) return;
+    vela_async_error *e = src->err;
+    g->first_error = e;
+    if (g->owner != NULL && g->owner->first_group_error == NULL) {
+        g->owner->first_group_error = e;
+    }
+    /* Swift-style scope: the first failure/cancellation in a group requests
+       cancellation of its remaining siblings, then all are waited to settle. */
+    if (!g->cancel_requested) {
+        g->cancel_requested = 1;
+        g->cancel_line = e->line;
+        vela_observer *c = g->child_head;
+        while (c != NULL) {
+            vela_promise *cp = c->src;
+            if (cp != NULL && cp->state == 0) va_cancel_promise(cp, e->line);
+            c = c->group_next;
+        }
+    }
+}
+
+static vela_group *va_group_new_inner(void)
+{
+    vela_group *g = (vela_group *)calloc(1, sizeof(vela_group));
+    if (g == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
+    g->owner = g_current_task;
+    if (g->owner != NULL) {
+        g->next_owned = g->owner->first_group;
+        g->owner->first_group = g;
+        if (g->owner->cancel_requested) {
+            g->cancel_requested = 1;
+            if (g->owner->cancel_error != NULL) {
+                g->cancel_line = g->owner->cancel_error->line;
+            }
+        }
+    }
+    return g;
+}
+
+static void va_group_adopt_inner(vela_group *g, vela_promise *p)
+{
+    vela_observer *ob = (vela_observer *)calloc(1, sizeof(vela_observer));
+    if (ob == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
+    ob->kind = 5;
+    ob->src = p;
+    ob->group = g;
+    ob->group_next = g->child_head;
+    g->child_head = ob;
+    g->pending++;
+    va_observe(p, ob);
+    if ((g->cancel_requested || g->first_error != NULL) && p->state == 0) {
+        va_cancel_promise(p, g->cancel_line);
+    }
+}
+
 void vela_async_start(void *run, int64_t promise, void *env)
 {
+    vela_promise *p = (vela_promise *)(intptr_t)promise;
+    vela_task *t = (vela_task *)calloc(1, sizeof(vela_task));
+    if (t == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
+    t->promise = p;
+    t->parent = g_current_task;
+    t->state = 0;
+    if (p != NULL) p->task = t;
+    if (g_current_task != NULL) {
+        t->next_sibling = g_current_task->first_child;
+        g_current_task->first_child = t;
+    }
     vela_async_job *j = (vela_async_job *)calloc(1, sizeof(vela_async_job));
     if (j == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
     j->kind = 0;
     j->run = (void (*)(int64_t, void *))run;
-    j->promise = (vela_promise *)(intptr_t)promise;
+    j->promise = p;
     j->env = env;
+    j->task = t;
+    if (g_current_task != NULL && g_current_task->cancel_requested) {
+        int64_t line = g_current_task->cancel_error != NULL
+                     ? g_current_task->cancel_error->line : 0;
+        t->cancel_requested = 1;
+        t->state = 2;
+        vela_async_error *e = va_task_cancel_error(t, line);
+        va_reject(p, e);
+    }
     va_enqueue_job(j);
 }
 
@@ -525,6 +733,14 @@ static void va_run_observer(vela_observer *ob)
 {
     vela_promise *src = ob->src;
     vela_promise *dest = ob->dest;
+    if (ob->kind == 5) {
+        va_group_child_done(ob);
+        return;
+    }
+    /* A derived Future cancelled/rejected while still pending has already
+       observed its own outcome; a late source settlement must not run its
+       callbacks or try to settle it twice. */
+    if (dest != NULL && dest->state != 0) return;
     if (ob->kind == 4) {
         if (src->state == 1) {
             vela_promise_fulfill((int64_t)(intptr_t)dest, src->data, src->size);
@@ -575,19 +791,33 @@ static void va_run_observer(vela_observer *ob)
 static void va_run_job(vela_async_job *j)
 {
     if (j->kind == 0) {
+        vela_task *t = j->task;
+        if (j->promise != NULL && j->promise->state != 0) {
+            /* cancelled while queued: never enter the body */
+            if (t != NULL) t->state = 2;
+            free(j->env);
+            free(j);
+            return;
+        }
         vela_async_frame frame;
         frame.prev = g_aframe;
         frame.pending = NULL;
         g_aframe = &frame;
+        vela_task *prev_task = g_current_task;
+        g_current_task = t;
+        if (t != NULL) t->state = 1;
         g_adept++;
         if (setjmp(frame.env) == 0) {
             j->run((int64_t)(intptr_t)j->promise, j->env);
         } else {
             vela_async_error *e = frame.pending;
             if (e == NULL) e = va_error_new(0, 0, "async task failed", 17);
-            va_reject(j->promise, e);
+            /* Failure/cancellation still performs structured cleanup before
+               the task Promise is rejected with the body error. */
+            va_task_complete(j->promise, t, NULL, 0, e);
         }
         g_adept--;
+        g_current_task = prev_task;
         g_aframe = frame.prev;
         free(j->env);
         free(j);
@@ -609,6 +839,120 @@ static void va_drain_one(void)
     va_run_job(j);
 }
 
+/* Structured completion of an async task.  This is the task's final
+   observation point: failure/cancellation cancels owned groups, every owned
+   group is waited to completion, the first group error (or the task's own
+   cancellation) rejects the task Promise, otherwise its body result is
+   fulfilled. */
+static void va_task_complete(vela_promise *p, vela_task *t, void *src,
+                             int64_t size, vela_async_error *body_err)
+{
+    if (p == NULL || p->state != 0) return;
+    vela_async_error *err = body_err;
+    if (err == NULL && t->cancel_requested) {
+        err = va_task_cancel_error(t, t->cancel_error != NULL
+                                     ? t->cancel_error->line : 0);
+    }
+    if (err != NULL) {
+        int64_t line = err->line;
+        vela_group *g = t->first_group;
+        while (g != NULL) {
+            if (g->pending > 0) va_group_cancel(g, line);
+            g = g->next_owned;
+        }
+    }
+    while (va_task_groups_pending(t)) {
+        if (g_ajob_head == NULL) {
+            if (err == NULL) {
+                const char *msg = "a task's TaskGroup cannot complete: the job queue is empty";
+                err = va_error_new(0, 0, msg, (int64_t)strlen(msg));
+            }
+            vela_group *g = t->first_group;
+            while (g != NULL) {
+                if (g->pending > 0) va_group_cancel(g, err->line);
+                g = g->next_owned;
+            }
+            break;
+        }
+        va_drain_one();
+    }
+    if (err == NULL && t->first_group_error != NULL) err = t->first_group_error;
+    if (err == NULL && t->cancel_requested) {
+        err = va_task_cancel_error(t, t->cancel_error != NULL
+                                     ? t->cancel_error->line : 0);
+    }
+    t->state = 2;
+    if (err != NULL) {
+        va_reject(p, err);
+        return;
+    }
+    va_fulfill_value(p, src, size);
+}
+
+static void va_group_wait_inner(vela_group *g)
+{
+    if (g == NULL) {
+        va_raise(va_error_new(0, 0, "`group_wait` needs a TaskGroup", 28));
+        return;
+    }
+    while (g->pending > 0) {
+        if (g_ajob_head == NULL) {
+            const char *msg = "`group_wait` cannot return: the group is pending and the job queue is empty";
+            va_raise(va_error_new(0, 0, msg, (int64_t)strlen(msg)));
+            return;
+        }
+        va_drain_one();
+    }
+    if (g->first_error != NULL) {
+        va_raise(g->first_error);
+        return;
+    }
+    if (g_current_task != NULL && g_current_task->cancel_requested) {
+        vela_async_error *e = g_current_task->cancel_error;
+        if (e == NULL) e = va_task_cancel_error(g_current_task, 0);
+        va_raise(e);
+        return;
+    }
+}
+
+/* One exported control entry for the task-18 builtins instead of five:
+     op 0: cancel(p, line)                 -> 0/1
+     op 1: group_new()                     -> TaskGroup handle
+     op 2: group_adopt(group, future)      -> 0
+     op 3: group_cancel(group, line)       -> 0/1
+     op 4: group_wait(group)               -> 0 (or raises the group/task Error)
+   Moving these out of separate C symbols keeps the runtime export surface
+   small while the scheduler state stays C-owned for both generated code and
+   the interpreter's independent Vela executor. */
+int64_t vela_task_ctl(int64_t op, int64_t a, int64_t b, int64_t c)
+{
+    (void)c;
+    if (op == 0) {
+        return va_cancel_promise((vela_promise *)(intptr_t)a, b) ? 1 : 0;
+    }
+    if (op == 1) {
+        return (int64_t)(intptr_t)va_group_new_inner();
+    }
+    if (op == 2) {
+        vela_group *g = (vela_group *)(intptr_t)a;
+        vela_promise *p = (vela_promise *)(intptr_t)b;
+        if (g == NULL || p == NULL) {
+            va_raise(va_error_new(0, 0, "group_adopt needs a TaskGroup and a Future", 42));
+            return 0;
+        }
+        va_group_adopt_inner(g, p);
+        return 0;
+    }
+    if (op == 3) {
+        return va_group_cancel((vela_group *)(intptr_t)a, b) ? 1 : 0;
+    }
+    if (op == 4) {
+        va_group_wait_inner((vela_group *)(intptr_t)a);
+        return 0;
+    }
+    return 0;
+}
+
 static vela_promise *va_expect_future(int64_t ph)
 {
     vela_promise *p = (vela_promise *)(intptr_t)ph;
@@ -619,12 +963,31 @@ static vela_promise *va_expect_future(int64_t ph)
 void vela_future_await(int64_t ph, void *out)
 {
     vela_promise *p = va_expect_future(ph);
+    vela_task *self = g_current_task;
+    if (self != NULL && self->cancel_requested) {
+        vela_async_error *e = self->cancel_error;
+        if (e == NULL) e = va_task_cancel_error(self, 0);
+        va_raise(e);
+        return;
+    }
     while (p->state == 0) {
         if (g_ajob_head == NULL) {
             va_raise(va_error_new(0, 0,
                 "`await` cannot return: the future is pending and the job queue is empty", 77));
         }
         va_drain_one();
+        if (self != NULL && self->cancel_requested) {
+            vela_async_error *e = self->cancel_error;
+            if (e == NULL) e = va_task_cancel_error(self, 0);
+            va_raise(e);
+            return;
+        }
+    }
+    if (self != NULL && self->cancel_requested) {
+        vela_async_error *e = self->cancel_error;
+        if (e == NULL) e = va_task_cancel_error(self, 0);
+        va_raise(e);
+        return;
     }
     if (p->state == 1) {
         if (out != NULL && p->size > 0) memcpy(out, p->data, (size_t)p->size);
@@ -644,32 +1007,6 @@ void vela_async_fail(void *strp, int64_t line)
     }
     vela_async_error *e = va_error_new(0, line, data, len);
     va_raise(e);
-}
-
-int64_t vela_error_kind(int64_t eh)
-{
-    vela_async_error *e = (vela_async_error *)(intptr_t)eh;
-    return e != NULL ? e->kind : 0;
-}
-
-int64_t vela_error_line(int64_t eh)
-{
-    vela_async_error *e = (vela_async_error *)(intptr_t)eh;
-    return e != NULL ? e->line : 0;
-}
-
-void vela_error_message(int64_t eh, void *out)
-{
-    vela_async_error *e = (vela_async_error *)(intptr_t)eh;
-    vela_str *s = (vela_str *)out;
-    if (s == NULL) return;
-    if (e == NULL) {
-        s->data = (const uint8_t *)"";
-        s->len = 0;
-    } else {
-        s->data = (const uint8_t *)e->msg;
-        s->len = e->len;
-    }
 }
 
 int64_t vela_then(int64_t sph, int64_t okc, void *okt,
@@ -1059,22 +1396,27 @@ int64_t vela_llvm_rt_int(int64_t op, int64_t h, int64_t a, int64_t b, vela_str s
         }
     } else if (op == 10) {
         if (slot->kind == 1) {
+            /* Snapshot before allocating: growing the slot table may realloc
+             * it and invalidate `slot`.  The payload bytes live in their own
+             * allocation and stay valid across that realloc. */
+            unsigned char *src_data = slot->data;
+            size_t src_len = slot->len;
             uint64_t nh = vela_rt_alloc_slot(1);
             VelaRtSlot *ns;
             if (nh == 0) {
                 vela_rt_last_error = 6;
             } else {
                 ns = vela_rt_find(nh);
-                if (slot->len > 0) {
-                    ns->data = (unsigned char *)malloc(slot->len);
+                if (src_len > 0) {
+                    ns->data = (unsigned char *)malloc(src_len);
                     if (!ns->data) {
                         vela_rt_retire(ns);
                         vela_rt_last_error = 6;
                         nh = 0;
                     } else {
-                        memcpy(ns->data, slot->data, slot->len);
-                        ns->len = slot->len;
-                        ns->cap = slot->len;
+                        memcpy(ns->data, src_data, src_len);
+                        ns->len = src_len;
+                        ns->cap = src_len;
                     }
                 }
                 ans = (int64_t)nh;

@@ -1,0 +1,10 @@
+import std.collections as coll
+
+struct Plain {
+    x: int
+}
+
+def main() -> None {
+    l: coll.List[Plain] = coll.list_new[Plain](Plain(1))
+    print(l.len())
+}

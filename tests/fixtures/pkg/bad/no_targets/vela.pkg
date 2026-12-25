@@ -1,0 +1,6 @@
+format = 1
+
+[package]
+name = "no_targets"
+version = "0.1.0"
+edition = "2026"

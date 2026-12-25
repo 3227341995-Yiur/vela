@@ -1,0 +1,10 @@
+========== VELA CONFERENCE PASSES ==========
+seats booked: 7; greeting: VELA-3
+  01 Ada Lovelace / Gold..... [  Gold  ] visits 3
+  02 Grace Hopper / Silver... [ Silver ] visits 5
+right   [000042]
+left    [café....]
+center  [**café**]
+fixed   [    12.50]
+display [42] [ok] [True]
+bad     [error: fill must be exactly one valid UTF-8 scalar: [ab]]

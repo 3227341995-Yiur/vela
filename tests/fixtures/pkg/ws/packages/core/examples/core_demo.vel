@@ -1,0 +1,5 @@
+import core
+
+def main() -> None {
+    print("core demo:", core.triple(2))
+}

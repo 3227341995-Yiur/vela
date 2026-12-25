@@ -1,0 +1,8 @@
+import hello
+import util
+
+def main() -> None {
+    print(hello.greeting())
+    print(hello.answer())
+    print(util.double(3))
+}

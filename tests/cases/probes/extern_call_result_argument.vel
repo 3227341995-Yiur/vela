@@ -10,7 +10,7 @@ def half() -> float {
     return 0.5
 }
 
-extern c def abs(x: i32) -> i32
+unsafe extern c def abs(x: i32) -> i32
 
 def main() -> None {
     print(abs(half()))

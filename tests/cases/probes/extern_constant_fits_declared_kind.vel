@@ -8,9 +8,11 @@
 # not a value, it is a number the compiler can read.  The same test is what
 # refuses `abs(some_int_variable)` (extern_int_variable_for_i32.vel) and a
 # constant too large for its parameter (extern_u8_argument_out_of_range.vel).
-extern c def abs(x: i32) -> i32
+unsafe extern c def abs(x: i32) -> i32
 
 def main() -> None {
-    print("abs(-7) =", abs(-7))
-    print("abs(9) =", abs(9))
+    unsafe {
+        print("abs(-7) =", abs(-7))
+        print("abs(9) =", abs(9))
+    }
 }

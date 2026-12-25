@@ -7,12 +7,12 @@ def local_kind(mem: Array[int, 3741696], e: int) -> int {
     return nt_get(mem, e, NT_LIT())
 }
 
-def expr_kind(nd: Array[int, 1310720], ty: Array[int, 1048576],
+def expr_kind(nd: Array[int, 1392640], ty: Array[int, 1048576],
               mem: Array[int, 3741696], vm: VM, e: int) -> int {
     return unpack_kind(expr_packed(nd, ty, mem, vm, e))
 }
 
-def is_async_fn(nd: Array[int, 1310720], mem: Array[int, 3741696], f: int) -> bool {
+def is_async_fn(nd: Array[int, 1392640], mem: Array[int, 3741696], f: int) -> bool {
     if f < 0 {
         return False
     }
@@ -23,7 +23,7 @@ def is_async_fn(nd: Array[int, 1310720], mem: Array[int, 3741696], f: int) -> bo
     return (nd[d * 10 + 6] & 16) == 16
 }
 
-def expr_packed(nd: Array[int, 1310720], ty: Array[int, 1048576],
+def expr_packed(nd: Array[int, 1392640], ty: Array[int, 1048576],
                 mem: Array[int, 3741696], vm: VM, e: int) -> int {
     if e <= 0 {
         return K_NONE()
@@ -162,6 +162,28 @@ def expr_packed(nd: Array[int, 1310720], ty: Array[int, 1048576],
             # A combinator's result type depends on its callback's signature, so the
             # typed async pass files the packed result on the call node.  Prelude
             # enum constructors already use NT_TY for the concrete expected enum.
+            if sv2 == B_PTR_LOAD() {
+                return ptr_elem_pk(expr_packed(nd, ty, mem, vm, nd[e * 10 + 2]))
+            }
+            if sv2 == B_PTR_OFFSET() {
+                return expr_packed(nd, ty, mem, vm, nd[e * 10 + 2])
+            }
+            if sv2 == B_PTR_EQ() or sv2 == B_PTR_IS_NULL() {
+                return K_BOOL()
+            }
+            if sv2 == B_PTR_TO_INT() or sv2 == B_PTR_SIZE_OF() or sv2 == B_PTR_ALIGN_OF() {
+                return K_INT()
+            }
+            if sv2 == B_PTR_ADDR_OF() or sv2 == B_PTR_ADDR_OF_MUT() {
+                ap: int = expr_packed(nd, ty, mem, vm, nd[e * 10 + 2])
+                if sv2 == B_PTR_ADDR_OF_MUT() {
+                    return pack_kind(K_PTR(), ap * 2 + 1)
+                }
+                return pack_kind(K_PTR(), ap * 2)
+            }
+            if sv2 == B_PTR_STORE() {
+                return K_NONE()
+            }
             tnty: int = nt_get(mem, e, NT_TY())
             if tnty > 0 {
                 return tnty
@@ -224,7 +246,7 @@ def expr_packed(nd: Array[int, 1310720], ty: Array[int, 1048576],
     return K_NONE()
 }
 
-def param_packed(nd: Array[int, 1310720], ty: Array[int, 1048576],
+def param_packed(nd: Array[int, 1392640], ty: Array[int, 1048576],
                  mem: Array[int, 3741696], vm: VM, p: int) -> int {
     t: int = nd[p * 10 + 2]
     k: int = type_kind(ty, t, mem, vm)
@@ -259,6 +281,12 @@ def param_packed(nd: Array[int, 1310720], ty: Array[int, 1048576],
     }
     if k == K_ERROR() {
         return pack_kind(K_ERROR(), 0)
+    }
+    if k == K_PTR() {
+        return type_packed(ty, t, mem, vm)
+    }
+    if k == K_GROUP() {
+        return pack_kind(K_GROUP(), 0)
     }
     return pack_kind(k, ty_len(ty, t))
 }
@@ -300,6 +328,11 @@ def builtin_kind(b: int) -> int {
     if b == B_ERROR_KIND() { return K_INT() }
     if b == B_ERROR_LINE() { return K_INT() }
     if b == B_ERROR_MESSAGE() { return K_STR() }
+    if b == B_CANCEL() { return K_BOOL() }
+    if b == B_GROUP_NEW() { return K_GROUP() }
+    if b == B_GROUP_ADOPT() { return K_NONE() }
+    if b == B_GROUP_CANCEL() { return K_BOOL() }
+    if b == B_GROUP_WAIT() { return K_NONE() }
     if b == B_TOKEN_NEW() { return K_TOKEN() }
     if b == B_RT_NEW() { return K_INT() }
     if b == B_RT_INT() { return K_INT() }
@@ -455,7 +488,7 @@ def iter_step_ok(mem: Array[int, 3741696], vm: VM, row: int) -> bool {
 # A name carries its row from the resolver's scope (`NT_ROW`); an index carries
 # its base's row; everything else is rebuilt from the packed kind when that kind
 # is a struct or an enum.
-def expr_row_of(nd: Array[int, 1310720], ty: Array[int, 1048576],
+def expr_row_of(nd: Array[int, 1392640], ty: Array[int, 1048576],
                 mem: Array[int, 3741696], vm: VM, e: int) -> int {
     if e <= 0 {
         return -1

@@ -9,7 +9,7 @@ struct P {
     pub x: int
 }
 
-extern c def take_p(p: P) -> i32
+unsafe extern c def take_p(p: P) -> i32
 
 def main() -> None {
     print("unreachable")

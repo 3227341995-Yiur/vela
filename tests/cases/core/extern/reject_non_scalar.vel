@@ -7,8 +7,8 @@
 #
 # One file each so the compiler reports the first refusal rather than the second
 # one hiding behind it (only the first error is ever printed).
-extern c def first_of(a: Array[int, 4]) -> int
-extern c def name() -> str
+unsafe extern c def first_of(a: Array[int, 4]) -> int
+unsafe extern c def name() -> str
 
 def main() -> None {
     print("unreachable")

@@ -1,0 +1,8 @@
+# task-13: an `extern c` function is not a value: taking one would launder the
+# capability through a function value into a safe call site.
+unsafe extern c def abs(x: i32) -> i32
+
+def main() -> None {
+    f: (i32) -> i32 = abs
+    print(f(-7))
+}

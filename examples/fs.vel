@@ -1,30 +1,64 @@
-# The run that proves library/std/src/fs/mod.vel: a scratch directory the program makes itself with
-# io's write_file, then the three questions the module answers about it.
+# Filesystem housekeeping with std.fs: list directory names, check names,
+# rename and remove demo files under tests/.work.  The scratch names all start
+# with fs_demo_ so the listing can be filtered to just our own entries even
+# when other programs leave files in the shared work directory.  rename and
+# remove are native only.
 import std.fs as fs
 import std.io as io
 import std.str as str
 
+def scratch(name: str) -> str {
+    return f"tests/.work/fs_demo_{name}"
+}
+
 def main() -> None {
-    dir: str = "tests/build/fs_scratch"
-    a: str = concat(dir, "/a.txt")
-    b: str = concat(dir, "/b.txt")
-    c: str = concat(dir, "/c.txt")
-    print(io.write_file(a, "one"))
-    print(io.write_file(b, "two"))
-    print(fs.count(dir))
-    mut names: Array[str, 64]
-    n: int = fs.names_of(dir, names)
-    print(n)
-    print(names[0])
-    print(names[1])
-    print(fs.contains(dir, "a.txt"))
-    print(fs.contains(dir, "zzz.txt"))
-    print(fs.rename(a, c))
-    print(fs.contains(dir, "c.txt"))
-    print(fs.contains(dir, "a.txt"))
-    print(fs.remove(b))
-    print(fs.count(dir))
-    print(fs.remove(c))
-    print(fs.count(dir))
-    print(fs.remove(dir))
+    a: str = scratch("a.txt")
+    b: str = scratch("b.txt")
+    moved: str = scratch("moved.txt")
+    # Start clean: removing a missing name simply answers False.
+    fs.remove(a)
+    fs.remove(b)
+    fs.remove(moved)
+
+    wrote_a: bool = io.write_file(a, "alpha")
+    wrote_b: bool = io.write_file(b, "beta")
+    has_a: bool = fs.contains("tests/.work", "fs_demo_a.txt")
+    has_missing: bool = fs.contains("tests/.work", "fs_demo_missing.txt")
+    print(f"write a: {wrote_a}, write b: {wrote_b}")
+    print(f"contains a: {has_a}, contains missing: {has_missing}")
+
+    # listing returns every entry as text; filtering by our prefix keeps the
+    # output independent of whatever else lives in tests/.work.
+    listing_text: str = fs.listing("tests/.work")
+    entries: str.Lines = str.lines(listing_text)
+    mut ours: Array[str, 4]
+    mut count: int = 0
+    for name in entries {
+        if str.starts_with(name, "fs_demo_") and count < 4 {
+            ours[count] = name
+            count += 1
+        }
+    }
+    print(f"demo entries: {count} -> {ours[0]} {ours[1]}")
+
+    # names_of fills at most 64 slots and returns the total entry count, so
+    # pair it with a directory whose size is known.  The fs module's own
+    # directory holds its single source file, which makes slot 0 safe to read.
+    mut module_files: Array[str, 64]
+    module_count: int = fs.names_of("library/std/src/fs", module_files)
+    print(f"fs module entries: {module_count} -> {module_files[0]}")
+
+    renamed: bool = fs.rename(a, moved)
+    old_present: bool = fs.contains("tests/.work", "fs_demo_a.txt")
+    new_present: bool = fs.contains("tests/.work", "fs_demo_moved.txt")
+    print(f"rename a -> moved: {renamed}; a present: {old_present}, moved present: {new_present}")
+    content: str = io.read_file(moved)
+    print(f"moved content: {content}")
+
+    removed_b: bool = fs.remove(b)
+    removed_moved: bool = fs.remove(moved)
+    b_present: bool = fs.contains("tests/.work", "fs_demo_b.txt")
+    moved_present: bool = fs.contains("tests/.work", "fs_demo_moved.txt")
+    print(f"remove b: {removed_b}, remove moved: {removed_moved}")
+    print(f"after cleanup: b present {b_present}, moved present {moved_present}")
 }

@@ -1,0 +1,2 @@
+vela: type error: `cancel` expects a Future[T] as its argument
+  at tests/cases/core/check_cases/cancel_not_future.vel:3

@@ -1,0 +1,377 @@
+# compiler/src/pkgctx.vel -- the compiler side of Vela packages.
+#
+# The compiler proper does not read vela.pkg, workspaces or lockfiles. The
+# package tool (tools/vela-pkg.vel) resolves them and hands the compiler a small
+# tab-separated context file with `--pkg-context`; this part loads that context
+# into the arena and answers package-aware import questions for the module
+# loader. `pkg_ctx_load` fills the same record shape the package tool uses.
+
+def PKG_MEM() -> int { return 1400000 }
+def PKG_MEM_END() -> int { return 1431296 }
+def PH_MODE() -> int { return 0 }
+def PH_NPKG() -> int { return 1 }
+def PH_ROOT() -> int { return 3 }
+def PH_WSROOT() -> int { return 4 }
+def PKG_PKGS() -> int { return 1400576 }
+def PKG_MAX() -> int { return 128 }
+def PKG_REC() -> int { return 192 }
+def PR_NAME() -> int { return 0 }
+def PR_VERSION() -> int { return 1 }
+def PR_EDITION() -> int { return 2 }
+def PR_ROOT() -> int { return 3 }
+def PR_WSREL() -> int { return 4 }
+def PR_MANIFEST() -> int { return 5 }
+def PR_FLAGS() -> int { return 6 }
+def PR_NDEP() -> int { return 7 }
+def PR_DEP_NAME() -> int { return 8 }
+def PR_DEP_PATH() -> int { return 40 }
+def PR_DEP_VER() -> int { return 72 }
+def PR_DEP_IDX() -> int { return 104 }
+def PR_DEP_LINE() -> int { return 136 }
+def PR_LIBPATH() -> int { return 168 }
+def PKG_DEP_MAX() -> int { return 32 }
+
+def pkg_rec_off(p: int, k: int) -> int {
+    return PKG_PKGS() + p * PKG_REC() + k
+}
+
+def pkg_rec_get(mem: Array[int, 3741696], p: int, k: int) -> int {
+    return mem[pkg_rec_off(p, k)]
+}
+
+def pkg_ctx_split(line: str, mut out: Array[str, 8]) -> int {
+    mut n: int = 0
+    mut start: int = 0
+    mut i: int = 0
+    while i <= len(line) {
+        if i == len(line) or bytes_at(line, i) == 9 {
+            if n >= 8 { return 0 - 1 }
+            out[n] = substr(line, start, i)
+            n += 1
+            start = i + 1
+        }
+        i += 1
+    }
+    return n
+}
+
+def pkg_ctx_int(s: str) -> int {
+    if len(s) == 0 or len(s) > 9 { return 0 - 1 }
+    mut v: int = 0
+    mut i: int = 0
+    while i < len(s) {
+        c: int = bytes_at(s, i)
+        if c < 48 or c > 57 { return 0 - 1 }
+        v = v * 10 + (c - 48)
+        i += 1
+    }
+    return v
+}
+
+def pkg_ctx_init_rec(mut mem: Array[int, 3741696], p: int) -> None {
+    e: int = intern("")
+    mut i: int = 0
+    while i < PKG_REC() {
+        mem[pkg_rec_off(p, i)] = 0
+        i += 1
+    }
+    mem[pkg_rec_off(p, PR_NAME())] = e
+    mem[pkg_rec_off(p, PR_VERSION())] = e
+    mem[pkg_rec_off(p, PR_EDITION())] = e
+    mem[pkg_rec_off(p, PR_ROOT())] = e
+    mem[pkg_rec_off(p, PR_WSREL())] = e
+    mem[pkg_rec_off(p, PR_MANIFEST())] = e
+    mem[pkg_rec_off(p, PR_LIBPATH())] = e
+    i = 0
+    while i < PKG_DEP_MAX() {
+        mem[pkg_rec_off(p, PR_DEP_IDX() + i)] = 0 - 1
+        i += 1
+    }
+}
+
+# Context file (all lines LF-terminated, fields separated by TAB):
+#   vela-pkg-context 1
+#   wsroot  <fs directory>
+#   pkg     <name> <fs root> <ws-relative '/'-path> <lib relative path> <flags> <dep indices, comma separated>
+# Only what the loader needs is present: package ownership, dependency edges,
+# the [lib] target and the workspace stdlib root.
+def pkg_ctx_load(mut mem: Array[int, 3741696], path: str) -> None {
+    text: str = read_text(path)
+    if len(text) == 0 {
+        panic(f"vela: cannot read package context '{path}'")
+    }
+    mut z: int = PKG_MEM()
+    while z < PKG_MEM_END() {
+        mem[z] = 0
+        z += 1
+    }
+    e: int = intern("")
+    mem[PKG_MEM() + PH_WSROOT()] = e
+    mem[PKG_MEM() + PH_MODE()] = 2
+    mem[PKG_MEM() + PH_NPKG()] = 0
+    mem[PKG_MEM() + PH_ROOT()] = 0 - 1
+    mut npkg: int = 0
+    mut saw_header: int = 0
+    mut pos: int = 0
+    while pos < len(text) {
+        mut eol: int = 0 - 1
+        mut k: int = pos
+        while k < len(text) {
+            if bytes_at(text, k) == 10 {
+                eol = k
+                break
+            }
+            k += 1
+        }
+        mut e: int = len(text)
+        if eol >= 0 { e = eol }
+        if e > pos and bytes_at(text, e - 1) == 13 { e -= 1 }
+        line: str = substr(text, pos, e)
+        if eol < 0 {
+            pos = len(text)
+        } else {
+            pos = eol + 1
+        }
+        if len(line) == 0 { continue }
+        mut f: Array[str, 8]
+        mut qi: int = 0
+        while qi < 8 {
+            f[qi] = ""
+            qi += 1
+        }
+        nf: int = pkg_ctx_split(line, f)
+        if nf <= 0 {
+            panic(f"vela: malformed package context '{path}'")
+        }
+        if f[0] == "vela-pkg-context" {
+            if nf < 2 or f[1] != "1" {
+                panic(f"vela: unsupported package context format in '{path}'")
+            }
+            saw_header = 1
+        } elif f[0] == "wsroot" {
+            if nf < 2 { panic(f"vela: malformed package context '{path}'") }
+            mem[PKG_MEM() + PH_WSROOT()] = intern(f[1])
+        } elif f[0] == "pkg" {
+            if nf < 7 { panic(f"vela: malformed package context '{path}'") }
+            if npkg >= PKG_MAX() { panic("vela: package context has too many packages") }
+            pkg_ctx_init_rec(mem, npkg)
+            mem[pkg_rec_off(npkg, PR_NAME())] = intern(f[1])
+            mem[pkg_rec_off(npkg, PR_ROOT())] = intern(f[2])
+            mem[pkg_rec_off(npkg, PR_WSREL())] = intern(f[3])
+            mem[pkg_rec_off(npkg, PR_LIBPATH())] = intern(f[4])
+            fl: int = pkg_ctx_int(f[5])
+            if fl < 0 { panic(f"vela: malformed package context '{path}'") }
+            mem[pkg_rec_off(npkg, PR_FLAGS())] = fl
+            # dependency indices: "3,7" or empty
+            mut nd: int = 0
+            if len(f[6]) > 0 {
+                mut a: int = 0
+                mut b: int = 0
+                while b <= len(f[6]) {
+                    if b == len(f[6]) or bytes_at(f[6], b) == 44 {
+                        dv: int = pkg_ctx_int(substr(f[6], a, b))
+                        if dv < 0 or dv >= PKG_MAX() or nd >= PKG_DEP_MAX() {
+                            panic(f"vela: malformed dependency list in package context '{path}'")
+                        }
+                        mem[pkg_rec_off(npkg, PR_DEP_IDX() + nd)] = dv
+                        nd += 1
+                        a = b + 1
+                    }
+                    b += 1
+                }
+            }
+            mem[pkg_rec_off(npkg, PR_NDEP())] = nd
+            npkg += 1
+        } else {
+            panic(f"vela: unknown record '{f[0]}' in package context '{path}'")
+        }
+    }
+    if saw_header == 0 or npkg == 0 {
+        panic(f"vela: incomplete package context '{path}'")
+    }
+    mem[PKG_MEM() + PH_NPKG()] = npkg
+}
+
+# ------------------------------------------------------ package import lookup
+
+def pkg_starts(s: str, pre: str) -> bool {
+    if len(s) < len(pre) { return False }
+    return substr(s, 0, len(pre)) == pre
+}
+
+def pkg_ends(s: str, suf: str) -> bool {
+    if len(s) < len(suf) { return False }
+    return substr(s, len(s) - len(suf), len(s)) == suf
+}
+
+def pkg_find_char(s: str, ch: int, from: int) -> int {
+    mut i: int = from
+    while i < len(s) {
+        if bytes_at(s, i) == ch { return i }
+        i += 1
+    }
+    return 0 - 1
+}
+
+def pkg_rel_fs(rel: str) -> str {
+    mut out: str = ""
+    mut i: int = 0
+    while i < len(rel) {
+        c: int = bytes_at(rel, i)
+        if c == 47 {
+            out = f"{out}\\"
+        } else {
+            out = f"{out}{substr(rel, i, i + 1)}"
+        }
+        i += 1
+    }
+    return out
+}
+
+def pkg_join_fs(a: str, b: str) -> str {
+    if len(a) == 0 { return b }
+    if len(b) == 0 { return a }
+    last: int = bytes_at(a, len(a) - 1)
+    if last == 92 or last == 47 { return f"{a}{b}" }
+    return concat(concat(a, "\\"), b)
+}
+
+def pkg_module_rest_fs(rest: str) -> str {
+    mut out: str = ""
+    mut i: int = 0
+    while i < len(rest) {
+        c: int = bytes_at(rest, i)
+        if c == 46 {
+            out = f"{out}\\"
+        } else {
+            out = f"{out}{substr(rest, i, i + 1)}"
+        }
+        i += 1
+    }
+    return out
+}
+
+def pkg_module_rest_slash(rest: str) -> str {
+    mut out: str = ""
+    mut i: int = 0
+    while i < len(rest) {
+        c: int = bytes_at(rest, i)
+        if c == 46 {
+            out = f"{out}/"
+        } else {
+            out = f"{out}{substr(rest, i, i + 1)}"
+        }
+        i += 1
+    }
+    return out
+}
+
+def pkg_find_name(mem: Array[int, 3741696], n: int, name: str) -> int {
+    mut i: int = 0
+    while i < n {
+        if interned(pkg_rec_get(mem, i, PR_NAME())) == name { return i }
+        i += 1
+    }
+    return 0 - 1
+}
+
+def pkg_is_dep(mem: Array[int, 3741696], owner: int, dep: int) -> bool {
+    nd: int = pkg_rec_get(mem, owner, PR_NDEP())
+    mut j: int = 0
+    while j < nd {
+        if pkg_rec_get(mem, owner, PR_DEP_IDX() + j) == dep { return True }
+        j += 1
+    }
+    return False
+}
+
+def pkg_owner(mem: Array[int, 3741696], importer: str) -> int {
+    n: int = mem[PKG_MEM() + PH_NPKG()]
+    mut best: int = 0 - 1
+    mut bestlen: int = 0 - 1
+    mut i: int = 0
+    while i < n {
+        root: str = interned(pkg_rec_get(mem, i, PR_ROOT()))
+        mut hit: int = 0
+        if len(root) == 0 {
+            hit = 1
+        } elif importer == root {
+            hit = 1
+        } elif pkg_starts(importer, concat(root, "\\")) {
+            hit = 1
+        }
+        if hit == 1 and len(root) > bestlen {
+            best = i
+            bestlen = len(root)
+        }
+        i += 1
+    }
+    return best
+}
+
+def pkg_import_locals(name: str, mut root: Array[str, 1], mut rest: Array[str, 1]) -> None {
+    dot: int = pkg_find_char(name, 46, 0)
+    if dot < 0 {
+        root[0] = name
+        rest[0] = ""
+    } else {
+        root[0] = substr(name, 0, dot)
+        rest[0] = substr(name, dot + 1, len(name))
+    }
+}
+
+def pkg_import_path(mem: Array[int, 3741696], importer: str, name: str) -> str {
+    if mem[PKG_MEM() + PH_MODE()] == 0 { return "" }
+    mut roots: Array[str, 1]
+    mut rests: Array[str, 1]
+    pkg_import_locals(name, roots, rests)
+    root: str = roots[0]
+    rest: str = rests[0]
+    pi: int = pkg_find_name(mem, mem[PKG_MEM() + PH_NPKG()], root)
+    if pi < 0 { return "" }
+    owner: int = pkg_owner(mem, importer)
+    if owner < 0 { return "" }
+    if pi != owner and not pkg_is_dep(mem, owner, pi) { return "" }
+    if len(interned(pkg_rec_get(mem, pi, PR_LIBPATH()))) == 0 { return "" }
+    proot: str = interned(pkg_rec_get(mem, pi, PR_ROOT()))
+    if len(rest) == 0 {
+        return pkg_join_fs(proot, pkg_rel_fs(interned(pkg_rec_get(mem, pi, PR_LIBPATH()))))
+    }
+    base: str = pkg_join_fs(proot, "src")
+    relfs: str = pkg_module_rest_fs(rest)
+    c1: str = pkg_join_fs(base, f"{relfs}.vel")
+    if len(read_text(c1)) > 0 { return c1 }
+    c2: str = pkg_join_fs(pkg_join_fs(base, relfs), "mod.vel")
+    if len(read_text(c2)) > 0 { return c2 }
+    return ""
+}
+
+def pkg_import_error(mem: Array[int, 3741696], importer: str, name: str) -> str {
+    if mem[PKG_MEM() + PH_MODE()] == 0 { return "" }
+    mut roots: Array[str, 1]
+    mut rests: Array[str, 1]
+    pkg_import_locals(name, roots, rests)
+    root: str = roots[0]
+    rest: str = rests[0]
+    pi: int = pkg_find_name(mem, mem[PKG_MEM() + PH_NPKG()], root)
+    if pi < 0 { return "" }
+    owner: int = pkg_owner(mem, importer)
+    if owner < 0 {
+        return f"package '{root}' is not visible: '{importer}' is outside every loaded package"
+    }
+    if pi != owner and not pkg_is_dep(mem, owner, pi) {
+        return f"package '{root}' is not a declared dependency of package '{interned(pkg_rec_get(mem, owner, PR_NAME()))}' (add [dependency.{root}] path = \"...\" to its vela.pkg)"
+    }
+    if len(interned(pkg_rec_get(mem, pi, PR_LIBPATH()))) == 0 {
+        return f"package '{root}' has no [lib] target, so its module namespace cannot be imported"
+    }
+    if len(rest) == 0 { return "" }
+    mut base: str = interned(pkg_rec_get(mem, pi, PR_WSREL()))
+    if base == "." {
+        base = ""
+    } else {
+        base = f"{base}/"
+    }
+    relslash: str = pkg_module_rest_slash(rest)
+    return f"no module named '{name}' in package '{root}': looked for '{base}src/{relslash}.vel' or '{base}src/{relslash}/mod.vel'"
+}

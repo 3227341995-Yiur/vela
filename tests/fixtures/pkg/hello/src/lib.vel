@@ -1,0 +1,11 @@
+import util
+import util.extra as ux
+import std.locale as locale
+
+pub def answer() -> int {
+    return util.double(21)
+}
+
+pub def greeting() -> str {
+    return f"hello from {locale.tag()} and {ux.label()}"
+}

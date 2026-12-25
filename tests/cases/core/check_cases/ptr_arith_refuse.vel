@@ -1,0 +1,3 @@
+unsafe def bump(p: *mut int) -> *mut int {
+    return p + 1
+}

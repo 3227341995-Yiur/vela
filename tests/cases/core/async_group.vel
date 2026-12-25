@@ -1,0 +1,142 @@
+# Swift-style structured TaskGroup scope: adopt children, wait all, propagate
+# the first failure/cancellation, cancel siblings, and wait groups owned by a
+# task before that task settles (even without an explicit group_wait).
+
+async def job(tag: str, n: int) -> int {
+    print("job ", tag, " ", n, "\n")
+    return n
+}
+
+async def slow_child(tag: str) -> int {
+    print("kid-body ", tag, "\n")
+    return 1
+}
+
+async def trigger(x: int) -> int {
+    return x
+}
+
+async def waiter(tag: str) -> int {
+    print("wait-start ", tag, "\n")
+    kid: Future[int] = slow_child(tag)
+    v: int = await kid
+    print("wait-after ", tag, " ", v, "\n")
+    return v
+}
+
+async def boom() -> int {
+    print("boom-run\n")
+    fail("group-boom")
+    return 0
+}
+
+def request_group_cancel(g: TaskGroup) -> int {
+    if group_cancel(g) {
+        return 1
+    }
+    return 0
+}
+
+def request_cancel(p: Future[int]) -> int {
+    if cancel(p) {
+        return 1
+    }
+    return 0
+}
+
+async def scope_basic() -> int {
+    g: TaskGroup = group_new()
+    group_adopt(g, job("a", 1))
+    group_adopt(g, job("b", 2))
+    print("basic-adopted\n")
+    group_wait(g)
+    print("basic-waited\n")
+    print("basic-cancel-empty ", group_cancel(g), "\n")
+    return 11
+}
+
+async def scope_first_fail() -> int {
+    g: TaskGroup = group_new()
+    group_adopt(g, boom())
+    group_adopt(g, waiter("sibling"))
+    group_wait(g)
+    print("scope-after-wait\n")
+    return 0
+}
+
+async def auto_scope() -> int {
+    g: TaskGroup = group_new()
+    group_adopt(g, job("auto", 5))
+    print("auto-return\n")
+    return 7
+}
+
+async def scope_group_cancel() -> int {
+    g: TaskGroup = group_new()
+    group_adopt(g, job("c1", 1))
+    group_adopt(g, job("c2", 2))
+    print("cancel-group ", group_cancel(g), "\n")
+    print("cancel-group2 ", group_cancel(g), "\n")
+    group_wait(g)
+    print("never\n")
+    return 0
+}
+
+async def scope_running_cancel() -> int {
+    g: TaskGroup = group_new()
+    # The trigger's START job runs first and queues the cancellation callback
+    # behind the two waiter STARTs; each waiter then queues its kid behind that
+    # callback.  So group_cancel runs while ra/rb are suspended at their await.
+    t: Future[int] = trigger(3)
+    m: Future[int] = map(t, lambda(x: int) -> int: request_group_cancel(g))
+    group_adopt(g, waiter("ra"))
+    group_adopt(g, waiter("rb"))
+    print("group-cancel-request ", await m, "\n")
+    group_wait(g)
+    print("never-running\n")
+    return 0
+}
+
+async def owned_wait_scope() -> int {
+    g: TaskGroup = group_new()
+    group_adopt(g, job("owned", 1))
+    print("owned-wait-before\n")
+    group_wait(g)
+    print("owned-never\n")
+    return 0
+}
+
+async def main() -> None {
+    b: Future[int] = scope_basic()
+    print("basic-val ", await b, "\n")
+
+    f: Future[int] = scope_first_fail()
+    fk: Future[int] = recover(f, lambda(e: Error) -> int: error_kind(e))
+    print("first-fail-kind ", await fk, "\n")
+
+    f2: Future[int] = scope_first_fail()
+    fm: Future[str] = then(f2, lambda(x: int) -> str: "ok", lambda(e: Error) -> str: error_message(e))
+    print("first-fail-msg ", await fm, "\n")
+
+    a: Future[int] = auto_scope()
+    print("auto-val ", await a, "\n")
+
+    c: Future[int] = scope_group_cancel()
+    ck: Future[int] = recover(c, lambda(e: Error) -> int: error_kind(e))
+    print("group-cancel-kind ", await ck, "\n")
+
+    r: Future[int] = scope_running_cancel()
+    rk: Future[int] = recover(r, lambda(e: Error) -> int: error_kind(e))
+    print("running-group-kind ", await rk, "\n")
+
+    # Cancelling a parent while it waits its own group cascades into the
+    # group's adopted child, skips the child's body, and rejects the parent
+    # with the cancelled Error only after the group has drained.
+    tr: Future[int] = trigger(4)
+    trv: int = await tr
+    op: Future[int] = owned_wait_scope()
+    om: Future[int] = map(tr, lambda(x: int) -> int: request_cancel(op))
+    print("owned-cancel ", await om, "\n")
+    ok: Future[int] = recover(op, lambda(e: Error) -> int: error_kind(e))
+    print("owned-cancel-kind ", await ok, "\n")
+}

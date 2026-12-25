@@ -1,0 +1,3 @@
+unsafe def write_it(p: *mut int) -> None {
+    ptr_store(p, 1.5)
+}

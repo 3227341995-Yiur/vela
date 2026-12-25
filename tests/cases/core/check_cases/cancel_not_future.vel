@@ -1,0 +1,5 @@
+# cancel accepts a typed Future handle, never a scalar.
+def main() -> None {
+    ok: bool = cancel(3)
+    print(ok)
+}
