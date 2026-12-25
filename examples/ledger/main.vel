@@ -1,0 +1,117 @@
+# A cafe checkout that ties the language together.
+#
+# money.vel and menu.vel are real modules: only their `pub` names are visible
+# here, reached through imports.  This root module owns the Item type and its
+# Display and Ordered implementations; the rest of the program walks the menu
+# with for-in, formats through Display, picks winners with generic helpers,
+# and uses Option/Result plus `?` for the two ways a step can decline.
+import menu
+import money
+import std.collections as coll
+import std.fmt as fmt
+import std.str as str
+from std.collections import Ordered
+from std.fmt import Display
+
+struct Item {
+    name: str
+    cents: int
+    category: menu.Category
+}
+
+impl Display for Item {
+    def display(self: Item) -> str {
+        return f"{self.name} [{menu.category_label(self.category)}]"
+    }
+}
+
+impl Ordered for Item {
+    def lt(a: Item, b: Item) -> bool {
+        return a.cents < b.cents
+    }
+}
+
+# The checkout borrows the menu array (the caller can still use it afterwards)
+# and takes the pricing policy as an ordinary function value.
+def checkout(items: Array[Item, 4], pricing: (int) -> int) -> Result[int, fmt.FormatError] {
+    mut total: int = 0
+    print("   item                     price")
+    print("   ------------------------ -----")
+    for it in items {
+        name: str = fmt.format[Item](it, fmt.spec(24, fmt.left(), "."))?
+        print(f"   {name} {money.text(it.cents)}")
+        total = money.plus(total, pricing(it.cents))
+    }
+    return Result.Ok(total)
+}
+
+def find_item(items: Array[Item, 4], wanted: str) -> Option[Item] {
+    for it in items {
+        if it.name == wanted {
+            return Option.Some(it)
+        }
+    }
+    return Option.None
+}
+
+# `?` on Option returns None from this function as soon as the lookup misses.
+def price_of_named(items: Array[Item, 4], wanted: str) -> Option[str] {
+    found: Item = find_item(items, wanted)?
+    return Option.Some(money.text(found.cents))
+}
+
+def main() -> None {
+    items: Array[Item, 4] = [
+        Item("Espresso", 320, menu.Coffee),
+        Item("Oat Latte", 475, menu.Coffee),
+        Item("Cinnamon Roll", 390, menu.Bakery),
+        Item("House Mug", 1200, menu.Merch)
+    ]
+
+    # A closure captures `discount` by value when it is created.  Reassigning
+    # the local afterwards does not change the policy already stored in it.
+    mut discount: int = 10
+    pricing: (int) -> int = lambda(cents: int) -> int: money.discounted(cents, discount)
+    discount = 50
+
+    print("== Vela Cafe ==")
+    special: str = menu.line_for("Oat Latte", 475, menu.Coffee)
+    print(f"   special:                 {special}")
+    paid: Result[int, fmt.FormatError] = checkout(items, pricing)
+    match paid {
+        Result.Ok(total) {
+            print(f"   total (10% off)          {money.text(total)}")
+        }
+        Result.Err(e) {
+            print(f"   checkout refused: {fmt.error_text(e)}")
+        }
+    }
+
+    # std.collections helpers instantiate on Item through its Ordered impl.
+    first_two: coll.Pair[Item, Item] = coll.Pair[Item, Item](items[0], items[1])
+    pricier: Item = coll.max_of[Item](first_two.first, first_two.second)
+    print(f"   pricier of first two: {fmt.show[Item](pricier)}")
+    tag: coll.Pair[str, int] = coll.Pair[str, int]("espresso", 320)
+    flipped: coll.Pair[int, str] = tag.swapped()
+    scaled_cents: int = money.scaled(flipped.first, 3)
+    print(f"   tag {flipped.second}: {money.text(flipped.first)} each, three for {money.text(scaled_cents)}")
+
+    featured: Option[str] = price_of_named(items, "Oat Latte")
+    match featured {
+        Option.Some(price) {
+            print(f"   featured Oat Latte       {price}")
+        }
+        Option.None {
+            print("   featured drink is off the menu")
+        }
+    }
+    sold_out: Option[str] = price_of_named(items, "Matcha")
+    match sold_out {
+        Option.Some(price) {
+            print(f"   Matcha                   {price}")
+        }
+        Option.None {
+            print("   Matcha is not on the menu")
+        }
+    }
+}

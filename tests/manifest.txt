@@ -34,9 +34,10 @@ run           intern_runtime                           tests/cases/core/intern_r
 run           control_flow                             tests/cases/core/control_flow.vel
 run           crlf_line_endings                        tests/cases/core/crlf_line_endings.vel
 run           defer_blocks                             tests/cases/core/defer_blocks.vel
-run           dotted_types                             examples/dotted_types.vel
 run           elif_chain                               tests/cases/core/elif_chain.vel
 run           encoding_basic                           tests/cases/core/encoding_basic.vel
+run           encoding_demo                            examples/encoding.vel
+run           generics_showcase                        examples/generics.vel
 run           enum_else_arm                            tests/cases/core/enum_else_arm.vel
 run           enum_exhaustive_switch                   tests/cases/core/enum_exhaustive_switch.vel
 run           enum_field_in_struct                     tests/cases/core/enum_field_in_struct.vel
@@ -49,11 +50,12 @@ run           float_nan_print                          tests/cases/core/float_na
 run           fn_type                                  tests/cases/core/fn_type.vel
 run           fstring_basic                            tests/cases/core/fstring_basic.vel
 run           fstring_braces                           tests/cases/core/fstring_braces.vel
-run           fstring_call_args                        examples/fstring.vel
+run           formatting_demo                          examples/formatting.vel
 run           host_roundtrip                           tests/cases/probes/host_roundtrip.vel
 run           host_builtins                            tests/cases/llvm/host_builtins.vel
 run           int_width_literals                       tests/cases/core/int_width_literals.vel
 run           io_module                                examples/io.vel
+run           ledger_tour                              examples/ledger/main.vel
 run           loop_shadows_local                       tests/cases/core/loop_shadows_local.vel
 run           math_library                             examples/math.vel
 run           module_dup_name                          tests/cases/core/modules/dup_name.vel
@@ -83,8 +85,6 @@ run           forin_interleaved                        tests/cases/core/forin_in
 run           forin_stdlib_iter                        tests/cases/core/forin_stdlib_iter.vel
 run           recursion_fib                            tests/cases/core/recursion_fib.vel
 run           str_index_slice                          tests/cases/core/str_index_slice.vel
-run           str_order                                examples/str_order.vel
-run           str_search                               examples/str_search.vel
 run           str_substr_bounds                        tests/cases/core/str_substr_bounds.vel
 run           string_concat_append                     tests/cases/core/string_concat_append.vel
 run           string_concat_basic                      tests/cases/core/string_concat_basic.vel
@@ -126,6 +126,7 @@ native        extern_declared_never_called             tests/cases/probes/extern
 native        extern_str_parameter                     tests/cases/core/extern/str_parameter.vel
 native        extern_win32_api                         tests/cases/core/extern/win32_api.vel
 native        f32_vector                               tests/cases/core/f32_vector.vel
+native        builder_demo                             examples/builder.vel
 native        fs_library                               examples/fs.vel
 native        mem_library                              examples/mem.vel
 native        thread_library                           examples/thread.vel
@@ -465,6 +466,7 @@ run           text_basic                              tests/cases/core/text_basi
 run           fmt_basic                               tests/cases/core/fmt_basic.vel
 run           str_stream                              tests/cases/core/str_stream.vel
 run           io_stream                               tests/cases/core/io_stream.vel
+run           async_pipeline                          examples/async_pipeline.vel
 run           str_library                             examples/str.vel
 refuse        fmt_refuse_no_display                   tests/cases/core/check_cases/fmt_refuse_no_display.vel
 refuse        std_private_text                        tests/cases/core/check_cases/std_private_text.vel

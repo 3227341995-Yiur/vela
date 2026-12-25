@@ -227,7 +227,7 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   `vela_cond_new/free/wait/wake_one/wake_all` 五个 Win32 条件变量 ABI 适配
   符号（分别映射到 `InitializeConditionVariable`、`free`、`SleepConditionVariableCS`、
   `WakeConditionVariable`、`WakeAllConditionVariable`），没有在 C 中实现队列
-  或调度策略。`examples/thread.vel` 已迁移到 `std.sync.mutex_*`；新增
+  或调度策略。`examples/thread.vel` 已迁移到 `std.sync` 通道与 `std.thread`；新增
   `sync_condvar`、`sync_channel_mpmc`、`sync_channel_close` 三个原生线程测试，
   覆盖四等待者 `wake_all`、3×3 生产者/消费者 600 条消息、满队列阻塞发送者
   在 close 后全部唤醒并 join。详细语义、调用者义务和尚未完成的 Send/Sync/

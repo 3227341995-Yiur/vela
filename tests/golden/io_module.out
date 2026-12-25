@@ -1,14 +1,10 @@
-True
-True
-2
-alpha
-beta
-True
-3
-17
-True
-11
-False
-unset
-3
-clock moves forward
+entry one: 33 bytes
+entry two appended: True
+present now: True, lines: 2
+  [mon] first light over the ridge
+  [tue] lines in the sand
+streamed through copy: 57 bytes
+labels written: True, content [alpha | beta | gamma]
+path: name=io_journal.txt stem=io_journal ext=.txt parent=tests/.work
+normalized: tests\.work\io_journal.txt; absolute False, relative note True
+directory write refused: write failed: library/std/src

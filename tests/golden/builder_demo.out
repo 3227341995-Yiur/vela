@@ -1,0 +1,5 @@
+append ok True; bytes 32; room reserved True
+  | title,len
+  | espresso,3
+  | oat latte,7
+finish: 32 bytes, last row [oat latte,7], empty after True

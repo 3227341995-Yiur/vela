@@ -9,7 +9,8 @@
 `std.thread` 只负责线程生命周期：
 
 - `spawn(entry: (int) -> None, arg: int) -> int`：启动 OS 线程。一个线程入口
-  只携带一个机器字；没有闭包时，需要共享的数据通过 `arg` 指向 `mem` 中的记录。
+  只携带一个机器字；具名顶层函数可作为入口，捕获型 lambda 不能跨 C trampoline。
+  需要共享的数据通过 `arg` 传 `std.sync` 句柄或指向 `mem` 中记录的地址。
   返回 OS 句柄，0 表示创建失败。
 - `join(handle: int) -> bool`：等待线程结束并释放 OS 句柄；成功后同一句柄
   不再有效，重复 `join` 返回 `False`。普通线程入口没有返回值，带值的任务仍由
@@ -80,8 +81,10 @@ count > 0 时从 head 取值、推进 head、减少 count 并 `wake_one(not_full
 - `tests/cases/core/sync_channel_close.vel`：覆盖空、满、关闭后拒绝发送、
   关闭后排空、幂等关闭；还让容量 1 的满通道上 4 个发送者阻塞，再用
   `wake_all` 使它们全部以 `SendClosed` 返回并 join，验证关闭不会留下睡眠线程。
-- 迁移后的 `examples/thread.vel` 仍通过 `thread_library` 用例：8 个线程在真实
-  互斥量下对共享计数做 16000 次更新，并检查 join 和线程私有输出。
+- `examples/thread.vel` 通过 `thread_library` 用例：3 个真实 OS 线程共享一个
+  容量 32 的有界通道，先入队 6 个任务、每个工人取 2 个平方后回送；主线程
+  join 全部工人后收齐 6 个结果、总和 91，覆盖线程创建/join 与通道作为任务和
+  结果队列。互斥量与条件变量的行为仍由上面的原生同步用例单独覆盖。
 
 用例在 manifest 中登记为 `native`，不宣称解释器能执行宿主线程调用。
 

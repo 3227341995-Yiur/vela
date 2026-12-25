@@ -16,10 +16,10 @@ powershell -ExecutionPolicy Bypass -File tools\fetch-llvm.ps1
 # -> 源码链接器 -> 自举编译器 -> LLVM IR 不动点。没有生成的 C 编译器，也没有 cl.exe 引导步骤。
 powershell -ExecutionPolicy Bypass -File tools\build.ps1
 
-# 直接解释运行，或编译为原生可执行文件。
-.\build\vela.exe run   examples\hello.vel
-.\build\vela.exe build examples\hello.vel
-.\examples\hello.exe
+# 直接解释运行，或编译为原生可执行文件。示例索引见 examples/README.md。
+.\build\vela.exe run   examples\ledger\main.vel
+.\build\vela.exe build examples\ledger\main.vel
+.\examples\ledger\main.exe
 
 # 完整回归（包含 LLVM IR 不动点自举）。
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Tests
@@ -42,7 +42,8 @@ library/
   std/src/
     <module>/mod.vel   std.* 模块：bytes、encoding、fs、io、math、mem、net、
                        path、str、sync、test、thread、time；不放示例、演示或产物
-examples/              可运行示例：标准库演示与独立小程序
+examples/              可运行的展示程序（模块、泛型、文本/IO、异步、原生线程）；
+                       索引见 examples/README.md
 benchmarks/            运行时基准程序与驱动
 tests/
   manifest.txt         所有回归用例及其模式

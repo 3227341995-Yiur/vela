@@ -1,29 +1,88 @@
-# The run that proves the file, environment and clock half of
-# `library/std/src/io/mod.vel`, plus the lazy `io.lines` iterator and generic
-# `io.write_joined[str.Split]` built on `str.join`.  Typed memory streams are
-# covered by tests/cases/core/io_stream.vel.
+# A journal file on disk: whole-text helpers for quick reads, typed streams
+# for counted transfers, and `?` to pass an IoError back to the caller.
+# Everything is written under tests/.work and overwritten on each run.
 import std.io as io
+import std.path as path
 import std.str as str
 
-def main() -> None {
-    path: str = "tests/.work/io_scratch.txt"
-    print(io.write_file(path, "alpha\nbeta\n"))
-    print(io.is_present(path))
-    print(io.count_lines(path))
-    for line in io.lines(path) {
-        print(line)
+def journal_path() -> str {
+    return "tests/.work/io_journal.txt"
+}
+
+def labels_path() -> str {
+    return "tests/.work/io_labels.txt"
+}
+
+# `?` propagates Result[int, IoError] without an unwrap ceremony.
+def save_at(target: str, body: str) -> Result[int, io.IoError] {
+    written: int = io.try_write_file(target, body)?
+    return Result.Ok(written)
+}
+
+# Copy text through the typed streams StrReader -> CountingWriter.
+def streamed(text: str) -> Result[int, io.IoError] {
+    mut source: io.StrReader = io.str_reader(text)
+    mut counter: io.CountingWriter = io.counting_writer()
+    copied: int = io.copy[io.StrReader, io.CountingWriter](source, counter)?
+    if copied != counter.count() {
+        return Result.Err(io.IoWriteFailed("transfer count mismatch"))
     }
-    print(io.append_file(path, "gamma\n"))
-    print(io.count_lines(path))
-    print(len(io.read_file(path)))
-    print(io.write_joined[str.Split](path, str.split("alpha\nbeta\n", "\n"), "\n"))
-    print(len(io.read_file(path)))
-    print(io.is_present("tests/.work/io_scratch_absent.txt"))
-    print(io.env_or("VELA_IO_DEMO_UNSET", "unset"))
-    print(io.shell("cmd /c exit 3"))
-    start: float = io.now_seconds()
-    end: float = io.now_seconds()
-    if end >= start {
-        print("clock moves forward")
+    return Result.Ok(copied)
+}
+
+def main() -> None {
+    first: Result[int, io.IoError] = save_at(journal_path(), "[mon] first light over the ridge\n")
+    match first {
+        Result.Ok(n) {
+            print(f"entry one: {n} bytes")
+        }
+        Result.Err(e) {
+            print(f"entry one refused: {io.error_text(e)}")
+        }
+    }
+
+    second_ok: bool = io.append_file(journal_path(), "[tue] lines in the sand\n")
+    print(f"entry two appended: {second_ok}")
+    print(f"present now: {io.is_present(journal_path())}, lines: {io.count_lines(journal_path())}")
+    for line in io.lines(journal_path()) {
+        print(f"  {line}")
+    }
+
+    body: str = io.read_file(journal_path())
+    match streamed(body) {
+        Result.Ok(n) {
+            print(f"streamed through copy: {n} bytes")
+        }
+        Result.Err(e) {
+            print(f"stream refused: {io.error_text(e)}")
+        }
+    }
+
+    # write_joined joins any Parts source and writes one file.
+    labels: str.Split = str.split("alpha,beta,gamma", ",")
+    joined_ok: bool = io.write_joined[str.Split](labels_path(), labels, " | ")
+    content: str = io.read_file(labels_path())
+    print(f"labels written: {joined_ok}, content [{content}]")
+
+    # Lexical path helpers touch no filesystem.
+    name: str = path.basename(journal_path())
+    stem: str = path.stem(journal_path())
+    ext: str = path.extension(journal_path())
+    parent: str = path.dirname(journal_path())
+    normalized: str = path.normalize(path.combine(parent, name))
+    relative_note: str = "notes/./draft.txt"
+    print(f"path: name={name} stem={stem} ext={ext} parent={parent}")
+    print(f"normalized: {normalized}; absolute {path.is_absolute(normalized)}, relative note {path.is_relative(relative_note)}")
+
+    # A directory is not a writable file: the typed error is handled here.
+    # library/std/src is an existing directory, so this is refused cleanly.
+    bad: Result[int, io.IoError] = save_at("library/std/src", "not a file")
+    match bad {
+        Result.Ok(n) {
+            print(f"unexpected write of {n} bytes")
+        }
+        Result.Err(e) {
+            print(f"directory write refused: {io.error_text(e)}")
+        }
     }
 }

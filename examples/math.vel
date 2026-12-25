@@ -1,29 +1,49 @@
-# The run that proves library/std/src/math/mod.vel.
+# Planning a tiled feature wall with std.math.  The greatest common divisor
+# reduces the wall to an aspect ratio, the least common multiple sizes a
+# repeating border, and clamp/min/max/percent keep the order in range.
 import std.math as math
 
+# Aspect text for any positive dimensions; the demo below passes 180 x 72.
+def ratio_text(width: int, height: int) -> str {
+    g: int = math.gcd(width, height)
+    return f"{width // g}:{height // g}"
+}
+
 def main() -> None {
-    print(math.abs(0 - 7))
-    print(math.abs(7))
-    print(math.min(3, 9))
-    print(math.max(3, 9))
-    print(math.clamp(5, 1, 4))
-    print(math.clamp(0, 1, 4))
-    print(math.clamp(2, 1, 4))
-    print(math.is_even(4))
-    print(math.is_even(5))
-    print(math.is_odd(5))
-    print(math.sign(0 - 3))
-    print(math.sign(0))
-    print(math.sign(4))
-    print(math.gcd(12, 18))
-    print(math.gcd(0 - 6, 4))
-    print(math.gcd(7, 0))
-    print(math.lcm(4, 6))
-    print(math.lcm(0, 5))
-    print(math.pow_int(2, 10))
-    print(math.pow_int(3, 0))
-    print(math.pow_int(5, 0 - 1))
-    print(math.percent(1, 4))
-    print(math.percent(1, 0))
-    print(math.percent(7, 8))
+    width: int = 180
+    height: int = 72
+    tile: int = 12
+    print(f"wall {width} x {height} cm -> aspect {ratio_text(width, height)}")
+
+    cols: int = width // tile
+    rows: int = height // tile
+    full: int = cols * rows
+    print(f"tiles {cols} x {rows} = {full}")
+
+    spares: int = 9
+    total: int = full + spares
+    print(f"spares {spares} = {math.percent(spares, full)}% of the field")
+    print(f"order {total} tiles: {full} in the grid plus {total - full} spares")
+
+    # A loaner kit covers at most 120 cm of run.  An offset of -7 cm is trimmed
+    # from the left before the first tile is placed.
+    span: int = math.clamp(width, 24, 120)
+    offset: int = 0 - 7
+    side: str = "left" if math.sign(offset) < 0 else "right"
+    trim: int = math.abs(offset)
+    print(f"kit span {span} cm; trim {trim} cm from the {side} edge")
+
+    # Small sample grids and box sizes use pow_int, min and max.
+    patch: int = math.pow_int(2, 3) * math.pow_int(2, 2)
+    box: int = math.min(8, math.max(4, cols))
+    print(f"test patch {patch} tiles; each sample box holds {box}")
+    if math.is_even(rows) {
+        print("full rows pair evenly")
+    }
+    if math.is_odd(cols) {
+        print("the last column takes the accent strip")
+    }
+
+    border: int = math.lcm(8, 12)
+    print(f"border pattern repeats every {border} cm; widest common unit {math.gcd(8, 12)} cm")
 }

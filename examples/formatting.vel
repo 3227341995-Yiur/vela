@@ -1,0 +1,72 @@
+# f-strings and std.fmt.  f"..." interpolates any expression; std.fmt works
+# through the Display trait and adds width, fill, alignment and fixed-point
+# rendering.  A user type joins by implementing Display, and invalid specs
+# come back as typed FormatErrors instead of being ignored.
+import std.fmt as fmt
+import std.str as str
+from std.fmt import Display
+
+struct Pass {
+    holder: str
+    tier: str
+    visits: int
+}
+
+impl Display for Pass {
+    def display(self: Pass) -> str {
+        return f"{self.holder} / {self.tier}"
+    }
+}
+
+def try_text(r: Result[str, fmt.FormatError]) -> str {
+    match r {
+        Result.Ok(value) {
+            return value
+        }
+        Result.Err(e) {
+            return f"error: {fmt.error_text(e)}"
+        }
+    }
+}
+
+# `?` passes a FormatError to the caller before a row is printed.
+def pass_row(p: Pass, index: int) -> Result[str, fmt.FormatError] {
+    name: str = fmt.format[Pass](p, fmt.spec(24, fmt.left(), "."))?
+    tier: str = fmt.format[str](p.tier, fmt.spec(8, fmt.center(), " "))?
+    number: str = str.pad_left(str.int_text(index), 2, "0")
+    return Result.Ok(f"  {number} {name} [{tier}] visits {p.visits}")
+}
+
+def main() -> None {
+    bars: str = str.repeat("=", 10)
+    print(f"{bars} VELA CONFERENCE PASSES {bars}")
+    print(f"seats booked: {3 + 4}; greeting: {str.upper(str.trim("  vela  "))}-{len("abc")}")
+
+    passes: Array[Pass, 2] = [
+        Pass("Ada Lovelace", "Gold", 3),
+        Pass("Grace Hopper", "Silver", 5)
+    ]
+    mut shown: int = 0
+    for p in passes {
+        shown += 1
+        row: Result[str, fmt.FormatError] = pass_row(p, shown)
+        match row {
+            Result.Ok(line) {
+                print(line)
+            }
+            Result.Err(e) {
+                print(f"  row refused: {fmt.error_text(e)}")
+            }
+        }
+    }
+
+    print(f"right   [{try_text(fmt.format[int](42, fmt.spec(6, fmt.right(), "0")))}]")
+    print(f"left    [{try_text(fmt.format[str]("café", fmt.spec(8, fmt.left(), ".")))}]")
+    print(f"center  [{try_text(fmt.format[str]("café", fmt.spec(8, fmt.center(), "*")))}]")
+    print(f"fixed   [{try_text(fmt.format_fixed(12.5, 2, fmt.spec(9, fmt.right(), " ")))}]")
+    print(f"display [{fmt.show[int](21 * 2)}] [{fmt.show[str]("ok")}] [{fmt.show[bool](3 < 4)}]")
+
+    # A bad fill is a typed error, not a panic or a silent no-op.
+    bad: Result[str, fmt.FormatError] = fmt.format[str]("café", fmt.spec(6, fmt.left(), "ab"))
+    print(f"bad     [{try_text(bad)}]")
+}

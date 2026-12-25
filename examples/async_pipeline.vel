@@ -1,0 +1,72 @@
+# Async functions return Future[T].  Inside an async function, `await` unwraps
+# the value in reading order; from sync code, block_on is the explicit
+# boundary.  Combinators take ordinary function values: lambdas, closures made
+# by a helper, and named functions.  Error callbacks receive the Error that
+# `fail` rejected the task with.
+import std.str as str
+
+async def price_of(units: int) -> int {
+    if units <= 0 {
+        fail("units must be positive")
+    }
+    return units * 1250
+}
+
+async def shipping_for(units: int) -> int {
+    if units >= 5 {
+        return 0
+    }
+    return 600
+}
+
+# await composes async calls in the natural reading order.
+async def quote(units: int) -> int {
+    goods: int = await price_of(units)
+    postage: int = await shipping_for(units)
+    return goods + postage
+}
+
+# A helper that returns a closure: the returned function value is a perfectly
+# ordinary callback for map/then.  `rate` is a percentage (8 means 8%).
+def tax_at(rate: int) -> (int) -> int {
+    return lambda(cents: int) -> int: cents + cents * rate // 100
+}
+
+def main() -> None {
+    tax: (int) -> int = tax_at(8)
+    net: Future[int] = quote(2)
+    billed: Future[int] = map(net, tax)
+    print(f"quote for 2: {block_on(billed)} cents")
+
+    # then handles both outcomes in one step and is free to change the type.
+    delivery: Future[str] = then(
+        quote(6),
+        lambda(cents: int) -> str: f"ship {cents} cents, free postage",
+        lambda(e: Error) -> str: f"declined: {error_message(e)}"
+    )
+    print(f"delivery: {block_on(delivery)}")
+
+    declined: Future[str] = then(
+        quote(0),
+        lambda(cents: int) -> str: f"ok {cents}",
+        lambda(e: Error) -> str: f"declined: {error_message(e)}"
+    )
+    print(f"quote for 0: {block_on(declined)}")
+
+    # recover supplies a replacement value for the failure path.
+    recovered: Future[int] = recover(price_of(0), lambda(e: Error) -> int: 0 - 1)
+    print(f"recover: {block_on(recovered)}")
+
+    # flat_map adopts the Future returned by its callback instead of nesting it.
+    goods: Future[int] = price_of(3)
+    postage: Future[int] = flat_map(goods, lambda(cents: int) -> Future[int]: shipping_for(3))
+    print(f"flat_map: postage {block_on(postage)} on {block_on(goods)} cents of goods")
+
+    # A closure captured by value is safe to hand to a combinator.  `describe`
+    # keeps the label it had when the lambda was created.
+    mut label: str = "standard"
+    describe: (int) -> str = lambda(cents: int) -> str: f"{label}: {cents} cents"
+    label = "changed after capture"
+    described: Future[str] = map(quote(1), describe)
+    print(f"callback: {block_on(described)}")
+}

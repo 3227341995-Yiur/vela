@@ -1,19 +1,6 @@
-True
-True
-42
-True
--7
-True
-1000
-True
-65
-True
-1
-1
-True
--7
-False
-0
-0
-0
-True
+store word: True, load word: -7
+store byte: True, load byte: 65
+copy: True, copied word: -7
+fill: True, first four bytes: 1 1 1 1
+refused sizes: 0 0
+released: True
