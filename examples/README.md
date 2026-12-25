@@ -87,6 +87,9 @@ conformance suite. They do **not** pretend that later slices already exist:
 - generic `enum`s, generic methods and `async` methods/lambdas are not part of
   today's language;
 - async execution is a single-thread FIFO job queue, not M:N parallelism;
+  cooperative `cancel` and structured `TaskGroup` are implemented (covered by
+  `tests/cases/core/async_cancel.vel` and `tests/cases/core/async_group.vel`);
+  this tour's async example stays with `await` and the combinator callbacks;
 - thread, channel, mutex and `mem` handles are plain integers with **no**
   static `Send`/`Sync`, ownership or lifetime checking, so the caller joins and
   frees in the right order;
