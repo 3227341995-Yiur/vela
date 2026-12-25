@@ -106,6 +106,9 @@ def K_ERROR() -> int { return 21 }
 # group owns adopted Futures and records their first failure/cancellation; it is
 # never a Future payload or a printable value.
 def K_GROUP() -> int { return 22 }
+# Typed raw pointer (team/pointer): the low byte is K_PTR and bits 8..39 carry
+# (pointee packed kind * 2 + mut) -- see the helpers next to ty_base below.
+def K_PTR() -> int { return 23 }
 
 # ------------------------------------------------------------- mem cell words
 
@@ -123,7 +126,15 @@ def HEAP0() -> int { return 262144 }            # the heap starts at this cell
 def CELL_HEAP_MAX() -> int { return 786432 }
 
 def MEM_CELLS() -> int { return 0 }
-def MEM_NT() -> int { return 1600000 }         # node table, stride 8
+def MEM_NT() -> int { return 1600000 }         # node table, stride 8 (first bank)
+# Node capacity is split over two banks exactly as team/pkg 4e903ff: the first
+# 131072 records stay at MEM_NT, the rest live in the free gap
+# [1432000, 1600000) above the module/public tables (which end at 1358192 here).
+# Only nt_get/nt_put address the table. 139264 nodes leave headroom over the
+# merged compiler's ~133.3k nodes without moving any other table.
+def NODE_FIRST() -> int { return 131072 }
+def NODE_MAX() -> int { return 139264 }
+def MEM_NT2() -> int { return 1432000 }
 def MEM_FT() -> int { return 3670016 }
 def MEM_STB() -> int { return 3702784 }
 def MEM_SFLD() -> int { return 3708928 }
@@ -166,11 +177,11 @@ def sc_owner(mem: Array[int, 3741696], i: int) -> int {
     return mem[MEM_SOWN() + i]
 }
 
-def lam_sigty(nd: Array[int, 1310720], e: int) -> int {
+def lam_sigty(nd: Array[int, 1392640], e: int) -> int {
     return nd[e * 10 + 6] >> 6
 }
 
-def lam_is_expr(nd: Array[int, 1310720], e: int) -> bool {
+def lam_is_expr(nd: Array[int, 1392640], e: int) -> bool {
     return (nd[e * 10 + 6] & 1) == 1
 }
 
@@ -627,6 +638,16 @@ def B_FAIL() -> int { return 48 }
 def B_ERROR_KIND() -> int { return 49 }
 def B_ERROR_LINE() -> int { return 50 }
 def B_ERROR_MESSAGE() -> int { return 51 }
+def B_PTR_LOAD() -> int { return 57 }
+def B_PTR_STORE() -> int { return 58 }
+def B_PTR_OFFSET() -> int { return 59 }
+def B_PTR_EQ() -> int { return 60 }
+def B_PTR_IS_NULL() -> int { return 61 }
+def B_PTR_TO_INT() -> int { return 62 }
+def B_PTR_SIZE_OF() -> int { return 63 }
+def B_PTR_ALIGN_OF() -> int { return 64 }
+def B_PTR_ADDR_OF() -> int { return 65 }
+def B_PTR_ADDR_OF_MUT() -> int { return 66 }
 
 # Structured cancellation / TaskGroup (task-18).  `cancel(p)` is a synchronous
 # cooperative request; the group builtins are explicit Swift-style scope
@@ -837,11 +858,18 @@ def tag_of(mem: Array[int, 3741696], c: int) -> int {
 }
 
 def nt_get(mem: Array[int, 3741696], n: int, k: int) -> int {
-    return mem[MEM_NT() + n * 8 + k]
+    if n < NODE_FIRST() {
+        return mem[MEM_NT() + n * 8 + k]
+    }
+    return mem[MEM_NT2() + (n - NODE_FIRST()) * 8 + k]
 }
 
 def nt_put(mut mem: Array[int, 3741696], n: int, k: int, v: int) -> None {
-    mem[MEM_NT() + n * 8 + k] = v
+    if n < NODE_FIRST() {
+        mem[MEM_NT() + n * 8 + k] = v
+    } else {
+        mem[MEM_NT2() + (n - NODE_FIRST()) * 8 + k] = v
+    }
 }
 
 def ft_get(mem: Array[int, 3741696], f: int, k: int) -> int {
@@ -906,19 +934,19 @@ def vfl_put(mut mem: Array[int, 3741696], i: int, v: int) -> None {
 # e, f.  Word 4 (`d`) is dead in the parser and is the for-loop's step for a
 # `for` node, so nothing here reads it.
 
-def nd_kind(nd: Array[int, 1310720], n: int) -> int {
+def nd_kind(nd: Array[int, 1392640], n: int) -> int {
     return nd[n * 10 + 0]
 }
 
-def nd_w(nd: Array[int, 1310720], n: int, k: int) -> int {
+def nd_w(nd: Array[int, 1392640], n: int, k: int) -> int {
     return nd[n * 10 + k]
 }
 
-def nd_line(nd: Array[int, 1310720], n: int) -> int {
+def nd_line(nd: Array[int, 1392640], n: int) -> int {
     return nd[n * 10 + 5]
 }
 
-def nd_nx(nd: Array[int, 1310720], n: int) -> int {
+def nd_nx(nd: Array[int, 1392640], n: int) -> int {
     return nd[n * 10 + 7]
 }
 
@@ -993,6 +1021,37 @@ def ty_fparam(ty: Array[int, 1048576], t: int, j: int) -> int {
         return -1
     }
     return ty_base(ty, t + 1 + j)
+}
+
+# ------------------------------------------------- typed raw pointer helpers
+#
+# A pointer type record is kind 1 with base intern("*const") or intern("*mut");
+# the pointee type index sits in reserved word 5, where no array reader looks,
+# so `Array` checks keep saying "not an array".  The packed pointer is K_PTR in
+# the low byte and (pointee packed kind * 2 + mut) above it; a pointer value is
+# a word-sized scalar in cells and LLVM slots.
+def ty_is_ptr(ty: Array[int, 1048576], t: int) -> bool {
+    if t < 0 {
+        return False
+    }
+    s: str = interned(ty_base(ty, t))
+    return s == "*const" or s == "*mut"
+}
+
+def ty_ptr_elem(ty: Array[int, 1048576], t: int) -> int {
+    return ty[t * 8 + 5]
+}
+
+def ty_ptr_is_mut(ty: Array[int, 1048576], t: int) -> bool {
+    return interned(ty_base(ty, t)) == "*mut"
+}
+
+def ptr_elem_pk(packed: int) -> int {
+    return unpack_len(packed) // 2
+}
+
+def ptr_is_mut(packed: int) -> bool {
+    return unpack_len(packed) % 2 == 1
 }
 
 # ------------------------------------------------------- generics pass tables

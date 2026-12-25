@@ -157,6 +157,16 @@ def builtin_id(h: int) -> int {
     if s == "run_command" { return B_RUN_CMD() }
     if s == "env" { return B_ENV() }
     if s == "addr" { return B_ADDR() }
+    if s == "ptr_load" { return B_PTR_LOAD() }
+    if s == "ptr_store" { return B_PTR_STORE() }
+    if s == "ptr_offset" { return B_PTR_OFFSET() }
+    if s == "ptr_eq" { return B_PTR_EQ() }
+    if s == "ptr_is_null" { return B_PTR_IS_NULL() }
+    if s == "ptr_to_int" { return B_PTR_TO_INT() }
+    if s == "ptr_size_of" { return B_PTR_SIZE_OF() }
+    if s == "ptr_align_of" { return B_PTR_ALIGN_OF() }
+    if s == "ptr_addr_of" { return B_PTR_ADDR_OF() }
+    if s == "ptr_addr_of_mut" { return B_PTR_ADDR_OF_MUT() }
     if s == "Option.Some" { return B_OPTION_SOME() }
     if s == "Option.None" { return B_OPTION_NONE() }
     if s == "Result.Ok" { return B_RESULT_OK() }
@@ -193,6 +203,9 @@ def builtin_arity(b: int) -> int {
     if b == B_MAX_FLT() { return 2 }
     if b == B_BYTES_AT() { return 2 }
     if b == B_ADDR() { return 2 }
+    if b == B_PTR_STORE() { return 2 }
+    if b == B_PTR_OFFSET() { return 2 }
+    if b == B_PTR_EQ() { return 2 }
     if b == B_THEN() { return 3 }
     if b == B_MAP() { return 2 }
     if b == B_FLAT_MAP() { return 2 }
@@ -322,6 +335,9 @@ def type_kind(ty: Array[int, 1048576], t: int, mem: Array[int, 3741696],
         return K_FN()
     }
     base0: str = interned(ty_base(ty, t))
+    if base0 == "*const" or base0 == "*mut" {
+        return K_PTR()
+    }
     if base0 == "Future" {
         return K_FUTURE()
     }
@@ -406,6 +422,14 @@ def type_packed(ty: Array[int, 1048576], t: int,
         # `declare_local` and `param_packed` put in a binding -- not `ty_len`,
         # which for a signature is its parameter count
         return pack_kind(K_FN(), t)
+    }
+    if k == K_PTR() {
+        ep: int = type_packed(ty, ty_ptr_elem(ty, t), mem, vm)
+        mut m: int = 0
+        if ty_ptr_is_mut(ty, t) {
+            m = 1
+        }
+        return pack_kind(K_PTR(), ep * 2 + m)
     }
     if k == K_FUTURE() {
         return pack_kind(K_FUTURE(), ty_elem(ty, t))
@@ -617,7 +641,7 @@ def prelude_materialize(mut ty: Array[int, 1048576], mut mem: Array[int, 3741696
     }
 }
 
-def add_field(nd: Array[int, 1310720], ty: Array[int, 1048576],
+def add_field(nd: Array[int, 1392640], ty: Array[int, 1048576],
               mut mem: Array[int, 3741696], path: str,
               mut vm: VM, sid: int, f: int) -> None {
     mut h: int = 0
@@ -660,7 +684,7 @@ def method_is_pub(mem: Array[int, 3741696], mi: int) -> bool {
     return mem[MEM_MPUB() + mi] != 0
 }
 
-def add_function(nd: Array[int, 1310720], mut mem: Array[int, 3741696], path: str,
+def add_function(nd: Array[int, 1392640], mut mem: Array[int, 3741696], path: str,
                  mut vm: VM, d: int, owner: int) -> int {
     if prelude_type_name(nd[d * 10 + 1]) {
         fail_name(path, nd_line(nd, d),
@@ -684,7 +708,7 @@ def add_function(nd: Array[int, 1310720], mut mem: Array[int, 3741696], path: st
     return fn
 }
 
-def add_struct_shell(nd: Array[int, 1310720],
+def add_struct_shell(nd: Array[int, 1392640],
                      mut mem: Array[int, 3741696], path: str, mut vm: VM,
                      s: int) -> None {
     if prelude_type_name(nd[s * 10 + 1]) {
@@ -708,7 +732,7 @@ def add_struct_shell(nd: Array[int, 1310720],
 # A struct's fields and methods, filled in after every top-level name (and the
 # built-in Option/Result instantiations) exists: a field's declared type is
 # looked up in the tables the name pass built.
-def fill_struct(nd: Array[int, 1310720], ty: Array[int, 1048576],
+def fill_struct(nd: Array[int, 1392640], ty: Array[int, 1048576],
                 mut mem: Array[int, 3741696], path: str, mut vm: VM,
                 s: int) -> None {
     sid: int = find_struct(mem, vm, nd[s * 10 + 1])
@@ -789,7 +813,7 @@ def fill_struct(nd: Array[int, 1310720], ty: Array[int, 1048576],
 # every payload field is one cell, whatever it holds -- which is why the layout
 # row can be finished in the first pass.
 
-def add_enum_names(nd: Array[int, 1310720],
+def add_enum_names(nd: Array[int, 1392640],
                    mut mem: Array[int, 3741696], path: str, mut vm: VM,
                    s: int) -> None {
     name: int = nd[s * 10 + 1]
@@ -848,7 +872,7 @@ def add_enum_names(nd: Array[int, 1310720],
     enb_put(mem, eid, ENB_NMAX(), widest)
 }
 
-def add_enum_variants(nd: Array[int, 1310720], ty: Array[int, 1048576],
+def add_enum_variants(nd: Array[int, 1392640], ty: Array[int, 1048576],
                       mut mem: Array[int, 3741696], path: str, mut vm: VM,
                       s: int) -> None {
     eid: int = find_enum(mem, vm, nd[s * 10 + 1])
@@ -869,7 +893,7 @@ def add_enum_variants(nd: Array[int, 1310720], ty: Array[int, 1048576],
     }
 }
 
-def add_variant(nd: Array[int, 1310720], ty: Array[int, 1048576],
+def add_variant(nd: Array[int, 1392640], ty: Array[int, 1048576],
                 mut mem: Array[int, 3741696], path: str, mut vm: VM,
                 eid: int, v: int, tag: int) -> None {
     name: int = nd[v * 10 + 1]
@@ -939,7 +963,7 @@ def check_variants_visible(mem: Array[int, 3741696], path: str, vm: VM) -> None 
 
 # -------------------------------------------------------- binding expressions
 
-def count_chain(nd: Array[int, 1310720], head: int) -> int {
+def count_chain(nd: Array[int, 1392640], head: int) -> int {
     mut n: int = 0
     mut a: int = head
     while a > 0 {
@@ -949,7 +973,7 @@ def count_chain(nd: Array[int, 1310720], head: int) -> int {
     return n
 }
 
-def check_call(nd: Array[int, 1310720], ty: Array[int, 1048576],
+def check_call(nd: Array[int, 1392640], ty: Array[int, 1048576],
                mut mem: Array[int, 3741696], path: str,
                vm: VM, e: int, callee: int) -> None {
     nargs: int = count_chain(nd, nd[e * 10 + 2])
@@ -1025,7 +1049,7 @@ def check_call(nd: Array[int, 1310720], ty: Array[int, 1048576],
     fail(path, nd_line(nd, e), "this is not something that can be called")
 }
 
-def bind_name(nd: Array[int, 1310720], mut mem: Array[int, 3741696], path: str,
+def bind_name(nd: Array[int, 1392640], mut mem: Array[int, 3741696], path: str,
               mut vm: VM, e: int) -> None {
     h: int = nd[e * 10 + 1]
     i: int = sc_find(mem, vm, h)
@@ -1081,7 +1105,7 @@ def bind_name(nd: Array[int, 1310720], mut mem: Array[int, 3741696], path: str,
     fail_name(path, nd_line(nd, e), "undeclared name", interned(h))
 }
 
-def walk_expr(nd: Array[int, 1310720], ty: Array[int, 1048576],
+def walk_expr(nd: Array[int, 1392640], ty: Array[int, 1048576],
               mut mem: Array[int, 3741696], path: str, mut vm: VM,
               e: int) -> None {
     if e <= 0 {
@@ -1197,7 +1221,7 @@ def walk_expr(nd: Array[int, 1310720], ty: Array[int, 1048576],
 
 # -------------------------------------------------------- binding statements
 
-def declare_local(nd: Array[int, 1310720], ty: Array[int, 1048576],
+def declare_local(nd: Array[int, 1392640], ty: Array[int, 1048576],
                   mut mem: Array[int, 3741696], path: str, mut vm: VM,
                   decl: int, tgt: int) -> None {
     if nd_kind(nd, tgt) != 25 {
@@ -1241,6 +1265,9 @@ def declare_local(nd: Array[int, 1310720], ty: Array[int, 1048576],
              "f32 is the element type of Array[f32, N]; a scalar f32 binding is not implemented")
     }
     mut ck: int = pack_kind(kind, ty_len(ty, t))
+    if kind == K_PTR() {
+        ck = type_packed(ty, t, mem, vm)
+    }
     mut sid: int = -1
     if kind == K_ST() {
         sid = struct_of_type(ty, t, mem, vm)
@@ -1288,7 +1315,7 @@ def declare_local(nd: Array[int, 1310720], ty: Array[int, 1048576],
     nt_put(mem, decl, NT_VAL(), sid)
 }
 
-def walk_body(nd: Array[int, 1310720], ty: Array[int, 1048576],
+def walk_body(nd: Array[int, 1392640], ty: Array[int, 1048576],
               mut mem: Array[int, 3741696], path: str, mut vm: VM,
               head: int) -> None {
     mut s: int = head
@@ -1375,7 +1402,7 @@ def prelude_pattern_variant(mem: Array[int, 3741696], vm: VM, eid: int,
     return enb_get(mem, eid, ENB_VOFF()) + tag
 }
 
-def walk_pat(nd: Array[int, 1310720], ty: Array[int, 1048576],
+def walk_pat(nd: Array[int, 1392640], ty: Array[int, 1048576],
              mut mem: Array[int, 3741696], path: str, mut vm: VM,
              p: int, expect: int, seid: int, firstalt: int,
              mut names: Array[int, 64], mut firstn: Array[int, 64],
@@ -1519,7 +1546,7 @@ def walk_pat(nd: Array[int, 1310720], ty: Array[int, 1048576],
     state[1] += 1
 }
 
-def walk_arm(nd: Array[int, 1310720], ty: Array[int, 1048576],
+def walk_arm(nd: Array[int, 1392640], ty: Array[int, 1048576],
              mut mem: Array[int, 3741696], path: str, mut vm: VM,
              a: int, seid: int) -> None {
     mut names: Array[int, 64]
@@ -1597,7 +1624,7 @@ def walk_arm(nd: Array[int, 1310720], ty: Array[int, 1048576],
 # to a reader and are not: a method's result type depends on its receiver
 # (`check_call` returns early for one), and a constructor is a struct *name* bound
 # as SYM_STRUCT.
-def unpack_row(nd: Array[int, 1310720], ty: Array[int, 1048576],
+def unpack_row(nd: Array[int, 1392640], ty: Array[int, 1048576],
                mut mem: Array[int, 3741696], path: str, vm: VM,
                s: int) -> int {
     line: int = nd_line(nd, s)
@@ -1655,7 +1682,7 @@ def unpack_row(nd: Array[int, 1310720], ty: Array[int, 1048576],
     return sid
 }
 
-def walk_stmt(nd: Array[int, 1310720], ty: Array[int, 1048576],
+def walk_stmt(nd: Array[int, 1392640], ty: Array[int, 1048576],
               mut mem: Array[int, 3741696], path: str, mut vm: VM,
               s: int) -> None {
     k: int = nd_kind(nd, s)
@@ -1993,7 +2020,7 @@ def ensure_lambda_binding(mut mem: Array[int, 3741696], path: str,
     vm.cap_shape = row_of_packed(dstp)
 }
 
-def add_lambda_function(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
+def add_lambda_function(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
                         path: str, mut vm: VM, lam: int) -> int {
     if vm.nfn >= 4096 {
         fail(path, nd_line(nd, lam), "too many functions")
@@ -2011,7 +2038,7 @@ def add_lambda_function(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
     return fn
 }
 
-def resolve_lambda(nd: Array[int, 1310720], ty: Array[int, 1048576],
+def resolve_lambda(nd: Array[int, 1392640], ty: Array[int, 1048576],
                    mut mem: Array[int, 3741696], path: str, mut vm: VM,
                    lam: int) -> None {
     f: int = add_lambda_function(nd, mem, path, vm, lam)
@@ -2055,7 +2082,7 @@ def resolve_lambda(nd: Array[int, 1310720], ty: Array[int, 1048576],
     }
 }
 
-def resolve_function(nd: Array[int, 1310720], ty: Array[int, 1048576],
+def resolve_function(nd: Array[int, 1392640], ty: Array[int, 1048576],
                      mut mem: Array[int, 3741696], path: str, mut vm: VM,
                      fn: int) -> None {
     vm.lam_cur = 0
@@ -2170,7 +2197,7 @@ def check_enum_cycles(mem: Array[int, 3741696], path: str, vm: VM) -> None {
     }
 }
 
-def resolve_module(nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+def resolve_module(nd: Array[int, 1392640], mut ty: Array[int, 1048576],
                    mut mem: Array[int, 3741696], path: str,
                    mut vm: VM) -> None {
     # Pass 1: every top-level *name*.  An enum registers its own name and the

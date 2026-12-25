@@ -474,6 +474,13 @@ run           async_pipeline                          examples/async_pipeline.ve
 run           str_library                             examples/str.vel
 refuse        fmt_refuse_no_display                   tests/cases/core/check_cases/fmt_refuse_no_display.vel
 refuse        std_private_text                        tests/cases/core/check_cases/std_private_text.vel
+# --- typed raw pointers (unsafe, native-only slice; docs/MEMORY_MODEL.zh-CN.md) ---
+native        ptr_basic                                tests/cases/core/ptr_basic.vel
+refuse        ptr_safe_refuse                         tests/cases/core/check_cases/ptr_safe_refuse.vel
+refuse        ptr_mut_refuse                          tests/cases/core/check_cases/ptr_mut_refuse.vel
+refuse        ptr_value_refuse                        tests/cases/core/check_cases/ptr_value_refuse.vel
+refuse        ptr_arith_refuse                        tests/cases/core/check_cases/ptr_arith_refuse.vel
+refuse        ptr_compare_refuse                      tests/cases/core/check_cases/ptr_compare_refuse.vel
 
 # --- FFI safety boundary (task-13: unsafe) ---
 run           unsafe_block_ok                           tests/cases/core/unsafe_block_ok.vel
