@@ -548,6 +548,19 @@ def B_ADDR() -> int     { return 36 }
 def B_FUTURE_START() -> int { return 37 }
 def B_FUTURE_WAIT() -> int { return 38 }
 
+# The four constructors of the built-in generic enums `Option[T]` and
+# `Result[T, E]`.  Their *source* spelling is qualified (`Option.Some`,
+# `Option.None`, `Result.Ok`, `Result.Err`), which the parser folds into one
+# name handle; the resolver binds those handles here while it still does not
+# know the instantiation, and the checker later rewrites the callee of a
+# construction into the ordinary `SYM_VARIANT()` record of the concrete
+# synthetic enum (see `ck_expect`).  Every stage after the checker therefore
+# sees an ordinary variant construction, not a special builtin.
+def B_OPTION_SOME() -> int { return 39 }
+def B_OPTION_NONE() -> int { return 40 }
+def B_RESULT_OK() -> int { return 41 }
+def B_RESULT_ERR() -> int { return 42 }
+
 
 # The element kind of an Array record decides which pool holds its elements.
 # Nested arrays are refused rather than silently mis-stored: Vela 0.1 has no
@@ -661,6 +674,21 @@ struct VM {
     nenum: int       # enums registered by the resolver
     nvr: int         # variants registered by the resolver
     vfln: int        # payload-field cursor into the vfl region
+    # --- the Option/Result slice --------------------------------------------
+    # `rdst` is the cell a `return` writes the function's result into.  The
+    # interpreter needs it as a field of its own because `expr?` can fire inside
+    # a nested expression whose `vm.dst` is a temporary; the early return still
+    # has to reach the *function's* result cell.
+    # `unwind` is 1 after `?` has materialised that early return; the
+    # interpreter checks it after every evaluation step and the call boundary
+    # clears it, so the function that raised the error returns its value and the
+    # caller continues with it.
+    # `fdefer` is the checker's "the function being checked has a defer or
+    # errdefer" flag: `?` in such a function is refused until the cleanup can be
+    # run on the early-return path, rather than silently skipping it.
+    rdst: int
+    unwind: int
+    fdefer: int
 }
 
 def vm_new() -> VM {
@@ -674,7 +702,7 @@ def vm_new() -> VM {
     # the field is read at all.  The three enum-table cursors (nenum, nvr, vfln)
     # are the 36th, 37th and 38th, which is why they were appended rather than
     # grouped with the other cursors: this list does not have to be recounted.
-    return VM(0, 0, 0, 0, 0, 0, 0, 0, HEAP0(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", 0, 0, 0)
+    return VM(0, 0, 0, 0, 0, 0, 0, 0, HEAP0(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 0)
 }
 
 # ------------------------------------------------------------- small accessors

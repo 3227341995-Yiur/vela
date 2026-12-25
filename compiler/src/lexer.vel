@@ -102,6 +102,7 @@ struct Ctx {
 #        24 <=  25 >=  26 ->  27 +=  28 -=  29 *=  30 /=  31 %=  32 ~
 #        33 {  34 }  35 <<  36 >>  37 <<=  38 >>=  39 &=  40 |=  41 ^=
 #        42 **=  43 //=
+#        44 ?   (postfix error propagation; see parser.vel)
 # keywords: 1 def 2 return 3 if 4 elif 5 else 6 while 7 for 8 in 9 range
 #           10 break 11 continue 12 pass 13 and 14 or 15 not 16 True
 #           17 False 18 None 19 mut 21 struct (token ids 20 and 22 are retired)
@@ -364,6 +365,9 @@ def op1_code(c: int) -> int {
     }
     if c == 125 {
         return 34
+    }
+    if c == 63 {
+        return 44
     }
     return 0
 }

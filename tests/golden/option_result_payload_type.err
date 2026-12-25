@@ -1,0 +1,2 @@
+vela: type error: this payload has type str, but the variant carries int
+  at tests/cases/core/option_result_payload_type.vel:5

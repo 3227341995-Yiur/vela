@@ -1046,8 +1046,296 @@ def ck_recv_ck(nd: Array[int, 1310720], mem: Array[int, 3741696], vm: VM,
     return 0
 }
 
+# ------------------------------------------ built-in Option[T] / Result[T,E]
+#
+# The two prelude generic enums are ordinary synthetic enums by the time the
+# checker runs (resolver.vel materialised every instantiation into the enum
+# tables).  What is left here is the type-directed half: a constructor such as
+# `Result.Ok(x)` does not know its instantiation until a context supplies one,
+# so the constructors are resolved against the *expected* packed type, and the
+# callee is rewritten into the same `SYM_VARIANT` record a user enum
+# construction uses.  From then on both executors see only variants.
+
+def ck_prelude_ctor(b: int) -> bool {
+    return b == B_OPTION_SOME() or b == B_OPTION_NONE() or b == B_RESULT_OK() or b == B_RESULT_ERR()
+}
+
+def ck_ty_text(mem: Array[int, 3741696], vm: VM, ck: int) -> str {
+    k: int = unpack_kind(ck)
+    if k == K_ENUM() {
+        eid: int = enum_of_row(mem, vm, unpack_len(ck))
+        if eid >= 0 {
+            return interned(enb_get(mem, eid, ENB_NAME()))
+        }
+    }
+    if k == K_ST() {
+        sid: int = unpack_len(ck)
+        if sid >= 0 {
+            return interned(stb_get(mem, sid, STB_NAME()))
+        }
+    }
+    return ck_spell_ck(ck)
+}
+
+# Packed types compared the way the rest of the checker compares them: same
+# kind, the integer and float widths may meet (as in a binding), an array is
+# compared by length only (the element's struct id does not survive `ck_kind_of_ck`),
+# and a function type is left alone (its packed id is its signature's index).
+def ck_same_type(a: int, b: int) -> bool {
+    if a == b {
+        return True
+    }
+    ak: int = unpack_kind(a)
+    bk: int = unpack_kind(b)
+    if ak != bk {
+        return False
+    }
+    if ck_is_int_kind(ak) {
+        return True
+    }
+    if ck_flt_kind(ak) {
+        return True
+    }
+    if ck_is_array_ck(ak) {
+        return unpack_len(a) == unpack_len(b)
+    }
+    if ak == K_FN() {
+        return True
+    }
+    return False
+}
+
+# The packed type of an expression for the prelude rules.  `ck_recv_ck` already
+# answers names, fields, indices and function/method results; this adds the two
+# forms it does not know (a variant construction and the `?` node) and falls back
+# on the bare-kind rules (`ck_etype`) for literals and scalar operators.
+def ck_packed(nd: Array[int, 1310720], mem: Array[int, 3741696], vm: VM,
+              e: int) -> int {
+    if e <= 0 {
+        return 0
+    }
+    k: int = nd_kind(nd, e)
+    if k == 48 {
+        return nt_get(mem, e, NT_TY())
+    }
+    r: int = ck_recv_ck(nd, mem, vm, e)
+    if r > 0 {
+        return ck_kind_of_ck(r)
+    }
+    if k == 26 {
+        callee: int = nd[e * 10 + 1]
+        if nd_kind(nd, callee) == 25 {
+            sk: int = nt_get(mem, callee, NT_SYM())
+            if sk == SYM_STRUCT() {
+                return pack_kind(K_ST(), nt_get(mem, callee, NT_ROW()))
+            }
+            if sk == SYM_VARIANT() {
+                vi: int = nt_get(mem, callee, NT_VAL())
+                return pack_kind(K_ENUM(), enb_get(mem, vrb_get(mem, vi, VRB_ENUM()), ENB_SID()))
+            }
+        }
+    }
+    t: int = ck_etype(nd, mem, vm, e)
+    if t != K_BAD() {
+        return pack_kind(t, 0)
+    }
+    return 0
+}
+
+def ck_payload_field(mem: Array[int, 3741696], vi: int) -> int {
+    # a payload field record is two words -- name, then the packed type -- and
+    # VRB_FOFF points at the first of them
+    return vfl_get(mem, vrb_get(mem, vi, VRB_FOFF()) + 1)
+}
+
+# Resolve a prelude constructor against the expected enum and check its payload.
+def ck_resolve_ctor(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
+                    path: str, vm: VM, e: int, callee: int, b: int,
+                    expected: int) -> None {
+    eid: int = enum_of_row(mem, vm, unpack_len(expected))
+    if eid < 0 {
+        return
+    }
+    ks: str = interned(enb_get(mem, eid, ENB_NAME()))
+    mut want: int = 2
+    if b == B_OPTION_SOME() or b == B_OPTION_NONE() {
+        want = 1
+    }
+    if enum_prelude_kind(mem, eid) != want {
+        if want == 1 {
+            ck_type(path, nd_line(nd, e),
+                    f"{"Option.Some / Option.None build an Option[T], but the expected type is "}{ks}")
+        } else {
+            ck_type(path, nd_line(nd, e),
+                    f"{"Result.Ok / Result.Err build a Result[T, E], but the expected type is "}{ks}")
+        }
+        return
+    }
+    voff: int = enb_get(mem, eid, ENB_VOFF())
+    mut vi: int = voff
+    if b == B_OPTION_SOME() or b == B_RESULT_ERR() {
+        vi = voff + 1
+    }
+    nf: int = vrb_get(mem, vi, VRB_NFIELD())
+    if nf == 1 {
+        mut a: int = 0
+        if nd_kind(nd, e) == 26 {
+            a = nd[e * 10 + 2]
+        }
+        if a <= 0 {
+            ck_type(path, nd_line(nd, e),
+                    f"{"variant '"}{interned(nd[callee * 10 + 1])}{"' needs its payload value"}")
+            return
+        }
+        if nd_nx(nd, a) > 0 {
+            ck_type(path, nd_line(nd, e),
+                    f"{"variant '"}{interned(nd[callee * 10 + 1])}{"' takes exactly one payload value"}")
+            return
+        }
+        pk: int = ck_payload_field(mem, vi)
+        ck_expect(nd, mem, path, vm, a, pk)
+        ac: int = ck_packed(nd, mem, vm, a)
+        if ac > 0 and not ck_same_type(pk, ac) {
+            ck_type(path, nd_line(nd, a),
+                    f"{"this payload has type "}{ck_ty_text(mem, vm, ac)}{", but the variant carries "}{ck_ty_text(mem, vm, pk)}")
+            return
+        }
+    }
+    nt_put(mem, callee, NT_SYM(), SYM_VARIANT())
+    nt_put(mem, callee, NT_VAL(), vi)
+    nt_put(mem, callee, NT_LIT(), expected)
+    nt_put(mem, callee, NT_ROW(), enb_get(mem, eid, ENB_SID()))
+    nt_put(mem, e, NT_TY(), expected)
+}
+
+# Check `e` against an expected packed type.  Only a prelude enum expectation
+# does anything: it is what lets `Result.Ok(x)` (whose error type nothing in the
+# expression mentions) resolve, and what reports a mismatched `Option[int]` /
+# `Result[int, str]`.  Every other expected type keeps the checker's existing
+# (deliberately shallow) behaviour.
+def ck_expect(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
+              path: str, vm: VM, e: int, expected: int) -> None {
+    if e <= 0 or expected <= 0 {
+        return
+    }
+    if unpack_kind(expected) != K_ENUM() {
+        return
+    }
+    eid: int = enum_of_row(mem, vm, unpack_len(expected))
+    if eid < 0 {
+        return
+    }
+    if enum_prelude_kind(mem, eid) == 0 {
+        return
+    }
+    k: int = nd_kind(nd, e)
+    if k == 26 {
+        callee: int = nd[e * 10 + 1]
+        if nd_kind(nd, callee) == 25 {
+            if nt_get(mem, callee, NT_SYM()) == SYM_BUILTIN() {
+                b: int = nt_get(mem, callee, NT_VAL())
+                if ck_prelude_ctor(b) {
+                    ck_resolve_ctor(nd, mem, path, vm, e, callee, b, expected)
+                    return
+                }
+            }
+        }
+    } else if k == 25 {
+        if nt_get(mem, e, NT_SYM()) == SYM_BUILTIN() {
+            b2: int = nt_get(mem, e, NT_VAL())
+            if ck_prelude_ctor(b2) {
+                ck_resolve_ctor(nd, mem, path, vm, e, e, b2, expected)
+                return
+            }
+        }
+    }
+    ac: int = ck_packed(nd, mem, vm, e)
+    if ac > 0 and not ck_same_type(expected, ac) {
+        ck_type(path, nd_line(nd, e),
+                f"{"this expression has type "}{ck_ty_text(mem, vm, ac)}{", but "}{ck_ty_text(mem, vm, expected)}{" is expected here"}")
+    }
+}
+
+# The first parameter node of the function a call names, for the argument
+# expectations: a method call's receiver is the first parameter and is already
+# the callee's base expression, so it is skipped.  -1 when the callee is not
+# something whose parameters are known here.
+def ck_call_params(nd: Array[int, 1310720], mem: Array[int, 3741696], vm: VM,
+                   callee: int) -> int {
+    if nd_kind(nd, callee) == 25 {
+        if nt_get(mem, callee, NT_SYM()) == SYM_FUNC() {
+            f: int = nt_get(mem, callee, NT_VAL())
+            return ft_get(mem, f, FT_PARAM())
+        }
+        return -1
+    }
+    if nd_kind(nd, callee) == 32 {
+        rc: int = ck_recv_ck(nd, mem, vm, nd[callee * 10 + 1])
+        if rc > 0 and unpack_kind(rc) == K_ST() {
+            mi: int = find_method(mem, unpack_len(rc), nd[callee * 10 + 2])
+            if mi >= 0 {
+                fn: int = met_get(mem, mi, MET_FN())
+                p: int = ft_get(mem, fn, FT_PARAM())
+                if p > 0 {
+                    return nd_nx(nd, p)
+                }
+            }
+        }
+    }
+    return -1
+}
+
+# 1 when the function body has a `defer`/`errdefer`: the parser hangs the
+# cleanup chains off every `return`, so a return carrying a chain is the mark.
+def ck_body_has_defer(nd: Array[int, 1310720], head: int) -> int {
+    mut s: int = head
+    while s > 0 {
+        k: int = nd_kind(nd, s)
+        if k == 9 {
+            if nd[s * 10 + 8] > 0 or nd[s * 10 + 9] > 0 {
+                return 1
+            }
+        } else if k == 10 {
+            if ck_body_has_defer(nd, nd[s * 10 + 2]) == 1 {
+                return 1
+            }
+            if ck_body_has_defer(nd, nd[s * 10 + 4]) == 1 {
+                return 1
+            }
+        } else if k == 11 {
+            if ck_body_has_defer(nd, nd[s * 10 + 2]) == 1 {
+                return 1
+            }
+        } else if k == 12 {
+            # a `for` node keeps its body in word 8 (word 5 is the line number)
+            if ck_body_has_defer(nd, nd[s * 10 + 8]) == 1 {
+                return 1
+            }
+        } else if k == 37 {
+            mut a: int = nd[s * 10 + 2]
+            while a > 0 {
+                if ck_body_has_defer(nd, nd[a * 10 + 4]) == 1 {
+                    return 1
+                }
+                a = nd_nx(nd, a)
+            }
+        }
+        s = nd_nx(nd, s)
+    }
+    return 0
+}
+
 def ck_public_name(name: int) -> str {
     s: str = interned(name)
+    # a synthetic prelude variant is spelled `Some@Option<int>`: the part after
+    # `@` is the instantiation, which the message names from the enum itself
+    mut at: int = 0
+    while at < len(s) {
+        if bytes_at(s, at) == 64 {
+            return substr(s, 0, at)
+        }
+        at += 1
+    }
     mut i: int = len(s) - 1
     while i >= 0 and bytes_at(s, i) >= 48 and bytes_at(s, i) <= 57 {
         i -= 1
@@ -1365,6 +1653,13 @@ def ck_row_of(nd: Array[int, 1310720], mem: Array[int, 3741696], vm: VM,
         return -1
     }
     k: int = nd_kind(nd, e)
+    if k == 48 {
+        qpk: int = nt_get(mem, e, NT_TY())
+        if unpack_kind(qpk) == K_ENUM() {
+            return unpack_len(qpk)
+        }
+        return -1
+    }
     if k == 25 {
         return nt_get(mem, e, NT_ROW())
     }
@@ -1444,10 +1739,11 @@ def ck_match_complete(nd: Array[int, 1310720], mem: Array[int, 3741696], vm: VM,
     return nd[s * 10 + 3] >= enb_get(mem, eid, ENB_NVAR())
 }
 
-def ck_arm_covers(nd: Array[int, 1310720], s: int, name: int) -> bool {
+def ck_arm_covers(nd: Array[int, 1310720], mem: Array[int, 3741696], s: int,
+                  vi: int) -> bool {
     mut a: int = nd[s * 10 + 2]
     while a > 0 {
-        if nd[a * 10 + 1] == name {
+        if nt_get(mem, a, NT_VAL()) == vi {
             return True
         }
         a = nd_nx(nd, a)
@@ -1504,7 +1800,11 @@ def ck_match(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
             }
             has_else = 1
         } else {
-            vi: int = find_variant(mem, vm, pat)
+            # The resolver filed the variant of every arm in NT_VAL: for a
+            # user enum that is what `find_variant` would answer, and for the
+            # built-in generic enums it is the variant of the concrete
+            # instantiation the subject has.
+            vi: int = nt_get(mem, a, NT_VAL())
             if vi < 0 {
                 ck_type(path, nd_line(nd, a),
                         ck_quoted("no variant named '", pat, "'"))
@@ -1517,7 +1817,7 @@ def ck_match(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
             }
             mut p2: int = nd[s * 10 + 2]
             while p2 != a {
-                if nd[p2 * 10 + 1] == pat {
+                if nt_get(mem, p2, NT_VAL()) == vi {
                     ck_type(path, nd_line(nd, a),
                             f"{"variant '"}{ck_public_name(pat)}{"' already has an arm in this match"}")
                     return
@@ -1531,7 +1831,7 @@ def ck_match(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         mut i: int = 0
         while i < enb_get(mem, eid, ENB_NVAR()) {
             vi2: int = enb_get(mem, eid, ENB_VOFF()) + i
-            if not ck_arm_covers(nd, s, vrb_get(mem, vi2, VRB_NAME())) {
+            if not ck_arm_covers(nd, mem, s, vi2) {
                 ck_type(path, nd_line(nd, s),
                         f"{"this match does not handle variant '"}{ck_public_name(vrb_get(mem, vi2, VRB_NAME()))}{"' of enum '"}{ck_public_name(enb_get(mem, eid, ENB_NAME()))}{"': name it, or add an else arm"}")
                 return
@@ -1723,6 +2023,86 @@ def ck_to_str(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
             "`to_str` of a float has no spelling: Vela's one float formatting rule names the precision, so write `to_str_f(x, 2)` (or whichever number of decimals this value needs)")
 }
 
+# `expr?`: postfix error propagation.  The operand must be an Option[T] or a
+# Result[T, E], and the function being checked must return the same family:
+# an Option in an Option-returning function, a Result in a Result-returning
+# function whose error type is *exactly* E (no conversion).  On the failure
+# variant the enclosing function returns at once (the interpreter's `unwind`,
+# the back end's early `ret`); on the success variant the expression is worth
+# the payload, whose packed type is filed in NT_TY for both executors.
+def ck_qtry(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
+            path: str, vm: VM, e: int) -> None {
+    opnd: int = nd[e * 10 + 1]
+    opck: int = ck_packed(nd, mem, vm, opnd)
+    if unpack_kind(opck) != K_ENUM() {
+        ck_type(path, nd_line(nd, e),
+                "`?` needs an Option[T] or Result[T, E] value, and the type of this operand is not known to be one: bind it to a typed local first")
+        return
+    }
+    eid: int = enum_of_row(mem, vm, unpack_len(opck))
+    pk: int = enum_prelude_kind(mem, eid)
+    if pk == 0 {
+        ck_type(path, nd_line(nd, e),
+                "`?` needs an Option[T] or Result[T, E] value")
+        return
+    }
+    if unpack_kind(vm.cret) != K_ENUM() {
+        ck_type(path, nd_line(nd, e),
+                "`?` is only allowed inside a function that returns Option[T] or Result[T, E]")
+        return
+    }
+    reid: int = enum_of_row(mem, vm, unpack_len(vm.cret))
+    rk: int = enum_prelude_kind(mem, reid)
+    if rk == 0 {
+        ck_type(path, nd_line(nd, e),
+                f"{"`?` is only allowed inside a function that returns Option[T] or Result[T, E], and this one returns "}{ck_ty_text(mem, vm, vm.cret)}")
+        return
+    }
+    if vm.fdefer == 1 {
+        ck_type(path, nd_line(nd, e),
+                "`?` in a function with defer or errdefer is not implemented yet: the early return would skip the cleanup, so this function has to avoid one of the two")
+        return
+    }
+    voff: int = enb_get(mem, eid, ENB_VOFF())
+    rvoff: int = enb_get(mem, reid, ENB_VOFF())
+    mut okvi: int = voff
+    mut badvi: int = voff + 1
+    mut retvi: int = rvoff + 1
+    mut payload: int = 0
+    if pk == 1 {
+        if rk != 1 {
+            ck_type(path, nd_line(nd, e),
+                    "`?` on an Option[T] needs a function that returns Option[...], not Result[...]")
+            return
+        }
+        okvi = voff + 1
+        badvi = voff
+        retvi = rvoff
+        payload = ck_payload_field(mem, okvi)
+    } else {
+        if rk != 2 {
+            ck_type(path, nd_line(nd, e),
+                    "`?` on a Result[T, E] needs a function that returns Result[...] with the same error type, not Option[...] or another enum")
+            return
+        }
+        okvi = voff
+        badvi = voff + 1
+        retvi = rvoff + 1
+        payload = ck_payload_field(mem, okvi)
+        eb: int = ck_payload_field(mem, badvi)
+        er: int = ck_payload_field(mem, retvi)
+        if not ck_same_type(er, eb) {
+            ck_type(path, nd_line(nd, e),
+                    f"{"`?` cannot propagate an error of type "}{ck_ty_text(mem, vm, eb)}{" into a function returning "}{ck_ty_text(mem, vm, vm.cret)}{": the error types must match exactly"}")
+            return
+        }
+    }
+    nt_put(mem, e, NT_LIT(), okvi)
+    nt_put(mem, e, NT_VAL(), badvi)
+    nt_put(mem, e, NT_ROW(), retvi)
+    nt_put(mem, e, NT_TY(), payload)
+}
+
 def ck_expr(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
             path: str, vm: VM, e: int) -> None {
     # The rules that need a static type of their own still come later; what this
@@ -1773,10 +2153,41 @@ def ck_expr(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
             ck_member_call(nd, mem, path, vm, e, callee)
         }
 
+        # Arguments against the callee's declared types, where this checker can
+        # name them (`NT_TY` on the param node).  Only a prelude-enum
+        # expectation changes anything: it resolves `Result.Ok(x)`'s error type
+        # and reports an Option/Result mismatch.  The expectation is applied
+        # *before* the argument is walked.
+        mut pn: int = ck_call_params(nd, mem, vm, callee)
+        mut sidarg: int = -1
+        if nd_kind(nd, callee) == 25 and nt_get(mem, callee, NT_SYM()) == SYM_STRUCT() {
+            sidarg = nt_get(mem, callee, NT_ROW())
+        }
+        mut aj: int = 0
         mut a: int = nd[e * 10 + 2]
         while a > 0 {
+            mut exp: int = 0
+            if pn > 0 {
+                exp = nt_get(mem, pn, NT_TY())
+                pn = nd_nx(nd, pn)
+            } else if sidarg >= 0 {
+                if aj < stb_get(mem, sidarg, STB_NFIELD()) {
+                    exp = sfl_get(mem, stb_get(mem, sidarg, STB_FOFF()) + aj * 2 + 1)
+                }
+            }
+            if exp > 0 {
+                ck_expect(nd, mem, path, vm, a, exp)
+            }
             ck_expr(nd, mem, path, vm, a)
             a = nd_nx(nd, a)
+            aj += 1
+        }
+        if nd_kind(nd, callee) == 25 and nt_get(mem, callee, NT_SYM()) == SYM_BUILTIN() {
+            bq: int = nt_get(mem, callee, NT_VAL())
+            if ck_prelude_ctor(bq) {
+                ck_type(path, nd_line(nd, e),
+                        f"{"the type of '"}{interned(nd[callee * 10 + 1])}{"' cannot be inferred here: give it an expected Option[T] or Result[T, E] type -- a declaration annotation, a parameter, a return type or a field"}")
+            }
         }
         # last, so that a verdict about the arguments themselves keeps the
         # precedence it has always had
@@ -1850,6 +2261,18 @@ def ck_expr(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
                         f"{"variant '"}{ck_public_name(nd[e * 10 + 1])}{"' carries "}{ck_int_text(vrb_get(mem, vi, VRB_NFIELD()))}{" payload value(s)"}{", so naming it without them is not a value"}")
             }
         }
+        if nt_get(mem, e, NT_SYM()) == SYM_BUILTIN() {
+            bq2: int = nt_get(mem, e, NT_VAL())
+            if ck_prelude_ctor(bq2) {
+                ck_type(path, nd_line(nd, e),
+                        f"{"'"}{interned(nd[e * 10 + 1])}{"' is a constructor of the built-in Option/Result types and is only valid where an expected type can resolve it: bind it with a declared type, return it, or pass it where such a type is expected"}")
+            }
+        }
+        return
+    }
+    if k == 48 {
+        ck_expr(nd, mem, path, vm, nd[e * 10 + 1])
+        ck_qtry(nd, mem, path, vm, e)
         return
     }
 }
@@ -2250,6 +2673,19 @@ def ck_stmt(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         } else {
             ck_store(nd, mem, path, vm, s)
         }
+        # The expected type first: it is what resolves a prelude constructor's
+        # instantiation (`Result.Ok(x)` needs the error type), and what reports
+        # an Option/Result value that does not fit the binding.
+        if v > 0 {
+            if (nd[s * 10 + 6] & 2) == 2 {
+                ck_expect(nd, mem, path, vm, v, nt_get(mem, s, NT_LIT()))
+            } else if nd_kind(nd, tgt) == 25 {
+                qi: int = ck_bound(mem, vm, nd[tgt * 10 + 1])
+                if qi >= 0 {
+                    ck_expect(nd, mem, path, vm, v, ck_kind_of_ck(sc_ckind(mem, qi)))
+                }
+            }
+        }
         if v > 0 {
             ck_expr(nd, mem, path, vm, v)
         }
@@ -2326,7 +2762,18 @@ def ck_stmt(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
                 ck_type(path, nd_line(nd, s),
                         "this function is declared '-> None', so it cannot return a value")
             }
+            ck_expect(nd, mem, path, vm, nd[s * 10 + 1], vm.cret)
             ck_expr(nd, mem, path, vm, nd[s * 10 + 1])
+        } else {
+            # An Option/Result-returning function cannot return "no value":
+            # only the enum's own variants name what the result is.
+            if unpack_kind(vm.cret) == K_ENUM() {
+                veid: int = enum_of_row(mem, vm, unpack_len(vm.cret))
+                if enum_prelude_kind(mem, veid) != 0 {
+                    ck_type(path, nd_line(nd, s),
+                            f"{"this function returns "}{ck_ty_text(mem, vm, vm.cret)}{", so a return has to give it a value"}")
+                }
+            }
         }
         return
     }
@@ -2680,6 +3127,14 @@ def ck_function(nd: Array[int, 1310720], ty: Array[int, 262144],
     mark: int = vm.scn
     mut saved: int = vm.cret
     vm.cret = retp
+    # `?` early-returns past every cleanup unless both executors learn to run
+    # the defer chains on that path; until then the checker refuses it in a
+    # function that has one rather than silently skipping them.
+    mut saveddef: int = vm.fdefer
+    vm.fdefer = 0
+    if ft_get(mem, f, FT_BODY()) >= 0 {
+        vm.fdefer = ck_body_has_defer(nd, ft_get(mem, f, FT_BODY()))
+    }
     mut p: int = ft_get(mem, f, FT_PARAM())
     while p > 0 {
         name: int = nd[p * 10 + 1]
@@ -2714,6 +3169,7 @@ def ck_function(nd: Array[int, 1310720], ty: Array[int, 262144],
         }
     }
     vm.cret = saved
+    vm.fdefer = saveddef
     vm.scn = mark
 }
 

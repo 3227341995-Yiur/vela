@@ -1,0 +1,6 @@
+# Refuse-case.  Claim: `Option.None` has no payload to infer T from, so without
+# an expected Option type the constructor is refused.
+
+def main() -> None {
+    print(Option.None)
+}
