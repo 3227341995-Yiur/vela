@@ -214,7 +214,7 @@ def ck_find_main(nd: Array[int, 1310720], mem: Array[int, 3741696],
     return -1
 }
 
-def ck_check_main(nd: Array[int, 1310720], ty: Array[int, 262144],
+def ck_check_main(nd: Array[int, 1310720], ty: Array[int, 1048576],
                   mem: Array[int, 3741696], path: str, vm: VM) -> None {
     f: int = ck_find_main(nd, mem, vm)
     if f < 0 {
@@ -2511,7 +2511,7 @@ def ck_arg_kind(nd: Array[int, 1310720], mut mem: Array[int, 3741696], vm: VM,
 # node's static type and until now nothing wrote it �?and a struct cannot hold a
 # pool, so a slot next to the node is the only place a call site can be told what
 # the *callee* declared.
-def ck_record_decls(nd: Array[int, 1310720], ty: Array[int, 262144],
+def ck_record_decls(nd: Array[int, 1310720], ty: Array[int, 1048576],
                     mut mem: Array[int, 3741696], vm: VM, f: int) -> None {
     d: int = ft_get(mem, f, FT_DEF())
     nt_put(mem, d, NT_TY(), type_packed(ty, ft_get(mem, f, FT_RETTY()), mem, vm))
@@ -2622,7 +2622,7 @@ def ck_extern_call(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
     }
 }
 
-def ck_function(nd: Array[int, 1310720], ty: Array[int, 262144],
+def ck_function(nd: Array[int, 1310720], ty: Array[int, 1048576],
                 mut mem: Array[int, 3741696],
                 path: str, mut vm: VM, f: int) -> None {
     d: int = ft_get(mem, f, FT_DEF())
@@ -2754,7 +2754,7 @@ def ck_conflict_msg(name: int, first: int, second: int) -> str {
 # Only *declarations* are compared: a `def` with a body is a different question
 # (shadowing, overriding) and `resolve` already owns it, while the foreign boundary
 # is the one place where nothing else will ever look at the prototype again.
-def ck_proto_same(nd: Array[int, 1310720], ty: Array[int, 262144],
+def ck_proto_same(nd: Array[int, 1310720], ty: Array[int, 1048576],
                   mem: Array[int, 3741696], vm: VM, a: int, b: int) -> bool {
     ra: int = type_packed(ty, ft_get(mem, a, FT_RETTY()), mem, vm)
     rb: int = type_packed(ty, ft_get(mem, b, FT_RETTY()), mem, vm)
@@ -2781,7 +2781,7 @@ def ck_proto_same(nd: Array[int, 1310720], ty: Array[int, 262144],
     return True
 }
 
-def ck_extern_conflicts(nd: Array[int, 1310720], ty: Array[int, 262144],
+def ck_extern_conflicts(nd: Array[int, 1310720], ty: Array[int, 1048576],
                         mem: Array[int, 3741696], path: str, vm: VM) -> None {
     mut i: int = 0
     while i < vm.nfn {
@@ -2807,7 +2807,7 @@ def ck_extern_conflicts(nd: Array[int, 1310720], ty: Array[int, 262144],
     }
 }
 
-def ck_module(nd: Array[int, 1310720], ty: Array[int, 262144],
+def ck_module(nd: Array[int, 1310720], ty: Array[int, 1048576],
               mut mem: Array[int, 3741696], path: str, mut vm: VM) -> None {
     mut sid: int = 0
     while sid < vm.nstruct {

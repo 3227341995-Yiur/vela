@@ -1,0 +1,2 @@
+vela: type error: generic function 'first' takes 2 type argument(s), not 1
+  at tests/cases/generics/check_cases/wrong_targ_count.vel:7

@@ -1,0 +1,2 @@
+vela: type error: type parameter 'T' has no trait bound declaring method 'lt': add the trait to the type parameter list
+  at tests/cases/generics/check_cases/trait_method_unconstrained.vel:7

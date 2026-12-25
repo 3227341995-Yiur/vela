@@ -1,0 +1,14 @@
+# `gt` is not a method the trait declares, so it does not belong in this impl.
+trait Ordered {
+    def lt(a: Self, b: Self) -> bool
+}
+
+impl Ordered for int {
+    def gt(a: int, b: int) -> bool {
+        return a > b
+    }
+}
+
+def main() -> None {
+    print(1)
+}

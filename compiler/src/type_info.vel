@@ -7,7 +7,7 @@ def local_kind(mem: Array[int, 3741696], e: int) -> int {
     return nt_get(mem, e, NT_LIT())
 }
 
-def expr_kind(nd: Array[int, 1310720], ty: Array[int, 262144],
+def expr_kind(nd: Array[int, 1310720], ty: Array[int, 1048576],
               mem: Array[int, 3741696], vm: VM, e: int) -> int {
     return unpack_kind(expr_packed(nd, ty, mem, vm, e))
 }
@@ -23,7 +23,7 @@ def is_async_fn(nd: Array[int, 1310720], mem: Array[int, 3741696], f: int) -> bo
     return (nd[d * 10 + 6] & 16) == 16
 }
 
-def expr_packed(nd: Array[int, 1310720], ty: Array[int, 262144],
+def expr_packed(nd: Array[int, 1310720], ty: Array[int, 1048576],
                 mem: Array[int, 3741696], vm: VM, e: int) -> int {
     if e <= 0 {
         return K_NONE()
@@ -169,7 +169,7 @@ def expr_packed(nd: Array[int, 1310720], ty: Array[int, 262144],
     return K_NONE()
 }
 
-def param_packed(nd: Array[int, 1310720], ty: Array[int, 262144],
+def param_packed(nd: Array[int, 1310720], ty: Array[int, 1048576],
                  mem: Array[int, 3741696], vm: VM, p: int) -> int {
     t: int = nd[p * 10 + 2]
     k: int = type_kind(ty, t, mem, vm)

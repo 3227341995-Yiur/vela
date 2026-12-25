@@ -1,0 +1,20 @@
+# One trait may be implemented at most once for a given concrete type.
+trait Ordered {
+    def lt(a: Self, b: Self) -> bool
+}
+
+impl Ordered for int {
+    def lt(a: int, b: int) -> bool {
+        return a < b
+    }
+}
+
+impl Ordered for int {
+    def lt(a: int, b: int) -> bool {
+        return a > b
+    }
+}
+
+def main() -> None {
+    print(1)
+}

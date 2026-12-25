@@ -1,0 +1,29 @@
+# Helper module for `module_use.vel`: a public generic struct, a public trait
+# and its int impl, and a constrained generic function.  Imported generics are
+# renamed by the module loader like any other declaration (`Wrapper$1`,
+# `best$1`); the generics pass then instantiates the renamed template.
+
+pub trait Ranked {
+    def rank(a: Self) -> int
+}
+
+impl Ranked for int {
+    def rank(a: int) -> int {
+        return a
+    }
+}
+
+pub struct Wrapper[T] {
+    pub value: T
+
+    pub def get(self: Wrapper[T]) -> T {
+        return self.value
+    }
+}
+
+pub def best[T: Ranked](a: T, b: T) -> T {
+    if T.rank(a) < T.rank(b) {
+        return b
+    }
+    return a
+}

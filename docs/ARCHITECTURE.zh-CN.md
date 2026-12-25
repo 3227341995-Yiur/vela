@@ -18,6 +18,7 @@ compiler/
     lexer.vel          词法分析器（也包含独立 lexer 的入口）
     state.vel          编译器共享常量、AST 节点布局、类型打包
     parser.vel         语法分析
+    generics.vel       泛型模板收集、trait/impl 校验、类型替换与单态化
     resolver.vel       名字解析、类型与结构布局
     checker.vel        语义检查与诊断
     interpreter.vel    树遍历解释器
@@ -33,14 +34,15 @@ runtime/
   vela_llvm_runtime.c  原生程序链接的运行时对象
   vela_llvm_shim.c/.h  编译器使用的 libLLVM 标量 C 接口
 library/std/src/
-  <module>/mod.vel     Vela 标准库包（std.*；bytes、encoding、fs、io、math、
-                       mem、net、path、str、sync、test、thread、time）；只放库代码
+  <module>/mod.vel     Vela 标准库包（std.*；bytes、collections、encoding、fs、
+                       io、math、mem、net、path、str、sync、test、thread、time）；
+                       只放库代码；collections 是第一个泛型标准库模块
 examples/              可运行示例（标准库演示与独立程序，不再嵌套在库目录）
 benchmarks/            运行时基准、C++ 对照与驱动
 tests/
   manifest.txt         一行一个用例：模式、名字、路径
   run_tests.vel        用 Vela 编写的测试运行器
-  cases/               core、llvm、modules、probes 语料
+  cases/               core、generics、llvm、modules、probes 语料
   golden/              .out/.err 期望与 lexer/parser digest 锁
 tools/
   build.ps1            构建、自举、IR 不动点与可选全量测试
@@ -60,6 +62,7 @@ build/                 生成物（已忽略）
 source files
   -> lexer.vel
   -> parser.vel
+  -> generics.vel (单态化；无泛型声明时快路径返回)
   -> resolver.vel + checker.vel
   -> interpreter.vel
   -> result
@@ -69,7 +72,7 @@ source files
 
 ```text
 source files
-  -> lexer -> parser -> resolver -> checker
+  -> lexer -> parser -> generics -> resolver -> checker
   -> llvm_backend.vel (in-process libLLVM)
   -> build/*.obj (linker scratch is under %TEMP%/vela-build)
   -> lld-link + runtime object (+ compiler shim when the program uses libLLVM)
@@ -77,6 +80,10 @@ source files
 ```
 
 `build` 是唯一原生构建命令。`emit-llvm` 只用于检查生成的 IR；不存在 C 后端或后备构建路径。
+
+`generics.vel` 在 resolver 之前把 `def`/`struct` 模板按显式类型实参克隆成普通
+声明，并把 `trait`/`impl` 约束校验与 `T.method(...)` 分派改写完成；后续各阶段
+只看到单态化的程序。设计与缺口见 [GENERICS.zh-CN.md](GENERICS.zh-CN.md)。
 
 ### 3.3 模块系统现状
 

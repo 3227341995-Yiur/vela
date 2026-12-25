@@ -85,13 +85,18 @@
 # makes the path out of the same two readings: `substr` and `unescape`.
 #
 # ---------------------------------------------------------------------------
-# Type record — 4 ints per type, ty[i * 4 + k]:
+# Type record — 8 ints per type, ty[i * 8 + k]:
 #
-#   0 kind (1 named)  1 name handle  2 element type (-1)  3 length (-1)
+#   0 kind (1 named/array/function, 2 generic application)
+#   1 name handle   2 element type (-1)   3 length (-1)   4 generic arg count
 #
 # `Array[int, 8]` is a named type whose name handle is "Array", whose element
-# slot holds `int` and whose length slot holds 8; every other type leaves slots
-# 2 and 3 at -1.
+# slot holds `int` and whose length slot holds 8; every other named type leaves
+# slots 2 and 3 at -1.  A generic application `Box[int]` is kind 2: word 4 is
+# the argument count and the argument type indices sit in the base slot of the
+# following `nargs` records (the layout function signatures already use for
+# their parameter types).  The generics pass rewrites every application to an
+# ordinary named record before the resolver sees the tree.
 #
 # ---------------------------------------------------------------------------
 # Ctx carries every cursor the stages need.  The lexer leaves `pos`, `line` and
@@ -344,17 +349,64 @@ def flt_add(mut flt: Array[float, 262144], mut cx: Ctx, v: float, line: int) -> 
     return i
 }
 
-def ty_add(mut ty: Array[int, 262144], mut cx: Ctx, name: int, elem: int,
+def ty_add(mut ty: Array[int, 1048576], mut cx: Ctx, name: int, elem: int,
            size: int, line: int) -> int {
     i: int = cx.sp
-    if i >= 65536 {
+    if i >= 131072 {
         perr(cx, "this file has too many type annotations", line)
         return -1
     }
-    ty[i * 4] = 1
-    ty[i * 4 + 1] = name
-    ty[i * 4 + 2] = elem
-    ty[i * 4 + 3] = size
+    ty[i * 8] = 1
+    ty[i * 8 + 1] = name
+    ty[i * 8 + 2] = elem
+    ty[i * 8 + 3] = size
+    ty[i * 8 + 4] = 0
+    ty[i * 8 + 5] = -1
+    ty[i * 8 + 6] = -1
+    ty[i * 8 + 7] = -1
+    cx.sp += 1
+    return i
+}
+
+# A generic application record: `Box[int]`.  Its argument records are added by
+# `ty_add_arg` immediately after it, so `ty_garg` can read them like a function
+# signature's parameter types.
+def ty_add_app(mut ty: Array[int, 1048576], mut cx: Ctx, name: int,
+               nargs: int, line: int) -> int {
+    i: int = cx.sp
+    if i >= 131072 {
+        perr(cx, "this file has too many type annotations", line)
+        return -1
+    }
+    ty[i * 8] = 2
+    ty[i * 8 + 1] = name
+    ty[i * 8 + 2] = -1
+    ty[i * 8 + 3] = -1
+    ty[i * 8 + 4] = nargs
+    ty[i * 8 + 5] = -1
+    ty[i * 8 + 6] = -1
+    ty[i * 8 + 7] = -1
+    cx.sp += 1
+    return i
+}
+
+# One argument record of a generic application.  Kind 0 marks it as not itself a
+# type; word 1 holds the argument's type index.
+def ty_add_arg(mut ty: Array[int, 1048576], mut cx: Ctx, arg: int,
+               line: int) -> int {
+    i: int = cx.sp
+    if i >= 131072 {
+        perr(cx, "this file has too many type annotations", line)
+        return -1
+    }
+    ty[i * 8] = 0
+    ty[i * 8 + 1] = arg
+    ty[i * 8 + 2] = -1
+    ty[i * 8 + 3] = -1
+    ty[i * 8 + 4] = 0
+    ty[i * 8 + 5] = -1
+    ty[i * 8 + 6] = -1
+    ty[i * 8 + 7] = -1
     cx.sp += 1
     return i
 }
@@ -362,7 +414,7 @@ def ty_add(mut ty: Array[int, 262144], mut cx: Ctx, name: int, elem: int,
 # ---------------------------------------------------------------------------
 # types
 
-def parse_type(src: str, tk: Array[int, 1572864], mut ty: Array[int, 262144],
+def parse_type(src: str, tk: Array[int, 1572864], mut ty: Array[int, 1048576],
                mut cx: Ctx) -> int {
     if cx.err != 0 {
         return -1
@@ -455,26 +507,143 @@ def parse_type(src: str, tk: Array[int, 1572864], mut ty: Array[int, 262144],
     mut size: int = -1
     if at_op(tk, cx, 14) {
         cx.ti += 1
-        elem = parse_type(src, tk, ty, cx)
-        if cx.err != 0 {
-            return -1
-        }
-        if at_op(tk, cx, 11) {
-            cx.ti += 1
-            if tk_kind(tk, cx.ti) != 2 {
-                perr(cx, "expected a compile-time array length", ti_line(tk, cx))
+        if qname == "Array" {
+            elem = parse_type(src, tk, ty, cx)
+            if cx.err != 0 {
                 return -1
             }
-            size = ti_val(tk, cx)
+            if at_op(tk, cx, 11) {
+                cx.ti += 1
+                if tk_kind(tk, cx.ti) != 2 {
+                    perr(cx, "expected a compile-time array length", ti_line(tk, cx))
+                    return -1
+                }
+                size = ti_val(tk, cx)
+                cx.ti += 1
+            }
+            if not at_op(tk, cx, 15) {
+                perr(cx, "expected ']' to close the type", ti_line(tk, cx))
+                return -1
+            }
             cx.ti += 1
+            return ty_add(ty, cx, intern(qname), elem, size, line)
+        }
+        # `Box[int]`, `Pair[int, str]`: a generic type applied to type arguments.
+        # Only `Array` has the element/length spelling above; every other type
+        # name followed by `[` is an application, and the bracketed items are
+        # types rather than an array length.
+        mut argtys: Array[int, 16]
+        mut na: int = 0
+        while cx.err == 0 {
+            if na >= 16 {
+                perr(cx, "a generic type application takes at most sixteen type arguments", ti_line(tk, cx))
+                return -1
+            }
+            at: int = parse_type(src, tk, ty, cx)
+            if cx.err != 0 {
+                return -1
+            }
+            argtys[na] = at
+            na += 1
+            if at_op(tk, cx, 11) {
+                cx.ti += 1
+                continue
+            }
+            break
         }
         if not at_op(tk, cx, 15) {
-            perr(cx, "expected ']' to close the type", ti_line(tk, cx))
+            perr(cx, "expected ']' to close the type arguments", ti_line(tk, cx))
             return -1
         }
         cx.ti += 1
+        app: int = ty_add_app(ty, cx, intern(qname), na, line)
+        mut j: int = 0
+        while j < na {
+            ty_add_arg(ty, cx, argtys[j], line)
+            j += 1
+        }
+        return app
     }
     return ty_add(ty, cx, intern(qname), elem, size, line)
+}
+
+# `[T]`, `[T: Ord]`, `[T: Ord + Show, U]` -- the type parameter list of a
+# generic def/struct.  Returns the head of a kind-47 chain; a kind-47 node's `b`
+# is the head of its kind-48 bound chain and `c` is how many bounds it has.
+# Trait names are ordinary names here; the generics pass is what checks that
+# each one names a declared trait.
+def parse_tparams(src: str, tk: Array[int, 1572864],
+                  mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                  mut flt: Array[float, 262144], mut cx: Ctx) -> int {
+    cx.ti += 1
+    mut head: int = -1
+    mut tail: int = -1
+    while cx.err == 0 {
+        if not at_name(tk, cx) {
+            perr(cx, "expected a type parameter name", ti_line(tk, cx))
+            return -1
+        }
+        line: int = ti_line(tk, cx)
+        nm: int = name_id(src, tk, cx)
+        cx.ti += 1
+        tp: int = new_node(nd, cx, NK_TPARAM(), line)
+        nd[tp * 10 + 1] = nm
+        nd[tp * 10 + 2] = -1
+        nd[tp * 10 + 3] = 0
+        if at_op(tk, cx, 12) {
+            cx.ti += 1
+            mut bh: int = -1
+            mut bt: int = -1
+            mut bc: int = 0
+            while cx.err == 0 {
+                if not at_name(tk, cx) {
+                    perr(cx, "expected a trait name after ':' in the type parameter list", ti_line(tk, cx))
+                    return -1
+                }
+                bl: int = ti_line(tk, cx)
+                bn: int = name_id(src, tk, cx)
+                cx.ti += 1
+                b: int = new_node(nd, cx, NK_BOUND(), bl)
+                nd[b * 10 + 1] = bn
+                if bh < 0 {
+                    bh = b
+                } else {
+                    nd[bt * 10 + 7] = b
+                }
+                bt = b
+                bc += 1
+                if bc >= 8 {
+                    perr(cx, "a type parameter takes at most eight trait bounds", bl)
+                    return -1
+                }
+                if at_op(tk, cx, 1) {
+                    # `+`: another bound for the same parameter
+                    cx.ti += 1
+                    continue
+                }
+                break
+            }
+            nd[tp * 10 + 2] = bh
+            nd[tp * 10 + 3] = bc
+        }
+        if head < 0 {
+            head = tp
+        } else {
+            nd[tail * 10 + 7] = tp
+        }
+        tail = tp
+        if at_op(tk, cx, 11) {
+            cx.ti += 1
+            continue
+        }
+        break
+    }
+    if not at_op(tk, cx, 15) {
+        perr(cx, "expected ']' to close the type parameter list", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    return head
 }
 
 # ---------------------------------------------------------------------------
@@ -502,7 +671,7 @@ def end_of_stmt(src: str, tk: Array[int, 1572864], mut cx: Ctx) -> None {
 # exactly one return value and threading a second one through a pool would be
 # worse than one documented out-parameter.
 def parse_body(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-               mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+               mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     cx.rslot = 0
     if cx.err != 0 {
@@ -721,7 +890,7 @@ def parse_import(src: str, tk: Array[int, 1572864], mut nd: Array[int, 1310720],
 #     that leaves the function through another door would skip every cleanup that is
 #     still pending.
 def parse_defer(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                 mut flt: Array[float, 262144], mut cx: Ctx, line: int,
                 iserr: int) -> int {
     cx.ti += 1
@@ -895,7 +1064,7 @@ def at_unpack_shape(tk: Array[int, 1572864], cx: Ctx) -> bool {
 # resolve has read the function and struct tables.  So this function's whole job
 # is the shape, and resolve refuses the shapes it cannot honour.
 def parse_unpack(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                 mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                 mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                  mut flt: Array[float, 262144], mut cx: Ctx,
                  line: int) -> int {
     n: int = new_node(nd, cx, 46, line)
@@ -953,7 +1122,7 @@ def parse_unpack(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_stmt(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-               mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+               mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                mut flt: Array[float, 262144], mut cx: Ctx, top: int) -> int {
     if cx.err != 0 {
         return -1
@@ -965,7 +1134,7 @@ def parse_stmt(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
         if d > 0 {
             kd: int = nd_kind(nd, d)
             if top == 1 {
-                if kd == 2 or kd == 4 or kd == 35 {
+                if kd == 2 or kd == 4 or kd == 35 or kd == 50 {
                     nd[d * 10 + 6] = nd[d * 10 + 6] | 32
                     return d
                 }
@@ -1150,6 +1319,22 @@ def parse_stmt(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     if at_kw(tk, cx, 7) {
         return parse_for(src, tk, tkf, nd, ty, flt, cx)
     }
+    # `trait` and `impl` are *contextual*: they open a declaration only at the
+    # top level in the shapes `trait Name {` and `impl Trait for Type {`.  They
+    # stay ordinary names everywhere else (the compiler's own generics pass has
+    # parameters called `trait` and `impl`), the same choice `from`/`as` made.
+    if top == 1 and at_name(tk, cx) {
+        if tok_text(src, tk, cx) == "trait" {
+            if is_name_at(tk, cx, 1) {
+                return parse_traitdef(src, tk, tkf, nd, ty, flt, cx)
+            }
+        }
+        if tok_text(src, tk, cx) == "impl" {
+            if is_name_at(tk, cx, 1) and is_kw_at(tk, cx, 2, 7) {
+                return parse_impldef(src, tk, tkf, nd, ty, flt, cx)
+            }
+        }
+    }
 
     if at_kw(tk, cx, 24) {
         return parse_enumdef(src, tk, tkf, nd, ty, flt, cx)
@@ -1221,7 +1406,7 @@ def parse_stmt(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 
 # `flag` is what goes into the node's flag word: 8 for extern declarations, 0 otherwise
 def parse_funcdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                  mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                  mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                   mut flt: Array[float, 262144], mut cx: Ctx, flag: int) -> int {
     line: int = ti_line(tk, cx)
     cx.ti += 1
@@ -1234,6 +1419,19 @@ def parse_funcdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     }
     nm: int = name_id(src, tk, cx)
     cx.ti += 1
+    mut fflag: int = flag
+    mut tph: int = -1
+    if at_op(tk, cx, 14) {
+        if (flag & FLAG_SIG()) != 0 {
+            perr(cx, "a trait method signature cannot declare its own type parameters: put them on the trait", line)
+            return -1
+        }
+        tph = parse_tparams(src, tk, nd, ty, flt, cx)
+        if cx.err != 0 {
+            return -1
+        }
+        fflag = flag | FLAG_GENERIC()
+    }
     if not at_op(tk, cx, 9) {
         perr(cx, "expected '(' after the function name", ti_line(tk, cx))
         return -1
@@ -1306,7 +1504,7 @@ def parse_funcdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     # whether it is negative, and no flag has to be threaded through either.
     mut body: int = -1
     mut bcount: int = 0
-    if (flag & 8) == 0 {
+    if (fflag & (8 + FLAG_SIG())) == 0 {
         mut savedfn: int = cx.fndef
         mut savedd: int = cx.dfirst
         mut savede: int = cx.efirst
@@ -1380,9 +1578,15 @@ def parse_funcdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     nd[n * 10 + 2] = rt
     nd[n * 10 + 3] = phead
     nd[n * 10 + 4] = pcount
-    nd[n * 10 + 6] = flag
+    nd[n * 10 + 6] = fflag
     nd[n * 10 + 8] = body
-    nd[n * 10 + 9] = bcount
+    if tph >= 0 {
+        # The body-count word is not read anywhere; a generic declaration uses it
+        # for the type parameter chain head instead.
+        nd[n * 10 + 9] = tph
+    } else {
+        nd[n * 10 + 9] = bcount
+    }
     return n
 }
 
@@ -1391,7 +1595,7 @@ def parse_funcdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 # the interpreter's job, so the parser stores the block as it stands and one
 # shape of body covers both.
 def parse_structdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                    mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                    mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                     mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     cx.ti += 1
@@ -1401,6 +1605,13 @@ def parse_structdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144]
     }
     nm: int = name_id(src, tk, cx)
     cx.ti += 1
+    mut tph: int = -1
+    if at_op(tk, cx, 14) {
+        tph = parse_tparams(src, tk, nd, ty, flt, cx)
+        if cx.err != 0 {
+            return -1
+        }
+    }
     mut savedin: int = cx.instruct
     cx.instruct = 1
     body: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
@@ -1410,6 +1621,10 @@ def parse_structdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144]
     nd[n * 10 + 1] = nm
     nd[n * 10 + 2] = body
     nd[n * 10 + 3] = bcount
+    nd[n * 10 + 4] = tph
+    if tph >= 0 {
+        nd[n * 10 + 6] = FLAG_GENERIC()
+    }
     return n
 }
 
@@ -1424,7 +1639,7 @@ def parse_structdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144]
 # A payload field reuses the parameter node (kind 3: name and type), so the two
 # places a "name: type" pair is parsed stay the same shape.
 def parse_enumdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                  mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                  mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                   mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     cx.ti += 1
@@ -1434,6 +1649,13 @@ def parse_enumdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     }
     nm: int = name_id(src, tk, cx)
     cx.ti += 1
+    mut tph: int = -1
+    if at_op(tk, cx, 14) {
+        tph = parse_tparams(src, tk, nd, ty, flt, cx)
+        if cx.err != 0 {
+            return -1
+        }
+    }
     if not at_op(tk, cx, 33) {
         perr(cx, f"{"expected '{' to open the enum body, found '"}{tok_text(src, tk, cx)}{"'"}", ti_line(tk, cx))
         return -1
@@ -1478,11 +1700,15 @@ def parse_enumdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     nd[n * 10 + 1] = nm
     nd[n * 10 + 2] = head
     nd[n * 10 + 3] = count
+    nd[n * 10 + 4] = tph
+    if tph >= 0 {
+        nd[n * 10 + 6] = FLAG_GENERIC()
+    }
     return n
 }
 
 def parse_variant(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                  mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                  mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                   mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     if not at_name(tk, cx) {
@@ -1547,8 +1773,124 @@ def parse_variant(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     return n
 }
 
+# `trait Ord { def lt(a: Self, b: Self) -> bool }`
+#
+# A trait is a named set of required operations.  Its methods are *signatures*:
+# `parse_funcdef` with FLAG_SIG() reads name, parameters and result type and
+# stops -- there is no body.  `Self` is an ordinary type name in those
+# signatures, standing for whichever type an `impl` binds the trait to; the
+# generics pass is what substitutes and checks it.
+def parse_traitdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
+                   mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                   mut flt: Array[float, 262144], mut cx: Ctx) -> int {
+    line: int = ti_line(tk, cx)
+    cx.ti += 1
+    if not at_name(tk, cx) {
+        perr(cx, "expected a trait name", line)
+        return -1
+    }
+    nm: int = name_id(src, tk, cx)
+    cx.ti += 1
+    if at_op(tk, cx, 14) {
+        perr(cx, "a trait cannot take type parameters in this slice: its methods are already generic over Self", line)
+        return -1
+    }
+    if not at_op(tk, cx, 33) {
+        perr(cx, f"{"expected '{' to open the trait body, found '"}{tok_text(src, tk, cx)}{"'"}", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    mut head: int = -1
+    mut tail: int = -1
+    mut count: int = 0
+    while cx.err == 0 and not at_close(tk, cx) {
+        if at_nl(tk, cx) {
+            cx.ti += 1
+            continue
+        }
+        if not at_kw(tk, cx, 1) {
+            perr(cx, "a trait body holds method signatures: write `def name(params) -> Type`", ti_line(tk, cx))
+            return -1
+        }
+        m: int = parse_funcdef(src, tk, tkf, nd, ty, flt, cx, FLAG_SIG())
+        if cx.err != 0 {
+            return -1
+        }
+        if m >= 0 {
+            if head < 0 {
+                head = m
+            } else {
+                nd[tail * 10 + 7] = m
+            }
+            tail = m
+            count += 1
+        }
+        end_of_stmt(src, tk, cx)
+    }
+    if cx.err != 0 {
+        return -1
+    }
+    if at_eof(tk, cx) {
+        perr(cx, "missing '}': a trait body is never closed", ti_line(tk, cx))
+        return -1
+    }
+    if count == 0 {
+        perr(cx, "a trait needs at least one method signature", line)
+        return -1
+    }
+    cx.ti += 1
+    n: int = new_node(nd, cx, NK_TRAIT(), line)
+    nd[n * 10 + 1] = nm
+    nd[n * 10 + 2] = head
+    nd[n * 10 + 3] = count
+    return n
+}
+
+# `impl Ord for Point { def lt(a: Point, b: Point) -> bool { ... } }`
+#
+# The body is parsed as an ordinary block, so its methods are kind-2 `def`
+# nodes exactly like a struct's methods.  The generics pass validates them
+# against the trait signature, gives each a mangled top-level function name
+# (`Ord$Point$lt`) and turns the block into those functions.
+def parse_impldef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
+                  mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                  mut flt: Array[float, 262144], mut cx: Ctx) -> int {
+    line: int = ti_line(tk, cx)
+    cx.ti += 1
+    if not at_name(tk, cx) {
+        perr(cx, "expected a trait name after 'impl'", line)
+        return -1
+    }
+    tn: int = name_id(src, tk, cx)
+    cx.ti += 1
+    if not at_kw(tk, cx, 7) {
+        perr(cx, "expected 'for' after the trait name in an impl", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    tt: int = parse_type(src, tk, ty, cx)
+    if cx.err != 0 {
+        return -1
+    }
+    if not at_op(tk, cx, 33) {
+        perr(cx, f"{"expected '{' to open the impl body, found '"}{tok_text(src, tk, cx)}{"'"}", ti_line(tk, cx))
+        return -1
+    }
+    mut savedin: int = cx.instruct
+    cx.instruct = 0
+    body: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
+    cx.instruct = savedin
+    cnt: int = cx.rslot
+    n: int = new_node(nd, cx, NK_IMPL(), line)
+    nd[n * 10 + 1] = tn
+    nd[n * 10 + 2] = tt
+    nd[n * 10 + 3] = body
+    nd[n * 10 + 4] = cnt
+    return n
+}
+
 def parse_if(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-             mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+             mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
              mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     cx.ti += 1
@@ -1596,7 +1938,7 @@ def parse_if(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_while(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                 mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     cx.ti += 1
@@ -1613,7 +1955,7 @@ def parse_while(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_for(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-              mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+              mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
               mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     cx.ti += 1
@@ -1706,7 +2048,7 @@ def parse_for(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 # duplicate arm, an arm after `else`, a missing variant -- is the checker's
 # question, not the parser's, because the answer needs the enum's variant list.
 def parse_match(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                 mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     cx.ti += 1
@@ -1770,7 +2112,7 @@ def parse_match(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 # with a message that names what it saw.  The binding's *arity* is deliberately
 # not judged here — that needs the variant's field count, which is the checker's.
 def parse_arm(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-              mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+              mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
               mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     mut pat: int = -1
@@ -1842,7 +2184,7 @@ def parse_arm(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 
 # `mut x: int = 0`, `x: int = 0`, `x = e`, `x += e`, `f(x)`
 def parse_simple(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                 mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                 mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                  mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     if at_kw(tk, cx, 19) {
@@ -1951,13 +2293,13 @@ def parse_simple(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 # read the grammar you read these signatures in order.
 
 def parse_expr(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-               mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+               mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     return parse_or(src, tk, tkf, nd, ty, flt, cx)
 }
 
 def parse_or(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-             mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+             mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
              mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     mut node: int = parse_and(src, tk, tkf, nd, ty, flt, cx)
     while cx.err == 0 and at_kw(tk, cx, 14) {
@@ -1974,7 +2316,7 @@ def parse_or(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_and(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-              mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+              mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
               mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     mut node: int = parse_not(src, tk, tkf, nd, ty, flt, cx)
     while cx.err == 0 and at_kw(tk, cx, 13) {
@@ -1991,7 +2333,7 @@ def parse_and(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_not(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-              mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+              mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
               mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     if cx.err != 0 {
         return -1
@@ -2010,7 +2352,7 @@ def parse_not(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 
 # one comparison, never a chain: `a < b < c` is refused where it is written
 def parse_cmp(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-              mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+              mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
               mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     left: int = parse_bitor(src, tk, tkf, nd, ty, flt, cx)
     if cx.err != 0 {
@@ -2035,7 +2377,7 @@ def parse_cmp(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_bitor(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                 mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     mut node: int = parse_bitxor(src, tk, tkf, nd, ty, flt, cx)
     while cx.err == 0 and at_op(tk, cx, 18) {
@@ -2052,7 +2394,7 @@ def parse_bitor(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_bitxor(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                 mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                 mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                  mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     mut node: int = parse_bitand(src, tk, tkf, nd, ty, flt, cx)
     while cx.err == 0 and at_op(tk, cx, 19) {
@@ -2069,7 +2411,7 @@ def parse_bitxor(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_bitand(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                 mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                 mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                  mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     mut node: int = parse_shift(src, tk, tkf, nd, ty, flt, cx)
     while cx.err == 0 and at_op(tk, cx, 17) {
@@ -2086,7 +2428,7 @@ def parse_bitand(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_shift(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                 mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     mut node: int = parse_additive(src, tk, tkf, nd, ty, flt, cx)
     while cx.err == 0 and (at_op(tk, cx, 35) or at_op(tk, cx, 36)) {
@@ -2104,7 +2446,7 @@ def parse_shift(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_additive(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                   mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                   mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                    mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     mut node: int = parse_multiplicative(src, tk, tkf, nd, ty, flt, cx)
     while cx.err == 0 and (at_op(tk, cx, 1) or at_op(tk, cx, 2)) {
@@ -2122,7 +2464,7 @@ def parse_additive(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_multiplicative(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                         mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                         mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                          mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     mut node: int = parse_unary(src, tk, tkf, nd, ty, flt, cx)
     while cx.err == 0 and (at_op(tk, cx, 3) or at_op(tk, cx, 4) or at_op(tk, cx, 5) or at_op(tk, cx, 20)) {
@@ -2148,6 +2490,7 @@ def mk_call2(mut nd: Array[int, 1310720], mut cx: Ctx, name: str, a: int,
     nd[nm * 10 + 1] = intern(name)
     n: int = new_node(nd, cx, 26, line)
     nd[n * 10 + 1] = nm
+    nd[n * 10 + 4] = -1
     if a > 0 {
         nd[n * 10 + 2] = a
         if b > 0 {
@@ -2158,7 +2501,7 @@ def mk_call2(mut nd: Array[int, 1310720], mut cx: Ctx, name: str, a: int,
 }
 
 def parse_unary(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                 mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     if cx.err != 0 {
         return -1
@@ -2206,7 +2549,7 @@ def parse_unary(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_power(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                 mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     node: int = parse_postfix(src, tk, tkf, nd, ty, flt, cx)
     if cx.err != 0 {
@@ -2225,10 +2568,80 @@ def parse_power(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     return node
 }
 
+# `f[int](x)` / `Box[int](v)`: is the `[` at the cursor a closed type argument
+# list that is immediately followed by `(`?  A `[...]` index followed directly
+# by a call is already refused by every stage (the callee would be an
+# expression, not a name), so this shape has exactly one legal reading and the
+# bracket can be claimed for type arguments without knowing any types.
+def typeargs_ahead(tk: Array[int, 1572864], cx: Ctx) -> bool {
+    if not at_op(tk, cx, 14) {
+        return False
+    }
+    mut j: int = cx.ti + 1
+    mut depth: int = 1
+    while depth > 0 {
+        if tk_kind(tk, j) == 9 {
+            return False
+        }
+        if tk_kind(tk, j) == 5 {
+            v: int = tk_ival(tk, j)
+            if v == 14 {
+                depth += 1
+            }
+            if v == 15 {
+                depth -= 1
+            }
+        }
+        j += 1
+    }
+    if tk_kind(tk, j) != 5 {
+        return False
+    }
+    return tk_ival(tk, j) == 9
+}
+
+# Parse one closed type argument list, the cursor on `[`.  The result is a
+# kind-49 chain of type indices; the call node keeps it in word 4 until the
+# generics pass rewrites the call to the instantiated function.
+def parse_targs(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
+                mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                mut flt: Array[float, 262144], mut cx: Ctx) -> int {
+    cx.ti += 1
+    mut head: int = -1
+    mut tail: int = -1
+    while cx.err == 0 {
+        line: int = ti_line(tk, cx)
+        at: int = parse_type(src, tk, ty, cx)
+        if cx.err != 0 {
+            return -1
+        }
+        n: int = new_node(nd, cx, NK_TARG(), line)
+        nd[n * 10 + 1] = at
+        if head < 0 {
+            head = n
+        } else {
+            nd[tail * 10 + 7] = n
+        }
+        tail = n
+        if at_op(tk, cx, 11) {
+            cx.ti += 1
+            continue
+        }
+        break
+    }
+    if not at_op(tk, cx, 15) {
+        perr(cx, "expected ']' to close the type arguments", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    return head
+}
+
 def parse_postfix(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                  mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                  mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                   mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     mut node: int = parse_atom(src, tk, tkf, nd, ty, flt, cx)
+    mut pending: int = -1
     while cx.err == 0 {
         if at_op(tk, cx, 9) {
             line: int = ti_line(tk, cx)
@@ -2264,10 +2677,19 @@ def parse_postfix(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
             nd[c * 10 + 1] = node
             nd[c * 10 + 2] = ahead
             nd[c * 10 + 3] = acount
+            nd[c * 10 + 4] = pending
+            pending = -1
             node = c
             continue
         }
         if at_op(tk, cx, 14) {
+            if typeargs_ahead(tk, cx) {
+                pending = parse_targs(src, tk, tkf, nd, ty, flt, cx)
+                if cx.err != 0 {
+                    return -1
+                }
+                continue
+            }
             line2: int = ti_line(tk, cx)
             cx.ti += 1
             mut lower: int = -1
@@ -2348,6 +2770,7 @@ def fstr_join(mut nd: Array[int, 1310720], mut cx: Ctx, left: int, right: int,
     nd[n * 10 + 1] = callee
     nd[n * 10 + 2] = left
     nd[n * 10 + 3] = 2
+    nd[n * 10 + 4] = -1
     # the argument chain of *this* call: `left` is its first argument, so `right`
     # hangs off `left`'s sibling slot.  That slot is free -- a call keeps its own
     # arguments in +2..+7 of the *first* argument, never in its own +7 -- which is
@@ -2364,11 +2787,12 @@ def fstr_to_str(mut nd: Array[int, 1310720], mut cx: Ctx, e: int,
     nd[n * 10 + 1] = callee
     nd[n * 10 + 2] = e
     nd[n * 10 + 3] = 1
+    nd[n * 10 + 4] = -1
     return n
 }
 
 def parse_fstring(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                  mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                  mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                   mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     mut node: int = -1
@@ -2423,7 +2847,7 @@ def parse_fstring(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_atom(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-               mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+               mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     if cx.err != 0 {
         return -1
@@ -2557,7 +2981,7 @@ def parse_atom(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 # the whole file
 
 def parse_module(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                 mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                 mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                  mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     m: int = new_node(nd, cx, 1, 1)
     mut head: int = -1

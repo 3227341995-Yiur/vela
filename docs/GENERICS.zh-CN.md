@@ -1,0 +1,568 @@
+# Vela 泛型与 trait 约束（第一切片）
+
+本文记录本次落地的泛型/约束切片的**真实语义**、实现位置、诊断与明确的缺口。
+它不是远景提案：[TYPE_SYSTEM_AUDIT.zh-CN.md](TYPE_SYSTEM_AUDIT.zh-CN.md) 里
+"泛型与约束"一节的剩余条目仍按审计原文计算，本文只覆盖已经能用、能编译、
+能跑、能被测试钉住的部分。
+
+## 0. 一句话概括
+
+- 泛型是**真的类型参数**：`def max_of[T: Ordered](a: T, b: T) -> T` 与
+  `struct Box[T] { value: T }` 声明一次，使用处写具体类型实参
+  （`max_of[int](3, 9)`、`Box[int]`、`Box[Box[int]]`）。
+- 约束是**独立的 trait 声明 + impl**：`trait Ordered { def lt(a: Self, b: Self) -> bool }`
+  描述多态代码需要的能力，`impl Ordered for int { ... }` 给出某个具体类型的证据。
+- 实现是**静态单态化**（monomorphization）：在 resolver 之前，模板 + 具体类型实参
+  克隆成普通的 `max$int` / `Box$int` 顶层声明，后续 resolver、checker、解释器、
+  LLVM 后端看到的都是普通 Vela 程序。没有装箱、类型擦除、虚表或固定类型槽。
+- 泛型体内通过类型参数调用约束要求的方法：`T.lt(a, b)`。实例化时它被改写成
+  对应 `impl` 的具体函数调用（`Ordered$int$lt(a, b)` 的等价 mangled 名称）。
+- 标准库新增了第一个泛型模块 `std.collections`（`Box[T]`、`Pair[A, B]`、
+  `Ordered`、`max_of`/`min_of`、`identity`），见第 5 节。
+
+## 1. 表面语法
+
+### 1.1 泛型函数
+
+```vela
+def identity[T](x: T) -> T {
+    return x
+}
+
+def first_of[A, B](a: A, b: B) -> A {
+    return a
+}
+```
+
+调用处**显式**写类型实参，形状与下标调用不同点在于 `]` 后紧跟 `(`：
+
+```vela
+print(identity[int](7))          # 7
+print(identity[str]("ok"))       # ok
+print(first_of[str, int]("x", 5))
+```
+
+`f[int](x)` 的括号列表由 parser 识别为类型实参（`typeargs_ahead`：`[` 配对后
+紧跟 `(`；合法的 `name[...](...)` 在旧语言里只有这一种读法——下标结果再调用原本
+就被 resolver 拒绝）。类型实参本身走 `parse_type`，所以可以是：
+
+- 基本类型：`int`、`float`、`bool`、`str`、`u8`、`i32`、`f32`；
+- 用户 struct / enum：`Point`、`Score`；
+- 数组类型：`Array[int, 4]`（长度必须是整数字面量）；
+- 函数类型：`(int) -> int`；
+- 另一个泛型实例：`Box[int]`、`Pair[str, int]`。
+
+**本切片不做类型实参推断**：少写类型实参会被拒绝（见 3.2），没有
+`identity(5)` 这种写法。这样每个实例在源码里都是显式、可缓存、可读的。
+
+### 1.2 泛型结构体
+
+```vela
+struct Box[T] {
+    value: T
+    def get(self: Box[T]) -> T { return self.value }
+    def set(mut self: Box[T], v: T) -> None { self.value = v }
+}
+
+struct Pair[A, B] {
+    first: A
+    second: B
+}
+```
+
+- 类型位置：`mut b: Box[int] = Box[int](7)`。
+- 构造调用也必须带类型实参：`Box[int](7)`；`Box(7)` 被拒绝。
+- 字段类型、方法参数/返回类型、方法体内声明（`old: T = self.value`）里的 `T`
+  都随实例替换；`self: Box[T]` 在 `Box[int]` 的克隆里变成 `Box$int`。
+- 方法表、`mut self`、struct 构造、`Array[Box[int], N]` 的元素类型都沿用普通
+  struct 的既有路径（克隆本身就是普通 struct 声明）。
+- 嵌套类型实参：`Box[Box[int]]`、`Box[Box[Point]]` 都可用。
+
+### 1.3 约束：trait 与 impl
+
+```vela
+trait Ordered {
+    def lt(a: Self, b: Self) -> bool
+}
+
+trait Show {
+    def show(a: Self) -> str
+}
+
+impl Ordered for int {
+    def lt(a: int, b: int) -> bool { return a < b }
+}
+
+impl Show for int {
+    def show(a: int) -> str { return to_str(a) }
+}
+
+def max_of[T: Ordered](a: T, b: T) -> T {
+    if T.lt(a, b) { return b }
+    return a
+}
+
+def describe[T: Ordered + Show](x: T) -> str {
+    return T.show(x)
+}
+```
+
+- `trait Name { def m(...) -> Ret ... }` 是一组**方法签名**；签名里的 `Self`
+  表示实现类型。trait 不能有方法体（没有默认方法），trait 本身在本次切片里
+  不带类型参数。
+- `impl Trait for Type { def m(...) -> Ret { ... } ... }` 必须实现 trait 声明的
+  全部方法，且不能多、不能少；参数个数、每个参数类型、返回类型都必须与把
+  `Self` 替换为 `Type` 后一致（按规范化类型 key 比较，见 2.2）。
+  `impl Ordered for Box[int] { ... }` 也支持：实现目标是具体实例 `Box$int`。
+- 一个 (trait, 具体类型) 只能有一个 impl；重复 impl 报错。
+- **多约束**：`[T: Ordered + Show]`（每个类型参数至多 8 个 bound）。
+- 泛型结构体也能带约束：`struct Holder[T: Ordered] { ... }`；`Holder[Point]`
+  只有在有 `impl Ordered for Point` 时才合法。
+- 约束名必须是程序里声明过的 trait（即使模板从未被实例化也会检查名字）。
+- 跨模块：trait 名目前是程序内全局的简单名（模块加载器不改写 trait 名），
+  `import std.collections as coll` 后可以直接写 `impl Ordered for Score`。
+  `impl` 目标类型按模块重命名后的名字（`Point$2`）做 key，不会冲突。
+
+### 1.4 在泛型体中调用约束操作：`T.method(...)`
+
+本切片里，多态代码要求一项操作要写成**以类型参数为接收者的静态形式**：
+
+```vela
+def max_of[T: Ordered](a: T, b: T) -> T {
+    if T.lt(a, b) {          # T 是类型参数；lt 必须由 T 的某个 bound trait 声明
+        return b
+    }
+    return a
+}
+```
+
+- `T` 必须是当前泛型声明（函数或 struct 的方法所属的 struct）的类型参数；
+- `lt` 必须是 `T` 的某个约束 trait 声明的方法；否则报错；
+- 实例化时：concrete type key = `int` → 找 `impl Ordered for int` 里 `lt`
+  对应的函数 → 把 `T.lt(...)` 改成对那个函数的普通调用（实参原样传入；trait
+  方法把 `Self` 类型作为普通参数写出来，没有隐式 receiver）。
+- 对普通具体值的方法调用（`b.get()`、`p.first_of()`）仍是原有的 struct
+  method 机制，不受影响。
+- 不支持 `a.lt(b)` 这种“具体接收者上的 trait 方法”写法（见第 7 节缺口）。
+
+`T.lt(...)` 的绑定发生在**模板克隆**时，所以泛型体内出现未在约束中声明的方法
+会在实例化该模板时报错（诊断带模板体内调用的行号）。从未实例化的模板不做
+调用改写（只校验 trait 名存在）。
+
+## 2. 实现
+
+代码在 `compiler/src/generics.vel`（新文件，~1900 行；由
+`tools/link-compiler.vel` 拼进 `build/compiler.vel`）。driver 在模块装载完成之后、
+resolver/checker 之前调用一次 `gen_expand(nd, ty, mem, diag, cx)`；模式
+`run`、`debug`、`check`、`emit-llvm`、`build` 共用同一条路径，所以解释器与
+LLVM 看到的是**同一棵单态化后的树**。
+
+### 2.1 管线
+
+```
+lex → parse (模板语法、trait/impl、类型实参)
+    → loader (模块重命名、import 绑定)
+    → gen_expand:
+        1. 收集模板 / trait / impl；把它们从顶层链摘除
+        2. 校验所有模板的类型参数约束名（trait 必须存在）
+        3. 处理 impl：校验方法签名/完整性/重复，生成顶层函数 Trait$Key$method
+        4. 就地重写具体程序：类型应用 → 实例命名类型；带类型实参的调用 → 实例函数
+        5. 实例化被触发时：深克隆模板（带类型替换），把新声明追加到顶层链尾
+           （依赖先于使用者：字段/参数类型的实例先完成）
+    → resolve（两阶段 struct 注册，见 2.4）
+    → check → interpreter / LLVM backend
+```
+
+快路径：程序里没有任何泛型声明/trait/impl、没有任何 `[T]` 形态的类型应用或
+显式类型实参时，`gen_expand` 扫描后直接返回——编译器自举源码（不使用泛型）
+就是这条路径，所以普通程序的成本接近零。即使没有模板，显式类型实参实例
+（如 `add[int](1, 2)`，`add` 不是泛型）也会进入完整路径得到明确诊断。
+
+### 2.2 类型表与命名
+
+`ty` 的类型记录由 4 个 int 扩成 8 个（`state.vel` 的 `ty_base/ty_elem/ty_len`
+等 helper 与 parser 的 `ty_add`）：
+
+| word | 含义 |
+|---|---|
+| 0 | kind：1 = 普通命名/数组/函数签名；2 = 泛型应用；0 = 应用的实参记录 |
+| 1 | 名字 handle（应用：泛型声明名；函数签名：`fn`；数组：`Array`）|
+| 2 | 元素类型（数组）或返回类型（函数），否则 -1 |
+| 3 | 数组长度或函数参数个数，否则 -1 |
+| 4 | 泛型应用的实参个数（其余为 0）|
+| 5–7 | 保留（-1）|
+
+泛型应用 `Box[int]` 与函数签名同构：应用记录之后紧跟 `nargs` 个记录，
+每个记录的 word 1 存一个实参类型下标；`ty_garg(ty, t, j)` 读取它们。
+类型池容量从 262144 words 扩到 1048576 words（131072 条记录），对应 135 处
+`Array[int, N]` 形参的机械替换。
+
+**命名**（同时是实例缓存 key 与 impl 查找 key）：`gen_ty_key` 生成规范文本：
+
+```
+int                    基本类型 / 用户 named 类型 / 模块重命名后的 Point$2
+Box$int                Box[int]
+Box$Box$int            Box[Box[int]]
+Pair$int$str           Pair[int, str]
+Array$int$4            Array[int, 4]
+Fn$int$int$int         (int) -> int 的函数类型（实参里出现时）
+```
+
+实例的 mangled 顶层名 = 模板名 + `$` + 实参 key：`max_of$int`、
+`Box$int`、`Box$int$str`。`$` 在 LLVM 标识符中是合法字符；用户标识符不能含
+`$`，模块加载器只会在末尾加 `$<file>` 数字，不会与这些 key 撞车。名字对
+读者可读（诊断里显示 `Box$int` 这样的类型名）。
+
+**替换与实例化**：`gen_subst_type` 递归处理：
+
+- 类型参数名 → 对应的具体类型下标；
+- `Array[T, N]` → `Array[subst(T), N]`（N 原样）；
+- 函数类型 `(T) -> T` → 新签名记录及参数记录；
+- 泛型应用 `Inner[T]` → 先递归替换实参并 `gen_inst_struct(Inner, args)`，
+  得到实例名 `Inner$int`，返回一个普通 named 类型记录。
+- 具体的 `Box`/`Box[...]` 应用在 clone 阶段一律转成普通 named 记录，所以
+  **resolver 及之后只看得到普通标称类型**。
+
+**实例化与递归**：`gen_inst_struct` / `gen_inst_function` 用 `key` 查
+`MEM_GINST` 备忘录：不存在 → 标记为“进行中”(-1) → 克隆 → 写回 clone 节点。
+进行中的 key 再次被同一模板引用（`Box[T]` 的方法签名、相互引用的 `Pair[A,B]`
+与 `Pair[B,A]`）会直接得到 key 而不递归。克隆完成按完成顺序 `gen_append_top`
+追加到顶层链尾。新实例还通过 `decl_record` 登记到模块的声明表（owner =
+模板声明所在文件），这样“不能在结构体所属模块之外构造含私有字段的 struct”
+这一隐私检查对 `Box$int` 仍然成立：模板字段的 `pub` 位随克隆保留；克隆
+属于模板的模块。
+
+### 2.3 trait / impl 表
+
+都在 `state.vel` 预留的 arena 区域（`MEM_GEN/IMP/IMPL/TRT/GINST/GIMPL`）：
+
+- `MEM_TRT`：trait 名、首个签名节点、方法数。
+- `MEM_IMPL`：(trait, type key, 方法数)，用于“是否存在 impl”和重复检查。
+- `MEM_IMP`：(trait, type key, method, 生成的顶层函数名)，用于 `T.op` 的静态分派。
+- `MEM_GEN`：泛型模板：声明节点、kind（1 函数 / 2 struct）、名字、tparam 链头。
+- `MEM_GINST`：实例备忘录。
+
+`impl` 处理后，每个方法变成顶层 `def`，其名字通过
+`decl_record` 之外的方式不暴露给用户：`Trait$TypeKey$method`（如
+`Ordered$int$lt`、`Ordered$Box$int$lt`）。函数表/方法表不记录 impl 关系，
+后续阶段只需要普通函数。
+
+### 2.4 resolver 的两阶段 struct 注册
+
+原实现一趟里既登记 struct 名又立刻解析字段类型，所以字段只能引用**已经出现
+过**的 struct。泛型实例在类型替换时可能互相/向前引用（`Box[Point]` 的克隆
+追加在链尾，却在 `Point` 之前被解析；嵌套实例依赖 `Inner$int` 先于
+`Box$int`）——因此 `resolver.vel` 拆成：
+
+1. `add_struct_name`：对每个 top-level struct 建行、压 `SYM_STRUCT` 作用域；
+2. `add_struct_body`：字段/方法填充（此时所有 struct/enum 名字都在表里）。
+
+`add_struct_body` 开始处把 `STB_FOFF` / `STB_MOFF` 重置为当前
+sfl/met 游标（`add_struct_name` 时它们还没有分配字段，只是占位）。
+副作用是同一文件里 struct 字段类型不再依赖声明顺序；这也算修正了旧语义的
+一个隐式限制（见 `resolver.vel` 注释）。enum 的 layout 行仍在 pass 1 登记。
+
+### 2.5 模板克隆与 AST
+
+模板节点保留原节点池里的 AST，只从顶层链摘除（`gen_collect`），不参与
+resolve/check。实例是对模板 AST 的**深克隆**（`gen_clone_expr/stmt/body`）：
+每个克隆节点是新节点（新 `NT_*`、新 slot，由 resolver/checker 正常填充），
+字面量/字符串引用沿用原偏移（buffer 是全局的）。
+
+- 函数/方法：参数、返回类型、局部绑定类型、字段类型都经过 `gen_subst_type`。
+- 支持克隆的表达式：字面量、名字、call、binop、unary、boolop、cmp、index、
+  attr、list、slice、await；语句：decl/assign、augassign、expr、return、
+  if/elif/else、while、for、break/continue/pass、match（arm 绑定、嵌套 if）、
+  unpack、defer/errdefer 标记。
+- `return` 的 defer/errdefer 清理链：见 2.6。
+- 未支持的构造（例如嵌套 def）给出明确的 `type error: ... not supported
+  inside a generic body yet`，不会静默生成错代码。
+- 泛型**方法**（在方法自己头上再带 `[U]`）不支持：报“generic methods are not
+  supported … put the type parameter on the struct”。方法可以自由使用所属
+  struct 的类型参数。
+- 泛型 **enum**、`extern c` 泛型函数、`async def` 泛型函数显式拒绝。
+
+### 2.6 defer / errdefer 的克隆修正
+
+parser 把 `defer` 的语句链既挂在 `return` 的 word 8/9 上，也追加到函数体
+末尾；`errdefer` 的语句链只挂在末尾 marker（kind 43）的 block 上。
+resolver 只沿函数体链（以及 marker 的 block）走语句，所以克隆时：
+
+- `gen_clone_stmt` 对 return 先不克隆链，把原链头暂存在 word 2/3（return 的
+  这两个 word 原本不用）；
+- 整个 body 克隆完成后，`gen_fix_returns_*` 在原顶层体链中定位原链头的位置，
+  把克隆 return 的 word 8/9 指向**克隆体里的同一位置**（normal defer）或
+  克隆 marker 的 block 头（errdefer）；
+- 这样 resolver 恰好走一遍清理语句，解释器/LLVM 在 return 时读到的也是已
+  绑定、已解析的克隆节点。
+
+### 2.7 约束满足检查
+
+`gen_check_bounds` 在每次实例化（struct 或函数）时按模板的 tparam 链依次：
+
+- 找 trait（模板级验证已经确保存在）；
+- `key = intern(gen_ty_key(concrete_type))`；
+- 要求 `MEM_IMPL` 中存在 `(trait, key)`；否则
+  `type error: type 'Point' does not implement trait 'Ordered', required by type
+  parameter 'T'`，行号是触发实例化的调用/类型使用处。
+
+`impl` 校验（`gen_check_impl_method`）：参数个数相等；逐参数比较
+`gen_ty_key_self(trait_param_type, self_key)` 与 `gen_ty_key(impl_param_type)`；
+返回类型同理；trait 的每个方法都必须有实现；impl 不得有多余方法；同一
+(trait,key) 不得重复；impl 方法体必须存在。
+
+### 2.8 不等长的行号与诊断
+
+模板体里的报错用模板节点的原始行号（源文件里的行）；实例化点的的约束失败
+用触发处的行号。多个源文件时 `path_for_line`/`line_for_file` 按合并后的行号
+映射回原文件（与旧诊断一致）。
+
+### 2.9 自举
+
+- 编译器源码本身不使用泛型语法（bootstrap seed 必须能编译它）；`generics.vel`
+  只用已有语言特性。
+- 本次切片让编译器自己的 LLVM IR 从约 52 MB 增到约 68.9 MB（`generics.vel`
+  的代码被编进编译器），超过 `runtime/vela_llvm_shim.h` 原先 64 MiB 的 IR
+  文本缓冲上限；`VSHIM_BUF_MAX` 提高到 128 MiB（常量注释记录原因）。
+- `compiler/bootstrap/vela.c` 用 `build/old-emitter.exe emit-c build/compiler.vel`
+  重新生成（3.0 MB C），`tools/build.ps1` 重新走 C seed → stage2 → IR 不动点：
+  68,872,051 字节逐字节相同。
+
+## 3. 诊断
+
+所有诊断都是 `vela: type error: ...` 加 `  at <file>:<line>`；`refuse`
+测试逐字钉住它们。主要几类：
+
+### 3.1 约束不被满足
+
+```vela
+struct Point { x: int }
+...
+p: Point = max_of[Point](a, b)
+```
+
+```
+vela: type error: type 'Point' does not implement trait 'Ordered', required by type parameter 'T'
+  at tests/cases/generics/check_cases/unsatisfied_bound.vel:20
+```
+
+### 3.2 泛型调用与类型应用的形状错误
+
+| 写法 | 诊断 |
+|---|---|
+| `identity(5)`（无类型实参）| `generic 'identity' needs explicit type arguments: write identity[...](...)` |
+| `first[int](1, 2)`（`first[A,B]` 少一个实参）| `generic function 'first' takes 2 type argument(s), not 1` |
+| `add[int](1, 2)`（非泛型函数带类型实参）| `'add' is not a generic function or type, so it does not take type arguments` |
+| `b: Box = Box(3)`（泛型类型不带实参）| `generic type 'Box' needs type arguments: write Box[...]` |
+
+### 3.3 trait 约束与实现错误
+
+| 场景 | 诊断 |
+|---|---|
+| `[T: Missing]`（未知 trait）| `unknown trait 'Missing' in the constraint list of type parameter 'T'` |
+| `T.eq(...)` 但约束 trait 没有 `eq`/T 无约束 | `type parameter 'T' has no trait bound declaring method 'eq': add the trait to the type parameter list` |
+| impl 缺少 trait 方法 | `impl Ordered for int is missing method 'le'`（impl 行）|
+| impl 多出方法 | `trait 'Ordered' has no method 'gt'`（方法行）|
+| impl 返回类型不符 | `method 'lt' of 'impl Ordered for int' returns int, but trait 'Ordered' declares bool` |
+| impl 参数个数不符 | `method 'lt' of 'impl Ordered for int' takes 1 parameter(s), but trait 'Ordered' declares 2` |
+| 同一 trait/type 重复 impl | `duplicate impl of trait 'Ordered' for type 'int'` |
+
+## 4. 例子
+
+最小端到端（`tests/cases/generics/functions.vel` 的压缩版）：
+
+```vela
+trait Ordered {
+    def lt(a: Self, b: Self) -> bool
+}
+impl Ordered for int {
+    def lt(a: int, b: int) -> bool { return a < b }
+}
+def max_of[T: Ordered](a: T, b: T) -> T {
+    if T.lt(a, b) { return b }
+    return a
+}
+def main() -> None {
+    print(max_of[int](3, 9))      # 9
+    print(max_of[str]("pear", "apple"))   # 需要 impl Ordered for str
+}
+```
+
+泛型容器：
+
+```vela
+struct Box[T] {
+    value: T
+    def get(self: Box[T]) -> T { return self.value }
+    def set(mut self: Box[T], v: T) -> None { self.value = v }
+}
+
+def make[T](v: T) -> Box[T] { return Box[T](v) }
+
+def main() -> None {
+    mut b: Box[int] = make[int](7)
+    b.set(11)
+    print(b.get())          # 11
+    bb: Box[Box[int]] = Box[Box[int]](b)
+    print(bb.value.get())   # 11
+}
+```
+
+## 5. 标准库泛型模块 `std.collections`
+
+新文件 `library/std/src/collections/mod.vel`：
+
+- `trait Ordered { def lt(a: Self, b: Self) -> bool }` + `impl Ordered for int`；
+- `Box[T]`：`get`、`set`、`replace`（返回旧值）；
+- `Pair[A, B]`：`swapped() -> Pair[B, A]`（一个方法体同时实例化两个互相
+  引用的实例，验证递归/备忘录）；
+- `max_of[T: Ordered]`、`min_of[T: Ordered]`；
+- `identity[T]`。
+
+用法：
+
+```vela
+import std.collections as coll
+
+struct Score { n: int }
+impl Ordered for Score {
+    def lt(a: Score, b: Score) -> bool { return a.n < b.n }
+}
+
+def main() -> None {
+    mut b: coll.Box[int] = coll.Box[int](1)
+    print(b.replace(5))            # 1（旧值）
+    print(coll.max_of[int](3, 9))  # 9
+    p: coll.Pair[int, str] = coll.Pair[int, str](1, "one")
+    q: coll.Pair[str, int] = p.swapped()
+    print(q.first)                 # one
+    s1: Score = Score(4)
+    s2: Score = Score(9)
+    s3: Score = coll.max_of[Score](s1, s2)
+    print(s3.n)                    # 9
+}
+```
+
+这个模块没有依赖、不导入别的模块；trait 名（`Ordered`）在程序里是简单名。
+`str` 没有语言级 `<`，所以没有给 `str` 写一个“假装字典序”的 `Ordered` 实现
+——测试里需要字符串实例时用 `len(a) < len(b)` 显式定义自己的 `impl`。
+
+## 6. 测试与验证
+
+`tests/manifest.txt` 末尾新增 `# --- generics ---` 段，共 18 个检查：
+
+- 5 个 `run`（LLVM 原生 + 解释器双跑，输出必须一致）：
+  - `generics_functions` — 约束函数、嵌套泛型调用、多类型参数、函数类型参数、
+    `defer` 在泛型体中的克隆；
+  - `generics_structs` — `Box[T]`/`Pair[A, B]`、`mut self` setter、工厂函数、
+    `Box[Box[int]]`、`Box[Point]`、`Array[Box[int], 2]`；
+  - `generics_constrained` — 带约束的 `Holder[T: Ordered]`、多约束
+    `[T: Ordered + Show]`、`impl Ordered for Box[int]`、`Point` 等；
+  - `generics_collections_std` — 标准库 `std.collections` 与用户类型 `Score`
+    的 `impl Ordered`；
+  - `generics_module_use` — 跨模块：`import genlib as g` 与
+    `from genlib import Wrapper, best, Ranked`，模块内 trait/impl/泛型结构体/
+    受约束函数。
+- 13 个 `refuse`（`check` 必须拒绝且诊断逐字匹配 golden）：
+  `unsatisfied_bound`、`unknown_trait`、`trait_method_not_in_bound`、
+  `trait_method_unconstrained`、`impl_missing_method`、`impl_extra_method`、
+  `impl_wrong_return`、`impl_wrong_arity`、`missing_call_targs`、
+  `wrong_targ_count`、`not_generic_call`、`generic_type_no_args`、
+  `duplicate_impl`。
+
+命令与结果（本次提交时）：
+
+```
+tools\build.ps1 -Quiet                      # C seed → stage2 → IR fixpoint
+tests\run.ps1 -Filter generics -Quiet       # 18 passed, 0 failed
+tests\run.ps1 -Quiet                        # 全量；见提交说明/最终报告
+```
+
+`tests/golden/digests.txt` 按惯例用 `tests\run.ps1 -UpdateDigests` 重新锁定
+（改动过的 compiler 源文件 `parser.vel`/`resolver.vel`/`state.vel`/`driver.vel`/
+`dump.vel` 的 lex/parse digest 必然变化；这是对源文件的正常重锁，不是放松）。
+
+## 7. 明确的缺口（不在本次切片内）
+
+以下按诚实口径列出，没有一项被本文或测试声称为已完成：
+
+1. **类型实参推断**：没有；所有调用/类型位置必须显式写 `[T, ...]`。
+2. **泛型 enum**：parser 接受 `enum E[T]` 形状并报
+   `generic enum 'E' is not supported in this slice`；只有泛型 struct/函数。
+3. **泛型方法**（方法自己再带 `[U]`）：拒绝。方法使用所属 struct 的参数。
+4. **trait 对象 / 动态分派 / `dyn`**、trait 之间的继承（supertrait）、
+   **关联类型**、**默认方法体**、**泛型 impl**、**特化（specialization）**：
+   都没有。约束只用于静态实例化与 `T.op(...)` 分派。
+5. **具体接收者上的 trait 方法语法**：泛型体里必须写 `T.lt(a, b)`，不能写
+   `a.lt(b)`；`impl` 里的方法不是 struct 的 method table 成员。
+6. **`Self` 在 impl 体中**：trait 签名里的 `Self` 会被替换用于校验；impl 的
+   方法签名要写具体类型（`int`、`Box[int]`），不能在其体内写 `Self`。
+7. **const 泛型**：`Array[T, N]` 的 `N` 仍是整数字面量；没有 `[T, N]` 这样
+   的长度参数。
+8. **泛型函数作为一等函数值**：没有实例化后的函数指针/闭包值；只支持直接
+   `f[int](...)` 调用。`(T) -> T` 这样的函数**类型**参数本身是支持的
+   （`apply[T](f: (T) -> T, x: T)`）。
+9. **泛型声明的可见性**：`pub trait` 被 parser 接受并记录位，但 trait 名
+   不做模块重命名/可见性检查；跨模块 trait 是程序内全局简单名（同一程序
+   两个同名 trait 会报 duplicate trait）。泛型 struct/def 的 `pub` 语义沿用
+   既有模块/隐私规则（克隆记录 owner 文件）。
+10. **impl 目标**：支持命名类型、泛型实例、模块重命名类型；数组/函数类型
+    作为 impl 目标的路径没有测试覆盖（`gen_ty_key` 能拼出 key，但不作为
+    已承诺特性）。
+11. **约束检查的时机**：模板未实例化时只校验约束名存在；缺失 impl 只在
+    实例化该模板时报告。trait 签名与 impl 的签名校验对所有 impl 都会做。
+12. **性能**：每个不同的类型实参列表产生一份克隆（单态化膨胀）；没有
+    跨编译单元/持久缓存。本次没有做优化。
+13. **资源上限**：类型池 131072 条记录（1048576 words）；模板 4096、impl
+    方法 4096、实例 4096、trait 1024（`state.vel`）。编译器 node/token 池
+    未因本次变化而突破（自举源码不使用泛型；`gen_expand` 快路径返回）。
+14. **`parse` dump 的可读性**：`dump.vel` 的类型表部分已适配 8-word 记录并
+    会打印泛型应用；但 `trait`/`impl`/类型参数节点（kind 47–51）还没有专门
+    的 dump 分支，`vela parse` 会显示 `unknown-node-50/51`。这不影响
+    check/run/build；语法 digest 锁目前仍只覆盖既有文件，没有把泛型语法的
+    dump 输出钉住。
+
+## 8. 文件清单
+
+- `compiler/src/generics.vel`（新）：`gen_expand` 及全部模板收集、trait/impl
+  处理、类型替换、AST 克隆、实例化、就地单态化、defer 修正、诊断。
+- `compiler/src/state.vel`：8-word 类型记录 helper、`MEM_GEN/...` 区域、
+  `NK_TPARAM/BOUND/TARG/TRAIT/IMPL` 常量。
+- `compiler/src/parser.vel`：类型应用、`[T: A + B]` 类型参数、trait/impl
+  （上下文关键字）、`f[T](...)` 调用、trait 方法签名；`fstr`/async 合成的
+  call 节点补 `+4 = -1`（无类型实参的约定）。
+- `compiler/src/resolver.vel`：struct 两阶段注册（先名字后字段/方法）。
+- `compiler/src/driver.vel`：`rename_ty`/限定类型循环适配 8-word 记录与
+  应用记录；五个执行/检查模式在 resolve 前调用 `gen_expand`。
+- `compiler/src/dump.vel`：类型转储适配 8-word 记录并打印应用。
+- `compiler/src/lexer.vel`：没有关键字变化（`trait`/`impl` 是上下文形式，
+  仍是普通名字）。
+- `runtime/vela_llvm_shim.h`：`VSHIM_BUF_MAX` 64 MiB → 128 MiB。
+- `library/std/src/collections/mod.vel`（新）：`Ordered`、`Box[T]`、`Pair[A,B]`、
+  `max_of`、`min_of`、`identity`。
+- `tools/link-compiler.vel`：加入 `generics.vel` 为第 3 个 part（part_count 11）。
+- `compiler/bootstrap/vela.c`：用 old-emitter 重新生成的自举快照。
+- `tests/cases/generics/*.vel`、`tests/cases/generics/check_cases/*.vel`、
+  `tests/golden/generics_*.out/.err`、`tests/manifest.txt`、`tests/golden/digests.txt`。
+- `docs/GENERICS.zh-CN.md`（本文）、`docs/TYPE_SYSTEM_AUDIT.zh-CN.md`、
+  `docs/ARCHITECTURE.zh-CN.md` 的状态更新。
+
+## 9. 与审计条目的对照
+
+[TYPE_SYSTEM_AUDIT.zh-CN.md](TYPE_SYSTEM_AUDIT.zh-CN.md) "泛型与约束"要求：
+
+- "泛型必须是真正的类型参数，不是把名字改写成几个固定槽" — ✅ 模板 AST
+  按具体类型实参克隆，不限制可实例化类型。
+- "函数/struct/enum 都能带参数" — 函数和 struct ✅；enum 部分完成（拒绝，
+  见第 7 节）。
+- "约束用独立接口/能力集合描述" — `trait` 声明 + `impl` 证据；`T.op` 静态
+  分派 ✅。
+- "后端不能把任意类型擦成机器整数；需要单态化或等价的静态实例化" — ✅
+  单态化在 resolve 前完成，解释器/LLVM 都运行具体克隆。
+- "泛型集合与字符串的 API 必须基于泛型，不得维护一份份固定容量玩具类型"
+  — 新增 `std.collections` 的 `Box[T]`/`Pair[A,B]`；它是值容器，不是 growable
+  的 `Vec`（Vela 的 struct 不能有数组字段，且没有堆分配的通用元素存储），
+  growable 集合仍是后续工作，本文不声称完成。
+
+其余审计条款（闭包、迭代器、Result/`?`、所有权/借用、Send/Sync、FFI）不受
+本次改动影响，仍是未完成。

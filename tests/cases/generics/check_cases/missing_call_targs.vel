@@ -1,0 +1,9 @@
+# A generic function is instantiated by explicit type arguments; there is no
+# inference in this slice, so `identity(5)` is refused by name.
+def identity[T](x: T) -> T {
+    return x
+}
+
+def main() -> None {
+    print(identity(5))
+}

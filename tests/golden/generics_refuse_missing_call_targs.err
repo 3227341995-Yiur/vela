@@ -1,0 +1,2 @@
+vela: type error: generic 'identity' needs explicit type arguments: write identity[...](...)
+  at tests/cases/generics/check_cases/missing_call_targs.vel:8

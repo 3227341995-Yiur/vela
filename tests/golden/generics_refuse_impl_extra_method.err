@@ -1,0 +1,2 @@
+vela: type error: trait 'Ordered' has no method 'gt'
+  at tests/cases/generics/check_cases/impl_extra_method.vel:7

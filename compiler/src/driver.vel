@@ -564,7 +564,7 @@ def link_llvm(vcv: str, lld: str, obj: str, rtobj: str, exe: str,
 }
 
 def do_build_llvm(self: str, path: str, rt: str, nd: Array[int, 1310720],
-                  ty: Array[int, 262144], flt: Array[float, 262144], src: str,
+                  ty: Array[int, 1048576], flt: Array[float, 262144], src: str,
                   mut mem: Array[int, 3741696], mut vm: VM) -> None {
     exe: str = f"{strip_vel(path)}{".exe"}"
     # both intermediates go to the scratch directory, and their names carry the
@@ -815,16 +815,30 @@ def rename_arm_refs(mut nd: Array[int, 1310720], first: int, last: int,
     }
 }
 
-def rename_ty(mut ty: Array[int, 262144], first: int, last: int, old: int,
+def rename_ty(mut ty: Array[int, 1048576], first: int, last: int, old: int,
               fresh: int) -> None {
     mut i: int = first
     while i < last {
-        if interned(ty[i * 4 + 1]) == "fn" {
-            i = i + 1 + ty[i * 4 + 3]
+        k: int = ty[i * 8]
+        if k == 0 {
+            i += 1
             continue
         }
-        if ty[i * 4 + 1] == old {
-            ty[i * 4 + 1] = fresh
+        if k == 2 {
+            # a generic application `Box[T]` whose base names a module-renamed
+            # struct: rename the base and skip the argument records
+            if ty[i * 8 + 1] == old {
+                ty[i * 8 + 1] = fresh
+            }
+            i = i + 1 + ty[i * 8 + 4]
+            continue
+        }
+        if interned(ty[i * 8 + 1]) == "fn" {
+            i = i + 1 + ty[i * 8 + 3]
+            continue
+        }
+        if ty[i * 8 + 1] == old {
+            ty[i * 8 + 1] = fresh
         }
         i += 1
     }
@@ -1156,7 +1170,7 @@ def encode_sources(mem: Array[int, 3741696]) -> str {
 
 def load_file(path: str, src: str, base: int, depth: int, file: int,
               mut tk: Array[int, 1572864], mut tkf: Array[float, 262144],
-              mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+              mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
               mut flt: Array[float, 262144], mut cx: Ctx,
               mut mem: Array[int, 3741696], mut ld: Load) -> None {
     # D7: this file's first line number, and the path every diagnostic about it
@@ -1311,10 +1325,20 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
     # This runs after imports are loaded and before their spans are shifted.
     mut qt: int = ty0
     while qt < ty1 {
-        tn: int = ty[qt * 4 + 1]
+        if ty[qt * 8] == 0 {
+            # an argument record of a generic application: its base slot holds a
+            # type index, not a name handle
+            qt += 1
+            continue
+        }
+        mut step: int = 1
+        if ty[qt * 8] == 2 {
+            step = 1 + ty[qt * 8 + 4]
+        }
+        tn: int = ty[qt * 8 + 1]
         ts: str = interned(tn)
-        if ts == "fn" {
-            qt = qt + 1 + ty[qt * 4 + 3]
+        if ty[qt * 8] == 1 and ts == "fn" {
+            qt = qt + 1 + ty[qt * 8 + 3]
             continue
         }
         dot: int = find_in(ts, ".")
@@ -1339,7 +1363,7 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
                                 load_fail(path, nd_line(nd, imp),
                                           f"cannot access private type '{member}': it is not exported by the imported module")
                             }
-                            ty[qt * 4 + 1] = candt
+                            ty[qt * 8 + 1] = candt
                         }
                         imp = -1
                     }
@@ -1349,7 +1373,7 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
                 }
             }
         }
-        qt += 1
+        qt = qt + step
     }
 
     # `alias.Variant(...)` in a match pattern: the parser keeps the dotted
@@ -1554,7 +1578,7 @@ def main() -> None {
     mut tk: Array[int, 1572864]
     mut tkf: Array[float, 262144]
     mut nd: Array[int, 1310720]
-    mut ty: Array[int, 262144]
+    mut ty: Array[int, 1048576]
     mut flt: Array[float, 262144]
     mut cx: Ctx = Ctx(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0)
     # the arena is allocated here rather than inside each mode, because the
@@ -1618,6 +1642,7 @@ def main() -> None {
         mut fpool: Array[float, 1048576]
         mut bpool: Array[u8, 33554432]
         mut vm: VM = vm_new()
+        gen_expand(nd, ty, mem, diag, cx)
         resolve_module(nd, ty, mem, diag, vm)
         ck_module(nd, ty, mem, diag, vm)
         # the empty string is the directory argument `debug` fills in: `run` is
@@ -1645,6 +1670,7 @@ def main() -> None {
         mut fpool4: Array[float, 1048576]
         mut bpool4: Array[u8, 33554432]
         mut vm4: VM = vm_new()
+        gen_expand(nd, ty, mem, diag, cx)
         resolve_module(nd, ty, mem, diag, vm4)
         ck_module(nd, ty, mem, diag, vm4)
         # the exit event has to be a *function*, and this compiler cannot hand
@@ -1664,6 +1690,7 @@ def main() -> None {
     }
     if mode == "check" {
         mut vm3: VM = vm_new()
+        gen_expand(nd, ty, mem, diag, cx)
         resolve_module(nd, ty, mem, diag, vm3)
         ck_module(nd, ty, mem, diag, vm3)
         emit_str("ok")
@@ -1676,6 +1703,7 @@ def main() -> None {
         # printed as C
         pass
         mut vmL: VM = vm_new()
+        gen_expand(nd, ty, mem, diag, cx)
         resolve_module(nd, ty, mem, diag, vmL)
         ck_module(nd, ty, mem, diag, vmL)
         ll_emit_ir(nd, ty, flt, prog, path, mem, vmL)
@@ -1684,6 +1712,7 @@ def main() -> None {
     if mode == "build" {
         # The single native path: in-process LLVM IR -> object -> lld-link.
         mut vmD: VM = vm_new()
+        gen_expand(nd, ty, mem, diag, cx)
         resolve_module(nd, ty, mem, diag, vmD)
         ck_module(nd, ty, mem, diag, vmD)
         do_build_llvm(arg(0), path, "", nd, ty, flt, prog, mem, vmD)

@@ -1,0 +1,8 @@
+# A constraint must name a trait that is declared somewhere in the program.
+def identity[T: Missing](x: T) -> T {
+    return x
+}
+
+def main() -> None {
+    print(identity[int](1))
+}

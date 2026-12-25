@@ -1,0 +1,1831 @@
+# ---------------------------------------------------------------------------
+# compiler/src/generics.vel — type parameters, trait constraints, monomorphization.
+#
+# Vela's generics are *static*: a generic `def` / `struct` is a template, and
+# every use names its type arguments explicitly (`identity[int](x)`,
+# `Box[int]`).  Before the resolver runs, this pass rewrites the program into
+# ordinary monomorphic declarations:
+#
+#   * `def max[T: Ord](a: T, b: T) -> T` used as `max[int](1, 2)` becomes a new
+#     top-level function `max$int` whose parameter and result types are `int`;
+#   * `struct Box[T] { value: T }` used as `Box[int]` becomes a top-level struct
+#     `Box$int` whose field is `int`, with every method cloned against T=int;
+#   * inside a generic body `T.lt(a, b)` is the way polymorphic code names an
+#     operation its constraint requires: `T` is the type parameter and `Ord`
+#     (the bound on T) must declare `lt`; the call is rewritten to the concrete
+#     impl `impl Ord for int { def lt(...) }` when T becomes `int`.
+#
+# A `trait` is a named set of required method signatures over `Self`; an
+# `impl Trait for Type` block supplies concrete methods.  Instantiating a
+# template checks every bound: a type argument with no `impl` for a required
+# trait is a type error, not a runtime lookup.  There is no boxing, no erased
+# representation and no fixed set of instantiable types: the clone is built
+# from the template's own AST, so its fields, locals and operators are those of
+# the concrete type argument.
+#
+# What this slice deliberately does not do (documented in docs/GENERICS.zh-CN.md
+# and pinned by refusal tests): no type-argument inference (write them out),
+# no generic enums, no generic methods, no trait objects / dynamic dispatch, no
+# default method bodies and no generic `impl`s.
+#
+# Table layout is in state.vel (`MEM_GEN`, `MEM_IMP`, ...).  The node kinds this
+# pass adds are 47 tparam, 48 bound, 49 targ, 50 trait, 51 impl.
+# ---------------------------------------------------------------------------
+
+# --------------------------------------------------------------- table access
+
+def gen_templates(mem: Array[int, 3741696]) -> int {
+    return mem[MEM_GEN()]
+}
+
+def gen_tpl_decl(mem: Array[int, 3741696], i: int) -> int {
+    return mem[MEM_GEN() + 1 + i * 4]
+}
+
+def gen_tpl_kind(mem: Array[int, 3741696], i: int) -> int {
+    return mem[MEM_GEN() + 2 + i * 4]
+}
+
+def gen_tpl_name(mem: Array[int, 3741696], i: int) -> int {
+    return mem[MEM_GEN() + 3 + i * 4]
+}
+
+def gen_find_template(mem: Array[int, 3741696], name: int, kind: int) -> int {
+    mut i: int = 0
+    mut n: int = gen_templates(mem)
+    while i < n {
+        if gen_tpl_name(mem, i) == name and gen_tpl_kind(mem, i) == kind {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+def gen_any_template(mem: Array[int, 3741696], name: int) -> bool {
+    if gen_find_template(mem, name, 1) >= 0 {
+        return True
+    }
+    if gen_find_template(mem, name, 2) >= 0 {
+        return True
+    }
+    return False
+}
+
+def gen_add_template(mut mem: Array[int, 3741696], nd: Array[int, 1310720],
+                     d: int, kind: int, path: str) -> None {
+    name: int = nd[d * 10 + 1]
+    if gen_any_template(mem, name) {
+        fail(path, nd_line(nd, d),
+             f"{"duplicate generic declaration '"}{interned(name)}{"': a generic name must be unique in a program"}")
+    }
+    n: int = gen_templates(mem)
+    if n >= GEN_MAX() {
+        fail(path, nd_line(nd, d), "too many generic declarations")
+    }
+    mut tp: int = -1
+    if kind == 1 {
+        tp = nd[d * 10 + 9]
+    } else {
+        tp = nd[d * 10 + 4]
+    }
+    b: int = MEM_GEN() + 1 + n * 4
+    mem[b] = d
+    mem[b + 1] = kind
+    mem[b + 2] = name
+    mem[b + 3] = tp
+    mem[MEM_GEN()] = n + 1
+}
+
+def gen_trait_count(mem: Array[int, 3741696]) -> int {
+    return mem[MEM_TRT()]
+}
+
+def gen_trait_entry(mem: Array[int, 3741696], i: int, k: int) -> int {
+    return mem[MEM_TRT() + 1 + i * 3 + k]
+}
+
+def gen_trait_name(mem: Array[int, 3741696], i: int) -> int {
+    return gen_trait_entry(mem, i, 0)
+}
+
+def gen_trait_index(mem: Array[int, 3741696], name: int) -> int {
+    mut i: int = 0
+    mut n: int = gen_trait_count(mem)
+    while i < n {
+        if gen_trait_entry(mem, i, 0) == name {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+def gen_trait_method(mem: Array[int, 3741696], nd: Array[int, 1310720],
+                     ti: int, mname: int) -> int {
+    mut m: int = gen_trait_entry(mem, ti, 1)
+    while m > 0 {
+        if nd[m * 10 + 1] == mname {
+            return m
+        }
+        m = nd_nx(nd, m)
+    }
+    return -1
+}
+
+def gen_impl_exists(mem: Array[int, 3741696], trait: int, key: int) -> bool {
+    mut i: int = 0
+    mut n: int = mem[MEM_IMPL()]
+    while i < n {
+        b: int = MEM_IMPL() + 1 + i * 3
+        if mem[b] == trait and mem[b + 1] == key {
+            return True
+        }
+        i += 1
+    }
+    return False
+}
+
+def gen_add_impl_block(mut mem: Array[int, 3741696], trait: int, key: int,
+                       nmeth: int) -> None {
+    n: int = mem[MEM_IMPL()]
+    if n >= IMPL_MAX() {
+        panic("vela: compiler: too many impl blocks")
+    }
+    b: int = MEM_IMPL() + 1 + n * 3
+    mem[b] = trait
+    mem[b + 1] = key
+    mem[b + 2] = nmeth
+    mem[MEM_IMPL()] = n + 1
+}
+
+def gen_add_impl_method(mut mem: Array[int, 3741696], trait: int, key: int,
+                        mname: int, fnname: int) -> None {
+    n: int = mem[MEM_IMP()]
+    if n >= IMP_MAX() {
+        panic("vela: compiler: too many impl methods")
+    }
+    b: int = MEM_IMP() + 1 + n * 4
+    mem[b] = trait
+    mem[b + 1] = key
+    mem[b + 2] = mname
+    mem[b + 3] = fnname
+    mem[MEM_IMP()] = n + 1
+}
+
+# The generated function that implements `method` of `trait` for the concrete
+# type whose key is `key`, or -1.
+def gen_impl_lookup(mem: Array[int, 3741696], trait: int, key: int,
+                    mname: int) -> int {
+    mut i: int = 0
+    mut n: int = mem[MEM_IMP()]
+    while i < n {
+        b: int = MEM_IMP() + 1 + i * 4
+        if mem[b] == trait and mem[b + 1] == key and mem[b + 2] == mname {
+            return mem[b + 3]
+        }
+        i += 1
+    }
+    return -1
+}
+
+# ------------------------------------------------------------- monomorph memo
+
+# -2: not seen; -1: currently being cloned (a recursive mention of the same
+# instance); otherwise the clone's node index.
+def gen_memo_get(mem: Array[int, 3741696], key: int) -> int {
+    mut i: int = 0
+    mut n: int = mem[MEM_GINST()]
+    while i < n {
+        b: int = MEM_GINST() + 1 + i * 2
+        if mem[b] == key {
+            return mem[b + 1]
+        }
+        i += 1
+    }
+    return -2
+}
+
+def gen_memo_put(mut mem: Array[int, 3741696], key: int, clone: int) -> None {
+    mut i: int = 0
+    mut n: int = mem[MEM_GINST()]
+    mut b: int = 0
+    while i < n {
+        b = MEM_GINST() + 1 + i * 2
+        if mem[b] == key {
+            mem[b + 1] = clone
+            return
+        }
+        i += 1
+    }
+    if n >= GINST_MAX() {
+        panic("vela: compiler: too many generic instantiations")
+    }
+    b = MEM_GINST() + 1 + n * 2
+    mem[b] = key
+    mem[b + 1] = clone
+    mem[MEM_GINST()] = n + 1
+}
+
+# ------------------------------------------------------------------ mangles
+
+# Canonical spelling of a concrete type.  `int`, `Point$2` (module-renamed),
+# `Box$int` (an instance), `Array$int$4` (an array).  The same text is the
+# instance name of a generic declaration and the key `impl` lookup uses, so
+# there is exactly one spelling of a type in the whole pass.
+def gen_ty_key(ty: Array[int, 1048576], t: int) -> str {
+    if t < 0 {
+        return "?"
+    }
+    if ty[t * 8] == 2 {
+        mut s: str = interned(ty[t * 8 + 1])
+        mut n: int = ty[t * 8 + 4]
+        mut j: int = 0
+        while j < n {
+            s = f"{s}{"$"}{gen_ty_key(ty, ty_garg(ty, t, j))}"
+            j += 1
+        }
+        return s
+    }
+    base: str = interned(ty[t * 8 + 1])
+    e: int = ty[t * 8 + 2]
+    if e < 0 {
+        return base
+    }
+    if base == "fn" {
+        mut s: str = f"{"Fn$"}{gen_ty_key(ty, e)}"
+        mut n: int = ty[t * 8 + 3]
+        mut j: int = 0
+        while j < n {
+            s = f"{s}{"$"}{gen_ty_key(ty, ty_fparam(ty, t, j))}"
+            j += 1
+        }
+        return s
+    }
+    return f"{"Array$"}{gen_ty_key(ty, e)}{"$"}{ck_int_text(ty[t * 8 + 3])}"
+}
+
+# Like `gen_ty_key`, but the name `Self` is replaced by the concrete key of the
+# impl's target type.  Trait method signatures are compared to an impl method
+# through this: `def lt(a: Self, b: Self) -> bool` for `impl Ord for Point`
+# must read `(Point, Point) -> bool`.
+def gen_ty_key_self(ty: Array[int, 1048576], t: int, key: int) -> str {
+    if t < 0 {
+        return "?"
+    }
+    if ty[t * 8] == 2 {
+        mut s: str = interned(ty[t * 8 + 1])
+        mut n: int = ty[t * 8 + 4]
+        mut j: int = 0
+        while j < n {
+            s = f"{s}{"$"}{gen_ty_key_self(ty, ty_garg(ty, t, j), key)}"
+            j += 1
+        }
+        return s
+    }
+    base: str = interned(ty[t * 8 + 1])
+    e: int = ty[t * 8 + 2]
+    if e < 0 {
+        if base == "Self" {
+            return interned(key)
+        }
+        return base
+    }
+    if base == "fn" {
+        mut s: str = f"{"Fn$"}{gen_ty_key_self(ty, e, key)}"
+        mut n: int = ty[t * 8 + 3]
+        mut j: int = 0
+        while j < n {
+            s = f"{s}{"$"}{gen_ty_key_self(ty, ty_fparam(ty, t, j), key)}"
+            j += 1
+        }
+        return s
+    }
+    return f"{"Array$"}{gen_ty_key_self(ty, e, key)}{"$"}{ck_int_text(ty[t * 8 + 3])}"
+}
+
+# The mangled name of `name` instantiated at `argtys[0..n)`: `max$int`,
+# `Box$int`, `Pair$int$str`.
+def gen_inst_name(name: int, ty: Array[int, 1048576],
+                  argtys: Array[int, 16], n: int) -> int {
+    mut s: str = interned(name)
+    mut j: int = 0
+    while j < n {
+        s = f"{s}{"$"}{gen_ty_key(ty, argtys[j])}"
+        j += 1
+    }
+    return intern(s)
+}
+
+# ------------------------------------------------------------- chain helpers
+
+def gen_count_chain(nd: Array[int, 1310720], head: int) -> int {
+    mut n: int = 0
+    mut x: int = head
+    while x > 0 {
+        n += 1
+        x = nd_nx(nd, x)
+    }
+    return n
+}
+
+# Where a generic declaration keeps its tparam chain: word 9 of a `def` (the
+# body-count slot, which nothing reads) or word 4 of a `struct`.
+def gen_tpl_tp(nd: Array[int, 1310720], d: int) -> int {
+    if nd_kind(nd, d) == 2 {
+        return nd[d * 10 + 9]
+    }
+    return nd[d * 10 + 4]
+}
+
+def gen_param_index(pnames: Array[int, 16], np: int, name: int) -> int {
+    mut i: int = 0
+    while i < np {
+        if pnames[i] == name {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+# Append a finished clone to the end of the top-level chain and move the tail.
+def gen_append_top(mut nd: Array[int, 1310720],
+                   mut mem: Array[int, 3741696], n: int) -> None {
+    nd[n * 10 + 7] = -1
+    t: int = mem[MEM_GTOPK()]
+    if t < 0 {
+        nd[1] = n
+        mem[MEM_GTOPK()] = n
+    } else {
+        nd[t * 10 + 7] = n
+        mem[MEM_GTOPK()] = n
+    }
+    nd[2] = nd[2] + 1
+}
+
+# ------------------------------------------------------------- trait lookup
+
+# Which bound trait of type parameter `pname` declares `mname`?  The trait index
+# or -1.  Used for `T.lt(a, b)` in a generic body.
+def gen_bound_trait_with_method(nd: Array[int, 1310720],
+                                mem: Array[int, 3741696], tpl: int,
+                                pname: int, mname: int) -> int {
+    mut tp: int = gen_tpl_tp(nd, tpl)
+    while tp > 0 {
+        if nd[tp * 10 + 1] == pname {
+            mut b: int = nd[tp * 10 + 2]
+            while b > 0 {
+                tr: int = nd[b * 10 + 1]
+                ti: int = gen_trait_index(mem, tr)
+                if ti >= 0 {
+                    if gen_trait_method(mem, nd, ti, mname) >= 0 {
+                        return ti
+                    }
+                }
+                b = nd_nx(nd, b)
+            }
+            return -1
+        }
+        tp = nd_nx(nd, tp)
+    }
+    return -1
+}
+
+# -------------------------------------------------------------- bounds check
+
+def gen_check_bounds(nd: Array[int, 1310720], ty: Array[int, 1048576],
+                     mem: Array[int, 3741696], path: str, tpl: int,
+                     pnames: Array[int, 16], ptypes: Array[int, 16], np: int,
+                     line: int) -> None {
+    mut tp: int = gen_tpl_tp(nd, tpl)
+    mut i: int = 0
+    while tp > 0 and i < np {
+        mut b: int = nd[tp * 10 + 2]
+        while b > 0 {
+            tr: int = nd[b * 10 + 1]
+            ti: int = gen_trait_index(mem, tr)
+            if ti < 0 {
+                fail_kind(path, line, "type error",
+                          f"{"unknown trait '"}{interned(tr)}{"'; the constraints on type parameter '"}{interned(nd[tp * 10 + 1])}{"' must name declared traits"}")
+            }
+            key: int = intern(gen_ty_key(ty, ptypes[i]))
+            if not gen_impl_exists(mem, tr, key) {
+                fail_kind(path, line, "type error",
+                          f"{"type '"}{gen_ty_key(ty, ptypes[i])}{"' does not implement trait '"}{interned(tr)}{"', required by type parameter '"}{interned(nd[tp * 10 + 1])}{"'"}")
+            }
+            b = nd_nx(nd, b)
+        }
+        i += 1
+        tp = nd_nx(nd, tp)
+    }
+}
+
+# Every template's bounds must name real traits even if it is never used: an
+# unknown constraint is a mistake in the declaration itself.
+def gen_validate_templates(nd: Array[int, 1310720],
+                           mem: Array[int, 3741696], path: str) -> None {
+    mut i: int = 0
+    mut n: int = gen_templates(mem)
+    while i < n {
+        tpl: int = gen_tpl_decl(mem, i)
+        mut tp: int = gen_tpl_tp(nd, tpl)
+        while tp > 0 {
+            mut b: int = nd[tp * 10 + 2]
+            while b > 0 {
+                tr: int = nd[b * 10 + 1]
+                if gen_trait_index(mem, tr) < 0 {
+                    fail_kind(path, nd_line(nd, tp), "type error",
+                              f"{"unknown trait '"}{interned(tr)}{"' in the constraint list of type parameter '"}{interned(nd[tp * 10 + 1])}{"'"}")
+                }
+                b = nd_nx(nd, b)
+            }
+            tp = nd_nx(nd, tp)
+        }
+        i += 1
+    }
+}
+
+# -------------------------------------------------------- type substitution
+
+def gen_new_named(ty: Array[int, 1048576], mut cx: Ctx, name: int,
+                  line: int) -> int {
+    return ty_add(ty, cx, name, -1, -1, line)
+}
+
+# Substitute type parameters and canonicalize generic applications.
+#
+# `tpl` is the template whose tparam chain names `pnames[0..np)`, and
+# `ptypes[j]` is what type parameter `pnames[j]` becomes.  The concrete
+# `argtys` of an instance may themselves be application types (`Box[int]`), so
+# this recurses and *instantiates* any generic struct it meets: a substituted
+# `Inner[T]` becomes the named type `Inner$int`, and `Inner$int` is cloned
+# before the surrounding clone is appended, which keeps a dependency ahead of
+# its user for the resolver.
+def gen_subst_type(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                   mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
+                   t: int, pnames: Array[int, 16], ptypes: Array[int, 16],
+                   np: int, tpl: int, line: int) -> int {
+    if t < 0 {
+        return -1
+    }
+    if ty[t * 8] == 2 {
+        base: int = ty[t * 8 + 1]
+        na: int = ty[t * 8 + 4]
+        if na > 16 {
+            fail_kind(path, line, "type error", "a generic type application takes at most sixteen type arguments")
+        }
+        mut cargs: Array[int, 16]
+        mut j: int = 0
+        while j < na {
+            cargs[j] = gen_subst_type(nd, ty, mem, path, cx, ty_garg(ty, t, j),
+                                      pnames, ptypes, np, tpl, line)
+            j += 1
+        }
+        sti: int = gen_find_template(mem, base, 2)
+        if sti < 0 {
+            fail_kind(path, line, "type error",
+                      f"{"type '"}{interned(base)}{"' is not generic, so it does not take type arguments"}")
+        }
+        key: int = gen_inst_struct(nd, ty, mem, path, cx, sti, cargs, na, line)
+        return gen_new_named(ty, cx, key, line)
+    }
+    if ty[t * 8] != 1 {
+        return t
+    }
+    base: int = ty[t * 8 + 1]
+    pi: int = gen_param_index(pnames, np, base)
+    if pi >= 0 {
+        return ptypes[pi]
+    }
+    e: int = ty[t * 8 + 2]
+    if e < 0 {
+        if gen_find_template(mem, base, 2) >= 0 {
+            fail_kind(path, line, "type error",
+                      f"{"generic type '"}{interned(base)}{"' needs type arguments: write "}{interned(base)}{"["}{"..."}{"]"}")
+        }
+        return t
+    }
+    mut ne: int = e
+    if ty_is_fn(ty, t) {
+        ne = gen_subst_type(nd, ty, mem, path, cx, e, pnames, ptypes, np,
+                            tpl, line)
+        mut arity: int = ty[t * 8 + 3]
+        mut changed: bool = ne != e
+        mut pargs: Array[int, 16]
+        mut j: int = 0
+        while j < arity and j < 16 {
+            p: int = ty_fparam(ty, t, j)
+            q: int = gen_subst_type(nd, ty, mem, path, cx, p, pnames, ptypes,
+                                    np, tpl, line)
+            pargs[j] = q
+            if q != p {
+                changed = True
+            }
+            j += 1
+        }
+        if not changed {
+            return t
+        }
+        r: int = ty_add(ty, cx, ty[t * 8 + 1], ne, arity, line)
+        j = 0
+        while j < arity and j < 16 {
+            ty_add(ty, cx, pargs[j], -1, -1, line)
+            j += 1
+        }
+        return r
+    }
+    ne = gen_subst_type(nd, ty, mem, path, cx, e, pnames, ptypes, np, tpl, line)
+    if ne == e {
+        return t
+    }
+    return ty_add(ty, cx, ty[t * 8 + 1], ne, ty[t * 8 + 3], line)
+}
+
+# ------------------------------------------------------ instantiate structs
+
+def gen_fill_params(nd: Array[int, 1310720], tpl: int,
+                    argtys: Array[int, 16], n: int,
+                    mut pnames: Array[int, 16],
+                    mut ptypes: Array[int, 16]) -> None {
+    mut tp: int = gen_tpl_tp(nd, tpl)
+    mut i: int = 0
+    while tp > 0 and i < n {
+        pnames[i] = nd[tp * 10 + 1]
+        ptypes[i] = argtys[i]
+        i += 1
+        tp = nd_nx(nd, tp)
+    }
+}
+
+def gen_clone_field(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                    mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
+                    f: int, tpl: int, pnames: Array[int, 16],
+                    ptypes: Array[int, 16], np: int) -> int {
+    line: int = nd_line(nd, f)
+    k: int = nd_kind(nd, f)
+    n: int = new_node(nd, cx, k, line)
+    if k == 5 {
+        nd[n * 10 + 1] = nd[f * 10 + 1]
+    } else {
+        nd[n * 10 + 1] = gen_clone_expr(nd, ty, mem, path, cx, nd[f * 10 + 1],
+                                        tpl, pnames, ptypes, np)
+        nd[n * 10 + 2] = -1
+    }
+    nd[n * 10 + 3] = gen_subst_type(nd, ty, mem, path, cx, nd[f * 10 + 3],
+                                    pnames, ptypes, np, tpl, line)
+    nd[n * 10 + 6] = nd[f * 10 + 6]
+    return n
+}
+
+def gen_clone_param(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                    mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
+                    p: int, tpl: int, pnames: Array[int, 16],
+                    ptypes: Array[int, 16], np: int) -> int {
+    n: int = new_node(nd, cx, 3, nd_line(nd, p))
+    nd[n * 10 + 1] = nd[p * 10 + 1]
+    nd[n * 10 + 2] = gen_subst_type(nd, ty, mem, path, cx, nd[p * 10 + 2],
+                                    pnames, ptypes, np, tpl, nd_line(nd, p))
+    nd[n * 10 + 6] = nd[p * 10 + 6]
+    return n
+}
+
+# Clone a `def` (the body of a generic function, or one method of a generic
+# struct) under the substitution pnames[j] -> ptypes[j].
+def gen_clone_def(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                  mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
+                  d: int, tpl: int, pnames: Array[int, 16],
+                  ptypes: Array[int, 16], np: int, newname: int) -> int {
+    line: int = nd_line(nd, d)
+    n: int = new_node(nd, cx, 2, line)
+    nd[n * 10 + 1] = newname
+    nd[n * 10 + 2] = gen_subst_type(nd, ty, mem, path, cx, nd[d * 10 + 2],
+                                    pnames, ptypes, np, tpl, line)
+    mut ph: int = -1
+    mut pt: int = -1
+    mut pc: int = 0
+    mut p: int = nd[d * 10 + 3]
+    while p > 0 {
+        c: int = gen_clone_param(nd, ty, mem, path, cx, p, tpl, pnames, ptypes, np)
+        if ph < 0 {
+            ph = c
+        } else {
+            nd[pt * 10 + 7] = c
+        }
+        pt = c
+        pc += 1
+        p = nd_nx(nd, p)
+    }
+    nd[n * 10 + 3] = ph
+    nd[n * 10 + 4] = pc
+    mut fl: int = nd[d * 10 + 6]
+    if (fl & FLAG_GENERIC()) != 0 {
+        fl = fl - FLAG_GENERIC()
+    }
+    nd[n * 10 + 6] = fl
+    mut nb: int = -1
+    if nd[d * 10 + 8] >= 0 {
+        nb = gen_clone_body(nd, ty, mem, path, cx, nd[d * 10 + 8], tpl,
+                            pnames, ptypes, np)
+        gen_fix_returns_chain(nd, nb, nd[d * 10 + 8], nb)
+    }
+    nd[n * 10 + 8] = nb
+    nd[n * 10 + 9] = -1
+    return n
+}
+
+def gen_clone_struct(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                     mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
+                     ti: int, key: int, pnames: Array[int, 16],
+                     ptypes: Array[int, 16], np: int) -> int {
+    tpl: int = gen_tpl_decl(mem, ti)
+    line: int = nd_line(nd, tpl)
+    c: int = new_node(nd, cx, 4, line)
+    nd[c * 10 + 1] = key
+    nd[c * 10 + 2] = -1
+    nd[c * 10 + 3] = 0
+    nd[c * 10 + 4] = -1
+    nd[c * 10 + 6] = nd[tpl * 10 + 6] - FLAG_GENERIC()
+    mut head: int = -1
+    mut tail: int = -1
+    mut cnt: int = 0
+    mut m: int = nd[tpl * 10 + 2]
+    while m > 0 {
+        nxt: int = nd_nx(nd, m)
+        ck: int = nd_kind(nd, m)
+        mut nc: int = -1
+        if ck == 5 or ck == 6 {
+            nc = gen_clone_field(nd, ty, mem, path, cx, m, tpl, pnames, ptypes, np)
+        } else if ck == 2 {
+            if (nd[m * 10 + 6] & FLAG_GENERIC()) != 0 {
+                fail(path, nd_line(nd, m),
+                     "generic methods are not supported in this slice: put the type parameter on the struct and write self: Box[T]")
+            }
+            nc = gen_clone_def(nd, ty, mem, path, cx, m, tpl, pnames, ptypes,
+                               np, nd[m * 10 + 1])
+        } else {
+            fail(path, nd_line(nd, m), "a struct body may hold fields and methods only")
+        }
+        if nc >= 0 {
+            if head < 0 {
+                head = nc
+            } else {
+                nd[tail * 10 + 7] = nc
+            }
+            tail = nc
+            cnt += 1
+        }
+        m = nxt
+    }
+    nd[c * 10 + 2] = head
+    nd[c * 10 + 3] = cnt
+    gen_append_top(nd, mem, c)
+    return c
+}
+
+# Instantiate generic struct `ti` at `argtys[0..n)`.  Returns the interned name
+# handle of the clone (`Box$int`), which is also the type key.
+#
+# A clone belongs to the same module its template was declared in: privacy is
+# decided by comparing the access site's file with the declaring file, and the
+# loader's declaration table is what answers "which file declared this name".
+# The clone's mangled name is not in that table until it is recorded here, so
+# without this row every `Box[int](...)` would look like a constructor called
+# from outside the struct's module and be refused for "private fields".
+def gen_record_clone(mut mem: Array[int, 3741696], ti: int, key: int,
+                     kind: int) -> None {
+    mut own: int = decl_owner(mem, gen_tpl_name(mem, ti))
+    if own < 0 {
+        own = 0
+    }
+    decl_record(mem, key, own, kind, 0)
+}
+
+def gen_inst_struct(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                    mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
+                    ti: int, argtys: Array[int, 16], n: int,
+                    line: int) -> int {
+    tpl: int = gen_tpl_decl(mem, ti)
+    name: int = gen_tpl_name(mem, ti)
+    key: int = gen_inst_name(name, ty, argtys, n)
+    got: int = gen_memo_get(mem, key)
+    if got != -2 {
+        return key
+    }
+    if n > 16 {
+        fail_kind(path, line, "type error", "a generic type application takes at most sixteen type arguments")
+    }
+    want: int = gen_count_chain(nd, gen_tpl_tp(nd, tpl))
+    if n != want {
+        fail_kind(path, line, "type error",
+                  f"{"generic type '"}{interned(name)}{"' takes "}{ck_int_text(want)}{" type argument(s), not "}{ck_int_text(n)}")
+    }
+    mut pnames: Array[int, 16]
+    mut ptypes: Array[int, 16]
+    gen_fill_params(nd, tpl, argtys, n, pnames, ptypes)
+    gen_check_bounds(nd, ty, mem, path, tpl, pnames, ptypes, n, line)
+    gen_memo_put(mem, key, -1)
+    clone: int = gen_clone_struct(nd, ty, mem, path, cx, ti, key, pnames, ptypes, n)
+    gen_memo_put(mem, key, clone)
+    gen_record_clone(mem, ti, key, 4)
+    return key
+}
+
+# Instantiate generic function `ti` at `argtys[0..n)`.  Returns its clone name.
+def gen_inst_function(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                      mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
+                      ti: int, argtys: Array[int, 16], n: int,
+                      line: int) -> int {
+    tpl: int = gen_tpl_decl(mem, ti)
+    name: int = gen_tpl_name(mem, ti)
+    key: int = gen_inst_name(name, ty, argtys, n)
+    got: int = gen_memo_get(mem, key)
+    if got != -2 {
+        return key
+    }
+    if n > 16 {
+        fail_kind(path, line, "type error", "a generic function takes at most sixteen type arguments")
+    }
+    want: int = gen_count_chain(nd, gen_tpl_tp(nd, tpl))
+    if n != want {
+        fail_kind(path, line, "type error",
+                  f"{"generic function '"}{interned(name)}{"' takes "}{ck_int_text(want)}{" type argument(s), not "}{ck_int_text(n)}")
+    }
+    mut pnames: Array[int, 16]
+    mut ptypes: Array[int, 16]
+    gen_fill_params(nd, tpl, argtys, n, pnames, ptypes)
+    gen_check_bounds(nd, ty, mem, path, tpl, pnames, ptypes, n, line)
+    gen_memo_put(mem, key, -1)
+    clone: int = gen_clone_def(nd, ty, mem, path, cx, tpl, tpl, pnames, ptypes, n, key)
+    gen_memo_put(mem, key, clone)
+    gen_append_top(nd, mem, clone)
+    gen_record_clone(mem, ti, key, 2)
+    return key
+}
+
+# --------------------------------------------------------- cloning exprs
+
+def gen_clone_leaf(mut nd: Array[int, 1310720], mut cx: Ctx, e: int) -> int {
+    k: int = nd_kind(nd, e)
+    n: int = new_node(nd, cx, k, nd_line(nd, e))
+    nd[n * 10 + 1] = nd[e * 10 + 1]
+    nd[n * 10 + 2] = nd[e * 10 + 2]
+    nd[n * 10 + 3] = nd[e * 10 + 3]
+    nd[n * 10 + 4] = nd[e * 10 + 4]
+    nd[n * 10 + 6] = nd[e * 10 + 6]
+    return n
+}
+
+def gen_clone_expr_chain(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                         mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
+                         first: int, tpl: int, pnames: Array[int, 16],
+                         ptypes: Array[int, 16], np: int) -> int {
+    mut head: int = -1
+    mut tail: int = -1
+    mut e: int = first
+    while e > 0 {
+        c: int = gen_clone_expr(nd, ty, mem, path, cx, e, tpl, pnames, ptypes, np)
+        if c >= 0 {
+            if head < 0 {
+                head = c
+            } else {
+                nd[tail * 10 + 7] = c
+            }
+            tail = c
+        }
+        e = nd_nx(nd, e)
+    }
+    return head
+}
+
+# Clone the binding-name chain of a match arm (kind-25 leaf names).
+def gen_clone_names(mut nd: Array[int, 1310720], mut cx: Ctx, first: int) -> int {
+    mut head: int = -1
+    mut tail: int = -1
+    mut b: int = first
+    while b > 0 {
+        nb: int = new_node(nd, cx, 25, nd_line(nd, b))
+        nd[nb * 10 + 1] = nd[b * 10 + 1]
+        if head < 0 {
+            head = nb
+        } else {
+            nd[tail * 10 + 7] = nb
+        }
+        tail = nb
+        b = nd_nx(nd, b)
+    }
+    return head
+}
+
+# Clone one expression, substituting type parameters.  `T.lt(a, b)` in a
+# generic body is the static dispatch form: T must be one of `pnames` and `lt`
+# must be declared by one of T's bound traits, and the call becomes a plain
+# call to the concrete impl's function for `ptypes[that parameter]`.
+def gen_clone_expr(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                   mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
+                   e: int, tpl: int, pnames: Array[int, 16],
+                   ptypes: Array[int, 16], np: int) -> int {
+    if e <= 0 {
+        return e
+    }
+    k: int = nd_kind(nd, e)
+    line: int = nd_line(nd, e)
+    mut nc: int = -1
+    mut newargs: int = -1
+    if k == 26 {
+        callee: int = nd[e * 10 + 1]
+        targs: int = nd[e * 10 + 4]
+        if targs >= 0 {
+            if nd_kind(nd, callee) != 25 {
+                fail_kind(path, line, "type error",
+                          "explicit type arguments on a method call are not supported: call a generic function by name")
+            }
+            h: int = nd[callee * 10 + 1]
+            mut cargs: Array[int, 16]
+            mut nn: int = 0
+            mut ta: int = targs
+            while ta > 0 {
+                if nn >= 16 {
+                    fail_kind(path, line, "type error", "a generic call takes at most sixteen type arguments")
+                }
+                cargs[nn] = gen_subst_type(nd, ty, mem, path, cx, nd[ta * 10 + 1],
+                                           pnames, ptypes, np, tpl, line)
+                nn += 1
+                ta = nd_nx(nd, ta)
+            }
+            mut newname: int = -1
+            fti: int = gen_find_template(mem, h, 1)
+            if fti >= 0 {
+                newname = gen_inst_function(nd, ty, mem, path, cx, fti, cargs, nn, line)
+            } else {
+                sti: int = gen_find_template(mem, h, 2)
+                if sti >= 0 {
+                    newname = gen_inst_struct(nd, ty, mem, path, cx, sti, cargs, nn, line)
+                } else {
+                    fail_kind(path, line, "type error",
+                              f"{"'"}{interned(h)}{"' is not a generic function or type, so it does not take type arguments"}")
+                }
+            }
+            newargs = gen_clone_expr_chain(nd, ty, mem, path, cx, nd[e * 10 + 2],
+                                                tpl, pnames, ptypes, np)
+            nc = new_node(nd, cx, 26, line)
+            cn: int = new_node(nd, cx, 25, nd_line(nd, callee))
+            nd[cn * 10 + 1] = newname
+            nd[nc * 10 + 1] = cn
+            nd[nc * 10 + 2] = newargs
+            nd[nc * 10 + 3] = nd[e * 10 + 3]
+            nd[nc * 10 + 4] = -1
+            return nc
+        }
+        if nd_kind(nd, callee) == 32 {
+            base: int = nd[callee * 10 + 1]
+            if nd_kind(nd, base) == 25 {
+                bn: int = nd[base * 10 + 1]
+                pn: int = gen_param_index(pnames, np, bn)
+                if pn >= 0 {
+                    mname: int = nd[callee * 10 + 2]
+                    ti: int = gen_bound_trait_with_method(nd, mem, tpl, bn, mname)
+                    if ti < 0 {
+                        fail_kind(path, line, "type error",
+                                  f"{"type parameter '"}{interned(bn)}{"' has no trait bound declaring method '"}{interned(mname)}{"': add the trait to the type parameter list"}")
+                    }
+                    ckey: int = intern(gen_ty_key(ty, ptypes[pn]))
+                    fnh: int = gen_impl_lookup(mem, gen_trait_name(mem, ti), ckey, mname)
+                    if fnh < 0 {
+                        fail_kind(path, line, "type error",
+                                  f"{"type '"}{gen_ty_key(ty, ptypes[pn])}{"' has no implementation of trait '"}{interned(gen_trait_name(mem, ti))}{"' for method '"}{interned(mname)}{"'"}")
+                    }
+                    newargs = gen_clone_expr_chain(nd, ty, mem, path, cx, nd[e * 10 + 2],
+                                                        tpl, pnames, ptypes, np)
+                    nc = new_node(nd, cx, 26, line)
+                    cn: int = new_node(nd, cx, 25, nd_line(nd, callee))
+                    nd[cn * 10 + 1] = fnh
+                    nd[nc * 10 + 1] = cn
+                    nd[nc * 10 + 2] = newargs
+                    nd[nc * 10 + 3] = nd[e * 10 + 3]
+                    nd[nc * 10 + 4] = -1
+                    return nc
+                }
+            }
+        }
+        if nd_kind(nd, callee) == 25 {
+            hh: int = nd[callee * 10 + 1]
+            if gen_any_template(mem, hh) {
+                fail_kind(path, line, "type error",
+                          f"{"generic '"}{interned(hh)}{"' needs explicit type arguments: write "}{interned(hh)}{"[...](...)"}")
+            }
+        }
+        cc: int = gen_clone_expr(nd, ty, mem, path, cx, callee, tpl, pnames, ptypes, np)
+        newargs = gen_clone_expr_chain(nd, ty, mem, path, cx, nd[e * 10 + 2],
+                                       tpl, pnames, ptypes, np)
+        nc = new_node(nd, cx, 26, line)
+        nd[nc * 10 + 1] = cc
+        nd[nc * 10 + 2] = newargs
+        nd[nc * 10 + 3] = nd[e * 10 + 3]
+        nd[nc * 10 + 4] = -1
+        return nc
+    }
+    if k == 27 or k == 29 or k == 30 {
+        nc = new_node(nd, cx, k, line)
+        nd[nc * 10 + 1] = nd[e * 10 + 1]
+        nd[nc * 10 + 2] = gen_clone_expr(nd, ty, mem, path, cx, nd[e * 10 + 2], tpl, pnames, ptypes, np)
+        nd[nc * 10 + 3] = gen_clone_expr(nd, ty, mem, path, cx, nd[e * 10 + 3], tpl, pnames, ptypes, np)
+        return nc
+    }
+    if k == 28 {
+        nc = new_node(nd, cx, 28, line)
+        nd[nc * 10 + 1] = nd[e * 10 + 1]
+        nd[nc * 10 + 2] = gen_clone_expr(nd, ty, mem, path, cx, nd[e * 10 + 2], tpl, pnames, ptypes, np)
+        return nc
+    }
+    if k == 31 {
+        nc = new_node(nd, cx, 31, line)
+        nd[nc * 10 + 1] = gen_clone_expr(nd, ty, mem, path, cx, nd[e * 10 + 1], tpl, pnames, ptypes, np)
+        nd[nc * 10 + 2] = gen_clone_expr(nd, ty, mem, path, cx, nd[e * 10 + 2], tpl, pnames, ptypes, np)
+        return nc
+    }
+    if k == 32 {
+        nc = new_node(nd, cx, 32, line)
+        nd[nc * 10 + 1] = gen_clone_expr(nd, ty, mem, path, cx, nd[e * 10 + 1], tpl, pnames, ptypes, np)
+        nd[nc * 10 + 2] = nd[e * 10 + 2]
+        return nc
+    }
+    if k == 33 {
+        nc = new_node(nd, cx, 33, line)
+        nd[nc * 10 + 1] = gen_clone_expr_chain(nd, ty, mem, path, cx, nd[e * 10 + 1], tpl, pnames, ptypes, np)
+        nd[nc * 10 + 2] = nd[e * 10 + 2]
+        return nc
+    }
+    if k == 34 {
+        nc = new_node(nd, cx, 34, line)
+        nd[nc * 10 + 1] = gen_clone_expr(nd, ty, mem, path, cx, nd[e * 10 + 1], tpl, pnames, ptypes, np)
+        lo: int = nd[e * 10 + 2]
+        hi: int = nd[e * 10 + 3]
+        if lo >= 0 {
+            nd[nc * 10 + 2] = gen_clone_expr(nd, ty, mem, path, cx, lo, tpl, pnames, ptypes, np)
+        } else {
+            nd[nc * 10 + 2] = lo
+        }
+        if hi >= 0 {
+            nd[nc * 10 + 3] = gen_clone_expr(nd, ty, mem, path, cx, hi, tpl, pnames, ptypes, np)
+        } else {
+            nd[nc * 10 + 3] = hi
+        }
+        return nc
+    }
+    if k == 44 {
+        nc = new_node(nd, cx, 44, line)
+        nd[nc * 10 + 1] = gen_clone_expr(nd, ty, mem, path, cx, nd[e * 10 + 1], tpl, pnames, ptypes, np)
+        return nc
+    }
+    if k == 20 or k == 21 or k == 22 or k == 23 or k == 24 or k == 25 {
+        return gen_clone_leaf(nd, cx, e)
+    }
+    fail_kind(path, line, "type error",
+              f"{"this expression (node kind "}{ck_int_text(k)}{") is not supported inside a generic body yet"}")
+    return -1
+}
+
+# --------------------------------------------------------- cloning stmts
+
+def gen_clone_stmt(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                   mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
+                   s: int, tpl: int, pnames: Array[int, 16],
+                   ptypes: Array[int, 16], np: int) -> int {
+    k: int = nd_kind(nd, s)
+    line: int = nd_line(nd, s)
+    mut n: int = -1
+    if k == 6 {
+        n = new_node(nd, cx, 6, line)
+        nd[n * 10 + 1] = gen_clone_expr(nd, ty, mem, path, cx, nd[s * 10 + 1], tpl, pnames, ptypes, np)
+        v: int = nd[s * 10 + 2]
+        if v > 0 {
+            nd[n * 10 + 2] = gen_clone_expr(nd, ty, mem, path, cx, v, tpl, pnames, ptypes, np)
+        } else {
+            nd[n * 10 + 2] = v
+        }
+        dt: int = nd[s * 10 + 3]
+        if dt >= 0 {
+            nd[n * 10 + 3] = gen_subst_type(nd, ty, mem, path, cx, dt, pnames, ptypes, np, tpl, line)
+        } else {
+            nd[n * 10 + 3] = -1
+        }
+        nd[n * 10 + 6] = nd[s * 10 + 6]
+        return n
+    }
+    if k == 7 {
+        n = new_node(nd, cx, 7, line)
+        nd[n * 10 + 1] = gen_clone_expr(nd, ty, mem, path, cx, nd[s * 10 + 1], tpl, pnames, ptypes, np)
+        nd[n * 10 + 2] = gen_clone_expr(nd, ty, mem, path, cx, nd[s * 10 + 2], tpl, pnames, ptypes, np)
+        nd[n * 10 + 3] = nd[s * 10 + 3]
+        return n
+    }
+    if k == 8 {
+        n = new_node(nd, cx, 8, line)
+        nd[n * 10 + 1] = gen_clone_expr(nd, ty, mem, path, cx, nd[s * 10 + 1], tpl, pnames, ptypes, np)
+        return n
+    }
+    if k == 9 {
+        n = new_node(nd, cx, 9, line)
+        mut v: int = nd[s * 10 + 1]
+        if v > 0 {
+            nd[n * 10 + 1] = gen_clone_expr(nd, ty, mem, path, cx, v, tpl, pnames, ptypes, np)
+        } else {
+            nd[n * 10 + 1] = v
+        }
+        # A return node carries the flattened defer / errdefer statement chains
+        # in words 8 and 9.  The resolver only walks those statements through
+        # the copy appended at the end of the body (and, for errdefer, through
+        # the marker's block), so the cloned return must point at the *cloned*
+        # copies of exactly those statements -- not at separately cloned
+        # duplicates nobody resolves.  `gen_fix_returns` repairs the pointers
+        # after the whole body has been cloned; until then the original chain
+        # heads ride in words 2 and 3 (unused on a return node).
+        nd[n * 10 + 2] = nd[s * 10 + 8]
+        nd[n * 10 + 3] = nd[s * 10 + 9]
+        nd[n * 10 + 8] = -1
+        nd[n * 10 + 9] = -1
+        return n
+    }
+    if k == 10 {
+        n = new_node(nd, cx, 10, line)
+        nd[n * 10 + 1] = gen_clone_expr(nd, ty, mem, path, cx, nd[s * 10 + 1], tpl, pnames, ptypes, np)
+        nd[n * 10 + 2] = gen_clone_body(nd, ty, mem, path, cx, nd[s * 10 + 2], tpl, pnames, ptypes, np)
+        nd[n * 10 + 3] = nd[s * 10 + 3]
+        e: int = nd[s * 10 + 4]
+        ec: int = nd[s * 10 + 8]
+        if ec > 0 {
+            if nd_kind(nd, e) == 10 {
+                nd[n * 10 + 4] = gen_clone_stmt(nd, ty, mem, path, cx, e, tpl, pnames, ptypes, np)
+            } else {
+                nd[n * 10 + 4] = gen_clone_body(nd, ty, mem, path, cx, e, tpl, pnames, ptypes, np)
+            }
+            nd[n * 10 + 8] = ec
+        } else {
+            nd[n * 10 + 4] = -1
+            nd[n * 10 + 8] = 0
+        }
+        return n
+    }
+    if k == 11 {
+        n = new_node(nd, cx, 11, line)
+        nd[n * 10 + 1] = gen_clone_expr(nd, ty, mem, path, cx, nd[s * 10 + 1], tpl, pnames, ptypes, np)
+        nd[n * 10 + 2] = gen_clone_body(nd, ty, mem, path, cx, nd[s * 10 + 2], tpl, pnames, ptypes, np)
+        nd[n * 10 + 3] = nd[s * 10 + 3]
+        return n
+    }
+    if k == 12 {
+        n = new_node(nd, cx, 12, line)
+        nd[n * 10 + 1] = nd[s * 10 + 1]
+        nd[n * 10 + 2] = gen_clone_expr(nd, ty, mem, path, cx, nd[s * 10 + 2], tpl, pnames, ptypes, np)
+        nd[n * 10 + 3] = gen_clone_expr(nd, ty, mem, path, cx, nd[s * 10 + 3], tpl, pnames, ptypes, np)
+        st: int = nd[s * 10 + 4]
+        if st > 0 {
+            nd[n * 10 + 4] = gen_clone_expr(nd, ty, mem, path, cx, st, tpl, pnames, ptypes, np)
+        } else {
+            nd[n * 10 + 4] = st
+        }
+        nd[n * 10 + 8] = gen_clone_body(nd, ty, mem, path, cx, nd[s * 10 + 8], tpl, pnames, ptypes, np)
+        nd[n * 10 + 9] = nd[s * 10 + 9]
+        return n
+    }
+    if k == 13 or k == 14 or k == 15 {
+        return new_node(nd, cx, k, line)
+    }
+    if k == 37 {
+        n = new_node(nd, cx, 37, line)
+        nd[n * 10 + 1] = gen_clone_expr(nd, ty, mem, path, cx, nd[s * 10 + 1], tpl, pnames, ptypes, np)
+        mut ah: int = -1
+        mut at: int = -1
+        mut a: int = nd[s * 10 + 2]
+        while a > 0 {
+            na: int = new_node(nd, cx, 38, nd_line(nd, a))
+            nd[na * 10 + 1] = nd[a * 10 + 1]
+            nd[na * 10 + 2] = gen_clone_names(nd, cx, nd[a * 10 + 2])
+            nd[na * 10 + 3] = nd[a * 10 + 3]
+            nd[na * 10 + 4] = gen_clone_body(nd, ty, mem, path, cx, nd[a * 10 + 4], tpl, pnames, ptypes, np)
+            nd[na * 10 + 8] = nd[a * 10 + 8]
+            if ah < 0 {
+                ah = na
+            } else {
+                nd[at * 10 + 7] = na
+            }
+            at = na
+            a = nd_nx(nd, a)
+        }
+        nd[n * 10 + 2] = ah
+        nd[n * 10 + 3] = nd[s * 10 + 3]
+        return n
+    }
+    if k == 43 {
+        n = new_node(nd, cx, 43, line)
+        nd[n * 10 + 1] = gen_clone_body(nd, ty, mem, path, cx, nd[s * 10 + 1], tpl, pnames, ptypes, np)
+        nd[n * 10 + 2] = nd[s * 10 + 2]
+        return n
+    }
+    if k == 42 {
+        n = new_node(nd, cx, 42, line)
+        nd[n * 10 + 1] = gen_clone_body(nd, ty, mem, path, cx, nd[s * 10 + 1], tpl, pnames, ptypes, np)
+        nd[n * 10 + 2] = nd[s * 10 + 2]
+        nd[n * 10 + 3] = nd[s * 10 + 3]
+        return n
+    }
+    if k == 46 {
+        n = new_node(nd, cx, 46, line)
+        nd[n * 10 + 1] = gen_clone_names(nd, cx, nd[s * 10 + 1])
+        nd[n * 10 + 2] = gen_clone_expr(nd, ty, mem, path, cx, nd[s * 10 + 2], tpl, pnames, ptypes, np)
+        nd[n * 10 + 3] = nd[s * 10 + 3]
+        return n
+    }
+    if k == 2 {
+        fail_kind(path, line, "type error", "nested functions are not supported inside a generic body")
+    }
+    fail_kind(path, line, "type error",
+              f"{"this statement (node kind "}{ck_int_text(k)}{") is not supported inside a generic body yet"}")
+    return -1
+}
+
+def gen_clone_body(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                   mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
+                   first: int, tpl: int, pnames: Array[int, 16],
+                   ptypes: Array[int, 16], np: int) -> int {
+    mut head: int = -1
+    mut tail: int = -1
+    mut s: int = first
+    while s > 0 {
+        c: int = gen_clone_stmt(nd, ty, mem, path, cx, s, tpl, pnames, ptypes, np)
+        if c >= 0 {
+            if head < 0 {
+                head = c
+            } else {
+                nd[tail * 10 + 7] = c
+            }
+            tail = c
+        }
+        s = nd_nx(nd, s)
+    }
+    return head
+}
+
+# ------------------------------------------------- return defer-chain fixup
+#
+# A template's `return` carries the defer/errdefer cleanup chains in words 8/9,
+# and the cleanup statements themselves are also part of the body chain (the
+# normal defer) or of the errdefer marker's block.  A clone must point its
+# returns at the cloned copies of *those* statements -- the ones the resolver
+# will walk -- so `gen_clone_stmt` parks the original chain heads in words 2/3
+# and the helpers below translate them once the cloned body exists.
+
+def gen_body_pos(nd: Array[int, 1310720], head: int, target: int) -> int {
+    mut i: int = 0
+    mut s: int = head
+    while s > 0 {
+        if s == target {
+            return i
+        }
+        s = nd_nx(nd, s)
+        i += 1
+    }
+    return -1
+}
+
+def gen_body_at(nd: Array[int, 1310720], head: int, idx: int) -> int {
+    mut i: int = 0
+    mut s: int = head
+    while s > 0 {
+        if i == idx {
+            return s
+        }
+        s = nd_nx(nd, s)
+        i += 1
+    }
+    return -1
+}
+
+def gen_marker_block(nd: Array[int, 1310720], cbody: int) -> int {
+    mut s: int = cbody
+    while s > 0 {
+        if nd_kind(nd, s) == 43 {
+            return nd[s * 10 + 1]
+        }
+        s = nd_nx(nd, s)
+    }
+    return -1
+}
+
+def gen_fix_returns_chain(mut nd: Array[int, 1310720], first: int, obody: int,
+                          cbody: int) -> None {
+    mut s: int = first
+    while s > 0 {
+        gen_fix_returns_stmt(nd, s, obody, cbody)
+        s = nd_nx(nd, s)
+    }
+}
+
+def gen_fix_returns_stmt(mut nd: Array[int, 1310720], s: int, obody: int,
+                         cbody: int) -> None {
+    k: int = nd_kind(nd, s)
+    if k == 9 {
+        oh: int = nd[s * 10 + 2]
+        if oh > 0 {
+            idx: int = gen_body_pos(nd, obody, oh)
+            if idx >= 0 {
+                nd[s * 10 + 8] = gen_body_at(nd, cbody, idx)
+            }
+        }
+        eh: int = nd[s * 10 + 3]
+        if eh > 0 {
+            nd[s * 10 + 9] = gen_marker_block(nd, cbody)
+        }
+        nd[s * 10 + 2] = -1
+        nd[s * 10 + 3] = -1
+        return
+    }
+    if k == 10 {
+        gen_fix_returns_chain(nd, nd[s * 10 + 2], obody, cbody)
+        if nd[s * 10 + 8] > 0 {
+            e: int = nd[s * 10 + 4]
+            if nd_kind(nd, e) == 10 {
+                gen_fix_returns_stmt(nd, e, obody, cbody)
+            } else {
+                gen_fix_returns_chain(nd, e, obody, cbody)
+            }
+        }
+        return
+    }
+    if k == 11 {
+        gen_fix_returns_chain(nd, nd[s * 10 + 2], obody, cbody)
+        return
+    }
+    if k == 12 {
+        gen_fix_returns_chain(nd, nd[s * 10 + 8], obody, cbody)
+        return
+    }
+    if k == 37 {
+        mut a: int = nd[s * 10 + 2]
+        while a > 0 {
+            gen_fix_returns_chain(nd, nd[a * 10 + 4], obody, cbody)
+            a = nd_nx(nd, a)
+        }
+        return
+    }
+    if k == 42 or k == 43 {
+        gen_fix_returns_chain(nd, nd[s * 10 + 1], obody, cbody)
+    }
+}
+
+# --------------------------------------------------- in-place monomorphizing
+#
+# The concrete part of the program (everything that is not a template, a trait
+# or an impl) is rewritten in place: every type annotation that is a generic
+# application becomes the instance's named type, and every call with explicit
+# type arguments becomes a call to the instantiated function.  Ordinary
+# declarations are never cloned, so a program with one generic use does not pay
+# for a copy of the standard library it imports.
+
+def gen_mono_type(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                  mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
+                  t: int, line: int) -> int {
+    if t < 0 {
+        return t
+    }
+    mut pn: Array[int, 16]
+    mut pt: Array[int, 16]
+    return gen_subst_type(nd, ty, mem, path, cx, t, pn, pt, 0, -1, line)
+}
+
+def gen_mono_expr(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                  mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
+                  e: int) -> None {
+    if e <= 0 {
+        return
+    }
+    k: int = nd_kind(nd, e)
+    line: int = nd_line(nd, e)
+    if k == 26 {
+        callee: int = nd[e * 10 + 1]
+        targs: int = nd[e * 10 + 4]
+        if targs >= 0 {
+            if nd_kind(nd, callee) != 25 {
+                fail_kind(path, line, "type error",
+                          "explicit type arguments on a method call are not supported: call a generic function by name")
+            }
+            mut cargs: Array[int, 16]
+            mut nn: int = 0
+            mut ta: int = targs
+            while ta > 0 {
+                if nn >= 16 {
+                    fail_kind(path, line, "type error", "a generic call takes at most sixteen type arguments")
+                }
+                nt: int = gen_mono_type(nd, ty, mem, path, cx, nd[ta * 10 + 1], line)
+                nd[ta * 10 + 1] = nt
+                cargs[nn] = nt
+                nn += 1
+                ta = nd_nx(nd, ta)
+            }
+            h: int = nd[callee * 10 + 1]
+            mut newname: int = -1
+            fti: int = gen_find_template(mem, h, 1)
+            if fti >= 0 {
+                newname = gen_inst_function(nd, ty, mem, path, cx, fti, cargs, nn, line)
+            } else {
+                sti: int = gen_find_template(mem, h, 2)
+                if sti >= 0 {
+                    newname = gen_inst_struct(nd, ty, mem, path, cx, sti, cargs, nn, line)
+                } else {
+                    fail_kind(path, line, "type error",
+                              f"{"'"}{interned(h)}{"' is not a generic function or type, so it does not take type arguments"}")
+                }
+            }
+            nd[callee * 10 + 1] = newname
+            nd[e * 10 + 4] = -1
+        } else {
+            if nd_kind(nd, callee) == 25 {
+                hh: int = nd[callee * 10 + 1]
+                if gen_any_template(mem, hh) {
+                    fail_kind(path, line, "type error",
+                              f"{"generic '"}{interned(hh)}{"' needs explicit type arguments: write "}{interned(hh)}{"[...](...)"}")
+                }
+            }
+        }
+        gen_mono_expr(nd, ty, mem, path, cx, callee)
+        mut a: int = nd[e * 10 + 2]
+        while a > 0 {
+            gen_mono_expr(nd, ty, mem, path, cx, a)
+            a = nd_nx(nd, a)
+        }
+        return
+    }
+    if k == 27 or k == 29 or k == 30 {
+        gen_mono_expr(nd, ty, mem, path, cx, nd[e * 10 + 2])
+        gen_mono_expr(nd, ty, mem, path, cx, nd[e * 10 + 3])
+        return
+    }
+    if k == 28 {
+        gen_mono_expr(nd, ty, mem, path, cx, nd[e * 10 + 2])
+        return
+    }
+    if k == 31 {
+        gen_mono_expr(nd, ty, mem, path, cx, nd[e * 10 + 1])
+        gen_mono_expr(nd, ty, mem, path, cx, nd[e * 10 + 2])
+        return
+    }
+    if k == 32 {
+        gen_mono_expr(nd, ty, mem, path, cx, nd[e * 10 + 1])
+        return
+    }
+    if k == 33 {
+        mut el: int = nd[e * 10 + 1]
+        while el > 0 {
+            gen_mono_expr(nd, ty, mem, path, cx, el)
+            el = nd_nx(nd, el)
+        }
+        return
+    }
+    if k == 34 {
+        gen_mono_expr(nd, ty, mem, path, cx, nd[e * 10 + 1])
+        if nd[e * 10 + 2] > 0 {
+            gen_mono_expr(nd, ty, mem, path, cx, nd[e * 10 + 2])
+        }
+        if nd[e * 10 + 3] > 0 {
+            gen_mono_expr(nd, ty, mem, path, cx, nd[e * 10 + 3])
+        }
+        return
+    }
+    if k == 44 {
+        gen_mono_expr(nd, ty, mem, path, cx, nd[e * 10 + 1])
+    }
+    # leaves 20..25 have no children
+}
+
+def gen_mono_chain(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                   mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
+                   first: int) -> None {
+    mut s: int = first
+    while s > 0 {
+        gen_mono_stmt(nd, ty, mem, path, cx, s)
+        s = nd_nx(nd, s)
+    }
+}
+
+def gen_mono_stmt(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                  mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
+                  s: int) -> None {
+    k: int = nd_kind(nd, s)
+    line: int = nd_line(nd, s)
+    if k == 2 {
+        if (nd[s * 10 + 6] & FLAG_GENERIC()) != 0 {
+            fail_kind(path, line, "type error", "a generic function reached the monomorphic program (internal error)")
+        }
+        nt: int = gen_mono_type(nd, ty, mem, path, cx, nd[s * 10 + 2], line)
+        nd[s * 10 + 2] = nt
+        mut p: int = nd[s * 10 + 3]
+        while p > 0 {
+            nd[p * 10 + 2] = gen_mono_type(nd, ty, mem, path, cx, nd[p * 10 + 2], nd_line(nd, p))
+            p = nd_nx(nd, p)
+        }
+        if nd[s * 10 + 8] >= 0 {
+            gen_mono_chain(nd, ty, mem, path, cx, nd[s * 10 + 8])
+        }
+        return
+    }
+    if k == 4 {
+        mut m: int = nd[s * 10 + 2]
+        while m > 0 {
+            gen_mono_stmt(nd, ty, mem, path, cx, m)
+            m = nd_nx(nd, m)
+        }
+        return
+    }
+    if k == 35 {
+        if (nd[s * 10 + 6] & FLAG_GENERIC()) != 0 {
+            fail_kind(path, line, "type error", "generic enums are not supported in this slice")
+        }
+        mut v: int = nd[s * 10 + 2]
+        while v > 0 {
+            mut f: int = nd[v * 10 + 2]
+            while f > 0 {
+                nd[f * 10 + 2] = gen_mono_type(nd, ty, mem, path, cx, nd[f * 10 + 2], nd_line(nd, f))
+                f = nd_nx(nd, f)
+            }
+            v = nd_nx(nd, v)
+        }
+        return
+    }
+    if k == 5 {
+        nd[s * 10 + 3] = gen_mono_type(nd, ty, mem, path, cx, nd[s * 10 + 3], line)
+        return
+    }
+    if k == 3 {
+        nd[s * 10 + 2] = gen_mono_type(nd, ty, mem, path, cx, nd[s * 10 + 2], line)
+        return
+    }
+    if k == 6 {
+        dt: int = nd[s * 10 + 3]
+        if dt >= 0 {
+            nd[s * 10 + 3] = gen_mono_type(nd, ty, mem, path, cx, dt, line)
+        }
+        gen_mono_expr(nd, ty, mem, path, cx, nd[s * 10 + 1])
+        if nd[s * 10 + 2] > 0 {
+            gen_mono_expr(nd, ty, mem, path, cx, nd[s * 10 + 2])
+        }
+        return
+    }
+    if k == 7 {
+        gen_mono_expr(nd, ty, mem, path, cx, nd[s * 10 + 1])
+        gen_mono_expr(nd, ty, mem, path, cx, nd[s * 10 + 2])
+        return
+    }
+    if k == 8 {
+        gen_mono_expr(nd, ty, mem, path, cx, nd[s * 10 + 1])
+        return
+    }
+    if k == 9 {
+        if nd[s * 10 + 1] > 0 {
+            gen_mono_expr(nd, ty, mem, path, cx, nd[s * 10 + 1])
+        }
+        if nd[s * 10 + 8] > 0 {
+            gen_mono_chain(nd, ty, mem, path, cx, nd[s * 10 + 8])
+        }
+        if nd[s * 10 + 9] > 0 {
+            gen_mono_chain(nd, ty, mem, path, cx, nd[s * 10 + 9])
+        }
+        return
+    }
+    if k == 10 {
+        gen_mono_expr(nd, ty, mem, path, cx, nd[s * 10 + 1])
+        gen_mono_chain(nd, ty, mem, path, cx, nd[s * 10 + 2])
+        if nd[s * 10 + 8] > 0 {
+            e: int = nd[s * 10 + 4]
+            if nd_kind(nd, e) == 10 {
+                gen_mono_stmt(nd, ty, mem, path, cx, e)
+            } else {
+                gen_mono_chain(nd, ty, mem, path, cx, e)
+            }
+        }
+        return
+    }
+    if k == 11 {
+        gen_mono_expr(nd, ty, mem, path, cx, nd[s * 10 + 1])
+        gen_mono_chain(nd, ty, mem, path, cx, nd[s * 10 + 2])
+        return
+    }
+    if k == 12 {
+        gen_mono_expr(nd, ty, mem, path, cx, nd[s * 10 + 2])
+        gen_mono_expr(nd, ty, mem, path, cx, nd[s * 10 + 3])
+        if nd[s * 10 + 4] > 0 {
+            gen_mono_expr(nd, ty, mem, path, cx, nd[s * 10 + 4])
+        }
+        gen_mono_chain(nd, ty, mem, path, cx, nd[s * 10 + 8])
+        return
+    }
+    if k == 37 {
+        gen_mono_expr(nd, ty, mem, path, cx, nd[s * 10 + 1])
+        mut a: int = nd[s * 10 + 2]
+        while a > 0 {
+            gen_mono_chain(nd, ty, mem, path, cx, nd[a * 10 + 4])
+            a = nd_nx(nd, a)
+        }
+        return
+    }
+    if k == 42 or k == 43 {
+        gen_mono_chain(nd, ty, mem, path, cx, nd[s * 10 + 1])
+        return
+    }
+    if k == 46 {
+        gen_mono_expr(nd, ty, mem, path, cx, nd[s * 10 + 2])
+        return
+    }
+    # 13 break, 14 continue, 15 pass: nothing to rewrite
+}
+
+# --------------------------------------------------------------- impl blocks
+
+def gen_impl_has_method(nd: Array[int, 1310720], head: int, name: int) -> bool {
+    mut m: int = head
+    while m > 0 {
+        if nd_kind(nd, m) == 2 {
+            if nd[m * 10 + 1] == name {
+                return True
+            }
+        }
+        m = nd_nx(nd, m)
+    }
+    return False
+}
+
+def gen_impl_dup_method(nd: Array[int, 1310720], head: int, target: int,
+                        name: int) -> bool {
+    mut m: int = head
+    while m > 0 and m != target {
+        if nd_kind(nd, m) == 2 {
+            if nd[m * 10 + 1] == name {
+                return True
+            }
+        }
+        m = nd_nx(nd, m)
+    }
+    return False
+}
+
+def gen_check_impl_method(nd: Array[int, 1310720], ty: Array[int, 1048576],
+                          path: str, trait: int, key: int, tm: int,
+                          m: int) -> None {
+    line: int = nd_line(nd, m)
+    mn: int = nd[m * 10 + 1]
+    tpc: int = nd[tm * 10 + 4]
+    ipc: int = nd[m * 10 + 4]
+    if tpc != ipc {
+        fail_kind(path, line, "type error",
+                  f"{"method '"}{interned(mn)}{"' of 'impl "}{interned(trait)}{" for "}{interned(key)}{"' takes "}{ck_int_text(ipc)}{" parameter(s), but trait '"}{interned(trait)}{"' declares "}{ck_int_text(tpc)}")
+    }
+    trk: str = gen_ty_key_self(ty, nd[tm * 10 + 2], key)
+    irk: str = gen_ty_key(ty, nd[m * 10 + 2])
+    if trk != irk {
+        fail_kind(path, line, "type error",
+                  f"{"method '"}{interned(mn)}{"' of 'impl "}{interned(trait)}{" for "}{interned(key)}{"' returns "}{irk}{", but trait '"}{interned(trait)}{"' declares "}{trk}")
+    }
+    mut tp: int = nd[tm * 10 + 3]
+    mut ip: int = nd[m * 10 + 3]
+    mut j: int = 0
+    while tp > 0 and ip > 0 {
+        tk: str = gen_ty_key_self(ty, nd[tp * 10 + 2], key)
+        ik: str = gen_ty_key(ty, nd[ip * 10 + 2])
+        if tk != ik {
+            fail_kind(path, line, "type error",
+                      f"{"method '"}{interned(mn)}{"' of 'impl "}{interned(trait)}{" for "}{interned(key)}{"' parameter "}{ck_int_text(j)}{" has type "}{ik}{", but trait '"}{interned(trait)}{"' declares "}{tk}")
+        }
+        tp = nd_nx(nd, tp)
+        ip = nd_nx(nd, ip)
+        j += 1
+    }
+}
+
+def gen_process_impl(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                     mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
+                     impl: int) -> None {
+    line: int = nd_line(nd, impl)
+    tr: int = nd[impl * 10 + 1]
+    ti: int = gen_trait_index(mem, tr)
+    mut nxt: int = -1
+    mut mn: int = 0
+    if ti < 0 {
+        fail_kind(path, line, "type error",
+                  f"{"unknown trait '"}{interned(tr)}{"' in an impl block"}")
+    }
+    mut en: Array[int, 16]
+    mut et: Array[int, 16]
+    tt: int = gen_subst_type(nd, ty, mem, path, cx, nd[impl * 10 + 2], en, et, 0, -1, line)
+    nd[impl * 10 + 2] = tt
+    key: int = intern(gen_ty_key(ty, tt))
+    if gen_impl_exists(mem, tr, key) {
+        fail_kind(path, line, "type error",
+                  f"{"duplicate impl of trait '"}{interned(tr)}{"' for type '"}{interned(key)}{"'"}")
+    }
+    mut head: int = nd[impl * 10 + 3]
+    mut m: int = head
+    while m > 0 {
+        nxt = nd_nx(nd, m)
+        if nd_kind(nd, m) != 2 {
+            fail_kind(path, nd_line(nd, m), "type error", "an impl body holds method definitions only")
+        }
+        if (nd[m * 10 + 6] & FLAG_GENERIC()) != 0 {
+            fail_kind(path, nd_line(nd, m), "type error",
+                      "impl methods cannot take type parameters in this slice")
+        }
+        if nd[m * 10 + 8] < 0 {
+            fail_kind(path, nd_line(nd, m), "type error",
+                      f"{"impl method '"}{interned(nd[m * 10 + 1])}{"' needs a body"}")
+        }
+        mn = nd[m * 10 + 1]
+        tm: int = gen_trait_method(mem, nd, ti, mn)
+        if tm < 0 {
+            fail_kind(path, nd_line(nd, m), "type error",
+                      f"{"trait '"}{interned(tr)}{"' has no method '"}{interned(mn)}{"'"}")
+        }
+        if gen_impl_dup_method(nd, head, m, mn) {
+            fail_kind(path, nd_line(nd, m), "type error",
+                      f"{"method '"}{interned(mn)}{"' is defined twice in this impl"}")
+        }
+        gen_check_impl_method(nd, ty, path, tr, key, tm, m)
+        m = nxt
+    }
+    # completeness: every method a trait declares must have an impl body
+    mut tm2: int = gen_trait_entry(mem, ti, 1)
+    while tm2 > 0 {
+        if not gen_impl_has_method(nd, head, nd[tm2 * 10 + 1]) {
+            fail_kind(path, line, "type error",
+                      f"{"impl "}{interned(tr)}{" for "}{interned(key)}{" is missing method '"}{interned(nd[tm2 * 10 + 1])}{"'"}")
+        }
+        tm2 = nd_nx(nd, tm2)
+    }
+    # turn each validated method into an ordinary top-level function
+    m = head
+    mut nmeth: int = 0
+    while m > 0 {
+        nxt = nd_nx(nd, m)
+        mn = nd[m * 10 + 1]
+        fn: int = intern(f"{interned(tr)}{"$"}{interned(key)}{"$"}{interned(mn)}")
+        nd[m * 10 + 1] = fn
+        nd[m * 10 + 7] = -1
+        gen_append_top(nd, mem, m)
+        gen_add_impl_method(mem, tr, key, mn, fn)
+        nmeth += 1
+        m = nxt
+    }
+    gen_add_impl_block(mem, tr, key, nmeth)
+}
+
+def gen_impl_process(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                     mut mem: Array[int, 3741696], path: str, mut cx: Ctx) -> None {
+    mut i: int = 0
+    mut n: int = mem[MEM_GIMPL()]
+    while i < n {
+        gen_process_impl(nd, ty, mem, path, cx, mem[MEM_GIMPL() + 1 + i])
+        i += 1
+    }
+}
+
+# ------------------------------------------------------------ the entry pass
+
+# Remove templates, traits and impls from the top-level chain into their
+# tables, and collect the impl nodes for `gen_impl_process`.
+def gen_collect(mut nd: Array[int, 1310720], mut mem: Array[int, 3741696],
+                path: str) -> None {
+    mem[MEM_GIMPL()] = 0
+    mut cur: int = nd[1]
+    mut head: int = -1
+    mut tail: int = -1
+    mut count: int = 0
+    while cur > 0 {
+        nxt: int = nd_nx(nd, cur)
+        k: int = nd_kind(nd, cur)
+        mut take: bool = True
+        if k == 2 or k == 4 or k == 35 {
+            if (nd[cur * 10 + 6] & FLAG_GENERIC()) != 0 {
+                if k == 35 {
+                    fail_kind(path, nd_line(nd, cur), "type error",
+                              f"{"generic enum '"}{interned(nd[cur * 10 + 1])}{"' is not supported in this slice: a generic struct or a generic function carries the type parameter today"}")
+                }
+                if k == 2 and (nd[cur * 10 + 6] & 8) != 0 {
+                    fail_kind(path, nd_line(nd, cur), "type error",
+                              "an `extern c` function cannot be generic")
+                }
+                if k == 2 and (nd[cur * 10 + 6] & 16) != 0 {
+                    fail_kind(path, nd_line(nd, cur), "type error",
+                              "an `async def` cannot be generic in this slice")
+                }
+                if k == 2 {
+                    gen_add_template(mem, nd, cur, 1, path)
+                } else {
+                    gen_add_template(mem, nd, cur, 2, path)
+                }
+                take = False
+            }
+        } else if k == 50 {
+            name: int = nd[cur * 10 + 1]
+            if gen_trait_index(mem, name) >= 0 {
+                fail_kind(path, nd_line(nd, cur), "type error",
+                          f"{"duplicate trait '"}{interned(name)}{"'"}")
+            }
+            if gen_trait_count(mem) >= TRT_MAX() {
+                fail(path, nd_line(nd, cur), "too many traits")
+            }
+            tn: int = gen_trait_count(mem)
+            b: int = MEM_TRT() + 1 + tn * 3
+            mem[b] = name
+            mem[b + 1] = nd[cur * 10 + 2]
+            mem[b + 2] = nd[cur * 10 + 3]
+            mem[MEM_TRT()] = tn + 1
+            take = False
+        } else if k == 51 {
+            gi: int = mem[MEM_GIMPL()]
+            if gi >= GIMPL_MAX() {
+                fail(path, nd_line(nd, cur), "too many impl blocks")
+            }
+            mem[MEM_GIMPL() + 1 + gi] = cur
+            mem[MEM_GIMPL()] = gi + 1
+            take = False
+        }
+        if take {
+            if head < 0 {
+                head = cur
+            } else {
+                nd[tail * 10 + 7] = cur
+            }
+            tail = cur
+            count += 1
+        }
+        cur = nxt
+    }
+    if head >= 0 {
+        nd[tail * 10 + 7] = -1
+    }
+    nd[1] = head
+    nd[2] = count
+    mem[MEM_GTOPK()] = tail
+}
+
+# The one call the driver makes, once, between loading and resolving.
+def gen_expand(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+               mut mem: Array[int, 3741696], path: str, mut cx: Ctx) -> None {
+    # Fast path: the compiler's own source (and every ordinary program) has no
+    # generic declaration, trait or impl, so nothing here runs for them.
+    mut cur: int = nd[1]
+    mut any: bool = False
+    while cur > 0 {
+        k: int = nd_kind(nd, cur)
+        if k == 50 or k == 51 {
+            any = True
+            break
+        }
+        if k == 2 or k == 4 or k == 35 {
+            if (nd[cur * 10 + 6] & FLAG_GENERIC()) != 0 {
+                any = True
+                break
+            }
+        }
+        cur = nd_nx(nd, cur)
+    }
+    # Explicit type arguments written in an ordinary program (calling a
+    # non-generic function, or naming a non-generic type with `[...]`) must
+    # still reach the pass even when no template is declared anywhere: that is
+    # how `add[int](1, 2)` is refused rather than silently treated as `add`.
+    if not any {
+        mut n: int = 0
+        while n < cx.ni {
+            if nd_kind(nd, n) == 26 {
+                if nd[n * 10 + 4] >= 0 {
+                    any = True
+                    break
+                }
+            }
+            n += 1
+        }
+    }
+    if not any {
+        mut ti: int = 0
+        while ti < cx.sp {
+            if ty[ti * 8] == 2 {
+                any = True
+                break
+            }
+            ti += 1
+        }
+    }
+    if not any {
+        return
+    }
+    mem[MEM_GTOPK()] = -1
+    gen_collect(nd, mem, path)
+    gen_validate_templates(nd, mem, path)
+    gen_impl_process(nd, ty, mem, path, cx)
+    # Rewrite the concrete program.  Walking continues into clones appended at
+    # the tail by instantiations; a clone is already monomorphic, so a second
+    # visit is a no-op.
+    mut s: int = nd[1]
+    while s > 0 {
+        gen_mono_stmt(nd, ty, mem, path, cx, s)
+        s = nd_nx(nd, s)
+    }
+}

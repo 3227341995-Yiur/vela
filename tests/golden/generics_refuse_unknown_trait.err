@@ -1,0 +1,2 @@
+vela: type error: unknown trait 'Missing' in the constraint list of type parameter 'T'
+  at tests/cases/generics/check_cases/unknown_trait.vel:2

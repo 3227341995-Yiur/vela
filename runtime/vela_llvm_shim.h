@@ -633,8 +633,13 @@ int32_t vshim_emit_object(int64_t module, vela_str path);
  */
 
 /* The buffer's cap.  A working set that is larger than this is refused with
- * `VSHIM_ERR_TOO_LONG` rather than being allowed to grow without bound. */
-#define VSHIM_BUF_MAX ((size_t)64 * 1024 * 1024)
+ * `VSHIM_ERR_TOO_LONG` rather than being allowed to grow without bound.
+ *
+ * It was 64 MiB until the generics pass (compiler/src/generics.vel) grew the
+ * compiler's own module IR to about 67 MB: the cap is a refusal line, not a
+ * target, so it moves with the program the compiler has to build -- 128 MiB
+ * leaves room for the next slice while still bounding an accidental runaway. */
+#define VSHIM_BUF_MAX ((size_t)128 * 1024 * 1024)
 
 /* Empty the buffer.  Binary-safe and cheap: the allocation is kept, so a compiler
  * looping over thousands of names does not allocate per name.  Never clears the

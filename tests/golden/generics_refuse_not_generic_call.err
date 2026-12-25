@@ -1,0 +1,2 @@
+vela: type error: 'add' is not a generic function or type, so it does not take type arguments
+  at tests/cases/generics/check_cases/not_generic_call.vel:8

@@ -21,13 +21,15 @@ or present proposed features as implemented. The next language surface is in
 ## Layout
 
 ```text
-compiler/src/            lexer, state, parser, resolver, checker, interpreter,
-                         type_info, LLVM shim declarations, LLVM backend, dump, driver
+compiler/src/            lexer, state, parser, generics, resolver, checker,
+                         interpreter, type_info, LLVM shim declarations, LLVM
+                         backend, dump, driver
 compiler/bootstrap/      bootstrap compiler snapshot
 runtime/                 C runtime, native-program object, libLLVM shim interface
 library/std/src/         standard-library packages, one directory per module:
-                         <module>/mod.vel (bytes, encoding, fs, io, math, mem,
-                         net, path, str, sync, test, thread, time); namespace std.*
+                         <module>/mod.vel (bytes, collections, encoding, fs, io,
+                         math, mem, net, path, str, sync, test, thread, time);
+                         namespace std.*
 examples/                runnable examples; never nested inside the library
 benchmarks/             runtime benchmark sources, C++ twins, harness
 tests/                   manifest, Vela test runner, cases/, golden/
@@ -38,11 +40,17 @@ build/                   generated output (ignored)
 
 ## Pipeline
 
-- Interpret: source -> lexer -> parser -> resolver/checker -> interpreter.
+- Interpret: source -> lexer -> parser -> generics -> resolver/checker -> interpreter.
 - Native: the same front end -> `llvm_backend.vel` -> LLVM object -> `lld-link`
   with the runtime object (and compiler shim where needed) -> executable.
 - `build` is the only native build command. `emit-llvm` exists only as an
   inspection/debugging command.
+
+`generics.vel` runs before the resolver: it expands generic `def`/`struct`
+templates at explicit type arguments, validates `trait`/`impl` constraints, and
+rewrites constrained `T.method(...)` calls to the concrete impl functions. The
+rest of the pipeline sees ordinary monomorphic declarations. Design and gaps:
+[GENERICS.zh-CN.md](GENERICS.zh-CN.md).
 
 ## Self-hosting
 

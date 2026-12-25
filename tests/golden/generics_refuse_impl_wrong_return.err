@@ -1,0 +1,2 @@
+vela: type error: method 'lt' of 'impl Ordered for int' returns int, but trait 'Ordered' declares bool
+  at tests/cases/generics/check_cases/impl_wrong_return.vel:7

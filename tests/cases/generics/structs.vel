@@ -1,0 +1,66 @@
+# Generic structs: a one-value Box[T], a two-parameter Pair[A, B], methods
+# (including a `mut self` setter), a generic factory returning Box[T], nested
+# instantiation Box[Box[int]], a struct type argument Box[Point], and an
+# `Array[Box[int], N]` whose element type is a generic instance.
+
+struct Point {
+    x: int
+    y: int
+}
+
+struct Box[T] {
+    value: T
+
+    def get(self: Box[T]) -> T {
+        return self.value
+    }
+
+    def set(mut self: Box[T], v: T) -> None {
+        self.value = v
+    }
+}
+
+struct Pair[A, B] {
+    first: A
+    second: B
+
+    def first_of(self: Pair[A, B]) -> A {
+        return self.first
+    }
+}
+
+def unbox[T](b: Box[T]) -> T {
+    return b.get()
+}
+
+def make[T](v: T) -> Box[T] {
+    return Box[T](v)
+}
+
+def main() -> None {
+    mut b: Box[int] = Box[int](7)
+    print(b.get())
+    b.set(11)
+    print(b.get())
+    print(b.value)
+
+    p: Pair[int, str] = Pair[int, str](3, "hi")
+    print(p.first)
+    print(p.second)
+    print(p.first_of())
+
+    n: Box[int] = make[int](12)
+    print(unbox[int](n))
+
+    q: Box[Point] = Box[Point](Point(1, 2))
+    print(q.value.x)
+    pt: Point = q.get()
+    print(pt.y)
+
+    inner: Box[int] = Box[int](5)
+    bb: Box[Box[int]] = Box[Box[int]](inner)
+    print(bb.value.get())
+
+    xs: Array[Box[int], 2] = [Box[int](8), Box[int](9)]
+    print(xs[1].value)
+}

@@ -341,3 +341,23 @@ refuse        module_visibility_type_private            tests/cases/core/modules
 run           module_types_namespace_ok                tests/cases/core/modules/types_namespace_ok.vel
 run           module_types_from_ok                     tests/cases/core/modules/types_from_ok.vel
 refuse        module_types_from_private                tests/cases/core/modules/types_from_private.vel
+
+# --- generics: type parameters, trait constraints, monomorphization ---
+run           generics_functions                       tests/cases/generics/functions.vel
+run           generics_structs                         tests/cases/generics/structs.vel
+run           generics_constrained                     tests/cases/generics/constrained.vel
+run           generics_collections_std                 tests/cases/generics/collections_std.vel
+run           generics_module_use                      tests/cases/generics/module_use.vel
+refuse        generics_refuse_unsatisfied_bound        tests/cases/generics/check_cases/unsatisfied_bound.vel
+refuse        generics_refuse_unknown_trait            tests/cases/generics/check_cases/unknown_trait.vel
+refuse        generics_refuse_trait_method_not_in_bound tests/cases/generics/check_cases/trait_method_not_in_bound.vel
+refuse        generics_refuse_trait_method_unconstrained tests/cases/generics/check_cases/trait_method_unconstrained.vel
+refuse        generics_refuse_impl_missing_method      tests/cases/generics/check_cases/impl_missing_method.vel
+refuse        generics_refuse_impl_extra_method        tests/cases/generics/check_cases/impl_extra_method.vel
+refuse        generics_refuse_impl_wrong_return        tests/cases/generics/check_cases/impl_wrong_return.vel
+refuse        generics_refuse_impl_wrong_arity         tests/cases/generics/check_cases/impl_wrong_arity.vel
+refuse        generics_refuse_missing_call_targs       tests/cases/generics/check_cases/missing_call_targs.vel
+refuse        generics_refuse_wrong_targ_count         tests/cases/generics/check_cases/wrong_targ_count.vel
+refuse        generics_refuse_not_generic_call         tests/cases/generics/check_cases/not_generic_call.vel
+refuse        generics_refuse_generic_type_no_args     tests/cases/generics/check_cases/generic_type_no_args.vel
+refuse        generics_refuse_duplicate_impl           tests/cases/generics/check_cases/duplicate_impl.vel

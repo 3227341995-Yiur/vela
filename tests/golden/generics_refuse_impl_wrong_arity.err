@@ -1,0 +1,2 @@
+vela: type error: method 'lt' of 'impl Ordered for int' takes 1 parameter(s), but trait 'Ordered' declares 2
+  at tests/cases/generics/check_cases/impl_wrong_arity.vel:7

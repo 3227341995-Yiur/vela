@@ -1,0 +1,37 @@
+# The reusable generic container/utility module `std.collections`: Box[T],
+# Pair[A, B] (whose `swapped` returns Pair[B, A]), max_of/min_of over the
+# module's Ordered trait, and identity[T].  A user type joins `max_of` by
+# implementing the imported trait for itself.
+
+import std.collections as coll
+
+struct Score {
+    n: int
+}
+
+impl Ordered for Score {
+    def lt(a: Score, b: Score) -> bool {
+        return a.n < b.n
+    }
+}
+
+def main() -> None {
+    mut b: coll.Box[int] = coll.Box[int](1)
+    print(b.get())
+    print(b.replace(5))
+    print(b.get())
+
+    print(coll.max_of[int](3, 9))
+    print(coll.min_of[int](3, 9))
+    print(coll.identity[str]("ok"))
+
+    p: coll.Pair[int, str] = coll.Pair[int, str](1, "one")
+    q: coll.Pair[str, int] = p.swapped()
+    print(q.first)
+    print(q.second)
+
+    s1: Score = Score(4)
+    s2: Score = Score(9)
+    s3: Score = coll.max_of[Score](s1, s2)
+    print(s3.n)
+}

@@ -1,0 +1,2 @@
+vela: type error: generic type 'Box' needs type arguments: write Box[...]
+  at tests/cases/generics/check_cases/generic_type_no_args.vel:8
