@@ -1,0 +1,50 @@
+basic-val  basic-adopted
+
+job  a   1 
+
+job  b   2 
+
+basic-waited
+
+basic-cancel-empty  False 
+
+11 
+
+first-fail-kind  boom-run
+
+wait-start  sibling 
+
+0 
+
+first-fail-msg  boom-run
+
+wait-start  sibling 
+
+group-boom 
+
+auto-val  auto-return
+
+job  auto   5 
+
+7 
+
+group-cancel-kind  cancel-group  True 
+
+cancel-group2  True 
+
+1 
+
+running-group-kind  group-cancel-request  wait-start  ra 
+
+wait-start  rb 
+
+1 
+
+1 
+
+owned-cancel  owned-wait-before
+
+1 
+
+owned-cancel-kind  1 
+

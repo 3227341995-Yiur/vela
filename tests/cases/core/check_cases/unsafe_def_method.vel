@@ -1,0 +1,12 @@
+# task-13: an `unsafe def` is a top-level function; a method is reached through a
+# receiver and is not checked as a direct call, so the method form is refused.
+struct Counter {
+    pub n: int
+    unsafe def bump(self: Counter) -> int {
+        return self.n + 1
+    }
+}
+
+def main() -> None {
+    print("unreachable")
+}

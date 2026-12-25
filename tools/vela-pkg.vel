@@ -20,7 +20,7 @@
 # propagate a child exit status or a failed check without a panic backtrace.
 # It is declared under `_exit` because the LLVM back end already declares
 # `exit` for panic.
-extern c def _exit(code: int) -> None
+unsafe extern c def _exit(code: int) -> None
 
 # ---------------------------------------------------------------- memory map
 
@@ -102,7 +102,9 @@ def pkg_exit(code: int) -> None {
     # buffered-stdio flush, so a redirected summary line or checked line is not
     # lost when a command fails.
     warn_str("")
-    _exit(code)
+    unsafe {
+        _exit(code)
+    }
 }
 
 def pkg_bad(msg: str) -> None {

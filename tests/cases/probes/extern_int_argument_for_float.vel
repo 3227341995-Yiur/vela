@@ -5,7 +5,7 @@
 # `sqrt(to_float(i))` for exactly this reason.  Accepting `sqrt(4)` here would
 # make the boundary the one place the language converts an `int` to a `float`
 # behind the reader's back.
-extern c def sqrt(x: float) -> float
+unsafe extern c def sqrt(x: float) -> float
 
 def main() -> None {
     print(sqrt(4))

@@ -67,6 +67,23 @@ workspace `stdlib/` overlay. Plain `.vel` arguments keep the original
 single-file compiler commands and their interpreter/native behaviour. Details,
 predecessor comparison and gaps: [PACKAGES.zh-CN.md](PACKAGES.zh-CN.md).
 
+## Node capacity and the arena gap
+
+The AST pool is 139,264 nodes (`NODE_MAX()` in `state.vel`; `nd` arrays are
+1,392,640 words). The 444-case main tree already used 131,046 of the old
+131,072 nodes, and the merged compiler source with `pkgctx.vel` and the
+package-aware driver measures 133,324 nodes, so the limit was raised with a
+second node-table bank: nodes below 131,072 stay at `MEM_NT` (1,600,000) and
+nodes 131,072..139,263 live at `MEM_NT2` (1,432,000). Every stage addresses
+the table only through `nt_get`/`nt_put`, so no other caller changes. The
+package context occupies 1,400,000..1,431,296, `MEM_LIBROOT` is 1,560,000 and
+the package tool's option region (1595000..1595600, tool-only) is above the
+second bank; the LLVM literal/struct-type cache is `NODE_MAX()+1024 = 140288`
+words. Bootstrap note: the first compiler carrying this capacity was built
+from the merged source with `dump.vel` stubbed so it fit the old 131,072-node
+seed, then used as the interim seed to rebuild the real source; only the final
+stage-2 seed is checked in.
+
 `generics.vel` runs before the resolver: it expands generic `def`/`struct`
 templates at explicit type arguments, validates `trait`/`impl` constraints, and
 rewrites constrained `T.method(...)` calls to the concrete impl functions. The

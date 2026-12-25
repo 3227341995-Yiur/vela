@@ -1,0 +1,8 @@
+# task-13: a call to an `unsafe def` needs an `unsafe` context.
+unsafe def risky(x: int) -> int {
+    return x + 1
+}
+
+def main() -> None {
+    print(risky(1))
+}

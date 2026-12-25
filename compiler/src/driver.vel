@@ -14,7 +14,7 @@
 # There is one code generation backend: in-process libLLVM, emitted to a native object,
 # linked with lld-link. Generator and interpreter share the same front end and checker.
 
-extern c def _exit(code: int) -> None
+unsafe extern c def _exit(code: int) -> None
 
 def dump_tokens(tk: Array[int, 1572864], cx: Ctx) -> None {
     mut i: int = 0
@@ -59,7 +59,7 @@ def usage() -> None {
 # The raw pool, one line per node, in index order.  The canonical dump shows the
 # tree as it should be read; this shows the ten words it is actually made of 閳?# two words per number, which is what a disagreement about a chain or a
 # terminator has to be debugged against.
-def dump_nodes(nd: Array[int, 1310720], n: int) -> None {
+def dump_nodes(nd: Array[int, 1392640], n: int) -> None {
     mut i: int = 0
     while i < n {
         emit_int(i)
@@ -288,7 +288,7 @@ def shell(c: str) -> str {
 # asks the same question of the name `main`; this asks it of a name given here,
 # because the debug driver's exit event has to be reached by the number the
 # resolver handed out 閳?Vela 0.1 has no function values to pass instead.
-def find_function(nd: Array[int, 1310720], mem: Array[int, 3741696], vm: VM,
+def find_function(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
                   name: str) -> int {
     h: int = intern(name)
     mut f: int = 0
@@ -565,7 +565,7 @@ def link_llvm(vcv: str, lld: str, obj: str, rtobj: str, exe: str,
     return rc
 }
 
-def do_build_llvm(self: str, path: str, rt: str, nd: Array[int, 1310720],
+def do_build_llvm(self: str, path: str, rt: str, nd: Array[int, 1392640],
                   ty: Array[int, 1048576], flt: Array[float, 262144], src: str,
                   mut mem: Array[int, 3741696], mut vm: VM,
                   out_exe: str, emit_ir: int) -> None {
@@ -780,7 +780,7 @@ def decl_owner(mem: Array[int, 3741696], name: int) -> int {
 # A local variable that happens to be spelled `same` is renamed too, with its
 # declaration, so what a program *means* does not change: the rename is a
 # consistent substitution inside one file, not a scope-aware pass.
-def rename_refs(mut nd: Array[int, 1310720], first: int, last: int, old: int,
+def rename_refs(mut nd: Array[int, 1392640], first: int, last: int, old: int,
                 fresh: int) -> None {
     mut i: int = first
     while i < last {
@@ -793,7 +793,7 @@ def rename_refs(mut nd: Array[int, 1310720], first: int, last: int, old: int,
     }
 }
 
-def rename_params(mut nd: Array[int, 1310720], first: int, last: int,
+def rename_params(mut nd: Array[int, 1392640], first: int, last: int,
                   old: int, fresh: int) -> None {
     mut i: int = first
     while i < last {
@@ -810,7 +810,7 @@ def rename_params(mut nd: Array[int, 1310720], first: int, last: int,
     }
 }
 
-def rename_arm_refs(mut nd: Array[int, 1310720], first: int, last: int,
+def rename_arm_refs(mut nd: Array[int, 1392640], first: int, last: int,
                     old: int, fresh: int) -> None {
     mut i: int = first
     while i < last {
@@ -833,7 +833,7 @@ def rename_arm_refs(mut nd: Array[int, 1310720], first: int, last: int,
 # the same rule functions and types follow, so those two places are rewritten
 # here -- and the from-import pass uses the same helper when a local imported
 # spelling is bound to the target module's name.
-def rename_trait_refs(mut nd: Array[int, 1310720], first: int, last: int,
+def rename_trait_refs(mut nd: Array[int, 1392640], first: int, last: int,
                       old: int, fresh: int) -> None {
     mut i: int = first
     while i < last {
@@ -937,7 +937,7 @@ def decl_kind_name(mem: Array[int, 3741696], name: int) -> str {
 # (`extern_conflicting_prototypes` in the corpus), which is a better diagnostic than
 # "duplicate definition" could be.  This pass only adds the question a file could
 # not ask before: is this name already taken by a file I imported?
-def note_decl(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
+def note_decl(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
               path: str, s: int, file: int) -> None {
     name: int = nd[s * 10 + 1]
     owner: int = decl_owner(mem, name)
@@ -964,7 +964,7 @@ def note_decl(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
 # (`Ord$<target file>`), refusing a private trait by name.  Bounds and impl
 # heads are the only places a trait is named; from-import bindings are handled
 # later by the from-import pass through `rename_trait_refs`.
-def resolve_qualified_traits(mut nd: Array[int, 1310720],
+def resolve_qualified_traits(mut nd: Array[int, 1392640],
                              mem: Array[int, 3741696], path: str, src: str,
                              m: int, first: int, last: int) -> None {
     mut n: int = first
@@ -1186,7 +1186,7 @@ def alias_name(name: str, alias: str) -> str {
 # every file into one scope, so an unqualified `read(...)` also resolves, and two
 # modules exporting the same name still collide.  Real namespacing is mangling, and it
 # is the next step; the syntax and the call shape are this one's.
-def bind_alias(mut nd: Array[int, 1310720], mem: Array[int, 3741696],
+def bind_alias(mut nd: Array[int, 1392640], mem: Array[int, 3741696],
                path: str, alias: int,
                from: int, to: int, target: int) -> None {
     # Descending: the outermost member of `vela.io.read` is the node created last, and
@@ -1278,7 +1278,7 @@ def encode_sources(mem: Array[int, 3741696]) -> str {
 
 def load_file(path: str, src: str, base: int, depth: int, file: int,
               mut tk: Array[int, 1572864], mut tkf: Array[float, 262144],
-              mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+              mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
               mut flt: Array[float, 262144], mut cx: Ctx,
               mut mem: Array[int, 3741696], mut ld: Load) -> None {
     # D7: this file's first line number, and the path every diagnostic about it
@@ -1697,7 +1697,9 @@ def pkg_delegate() -> None {
         i += 1
     }
     rc: int = run_command(shell(cmdline))
-    _exit(rc)
+    unsafe {
+        _exit(rc)
+    }
 }
 
 def main() -> None {
@@ -1766,7 +1768,7 @@ def main() -> None {
 
     mut tk: Array[int, 1572864]
     mut tkf: Array[float, 262144]
-    mut nd: Array[int, 1310720]
+    mut nd: Array[int, 1392640]
     mut ty: Array[int, 1048576]
     mut flt: Array[float, 262144]
     mut cx: Ctx = Ctx(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0)
