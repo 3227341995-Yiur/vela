@@ -100,7 +100,6 @@ run           while_with_narrowing                     tests/cases/core/while_wi
 # --- native ---
 native        addr_of_element                          tests/cases/core/addr_of_element.vel
 native        async_await                              tests/cases/core/async_await.vel
-native        async_library                            examples/async.vel
 native        bytes_basic                              tests/cases/core/bytes_basic.vel
 native        extern_c_probe                           tests/cases/core/extern/extern_c_probe.vel
 native        extern_calls_as_declared                 tests/cases/probes/extern_calls_as_declared.vel

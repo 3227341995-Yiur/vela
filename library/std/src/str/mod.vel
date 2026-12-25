@@ -343,7 +343,7 @@ def hex_of(n: int) -> str {
 
 # The i-th line of `s`, splitting on '\n'.  A trailing newline does not produce an empty
 # last line here, which is the one convention this file picks: `lines_count` in
-# `library/std/src/io.vel` counts it the other way.
+# `library/std/src/io/mod.vel` counts it the other way.
 def line_at(s: str, i: int) -> str {
     mut n: int = 0
     mut start: int = 0

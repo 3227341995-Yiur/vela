@@ -7,8 +7,8 @@ d
 a:b:c
 a:b:c:d
 
-str.vel
-stdlib
+mod.vel
+library/std/src/str
 1
 1
 -1

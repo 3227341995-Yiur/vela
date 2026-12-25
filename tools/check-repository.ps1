@@ -22,6 +22,7 @@ $trackedArtifact = $tracked | Where-Object {
     $_ -match '^(build|tests/\.work)/' -or
     $_ -match '^(idea-plugin|ide-demo|gui)/' -or
     $_ -match '^stdlib/' -or
+    $_ -match '^library/std/src/[^/]+\.vel$' -or
     ($_ -match '^library/' -and $_ -match '/examples/')
 }
 foreach ($p in $trackedArtifact) { $bad.Add("tracked build/non-language artifact: $p") }

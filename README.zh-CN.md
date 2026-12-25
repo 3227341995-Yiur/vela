@@ -36,8 +36,9 @@ compiler/
   bootstrap/vela.c     入库的 bootstrap 编译器（C，只用于引导）
 runtime/               生成程序的 C 运行时 + LLVM shim
 library/
-  std/src/             Vela 标准库模块（逻辑命名空间 stdlib.*）；
-                       不放示例、演示程序或构建产物
+  std/src/
+    <module>/mod.vel   std.* 模块：bytes、encoding、fs、io、math、mem、net、
+                       path、str、test、thread、time；不放示例、演示或产物
 examples/              可运行示例：标准库演示与独立小程序
 benchmarks/            运行时基准程序与驱动
 tests/
@@ -72,6 +73,6 @@ build/                 构建产物（已忽略）
 - [路线图与测量目标](docs/ROADMAP.zh-CN.md) · [English](docs/ROADMAP.md)
 - [贡献指南](CONTRIBUTING.md)
 
-标准库与自举边界必须按事实看：[标准库成熟度审计](docs/STDLIB_AUDIT.zh-CN.md)、
+标准库与自举边界必须按事实看：[标准库成熟度审计](docs/STD_AUDIT.zh-CN.md)、
 [运行时自举审计](docs/RUNTIME_SELFHOST.zh-CN.md)。当前运行时仍大量依赖自研 C
 实现，尚未达到完全自举；审计列出缺口和迁移顺序，不是完成声明。

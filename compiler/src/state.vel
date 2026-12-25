@@ -519,11 +519,11 @@ def B_ENV() -> int       { return 34 }
 # compiled back ends waiting to be found by whoever's program printed 0.1 + 0.2.
 def B_TO_STR() -> int    { return 35 }
 # `addr(a, i)`: the *address* of an array element, as an `int` -- the one primitive
-# `library/std/src/mem.vel` was missing.  A Vela array is a pointer, but the language has never had
+# `library/std/src/mem/mod.vel` was missing.  A Vela array is a pointer, but the language has never had
 # a way to say "that pointer, plus this index, as a number", so a program could read
 # and write words at addresses it had made itself (`mem.block`) and not at the
 # addresses of its own elements.  That is exactly what a socket buffer, a file read and
-# a C API's out-parameter all want, so `library/std/src/net.vel` needs it before it can exist.
+# a C API's out-parameter all want, so `library/std/src/net/mod.vel` needs it before it can exist.
 #
 # It is a *compiled-only* primitive: the interpreter's arrays live in pools of its own
 # and an address inside them means nothing outside it, so `eval` refuses it by name and

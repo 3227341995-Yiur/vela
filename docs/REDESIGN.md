@@ -120,7 +120,7 @@ must reduce user effort, not require understanding compiler stages or backends.
    convenience syntax while lowering it to shared interfaces. Retire only the old
    `parallel for` prototype for now.
 4. **P3**: typed async runtime (high concurrency/low latency/low footprint),
-   `str`/`String`/`fmt`/`io.Writer`, `Result`/`?`; compiler and stdlib migrate first.
+   `str`/`String`/`fmt`/`io.Writer`, `Result`/`?`; compiler and std migrate first.
 5. **P4**: runtime vs C++, concurrency/tail-latency/memory benchmarks, compile speed
    vs Rust (100× target), safety rejection corpus. No target claim without data.
 

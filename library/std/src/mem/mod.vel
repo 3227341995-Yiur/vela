@@ -1,4 +1,4 @@
-# library/std/src/mem.vel -- memory a program owns: allocate it, read and write words in it, free it.
+# library/std/src/mem/mod.vel -- memory a program owns: allocate it, read and write words in it, free it.
 #
 # The four runtime calls underneath take and answer `int` (a pointer travels as a 64-bit
 # integer), and this module is the only place that names them: `load_i64(block(lots),
@@ -6,7 +6,7 @@
 # not produced by `block`.
 #
 # Raw memory is what a socket buffer, a file format and a C library's callback argument
-# all hand a program, so this is the floor that `library/std/src/net.vel` will stand on.  It is also
+# all hand a program, so this is the floor that `library/std/src/net/mod.vel` will stand on.  It is also
 # the one module where a wrong index is a segmentation fault rather than a refusal -- the
 # language cannot see the size of a `malloc` block -- so every function here is written to
 # answer 0 instead of crashing *when it can tell*: a null pointer, a zero length, or a

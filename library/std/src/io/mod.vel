@@ -1,4 +1,4 @@
-# library/std/src/io.vel -- files, the environment, child processes, and the clock: the
+# library/std/src/io/mod.vel -- files, the environment, child processes, and the clock: the
 # standard library's answer to "how does a Vela program talk to the machine".
 #
 # Two rules of the language shape every signature in this file, and they are worth
@@ -20,7 +20,7 @@
 #     that unchanged instead of inventing a "could not open" flag the runtime does
 #     not have; `is_present` is the honest spelling of the question, and it answers
 #     `False` for both a missing file and a file of zero bytes.
-import stdlib.str as str
+import std.str as str
 
 # The whole file, byte for byte, with no translation of line endings.
 def read_file(path: str) -> str {

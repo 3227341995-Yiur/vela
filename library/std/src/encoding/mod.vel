@@ -1,10 +1,10 @@
-# library/std/src/encoding.vel -- lossless byte encodings with typed validation.
+# library/std/src/encoding/mod.vel -- lossless byte encodings with typed validation.
 #
 # Hex and standard Base64 operate on bytes, not Unicode scalars.  Decoding
 # answers `Decoded` or `Invalid` with a reason; malformed padding, digits and
 # length are not silently turned into an empty string.  URL-safe Base64 and
 # character-set decoding are separate layers and are not guessed at here.
-import stdlib.str as str
+import std.str as str
 
 enum DecodeResult {
     Decoded(value: str)

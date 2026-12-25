@@ -1,5 +1,5 @@
-# The run that proves library/std/src/math.vel.
-import stdlib.math as math
+# The run that proves library/std/src/math/mod.vel.
+import std.math as math
 
 def main() -> None {
     print(math.abs(0 - 7))

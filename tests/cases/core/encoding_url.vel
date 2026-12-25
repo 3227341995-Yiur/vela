@@ -1,5 +1,5 @@
-import stdlib.encoding as encoding
-import stdlib.str as str
+import std.encoding as encoding
+import std.str as str
 
 def bytes_of(r: encoding.DecodeResult) -> str {
     mut out: str = ""

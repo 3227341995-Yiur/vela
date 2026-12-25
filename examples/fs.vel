@@ -1,8 +1,8 @@
-# The run that proves library/std/src/fs.vel: a scratch directory the program makes itself with
+# The run that proves library/std/src/fs/mod.vel: a scratch directory the program makes itself with
 # io's write_file, then the three questions the module answers about it.
-import stdlib.fs as fs
-import stdlib.io as io
-import stdlib.str as str
+import std.fs as fs
+import std.io as io
+import std.str as str
 
 def main() -> None {
     dir: str = "tests/build/fs_scratch"

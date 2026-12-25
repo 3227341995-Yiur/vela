@@ -1,6 +1,6 @@
-# The run that proves library/std/src/test.vel: four checks that hold, one that does not, and the
+# The run that proves library/std/src/test/mod.vel: four checks that hold, one that does not, and the
 # tally that says so.
-import stdlib.test as test
+import std.test as test
 
 def main() -> None {
     mut t: Tally = test.tally()

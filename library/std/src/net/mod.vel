@@ -1,4 +1,4 @@
-# library/std/src/net.vel -- the first network layer, on the OS's own socket ABI.
+# library/std/src/net/mod.vel -- the first network layer, on the OS's own socket ABI.
 #
 # This module is Vela.  It imports `mem` for raw byte regions and `bytes` for
 # turning a received region back into text; the only `extern c` declarations
@@ -15,8 +15,8 @@
 # The Windows x64 ABI passes SOCKET as 64 bits; `int` is Vela's 64-bit int, so
 # socket handles and raw addresses are `int`.  C `int` parameters are `i32`,
 # exactly as the header prototypes declare (see `extern c` in tests).
-import stdlib.mem as mem
-import stdlib.bytes as bytes
+import std.mem as mem
+import std.bytes as bytes
 
 extern c def WSAStartup(version: i32, data: int) -> i32
 extern c def WSACleanup() -> i32

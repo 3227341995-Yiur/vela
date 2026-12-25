@@ -19281,10 +19281,10 @@ static vela_str vl_module_path(int64_t* vl_mem, vela_str vl_importer, vela_str v
 {
     int64_t vl_lib = 0LL;
     vela_str vl_bare = vl_name;
-    if (((((int64_t)vl_name.len)) > 7LL)) {
-        if ((vela_str_eq((vela_substr(vl_name, 0LL, 7LL)), vela_str_lit("stdlib.", 7)))) {
+    if (((((int64_t)vl_name.len)) > 4LL)) {
+        if ((vela_str_eq((vela_substr(vl_name, 0LL, 4LL)), vela_str_lit("std.", 4)))) {
             vl_lib = 1LL;
-            vl_bare = (vela_substr(vl_name, 7LL, (((int64_t)vl_name.len))));
+            vl_bare = (vela_substr(vl_name, 4LL, (((int64_t)vl_name.len))));
         }
     }
     if ((vl_lib == 0LL)) {
@@ -19292,7 +19292,7 @@ static vela_str vl_module_path(int64_t* vl_mem, vela_str vl_importer, vela_str v
     }
     vela_str vl_rel = vl_module_rel(vl_bare);
     vela_str vl_found = vela_str_lit("", 0);
-    vela_str vl_want = (vela_env(vela_str_lit("VELA_STDLIB", 11)));
+    vela_str vl_want = (vela_env(vela_str_lit("VELA_STD", 8)));
     if (((((int64_t)vl_want.len)) > 0LL)) {
         vl_found = vl_module_in(vl_want, vl_rel);
         if (((((int64_t)vl_found.len)) > 0LL)) {

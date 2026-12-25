@@ -1,4 +1,4 @@
-# library/std/src/time.vel -- the clock, and the arithmetic a program needs around it.
+# library/std/src/time/mod.vel -- the clock, and the arithmetic a program needs around it.
 # The runtime gives exactly one primitive: now(), UTC seconds as a float.
 
 struct CivilDate {

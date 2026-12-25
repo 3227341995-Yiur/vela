@@ -1,4 +1,4 @@
-# The run that proves `library/std/src/io.vel`, one line per function.  It is also the corpus's
+# The run that proves `library/std/src/io/mod.vel`, one line per function.  It is also the corpus's
 # only case that reaches `library/std/src/` -- a module there is found from a program beside it
 # or from one at the repository root -- and the only case with two levels of import
 # (`io_app` -> `io` -> `str`), which is the shape a loader's literal offsets get
@@ -7,7 +7,7 @@
 # It writes a scratch file under `tests/.work/`, which git ignores, so a run leaves
 # the tree clean.  `shell` runs `cmd`, like every other gate in this repository: the
 # toolchain is Windows-first by construction (`lld-link`, `cl`, `vcvars64`).
-import stdlib.io as io
+import std.io as io
 
 def main() -> None {
     path: str = "tests/.work/io_scratch.txt"

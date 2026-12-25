@@ -747,7 +747,7 @@ static int vela_write_text(vela_str path, vela_str body)
 /* ---------------------------------------------------------------- the filesystem
  *
  * Three questions the standard library asks the host, each one a name in and a
- * listing or a status out, so that `library/std/src/fs.vel` can be ordinary Vela on top of them.
+ * listing or a status out, so that `library/std/src/fs/mod.vel` can be ordinary Vela on top of them.
  *
  * **`const char *` and not `vela_str`**, and that is the whole of why the first
  * version of this block silently answered 0: an `extern c` declaration in Vela writes
@@ -786,7 +786,7 @@ __declspec(dllimport) int MoveFileExA(const char *from, const char *to, uint32_t
 /* The entries of `dir`, one per line, `.` and `..` left out, each line ending with a
  * newline so that `lines` reads it with no special case for the last entry.  A
  * directory that does not open answers "" -- the same shape `read_text` uses for a
- * missing file, so `library/std/src/fs.vel` says "either it is empty or it is not there" in one
+ * missing file, so `library/std/src/fs/mod.vel` says "either it is empty or it is not there" in one
  * place instead of pretending the runtime distinguishes them. */
 static vela_str vela_list_dir(const char *dir)
 {
@@ -854,7 +854,7 @@ static int64_t vela_file_rename(const char *from, const char *to)
 #else
 
 /* The same three answers on a host without the Win32 find API.  They answer "nothing"
- * and "no", and `library/std/src/fs.vel` documents that a listing is a host question: a stub that
+ * and "no", and `library/std/src/fs/mod.vel` documents that a listing is a host question: a stub that
  * pretended to succeed would be the silent failure this project keeps refusing. */
 static vela_str vela_list_dir(const char *dir) { (void)dir; return vela_str_empty(); }
 static int64_t vela_file_remove(const char *path) { (void)path; return 0; }
@@ -880,7 +880,7 @@ static int64_t vela_llvm_file_rename(const char *from, const char *to)
  * give it back, read a 64-bit word, write one.  Everything here takes and answers
  * `int64_t` on purpose -- a Vela `int` is 64 bits and an `extern c` declaration can only
  * promise a scalar -- so the pointer travels as an integer the program cannot dereference
- * by accident, and `library/std/src/mem.vel` is the only place that turns it into a value.
+ * by accident, and `library/std/src/mem/mod.vel` is the only place that turns it into a value.
  *
  * These are wrappers and not the CRT's own names, for a reason that cost a build to learn:
  * declaring `extern c def malloc(n: int) -> int` in a Vela program collides with
@@ -1126,7 +1126,7 @@ static void vela_runtime_init(void)
  *
  * The entry point is a Vela **function value** (a `(int) -> None`), and the `int`
  * it is handed is the caller's own argument -- typically the address of a block
- * from `library/std/src/mem.vel`, which is how two threads share anything at all: this language
+ * from `library/std/src/mem/mod.vel`, which is how two threads share anything at all: this language
  * has no globals and no closures, so the shared state is memory both of them were
  * given the address of.
  *
@@ -1231,7 +1231,7 @@ static int64_t vela_impl_lock_free(int64_t lock)
 /* --------------------------------------------------------------- futures */
 /* `async f(x)` and `await h`: one thread, one result word, one join.
  *
- * The record is the same shape `library/std/src/async.vel` writes by hand, and it lives here so
+ * The record is the same shape `library/std/src/async/mod.vel` writes by hand, and it lives here so
  * that the two keywords need no library: `async` hands the runtime a function value
  * and its one argument, `await` joins the thread and answers the result.
  *

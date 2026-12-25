@@ -1,5 +1,5 @@
-import stdlib.net as net
-import stdlib.str as str
+import std.net as net
+import std.str as str
 
 def cleanup(ctx: int, a: int, b: int) -> None {
     c1: int = net.close_socket(a)

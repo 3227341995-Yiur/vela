@@ -54,7 +54,7 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
    语义实现；保留的 C 文件只剩最小平台 ABI 与 LLVM-C 声明。
 5. **最后补标准库广度**：在 Vela runtime 之上实现 TCP/UDP/DNS/TLS/HTTP、容器、
    日期、随机/加密、压缩等。标准库成熟度清单见
-   [STDLIB_AUDIT.zh-CN.md](STDLIB_AUDIT.zh-CN.md)。
+   [STD_AUDIT.zh-CN.md](STD_AUDIT.zh-CN.md)。
 
 第 0 步已经执行（撤销刚加的 C Winsock 包装）。第 1–5 步尚未完成；在完成之前，
 任何“成熟标准库/完全自举”的说法都是不成立的。
@@ -180,7 +180,7 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   编译+解释器通过。完整 Fast：**284 passed / 0 failed（285 checks）**，只按设计
   skip `selfhost_fixpoint`（同一构建另行单跑通过）；`build/compiler.vel` 变化后
   用 `-UpdateDigests` 刷新了 `vm` 的 lexer/parser 摘要。
-- 标准库网络起步：新增纯 Vela `library/std/src/net.vel`，只用 `extern c` 直接声明
+- 标准库网络起步：新增纯 Vela `library/std/src/net/mod.vel`，只用 `extern c` 直接声明
   Winsock ABI（`ws2_32`），没有新增 C socket wrapper，也没有新增
   `vela_llvm_*` 导出（仍 29 个）。`startup()` 把 WSAData 内存块作为显式
   context 返回，`shutdown(ctx)` 负责 WSACleanup/释放；实现数值 IPv4 的
@@ -205,17 +205,17 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   新增 native `net_udp_loopback` 覆盖临时端口、ping/pong 来源地址回包、源端口
   匹配、零长度数据报与坏地址失败。上一轮完整 Fast：**287 passed / 0 failed（288 checks）**
   （Fast 仅 skip selfhost_fixpoint，同构建另行单跑通过）。本轮加入 net_dns_local
-  与显式 stdlib 导入命名空间后，按用户“快速开发”要求未等待全量重跑；定向回归
+  与显式 std 导入命名空间后，按用户“快速开发”要求未等待全量重跑；定向回归
   net_ 4、encoding 2、module 18 通过，并执行 -UpdateDigests 刷新摘要。构建 IR
   fixpoint **40,501,762 字节一致**。
   网络仍明确局限：Windows-only、阻塞、以 IPv4 为主，解析只有 OS getaddrinfo
   的首个 IPv4；无地址列表/IPv6/非阻塞/连接超时/取消/
   TLS/HTTP，不是成熟网络库。
 - **导入命名空间修正**：此前标准库目录是隐式搜索根，`import net` 与用户自己的
-  `net.vel` 混在同一层，缺少归属。本轮修改 `module_path`：只有 `stdlib.` 前缀
-  才查标准库根（`VELA_STDLIB` 或从根程序目录向上找到的 `library/std/src/`），裸名字
+  `net.vel` 混在同一层，缺少归属。本轮修改 `module_path`：只有 `std.` 前缀
+  才查标准库根（`VELA_STD` 或从根程序目录向上找到的 `library/std/src/`），裸名字
   只在导入者同目录查找。34 个文件（标准库模块、examples、tests）迁成
-  `import stdlib.xxx as xxx`，保留调用点 `xxx.foo()` 不变；ARCHITECTURE 同步。
+  `import std.xxx as xxx`，保留调用点 `xxx.foo()` 不变；ARCHITECTURE 同步。
   定向回归包括 module 18 项、encoding 2 项和 net_ 4 项，全部通过。
 
 ## 配套事实

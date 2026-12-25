@@ -1,10 +1,10 @@
 # The hole that was missing: an interpolation whose value is a call taking a string
-# literal.  `library/std/src/str.vel` used to declare `def to_str(n: int)`, which shadowed the
+# literal.  `library/std/src/str/mod.vel` used to declare `def to_str(n: int)`, which shadowed the
 # BUILTIN of the same name for every program that imported it -- so `f"{...}"` lowered
 # to the module's int formatter and passed it a `str`.  The LLVM back end said it
 # plainly ("the callee takes i64 but the list has ptr"), the interpreter panicked on a
 # comparison of two kinds.  The module's function is `int_text` now.
-import stdlib.str as str
+import std.str as str
 
 def main() -> None {
     print(f"a{str.trim("  ab  ")}b")

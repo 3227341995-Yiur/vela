@@ -1,4 +1,4 @@
-# library/std/src/test.vel -- assertions and a tally, so a Vela program can test itself.
+# library/std/src/test/mod.vel -- assertions and a tally, so a Vela program can test itself.
 #
 # Vela has no globals and no module-level mutable state, so the tally is a value the
 # caller owns and hands in: `mut t: Tally` is a pointer, so the checks can count into

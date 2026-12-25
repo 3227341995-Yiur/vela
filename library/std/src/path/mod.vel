@@ -1,4 +1,4 @@
-# library/std/src/path.vel -- lexical path handling without touching the filesystem.
+# library/std/src/path/mod.vel -- lexical path handling without touching the filesystem.
 #
 # Pure string operations, so they work in the interpreter and every native
 # program and never race with another process.  Both slash spellings are read;
@@ -7,7 +7,7 @@
 # cannot disambiguate two modules that both export `join`.)  These are lexical
 # operations: `dirname`, `basename` and `combine` do not ask the
 # OS to resolve links, normalize `..`, or check that a path exists.
-import stdlib.str as str
+import std.str as str
 
 def is_separator(ch: str) -> bool {
     return ch == "\\" or ch == "/"

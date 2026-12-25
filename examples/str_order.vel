@@ -2,7 +2,7 @@
 #
 # The language refuses `<` and `>=` on two strings ("operator '<' cannot be applied to str
 # and str"), so ordering is a library question, and this is the library's answer.
-import stdlib.str as str
+import std.str as str
 
 def main() -> None {
     print(str.compare("abc", "abd"))

@@ -1,4 +1,4 @@
-# library/std/src/fs.vel -- what a program needs to know about the filesystem beyond reading and
+# library/std/src/fs/mod.vel -- what a program needs to know about the filesystem beyond reading and
 # writing one file: what is in a directory, and how to take a name away or change it.
 #
 # **`remove` and `rename` are native**: two `extern c` calls answered by
@@ -18,8 +18,8 @@
 # follow links, and `remove` will not delete a directory that has anything in it.  A
 # recursive delete is a decision with consequences and belongs to the program that wants
 # it, written out, not to a one-word call in a library.
-import stdlib.io as io
-import stdlib.str as str
+import std.io as io
+import std.str as str
 
 extern c def vela_llvm_file_remove(path: str) -> int
 extern c def vela_llvm_file_rename(from: str, to: str) -> int

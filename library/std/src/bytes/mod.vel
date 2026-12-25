@@ -1,12 +1,12 @@
-# library/std/src/bytes.vel -- borrowed byte regions and their text spelling.
+# library/std/src/bytes/mod.vel -- borrowed byte regions and their text spelling.
 #
 # A `str` is an immutable byte sequence and an `Array` cannot be returned or
 # resized, so protocols use an explicit region: `address` and `capacity` from
 # `mem.block`.  These helpers are the one place that turns a region into text
 # for printing or parsing, and text into a region for a socket or file format.
 # The region is borrowed: the caller keeps ownership and releases it.
-import stdlib.mem as mem
-import stdlib.str as str
+import std.mem as mem
+import std.str as str
 
 # The bytes in [0, count) as a Vela string.  The caller promises that the
 # region really holds `count` bytes; a block from `mem.block` establishes that

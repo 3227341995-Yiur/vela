@@ -1,5 +1,5 @@
-# The run that proves `library/std/src/str.vel`: one line per function, expected output beside it.
-import stdlib.str as str
+# The run that proves `library/std/src/str/mod.vel`: one line per function, expected output beside it.
+import std.str as str
 
 def main() -> None {
     text3: str = concat("one\n", concat("two\n", "three"))

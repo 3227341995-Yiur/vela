@@ -1,4 +1,4 @@
-# library/std/src/math.vel -- the integer arithmetic a program reaches for, named once.
+# library/std/src/math/mod.vel -- the integer arithmetic a program reaches for, named once.
 #
 # The language has operators and nothing else: no `abs`, no `min`, no `clamp`, and `/`
 # between two ints is a *float* division while `//` is the integer one (so `7 / 2` is 3.5

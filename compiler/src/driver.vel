@@ -864,7 +864,7 @@ def resolve_import(importer: str, lit: str) -> str {
 
 # A module name and the file it names, the Python way: `geometry` is `geometry.vel`
 # beside the importing file, and `vela.io` is `vela/io.vel` (or `vela/io/mod.vel`,
-# which is the package form). Standard-library names use the explicit `stdlib.`
+# which is the package form). Standard-library names use the explicit `std.`
 # prefix and are found only at the library root by module_path below.
 #
 # The file is found by `read_text`: an empty read means "no such module", which is the
@@ -902,18 +902,18 @@ def module_rel(name: str) -> str {
     return join_with(rel, comp)
 }
 
-# `stdlib.` is an explicit namespace for the standard library, resolved ONLY at
-# the standard-library root: VELA_STDLIB when set (it names the directory that
+# `std.` is an explicit namespace for the standard library, resolved ONLY at
+# the standard-library root: VELA_STD when set (it names the directory that
 # contains str.vel, net.vel, ...), else the `library/std/src/` directory below
 # the root program or an ancestor.  A bare name searches only the importing file's directory, so a
 # project's own module is never silently replaced by a standard one.
 def module_path(mem: Array[int, 3741696], importer: str, name: str) -> str {
     mut lib: int = 0
     mut bare: str = name
-    if len(name) > 7 {
-        if substr(name, 0, 7) == "stdlib." {
+    if len(name) > 4 {
+        if substr(name, 0, 4) == "std." {
             lib = 1
-            bare = substr(name, 7, len(name))
+            bare = substr(name, 4, len(name))
         }
     }
     if lib == 0 {
@@ -921,7 +921,7 @@ def module_path(mem: Array[int, 3741696], importer: str, name: str) -> str {
     }
     rel: str = module_rel(bare)
     mut found: str = ""
-    want: str = env("VELA_STDLIB")
+    want: str = env("VELA_STD")
     if len(want) > 0 {
         found = module_in(want, rel)
         if len(found) > 0 {
@@ -1137,7 +1137,7 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
     # child appends the child's nodes to the same table, so the parent's shift landed on
     # the child's literals a second time.  A direct import survived it (the root's own
     # `at` is 0, so the root shifts nothing), but a module imported *by a module* had
-    # every literal moved twice: measured with `library/std/src/io.vel` (which imports `library/std/src/str.vel`)
+    # every literal moved twice: measured with `library/std/src/io/mod.vel` (which imports `library/std/src/str/mod.vel`)
     # -- `"\n"` inside `str.split` became "" because the doubly-shifted offset ran past
     # the end of the buffer and `substr` clamps, so `split` took its empty-separator
     # path, `count_lines("alpha\nbeta\n")` answered 1, and `join_lines` glued two lines
@@ -1244,8 +1244,8 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
     #
     # Until this pass, a top-level name belonged to the *program*: a second file that
     # declared `helper` was refused ("duplicate definition of 'helper' -- also declared
-    # in ..."), and that is the one thing a library cannot live with -- `library/std/src/io.vel`
-    # and `library/std/src/fs.vel` both wanting an `open` is not a mistake, it is two modules.
+    # in ..."), and that is the one thing a library cannot live with -- `library/std/src/io/mod.vel`
+    # and `library/std/src/fs/mod.vel` both wanting an `open` is not a mistake, it is two modules.
     #
     # So a **function** whose name is already taken by another file is renamed here,
     # before anything downstream sees it: `helper` becomes `helper$<file>`, and the

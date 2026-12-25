@@ -2,7 +2,7 @@
 # namespace, so `encoding.DecodeResult` means the same type as `DecodeResult` -- the
 # qualifier is decoration, and the last component is the name.  This example uses a
 # real library result enum, not a toy generic wrapper.
-import stdlib.encoding as encoding
+import std.encoding as encoding
 
 def check(r: encoding.DecodeResult) -> bool {
     return encoding.is_ok(r)

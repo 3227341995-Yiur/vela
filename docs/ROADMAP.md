@@ -77,7 +77,7 @@ below counts.
 - Typed M:N async runtime with cancellation, timeouts, task groups, channels,
   backpressure and measured low footprint/tail latency.
 - Unicode `str`, owning `String`/builder, typed interpolation and formatting,
-  `io.Writer`; `Result`/`?`. Compiler and stdlib migrate first.
+  `io.Writer`; `Result`/`?`. Compiler and std migrate first.
 
 ### P4 — Evidence
 

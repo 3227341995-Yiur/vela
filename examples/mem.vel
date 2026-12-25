@@ -1,10 +1,10 @@
-# The run that proves library/std/src/mem.vel: a block of memory, words written and read back.
+# The run that proves library/std/src/mem/mod.vel: a block of memory, words written and read back.
 #
 # Every value printed here was WRITTEN first.  The first version of this file also printed
 # a word it had never written, and the corpus caught it the way it should: a fresh `malloc`
 # block is not zeroed, so the line was different on every run and the comparison failed
 # with "the compiled program printed something else".  Determinism is part of the test.
-import stdlib.mem as mem
+import std.mem as mem
 
 def main() -> None {
     p: int = mem.block(64)

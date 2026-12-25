@@ -1,10 +1,10 @@
-# library/std/src/thread.vel -- real OS threads and one lock, on top of six runtime calls.
+# library/std/src/thread/mod.vel -- real OS threads and one lock, on top of six runtime calls.
 #
 # Two things make this module possible at all, and both are new:
 #
 #   * **a function type** (`(int) -> None`), so a thread can be handed *what to run*
 #     -- without it there is no way to name a body to start;
-#   * **`library/std/src/mem.vel`**, because this language has no globals and no closures, so two
+#   * **`library/std/src/mem/mod.vel`**, because this language has no globals and no closures, so two
 #     threads can only share something if both were given its address.
 #
 # That second point is the whole shape of thread code here.  A thread does not
@@ -15,7 +15,7 @@
 #
 # `spawn` answers a *handle* (the OS's thread handle, as an `int`) or 0 when the OS
 # refused; `join` waits and releases it.  A program that never joins leaks the handle
-# until it exits, which the OS then reclaims -- that is the same deal `library/std/src/fs.vel`
+# until it exits, which the OS then reclaims -- that is the same deal `library/std/src/fs/mod.vel`
 # makes with its file handles, and it is stated rather than hidden.
 extern c def vela_thread_spawn(fn: int, arg: int) -> int
 extern c def vela_thread_join(handle: int) -> int
