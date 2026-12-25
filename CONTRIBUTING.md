@@ -24,7 +24,7 @@ case names.
 - `compiler/bootstrap/vela.c` is a frozen bootstrap snapshot. Do not edit it by
   hand. `compiler/src/llvm_shim.vel` is generated from
   `runtime/vela_llvm_shim.h`; use `tools/gen-shim-decls.ps1` (and its `-Check`).
-- Library code lives in `stdlib/`; examples in `stdlib/examples/` and `examples/`.
+- Library code lives in `library/std/src/`; examples live only at top-level `examples/`.
 - Never commit `build/`, `tests/.work/`, object files, binaries or fetched LLVM.
 - Add language features through the type system and standard library, not new
   compiler-side type switches for `print`/formatting. Update the redesign/spec

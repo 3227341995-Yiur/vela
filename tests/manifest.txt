@@ -33,7 +33,7 @@ run           builtin_str_low                          tests/cases/core/builtin_
 run           control_flow                             tests/cases/core/control_flow.vel
 run           crlf_line_endings                        tests/cases/core/crlf_line_endings.vel
 run           defer_blocks                             tests/cases/core/defer_blocks.vel
-run           dotted_types                             stdlib/examples/dotted_types.vel
+run           dotted_types                             examples/dotted_types.vel
 run           elif_chain                               tests/cases/core/elif_chain.vel
 run           encoding_basic                           tests/cases/core/encoding_basic.vel
 run           enum_else_arm                            tests/cases/core/enum_else_arm.vel
@@ -48,16 +48,16 @@ run           float_nan_print                          tests/cases/core/float_na
 run           fn_type                                  tests/cases/core/fn_type.vel
 run           fstring_basic                            tests/cases/core/fstring_basic.vel
 run           fstring_braces                           tests/cases/core/fstring_braces.vel
-run           fstring_call_args                        stdlib/examples/fstring_app.vel
+run           fstring_call_args                        examples/fstring.vel
 run           hello                                    examples/hello.vel
 run           host_roundtrip                           tests/cases/probes/host_roundtrip.vel
 run           int_width_literals                       tests/cases/core/int_width_literals.vel
-run           io_module                                stdlib/examples/io_app.vel
-run           json_library                             stdlib/examples/json_app.vel
-run           list_library                             stdlib/examples/list_app.vel
+run           io_module                                examples/io.vel
+run           json_library                             examples/json.vel
+run           list_library                             examples/list.vel
 run           loop_shadows_local                       tests/cases/core/loop_shadows_local.vel
-run           map_library                              stdlib/examples/map_app.vel
-run           math_library                             stdlib/examples/math_app.vel
+run           map_library                              examples/map.vel
+run           math_library                             examples/math.vel
 run           module_dup_name                          tests/cases/core/modules/dup_name.vel
 run           module_from_alias                        tests/cases/core/modules/from_alias.vel
 run           module_from_import                       tests/cases/core/modules/from_import.vel
@@ -79,10 +79,9 @@ run           python_floor_semantics                   tests/cases/core/python_f
 run           range_single_arg                         tests/cases/core/range_single_arg.vel
 run           range_step                               tests/cases/core/range_step.vel
 run           recursion_fib                            tests/cases/core/recursion_fib.vel
-run           result_library                           stdlib/examples/result_app.vel
 run           str_index_slice                          tests/cases/core/str_index_slice.vel
-run           str_order                                stdlib/examples/str_order_app.vel
-run           str_search                               stdlib/examples/str_search_app.vel
+run           str_order                                examples/str_order.vel
+run           str_search                               examples/str_search.vel
 run           str_substr_bounds                        tests/cases/core/str_substr_bounds.vel
 run           string_concat_append                     tests/cases/core/string_concat_append.vel
 run           string_concat_basic                      tests/cases/core/string_concat_basic.vel
@@ -93,8 +92,8 @@ run           struct_and_methods                       tests/cases/core/struct_a
 run           struct_enum_payload                      tests/cases/core/struct_enum_payload.vel
 run           struct_not_a_class                       tests/cases/core/struct_not_a_class.vel
 run           struct_value_semantics                   tests/cases/core/struct_value_semantics.vel
-run           test_library                             stdlib/examples/test_app.vel
-run           time_library                             stdlib/examples/time_app.vel
+run           test_library                             examples/test.vel
+run           time_library                             examples/time.vel
 run           to_str_builtin                           tests/cases/core/to_str_builtin.vel
 run           two_arrays                               tests/cases/llvm/two_arrays.vel
 run           unpack_assign                            tests/cases/core/unpack_assign.vel
@@ -104,7 +103,7 @@ run           while_with_narrowing                     tests/cases/core/while_wi
 # --- native ---
 native        addr_of_element                          tests/cases/core/addr_of_element.vel
 native        async_await                              tests/cases/core/async_await.vel
-native        async_library                            stdlib/examples/async_app.vel
+native        async_library                            examples/async.vel
 native        bytes_basic                              tests/cases/core/bytes_basic.vel
 native        extern_c_probe                           tests/cases/core/extern/extern_c_probe.vel
 native        extern_calls_as_declared                 tests/cases/probes/extern_calls_as_declared.vel
@@ -114,9 +113,9 @@ native        extern_declared_never_called             tests/cases/probes/extern
 native        extern_str_parameter                     tests/cases/core/extern/str_parameter.vel
 native        extern_win32_api                         tests/cases/core/extern/win32_api.vel
 native        f32_vector                               tests/cases/core/f32_vector.vel
-native        fs_library                               stdlib/examples/fs_app.vel
-native        mem_library                              stdlib/examples/mem_app.vel
-native        thread_library                           stdlib/examples/thread_app.vel
+native        fs_library                               examples/fs.vel
+native        mem_library                              examples/mem.vel
+native        thread_library                           examples/thread.vel
 
 # --- interpret ---
 interpret     array_of_struct                          tests/cases/core/array_of_struct.vel

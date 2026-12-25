@@ -2236,7 +2236,7 @@ def ck_stmt(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         # `Err`, because that is the only thing a `return` can carry that says
         # "this failed".  `vm.cret` is the packed return type of the function the
         # checker is inside, so the question is asked where the answer is.
-        msg43: str = "`errdefer` needs a function that can fail: its result type must be an enum with a variant named `Err` (see `stdlib/result.vel`), and this function's result is not one"
+        msg43: str = "`errdefer` needs a function that can fail: its result type must be an enum with a variant named `Err`, and this function's result is not one"
         rk43: int = unpack_kind(vm.cret)
         if rk43 != K_ENUM() {
             ck_type(path, nd_line(nd, s), msg43)
@@ -2454,7 +2454,7 @@ def ck_extern_arg(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
     }
     if unpack_kind(ak) == K_FN() and ck_is_int_kind(unpack_kind(pk)) {
         # A function *value* crossing an `extern c` boundary is an address, and an
-        # address is what an `int` is here.  `stdlib/thread.vel` is why this arm exists:
+        # address is what an `int` is here.  `library/std/src/thread.vel` is why this arm exists:
         # `vela_thread_spawn(fn: int, arg: int)` is handed a `(int) -> None` and the
         # runtime calls it.  Both back ends convert rather than reinterpret (`ll_adapt`
         # in the LLVM back end, the `int64_t` spelling of a function value in the C

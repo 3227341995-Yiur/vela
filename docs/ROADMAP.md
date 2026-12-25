@@ -39,8 +39,9 @@ below counts.
 
 ### P0 — Repository and native backend (this tree)
 
-- Standard layout: `compiler/`, `runtime/`, `stdlib/`, `tests/`, `benchmarks/`,
-  `tools/`, `docs/`.
+- Standard layout: `compiler/`, `runtime/`, `library/std/src/`, `examples/`, `tests/`,
+  `benchmarks/`, `tools/`, `docs/`. Standard-library modules live only under
+  `library/std/src/`; examples live only at top-level `examples/`.
 - Removed IDEA plugin, GUI/IDE demos, research harnesses, historical plans and the
   old C backend. Removed commands have no compatibility alias.
 - LLVM is the only native backend. The build checks an LLVM IR fixpoint between

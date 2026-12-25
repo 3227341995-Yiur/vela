@@ -25,8 +25,8 @@ compiler/src/            lexer, state, parser, resolver, checker, interpreter,
                          type_info, LLVM shim declarations, LLVM backend, dump, driver
 compiler/bootstrap/      bootstrap compiler snapshot
 runtime/                 C runtime, native-program object, libLLVM shim interface
-stdlib/                  Vela standard library + examples/
-examples/                standalone examples
+library/std/src/         Vela standard-library modules only (logical namespace stdlib.*)
+examples/                runnable examples; never nested inside the library
 benchmarks/             runtime benchmark sources, C++ twins, harness
 tests/                   manifest, Vela test runner, cases/, golden/
 tools/                   build, LLVM fetch, source linker, shim generator, repo checks

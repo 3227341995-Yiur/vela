@@ -1,3 +1,3 @@
-True
-7
-False
+valid ok True
+invalid ok False
+invalid error present True

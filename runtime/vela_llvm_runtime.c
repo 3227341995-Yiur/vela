@@ -253,7 +253,7 @@ bool vela_llvm_write_text(vela_str path, vela_str body)
     return (bool)vela_write_text(path, body);
 }
 
-/* The two filesystem answers `stdlib/fs.vel` declares `extern c`, under the names
+/* The two filesystem answers `library/std/src/fs.vel` declares `extern c`, under the names
  * the emitted IR calls.  Directory listing is not exported any more: it was never
  * called by the LLVM backend or by `fs.vel` (the standard library lists through a
  * host command until the runtime has a real result-returning listing primitive). */

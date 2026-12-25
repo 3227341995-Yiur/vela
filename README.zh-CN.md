@@ -35,9 +35,10 @@ compiler/
                        interpreter、LLVM 后端、driver 和诊断
   bootstrap/vela.c     入库的 bootstrap 编译器（C，只用于引导）
 runtime/               生成程序的 C 运行时 + LLVM shim
-stdlib/                Vela 标准库模块
-  examples/            可直接运行的标准库示例
-examples/              独立小程序示例
+library/
+  std/src/             Vela 标准库模块（逻辑命名空间 stdlib.*）；
+                       不放示例、演示程序或构建产物
+examples/              可运行示例：标准库演示与独立小程序
 benchmarks/            运行时基准程序与驱动
 tests/
   manifest.txt         所有回归用例及其模式

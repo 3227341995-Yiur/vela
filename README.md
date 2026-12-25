@@ -44,9 +44,10 @@ compiler/
                        interpreter, LLVM backend, driver and diagnostics
   bootstrap/vela.c     checked-in bootstrap compiler (C, bootstrap only)
 runtime/               C runtime for generated programs + LLVM shim
-stdlib/                Vela standard-library modules
-  examples/            runnable standard-library examples
-examples/              small standalone examples
+library/
+  std/src/             Vela standard-library modules (logical namespace stdlib.*);
+                       no examples, demos or build outputs live here
+examples/              runnable examples: library walks and standalone programs
 benchmarks/            runtime benchmark programs and harness
 tests/
   manifest.txt         every conformance case and its expected mode

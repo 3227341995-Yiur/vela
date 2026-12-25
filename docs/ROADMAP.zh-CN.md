@@ -33,8 +33,9 @@ Vela 是一门新语言，不对 0.1 原型承担兼容义务。它应当**像 P
 
 ### P0 — 仓库与原生后端（本树）
 
-- 标准布局：`compiler/`、`runtime/`、`stdlib/`、`tests/`、`benchmarks/`、
-  `tools/`、`docs/`。
+- 标准布局：`compiler/`、`runtime/`、`library/std/src/`、`examples/`、`tests/`、
+  `benchmarks/`、`tools/`、`docs/`。标准库模块只在 `library/std/src/`，示例只在
+  顶层 `examples/`。
 - 移除 IDEA 插件、GUI/IDE 演示、研究性探针、历史计划和旧 C 后端；删除的命令不
   留兼容别名。
 - LLVM 是唯一原生后端；构建检查两代编译器的 LLVM IR 不动点；测试检查解释器

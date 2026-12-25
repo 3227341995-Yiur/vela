@@ -20,9 +20,18 @@ if ($LASTEXITCODE -ne 0) { Write-Host 'check-repository: not a git checkout'; ex
 $trackedArtifact = $tracked | Where-Object {
     $_ -match '\.(exe|dll|obj|o|lib|pdb|ilk|exp)$' -or
     $_ -match '^(build|tests/\.work)/' -or
-    $_ -match '^(idea-plugin|ide-demo|gui)/'
+    $_ -match '^(idea-plugin|ide-demo|gui)/' -or
+    $_ -match '^stdlib/' -or
+    ($_ -match '^library/' -and $_ -match '/examples/')
 }
 foreach ($p in $trackedArtifact) { $bad.Add("tracked build/non-language artifact: $p") }
+
+$requiredDirs = @('compiler/src', 'library/std/src', 'runtime', 'tests', 'examples', 'tools', 'docs')
+foreach ($d in $requiredDirs) {
+    if (-not (Test-Path -LiteralPath (Join-Path $root $d) -PathType Container)) {
+        $bad.Add("missing required source directory: $d/")
+    }
+}
 
 foreach ($rel in $tracked) {
     $full = Join-Path $root $rel

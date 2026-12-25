@@ -1,0 +1,71 @@
+# library/std/src/bytes.vel -- borrowed byte regions and their text spelling.
+#
+# A `str` is an immutable byte sequence and an `Array` cannot be returned or
+# resized, so protocols use an explicit region: `address` and `capacity` from
+# `mem.block`.  These helpers are the one place that turns a region into text
+# for printing or parsing, and text into a region for a socket or file format.
+# The region is borrowed: the caller keeps ownership and releases it.
+import stdlib.mem as mem
+import stdlib.str as str
+
+# The bytes in [0, count) as a Vela string.  The caller promises that the
+# region really holds `count` bytes; a block from `mem.block` establishes that
+# for the length the caller passed.  A zero address or non-positive count is
+# the empty string, matching the other no-result boundaries.
+def text_at(address: int, count: int) -> str {
+    if address == 0 or count <= 0 {
+        return ""
+    }
+    mut out: str = ""
+    mut i: int = 0
+    while i < count {
+        # Build in small pieces so one short message does not concatenate a
+        # fresh copy for every byte.  The final concatenation still copies the
+        # prefix; a builder type is the next step for large payloads.
+        mut part: str = ""
+        mut j: int = 0
+        while j < 64 and i + j < count {
+            part = concat(part, str.byte_of(mem.load_byte(address, i + j)))
+            j += 1
+        }
+        out = concat(out, part)
+        i += j
+    }
+    return out
+}
+
+# Copy the prefix of text into `address`, up to `capacity` bytes.  The return
+# value is the bytes written.  All returns are >= 0; a null address is checked
+# before the loop.  A destination offset is an address operation the caller
+# makes explicitly (`address + n`), not a second ambiguous offset argument.
+def store_text(address: int, text: str, capacity: int) -> int {
+    if address == 0 or capacity <= 0 or len(text) == 0 {
+        return 0
+    }
+    mut n: int = len(text)
+    if n > capacity {
+        n = capacity
+    }
+    mut i: int = 0
+    while i < n {
+        if not mem.store_byte(address, i, bytes_at(text, i)) {
+            return i
+        }
+        i += 1
+    }
+    return n
+}
+
+def count(text: str) -> int {
+    return len(text)
+}
+
+# Borrowed-region indexed access, kept here so callers that already hold a
+# `bytes` region do not need to import the lower-level `mem` module too.
+def load_u8(address: int, index: int) -> int {
+    return mem.load_byte(address, index)
+}
+
+def store_u8(address: int, index: int, value: int) -> bool {
+    return mem.store_byte(address, index, value)
+}

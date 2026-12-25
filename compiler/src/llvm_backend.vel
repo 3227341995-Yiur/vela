@@ -1365,7 +1365,7 @@ def ll_narrow(lg: LG, k: int, v: int) -> int {
 def ll_adapt(lg: LG, dstk: int, srck: int, v: int) -> int {
     if dstk == K_INT() and srck == K_FN() {
         # a function *value* handed to an `int` parameter: the thread entry point
-        # (`stdlib/thread.vel`), and any C API that wants a callback as an address.  IR
+        # (`library/std/src/thread.vel`), and any C API that wants a callback as an address.  IR
         # has the conversion, and doing it here keeps one rule -- the kinds decide
         # the conversion -- instead of a special case at each call site.
         return ll_ck(lg, "converting a function value to an address",

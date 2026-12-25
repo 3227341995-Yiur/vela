@@ -9,7 +9,7 @@ Vela 写、由 Vela 编译器自编译；程序每次运行、每个用户标准
 | 组件 | 实现语言 | 实际职责 | 是否满足运行时自举 |
 |---|---|---|---|
 | `compiler/src/*.vel` | Vela | 词法、语法、模块、检查器、LLVM IR 生成、驱动 | 是（编译器实现） |
-| `stdlib/*.vel` | Vela | 可见 API 和库逻辑 | 部分；其下大量基础操作仍调用 C 内建，不能单独算 |
+| `library/std/src/*.vel` | Vela | 可见 API 和库逻辑 | 部分；其下大量基础操作仍调用 C 内建，不能单独算 |
 | `compiler/bootstrap/vela.c` | C | 由旧编译器生成的引导快照 | 只允许作 bootstrap seed；它是 C，不能当生产后端或运行时 |
 | `runtime/vela_runtime.h` | C（1488 行） | 字符串、内存区域、数组、I/O、线程、panic 等语言语义 | **否，核心缺口** |
 | `runtime/vela_llvm_runtime.c` | C（390 行） | 把头文件实现导出给 LLVM 生成码，LLVM 入口/参数/运行时符号 | **否，核心缺口**（已删去 bool 文本、字符串比较、abs/移位、floor 除法取余、字节/字符索引、边界/窄化检查、range 加/减/乘、幂运算、str→C 串转换、字面量/切片/拼接、整数十进制文本、转义解析 export 和三个死导出，见下） |
@@ -180,7 +180,7 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   编译+解释器通过。完整 Fast：**284 passed / 0 failed（285 checks）**，只按设计
   skip `selfhost_fixpoint`（同一构建另行单跑通过）；`build/compiler.vel` 变化后
   用 `-UpdateDigests` 刷新了 `vm` 的 lexer/parser 摘要。
-- 标准库网络起步：新增纯 Vela `stdlib/net.vel`，只用 `extern c` 直接声明
+- 标准库网络起步：新增纯 Vela `library/std/src/net.vel`，只用 `extern c` 直接声明
   Winsock ABI（`ws2_32`），没有新增 C socket wrapper，也没有新增
   `vela_llvm_*` 导出（仍 29 个）。`startup()` 把 WSAData 内存块作为显式
   context 返回，`shutdown(ctx)` 负责 WSACleanup/释放；实现数值 IPv4 的
@@ -211,10 +211,10 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   网络仍明确局限：Windows-only、阻塞、以 IPv4 为主，解析只有 OS getaddrinfo
   的首个 IPv4；无地址列表/IPv6/非阻塞/连接超时/取消/
   TLS/HTTP，不是成熟网络库。
-- **导入命名空间修正**：此前 `stdlib/` 是隐式搜索根，`import net` 与用户自己的
+- **导入命名空间修正**：此前标准库目录是隐式搜索根，`import net` 与用户自己的
   `net.vel` 混在同一层，缺少归属。本轮修改 `module_path`：只有 `stdlib.` 前缀
-  才查标准库根（`VELA_STDLIB` 或从根程序目录向上找到的 `stdlib/`），裸名字
-  只在导入者同目录查找。34 个文件（stdlib 模块、examples、tests）迁成
+  才查标准库根（`VELA_STDLIB` 或从根程序目录向上找到的 `library/std/src/`），裸名字
+  只在导入者同目录查找。34 个文件（标准库模块、examples、tests）迁成
   `import stdlib.xxx as xxx`，保留调用点 `xxx.foo()` 不变；ARCHITECTURE 同步。
   定向回归包括 module 18 项、encoding 2 项和 net_ 4 项，全部通过。
 

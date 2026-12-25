@@ -1,0 +1,17 @@
+# A module-qualified *type* name.  After the modules are merged a program has one type
+# namespace, so `encoding.DecodeResult` means the same type as `DecodeResult` -- the
+# qualifier is decoration, and the last component is the name.  This example uses a
+# real library result enum, not a toy generic wrapper.
+import stdlib.encoding as encoding
+
+def check(r: encoding.DecodeResult) -> bool {
+    return encoding.is_ok(r)
+}
+
+def main() -> None {
+    valid: encoding.DecodeResult = encoding.hex_decode("56656c61")
+    bad: encoding.DecodeResult = encoding.hex_decode("zz")
+    print(f"valid ok {check(valid)}")
+    print(f"invalid ok {check(bad)}")
+    print(f"invalid error present {len(encoding.error_of(bad)) > 0}")
+}
