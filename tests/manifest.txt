@@ -358,6 +358,7 @@ refuse        module_types_from_private                tests/cases/core/modules/
 # --- built-in Option[T] / Result[T, E], `?`, and exhaustive match over them ---
 run           option_result_basic                      tests/cases/core/option_result_basic.vel
 run           option_result_question                   tests/cases/core/option_result_question.vel
+run           option_result_nested                     tests/cases/core/option_result_nested.vel
 refuse        option_result_missing_arm               tests/cases/core/option_result_missing_arm.vel
 refuse        option_result_payload_type              tests/cases/core/option_result_payload_type.vel
 refuse        option_result_ctor_family               tests/cases/core/option_result_ctor_family.vel

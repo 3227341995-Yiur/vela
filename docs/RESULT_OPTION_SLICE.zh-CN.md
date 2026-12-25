@@ -60,6 +60,12 @@ match r {
   `match maybe_int(3) { ... }` 这样以调用结果为对象也能解析。
   对象类型不可知时（例如未绑定类型的临时值）会给出明确拒绝，提示先把
   对象绑定到有类型的局部。
+- 并入 main 的模式匹配切片后，Option/Result 的模式走同一套通用机制：
+  `Option.Some(x) if x > 0 { ... }` 的 guard、`_` 通配、`else` 兜底，
+  以及嵌套 payload 模式 `Option.Some(Option.Some(v))` /
+  `Option.Some(Option.None)`。嵌套位置的限定名按**该 payload 字段的枚举**
+  解析（如 `Option.Some(Result.Ok(v))` 里 `Result.Ok` 认 `Option[Result[...]]`
+  的内层实例）；把别的族的限定名写到该位置会被拒绝。
 - `match` 的穷尽性是既有枚举规则：没有 `else` 时必须覆盖该实例化的每个
   变体（`Option` 两个、`Result` 两个）；缺少的变体名字（`Err`/`None` 等）
   会在诊断里逐个点名。`else` 仍是最后兜底，不能重复。
@@ -98,22 +104,32 @@ match r {
 
 - 词法/解析：`?` 是新的后置运算符（节点 kind 51；kind 48 已是 lambda）；`Option[T]`、
   `Result[T, E]` 的注解在 `parse_type` 里解析成带实参的临时类型记录；
-  `Option.Some` / `Result.Ok` 这类限定构造器与模式被折叠成带点的名字句柄。
+  `Option.Some` / `Result.Ok` 这类限定构造器与模式被折叠成带点的名字句柄；
+  模式里的 `Option.None` 由 `parse_pattern_primary` 把点后的关键字 `None`
+  也认作成员名（`Option` 没有关键字冲突，故无需别的转义）。
 - 解析器（resolver）：`prelude_materialize` 在顶层名字注册之后、成员类型
   打包之前，把每个实例化物化为合成枚举（变体名带 `@实例化` 后缀以避免
-  全局变体重名）；`walk_arm` 按匹配对象的枚举解析限定模式并把变体号写进
-  arm 节点的 `NT_VAL`；`walk_expr` 对 `?` 的操作数继续解析。
+  全局变体重名）；`walk_arm` / `walk_pat` 用匹配对象的枚举（arm 顶层模式）
+  或 payload 字段的枚举（嵌套模式）解析限定模式名，把选中的变体号写进
+  kind-49 模式节点的 `NT_VAL`（以及 `NT_SYM=SYM_VARIANT` / `NT_ROW`），
+  后续覆盖/可达性分析和两个执行器都读这一处；`walk_expr` 对 `?` 的操作数
+  继续解析。
 - 检查器：`ck_expect` 按期望的预置枚举类型解析构造器并检查载荷
   （`ck_resolve_ctor`），并把 callee 改写成普通 `SYM_VARIANT`；
   `ck_qtry` 检查 `?` 的操作数/返回类型并填写节点表
   （成功变体、失败变体、返回枚举的失败变体、payload packed 类型）；
-  `ck_match` 用 arm 的已解析变体号做重复与穷尽性判断。
+  `ck_match` 用 main 的通用覆盖/矩阵算法（`ck_cov` / `ck_useful`），
+  变体身份同样来自模式节点的 `NT_VAL`，所以 `Option`/`Result` 的穷尽性、
+  重复 arm、可达性规则与用户枚举完全一致。
 - 解释器：`?` 求值到失败时用 `set_variant` 在函数返回目标（`vm.rdst`）
   构造返回枚举的失败变体、置 `vm.unwind`；每个求值/调用/语句步骤检查它，
-  调用边界清掉它。`match` 读 arm 的 `NT_VAL`。
+  调用边界清掉它；guard 表达式求值后也检查（guard 里的 `?` 早返回不会
+  被当成 bool 误报）。模式测试 `pat_test` 读模式节点的 `NT_VAL`。
 - LLVM 后端：`ll_try_expr` 比较 tag，失败块经隐藏返回指针写入返回枚举
   （复制 error payload），`br` 到函数出口；成功块用 `ll_enum_take` 取出
-  payload。`ll_match` 读 arm 的 `NT_VAL`。
+  payload（标量、`str`、`struct` 以及并入 main 的嵌套枚举布局后的
+  `K_ENUM` payload 都以地址作为值返回）。`ll_match` 走 main 的
+  `ll_pat_test` / `ll_arm_bind`，变体号同样来自模式节点的 `NT_VAL`。
 - 运行时无新增 C 符号；两个执行器都不特判 Option/Result。
 
 ## 6. 目前仍缺的（不要当成已实现）
@@ -122,9 +138,13 @@ match r {
   单态化用户泛型都不存在；这里只有两个内置类型及其实例化。
 - `?` 的错误类型转换（`From` 风格）与在带 `defer`/`errdefer` 函数里的
   早返回清理尚未实现（被 checker 明确拒绝）。
-- LLVM 后端对“枚举 payload 是枚举”的旧限制仍在
-  （`Option[Option[int]]`、`Result[Option[int], str]` 等在该后端会被拒绝），
-  payload 为数组同样不支持；解释器可以表示，但切片不承诺这些形状。
+- payload 为数组（如 `Option[Array[int, 3]]`）未验证，不在本切片承诺范围。
+  “枚举 payload 是枚举”的原有限制已随并入 main 的嵌套枚举布局与
+  `ll_try_expr` 的 `K_ENUM` 分支解除：`Option[Option[int]]` 的构造、嵌套
+  模式与 `?` 在解释器和编译程序里输出一致（测试 `option_result_nested`）。
+- `?` 出现在 lambda 体或 match guard 里的编译路径没有专门测试
+  （guard 的解释器路径已加 unwind 检查；lambda 是其自己的函数记录，
+  常规 `?` 规则应适用，但当前测试集不覆盖）。
 - 没有可空类型/null 引用模型（Vela 本来没有 null；`Option` 表达缺失值，
   unit 的 `None` 与 `Option.None` 不混用）。
 - `Option`/`Result` 的标准库辅助函数（map/unwrap_or 等）尚未提供；它们应在
@@ -138,6 +158,10 @@ match r {
 - `tests/cases/core/option_result_question.vel`（run，双跑）：`?` 的成功
   值、同类返回转换（`Result[int, str]` → `Result[str, str]`、`Option`）、
   多级 `?`、表达式与 `if` 条件内的 `?`、失败后副作用不再发生的顺序证据。
+- `tests/cases/core/option_result_nested.vel`（run，双跑）：并入 main 的
+  guard / `_` / `else` 通用模式机制作用于 Option/Result；嵌套枚举 payload
+  `Option[Option[int]]` 的构造、嵌套模式 `Option.Some(Option.Some(v))`
+  与 `?` 穿过两层 Option 的早返回。
 - 拒绝用例（`tests/golden/<name>.err` 记录精确诊断）：
   `option_result_missing_arm`（穷尽性）、`option_result_payload_type`
   （载荷类型）、`option_result_ctor_family`（构造器族）、
