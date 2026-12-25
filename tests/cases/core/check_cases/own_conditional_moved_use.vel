@@ -1,0 +1,7 @@
+# Refuse-case.  Both arms and the condition of a conditional expression are
+# checked for ownership: only one arm runs, but a moved binding is dead in all.
+def main() -> None {
+    mut a: Array[int, 3] = [1, 2, 3]
+    mut b: Array[int, 3] = a
+    print(a[0] if True else 0)
+}

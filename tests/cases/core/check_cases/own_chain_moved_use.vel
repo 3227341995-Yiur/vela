@@ -1,0 +1,7 @@
+# Refuse-case.  A chained comparison visits its first operand and every link's
+# rhs; a moved binding in a later link is still a use-after-move.
+def main() -> None {
+    mut a: Array[int, 3] = [1, 2, 3]
+    mut b: Array[int, 3] = a
+    print(0 < a[0] < 10)
+}
