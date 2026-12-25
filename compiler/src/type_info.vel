@@ -116,10 +116,8 @@ def expr_packed(nd: Array[int, 1310720], ty: Array[int, 262144],
         if unpack_kind(fp) == K_FUTURE() {
             return type_packed(ty, unpack_len(fp), mem, vm)
         }
-        # a future *bound to a variable* has lost its payload type by then (the binding
-        # is an int handle), and this slice requires an async result to be an int,
-        # so that is what such an await is worth.
-        return pack_kind(K_INT(), 0)
+        # The typed pass refuses a non-future operand before any back end runs.
+        return pack_kind(K_NONE(), 0)
     }
     if k == 26 {
         callee: int = nd[e * 10 + 1]
@@ -161,6 +159,13 @@ def expr_packed(nd: Array[int, 1310720], ty: Array[int, 262144],
             return K_NONE()
         }
         if sk2 == SYM_BUILTIN() {
+            # A combinator's result type depends on its callback's signature, so the
+            # typed async pass files the packed result on the call node.  Prelude
+            # enum constructors already use NT_TY for the concrete expected enum.
+            tnty: int = nt_get(mem, e, NT_TY())
+            if tnty > 0 {
+                return tnty
+            }
             return builtin_kind(sv2)
         }
         if sk2 == SYM_STRUCT() {
@@ -249,6 +254,12 @@ def param_packed(nd: Array[int, 1310720], ty: Array[int, 262144],
         # value to every reader downstream
         return pack_kind(K_FN(), t)
     }
+    if k == K_FUTURE() {
+        return pack_kind(K_FUTURE(), ty_elem(ty, t))
+    }
+    if k == K_ERROR() {
+        return pack_kind(K_ERROR(), 0)
+    }
     return pack_kind(k, ty_len(ty, t))
 }
 
@@ -282,5 +293,14 @@ def builtin_kind(b: int) -> int {
     if b == B_TO_STR() { return K_STR() }
     if b == B_RUN_CMD() { return K_INT() }
     if b == B_ENV() { return K_STR() }
+    if b == B_THEN() { return K_FUTURE() }
+    if b == B_MAP() { return K_FUTURE() }
+    if b == B_FLAT_MAP() { return K_FUTURE() }
+    if b == B_RECOVER() { return K_FUTURE() }
+    if b == B_BLOCK_ON() { return K_NONE() }
+    if b == B_FAIL() { return K_NONE() }
+    if b == B_ERROR_KIND() { return K_INT() }
+    if b == B_ERROR_LINE() { return K_INT() }
+    if b == B_ERROR_MESSAGE() { return K_STR() }
     return K_NONE()
 }
