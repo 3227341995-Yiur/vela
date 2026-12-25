@@ -500,7 +500,7 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 262144],
         d_body(src, nd, ty, flt, nd[n * 10 + 8], depth + 1)
         return
     }
-    if k == 51 {
+    if k == 55 {
         d_indent(depth)
         emit_str("foreach var=")
         d_name(nd, n)
@@ -624,7 +624,7 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 262144],
         d_node(src, nd, ty, flt, nd[n * 10 + 3], depth + 1)
         return
     }
-    if k == 48 {
+    if k == 52 {
         d_indent(depth)
         emit_str("ifexpr")
         emit_nl()
@@ -633,7 +633,7 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 262144],
         d_node(src, nd, ty, flt, nd[n * 10 + 3], depth + 1)
         return
     }
-    if k == 49 {
+    if k == 53 {
         d_indent(depth)
         emit_str("cmpchain")
         emit_nl()

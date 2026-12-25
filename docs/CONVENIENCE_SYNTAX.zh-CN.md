@@ -75,8 +75,8 @@ for ch in s { ... }     # s: str            -> ch: str
 
 ## 实现位置
 
-- 解析器：链式比较是 49 号节点加 50 号链接节点（`parse_cmp`）；条件表达式
-  是 48 号节点（`parse_expr`）；`for x in it` 是 51 号节点（`parse_for`）。
+- 解析器：链式比较是 53 号节点加 54 号链接节点（`parse_cmp`）；条件表达式
+  是 52 号节点（`parse_expr`）；`for x in it` 是 55 号节点（`parse_for`）。
   单个比较仍是 30 号节点。
 - 解析改名：遍历新节点；foreach 由 `iter_elem_packed` 从可迭代对象算出
   循环变量的 packed 元素类型，写入 foreach 节点的 NT_LIT（帧槽位写入

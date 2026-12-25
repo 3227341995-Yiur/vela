@@ -1075,7 +1075,7 @@ def eval_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.sp = mark4
         return
     }
-    if k == 48 {
+    if k == 52 {
         # `a if cond else b`: evaluate the condition, then exactly one arm, into
         # the caller's destination.  The not-taken arm is never evaluated.
         markI: int = vm.sp
@@ -1096,7 +1096,7 @@ def eval_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.sp = markI
         return
     }
-    if k == 49 {
+    if k == 53 {
         # `a < b < c`: the first operand is evaluated once, every rhs is
         # evaluated only after the previous comparison held, and the value that
         # was the rhs becomes the next comparison's lhs without being
@@ -2678,7 +2678,7 @@ def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
         return exec_for(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
                         vm, s)
     }
-    if k == 51 {
+    if k == 55 {
         return exec_foreach(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
                             path, vm, s)
     }
@@ -3206,7 +3206,7 @@ def dbg_walk_body(mut recs: Array[int, 8192], mut n: int,
             dbg_mark(recs, n, s, nt_get(mem, s, NT_SLOT()), mem, nd)
             dbg_walk_body(recs, n, mem, nd, nd[s * 10 + 8], upto)
         }
-        if k == 51 {
+        if k == 55 {
             # a foreach's loop variable is a foreach-node word (its name handle
             # is +1), not a declaration node; the same record is filled in here.
             slot51: int = nt_get(mem, s, NT_SLOT())

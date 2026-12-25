@@ -896,7 +896,7 @@ def walk_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
         walk_expr(nd, ty, mem, path, vm, nd[e * 10 + 3])
         return
     }
-    if k == 48 {
+    if k == 52 {
         # `a if cond else b`: all three subexpressions are ordinary expressions
         # and every name in them has to be bound; which arm runs is a run-time
         # question.
@@ -905,7 +905,7 @@ def walk_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
         walk_expr(nd, ty, mem, path, vm, nd[e * 10 + 3])
         return
     }
-    if k == 49 {
+    if k == 53 {
         # the chain's first operand, then each link's rhs; the link nodes are
         # not expressions (they carry an operator and one operand), so they are
         # followed through their nx chain rather than handed to walk_expr.
@@ -1311,7 +1311,7 @@ def walk_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.scn = mark
         return
     }
-    if k == 51 {
+    if k == 55 {
         # `for x in it`: the iterable is resolved first and once.  The loop
         # variable is an ordinary local of the loop's own scope -- so it may
         # shadow an outer name, and `mut` is not in its spelling: it is

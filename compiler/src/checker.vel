@@ -735,10 +735,10 @@ def ck_etype(nd: Array[int, 1310720], mut mem: Array[int, 3741696], vm: VM,
     if k == 30 {
         return K_BOOL()
     }
-    if k == 49 {
+    if k == 53 {
         return K_BOOL()
     }
-    if k == 48 {
+    if k == 52 {
         # the arms are required to have the same type, so the then-arm's answer
         # is the conditional expression's answer; a struct/enum name answers
         # K_BAD here exactly as it does elsewhere (this function names bare
@@ -1599,10 +1599,10 @@ def ck_cond_kind(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
     if k == 30 {
         return K_BOOL()
     }
-    if k == 49 {
+    if k == 53 {
         return K_BOOL()
     }
-    if k == 48 {
+    if k == 52 {
         return ck_cond_kind(nd, mem, vm, nd[e * 10 + 1])
     }
     if k == 29 {
@@ -1851,7 +1851,7 @@ def ck_expr(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         ck_compare(nd, mem, path, vm, e)
         return
     }
-    if k == 48 {
+    if k == 52 {
         # `a if cond else b`.  The condition follows the same rule as an `if`
         # statement's, the arms are walked first so a bad subexpression is
         # reported where it is written, and both arms must have the same full
@@ -1886,7 +1886,7 @@ def ck_expr(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         }
         return
     }
-    if k == 49 {
+    if k == 53 {
         # `a < b < c`: every operand is checked once, and every adjacent pair
         # is checked by the same rule as the corresponding binary comparison.
         mut prev: int = nd[e * 10 + 1]
@@ -2483,7 +2483,7 @@ def ck_stmt(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         vm.scn = m2
         return
     }
-    if k == 51 {
+    if k == 55 {
         # `for x in it`.  The resolver has already refused an iterable that is
         # neither an array nor a str and stored the loop variable's element
         # type (packed) on the statement's NT_LIT word.  What is left here is
@@ -2629,7 +2629,7 @@ def ck_packed_of(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
     if k == 22 { return K_STR() }
     if k == 23 { return K_BOOL() }
     if k == 24 { return K_NONE() }
-    if k == 48 { return ck_packed_of(nd, mem, vm, nd[e * 10 + 1]) }
+    if k == 52 { return ck_packed_of(nd, mem, vm, nd[e * 10 + 1]) }
     if k == 25 {
         i: int = ck_bound(mem, vm, nd[e * 10 + 1])
         if i < 0 {

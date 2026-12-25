@@ -2231,7 +2231,7 @@ def ll_reserve_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
         ll_reserve_expr(lg, nd, ty, flt, src, path, mem, vm, slots, lit, nd[e * 10 + 3])
         return
     }
-    if k == 48 {
+    if k == 52 {
         # the value a conditional expression selects is stored into this slot by
         # whichever arm runs and loaded (or, for an aggregate/str, addressed) at
         # the join.  One slot per node in the entry block, reused by every
@@ -2273,7 +2273,7 @@ def ll_reserve_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                         nd[e * 10 + 3])
         return
     }
-    if k == 49 {
+    if k == 53 {
         # the chain's boolean result, plus one i1 slot for every link that
         # compares two strings (ll_streq writes through a slot).  A link node is
         # a node of its own, so its lit entry is free for that scratch.
@@ -2512,7 +2512,7 @@ def ll_reserve_stmt(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                         lit, nd[s * 10 + 8])
         return
     }
-    if k == 51 {
+    if k == 55 {
         ll_reserve_expr(lg, nd, ty, flt, src, path, mem, vm, slots, lit,
                         nd[s * 10 + 2])
         # the loop variable is an ordinary local with a frame slot; the resolver
@@ -5206,11 +5206,11 @@ def ll_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
         return ll_cmp(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
                       lit, fns, e)
     }
-    if k == 48 {
+    if k == 52 {
         return ll_ifexpr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
                          lit, fns, e)
     }
-    if k == 49 {
+    if k == 53 {
         return ll_cmp_chain(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
                             lit, fns, e)
     }
@@ -6288,7 +6288,7 @@ def ll_stmt(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
         ll_for(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, s)
         return
     }
-    if k == 51 {
+    if k == 55 {
         ll_foreach(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
                    fns, s)
         return

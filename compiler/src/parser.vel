@@ -68,10 +68,10 @@
 #
 # kind 46 unpack      a=first target  b=value  c=name count
 #
-# kind 48 ifexpr      a=then  b=cond  c=else          (conditional expression)
-# kind 49 cmpchain    a=first operand  b=first link  c=link count
-# kind 50 cmplink     a=op  b=rhs operand; nx = the next link
-# kind 51 foreach     a=var name  b=iterable  c=body first  d=body count
+# kind 52 ifexpr      a=then  b=cond  c=else          (conditional expression)
+# kind 53 cmpchain    a=first operand  b=first link  c=link count
+# kind 54 cmplink     a=op  b=rhs operand; nx = the next link
+# kind 55 foreach     a=var name  b=iterable  c=body first  d=body count
 #
 # A conditional expression is lazy: `then` is evaluated only when `cond` is true
 # and `else` only when it is false.  `a if b else c` is the spelling; the node
@@ -86,7 +86,7 @@
 # that contains one are unchanged.
 #
 # `foreach` is the array/str form of `for`.  `for i in range(...)` keeps kind 12
-# with its start/stop/step fields; `for x in xs` is kind 51 and the resolver
+# with its start/stop/step fields; `for x in xs` is kind 55 and the resolver
 # computes the loop variable's element type from the iterable.
 #
 # A target is an ordinary kind-25 name node, with one convention: its name word is
@@ -1726,7 +1726,7 @@ def parse_for(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     body2: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
     bcount2: int = cx.rslot
     cx.aux -= 1
-    n2: int = new_node(nd, cx, 51, line)
+    n2: int = new_node(nd, cx, 55, line)
     nd[n2 * 10 + 1] = var
     nd[n2 * 10 + 2] = it
     nd[n2 * 10 + 3] = body2
@@ -2015,7 +2015,7 @@ def parse_expr(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
         if cx.err != 0 {
             return -1
         }
-        n: int = new_node(nd, cx, 48, line)
+        n: int = new_node(nd, cx, 52, line)
         nd[n * 10 + 1] = e
         nd[n * 10 + 2] = cond
         nd[n * 10 + 3] = other
@@ -2077,7 +2077,7 @@ def parse_not(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 # One comparison keeps the existing kind-30 node; a chain of two or more
-# comparisons becomes kind 49 with one kind-50 link per operator.  The middle
+# comparisons becomes kind 53 with one kind-54 link per operator.  The middle
 # operand of `a < b < c` is the link-1 rhs and the link-2 left-hand side --
 # there is one node for it, so every stage evaluates it once.  A chain is
 # left-associative in the operand list but no comparison result is fed back as
@@ -2107,7 +2107,7 @@ def parse_cmp(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
         nd[n * 10 + 3] = right
         return n
     }
-    head: int = new_node(nd, cx, 50, line)
+    head: int = new_node(nd, cx, 54, line)
     nd[head * 10 + 1] = op
     nd[head * 10 + 2] = right
     mut tail: int = head
@@ -2120,14 +2120,14 @@ def parse_cmp(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
         if cx.err != 0 {
             return -1
         }
-        lk: int = new_node(nd, cx, 50, line2)
+        lk: int = new_node(nd, cx, 54, line2)
         nd[lk * 10 + 1] = op2
         nd[lk * 10 + 2] = right2
         nd[tail * 10 + 7] = lk
         tail = lk
         count += 1
     }
-    n2: int = new_node(nd, cx, 49, line)
+    n2: int = new_node(nd, cx, 53, line)
     nd[n2 * 10 + 1] = left
     nd[n2 * 10 + 2] = head
     nd[n2 * 10 + 3] = count

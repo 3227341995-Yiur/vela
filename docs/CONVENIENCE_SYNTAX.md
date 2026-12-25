@@ -86,8 +86,8 @@ iterable's type.  There is no tuple destructuring in the loop header, no
 
 ## How it is implemented
 
-- Parser: comparison chains are node 49 with node-50 links (`parse_cmp`); the
-  conditional is node 48 (`parse_expr`); `for x in it` is node 51
+- Parser: comparison chains are node 53 with node-54 links (`parse_cmp`); the
+  conditional is node 52 (`parse_expr`); `for x in it` is node 55
   (`parse_for`).  A single comparison remains node 30.
 - Resolver: walks the new nodes; for a foreach it computes the loop variable's
   packed element type from the iterable (`iter_elem_packed`) and stores it in
