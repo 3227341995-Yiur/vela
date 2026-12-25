@@ -1,0 +1,112 @@
+# Generics and traits: one generic struct, one generic scan over an array, and
+# functions constrained by user and library traits.  Every [T] is a real type
+# parameter that the compiler instantiates for each concrete type.
+import std.collections as coll
+import std.fmt as fmt
+from std.collections import Ordered
+from std.fmt import Display
+
+struct Relic {
+    name: str
+    power: int
+}
+
+impl Ordered for Relic {
+    def lt(a: Relic, b: Relic) -> bool {
+        return a.power < b.power
+    }
+}
+
+impl Display for Relic {
+    def display(self: Relic) -> str {
+        return f"{self.name} ({self.power})"
+    }
+}
+
+# A trait of this program: generic code with a Ranked bound can ask any
+# implementing type to describe its own rank.
+trait Ranked {
+    def rank(self: Self) -> int
+}
+
+impl Ranked for Relic {
+    def rank(self: Relic) -> int {
+        return self.power
+    }
+}
+
+# A generic struct whose type parameter is constrained by a trait.
+struct Vault[T: Ordered] {
+    best: T
+    seen: int
+
+    def consider(mut self: Vault[T], candidate: T) -> None {
+        if T.lt(self.best, candidate) {
+            self.best = candidate
+        }
+        self.seen += 1
+    }
+
+    def leader(self: Vault[T]) -> T {
+        return self.best
+    }
+}
+
+# Two bounds at once: Ordered supplies T.lt and Display supplies T.display.
+def best_name[T: Ordered + Display](a: T, b: T) -> str {
+    if T.lt(a, b) {
+        return T.display(b)
+    }
+    return T.display(a)
+}
+
+def rank_text[T: Ranked](item: T) -> str {
+    return f"rank {T.rank(item)}"
+}
+
+# Generic code over a fixed-size array: T is the element type and the loop
+# variable below is that same T after instantiation.
+def strongest[T: Ordered](items: Array[T, 4]) -> T {
+    mut best: T = items[0]
+    for item in items {
+        if T.lt(best, item) {
+            best = item
+        }
+    }
+    return best
+}
+
+def main() -> None {
+    relics: Array[Relic, 4] = [
+        Relic("Ember Glass", 34),
+        Relic("Tide Compass", 58),
+        Relic("Sun Sigil", 71),
+        Relic("Owl Feather", 45)
+    ]
+
+    print(f"best of four: {fmt.show[Relic](strongest[Relic](relics))}")
+    print(f"best name: {best_name[Relic](relics[0], relics[2])}")
+    print(f"std.collections winner: {fmt.show[Relic](coll.max_of[Relic](relics[1], relics[3]))}")
+    print(f"custom trait: {rank_text[Relic](relics[2])}")
+
+    # Generic struct plus a mut method.
+    mut vault: Vault[Relic] = Vault[Relic](relics[0], 1)
+    for relic in relics {
+        vault.consider(relic)
+    }
+    print(f"vault settled on {fmt.show[Relic](vault.leader())} after {vault.seen} offers")
+
+    # A run-time generic container from the standard library.
+    mut box: coll.Box[Relic] = coll.Box[Relic](relics[0])
+    old: Relic = box.replace(relics[3])
+    print(f"box holds {fmt.show[Relic](box.get())}; replaced {old.name}")
+
+    # Closures are function values too: `boost` captures `rate` by value when
+    # it is created, so the later assignment does not change its arithmetic.
+    mut rate: int = 3
+    boost: (int) -> int = lambda(power: int) -> int: power * rate + 5
+    rate = 100
+    for relic in relics {
+        print(f"forged {relic.name}: {boost(relic.power)}")
+    }
+}

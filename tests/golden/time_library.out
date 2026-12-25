@@ -1,16 +1,13 @@
-1970-01-01T00:00:00Z
-2000-02-29T12:34:56Z
-1969-12-31T23:59:59Z
-0:00:00
-0:00:59
-0:59:59
-1:00:00
-1:01:01
-100:00:00
-0:00
-1:01
-0
-2
-the clock does not go backwards
-an interval is not negative
-elapsed milliseconds is not negative
+epoch: 1970-01-01T00:00:00Z
+leap day: 2000-02-29T12:34:56Z
+before epoch: 1969-12-31T23:59:59Z
+out of range: invalid (UTC year is outside 0000..9999)
+window 2026-03-01T08:00:00Z -> 2026-03-01T09:30:15Z: 1:30:15 (90:15)
+reversed window refused: window ends before it starts
+bad date refused: day is out of range for this month
+leap years: 2000 True, 1900 False, 2026 False
+days: Feb 2026 28, Feb 2024 29, Apr 30
+day 20513 is 2026-3-1, weekday index 0
+duration rounding: 2.9s -> 2s, negative -> 0s
+clock: reading did not go backwards
+clock: elapsed interval is not negative

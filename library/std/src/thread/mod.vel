@@ -1,17 +1,21 @@
 # library/std/src/thread/mod.vel -- real OS threads on top of four runtime calls.
 #
 # A thread is handed a function value `(int) -> None` and one word of `arg`.
-# The value is normally an address of a record in `mem` because Vela has no
-# closures or globals: two threads share state only when both are given the
-# address of it.  Mutexes, condition variables and channels live in `std.sync`;
-# keeping thread creation separate lets a program use no synchronization at all
-# when each worker has private input and output.
+# That single word is all the runtime trampoline carries: a worker that shares
+# state receives a `std.sync` handle (a bounded channel, mutex or condition
+# variable) or the address of a record in `mem`.  A named top-level function
+# works as the entry; a capturing lambda cannot cross the C trampoline (its
+# direct entry word is zero, see docs/LAMBDAS.md).
 #
-# That second point is the whole shape of thread code here.  A thread does not
-# capture `main`'s locals; `main` allocates a block, stores what the thread needs in
-# it, and passes the block's address as the thread's one argument.  `examples/thread.vel`
-# is the worked example: eight threads, one shared counter, one lock, and a total that
-# is exactly right or the test fails.
+# Mutexes, condition variables and channels live in `std.sync`; keeping thread
+# creation separate lets a program use no synchronization at all when each
+# worker has private input and output.  Handles are plain ints: there is no
+# static Send/Sync, ownership or lifetime checking.  The caller joins every
+# worker before closing or freeing anything those workers can still reach.
+#
+# `examples/thread.vel` is the worked example: three workers share one bounded
+# channel that carries jobs in and squared results out; main joins all three,
+# drains the six results, and only then closes and frees the channel.
 #
 # `spawn` answers a handle (the OS thread handle, as an `int`) or 0 when the OS
 # refused.  `join` blocks until the worker returns, closes the OS handle and
