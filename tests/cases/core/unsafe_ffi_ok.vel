@@ -1,0 +1,28 @@
+# task-13: calling an `extern c` function needs an `unsafe` context, and a typed
+# safe wrapper around one is ordinary code: the `unsafe` stays inside the
+# wrapper, its callers write nothing special.  `native` because the interpreter
+# cannot call C.
+unsafe extern c def abs(x: i32) -> i32
+unsafe extern c def strlen(s: str) -> int
+
+def abs_text(n: i32) -> str {
+    # a typed safe wrapper: ordinary callers never write `unsafe`
+    unsafe {
+        return to_str(to_int(abs(n)))
+    }
+}
+
+unsafe def twice_abs(n: i32) -> i32 {
+    # an unsafe def may call an extern without its own block: its body is unsafe
+    return abs(n) + abs(n)
+}
+
+def main() -> None {
+    unsafe {
+        print("abs", abs(-9))
+        print("strlen", strlen("hello"))
+        print("twice", twice_abs(-4))
+    }
+    print("out of the block", abs_text(-5))
+    print("done")
+}

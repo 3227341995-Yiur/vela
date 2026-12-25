@@ -6,7 +6,7 @@
 # declaration rule refuses an array *parameter* for the same reason, and this is
 # the call site where a reader meets it.  The message spells the array, length
 # and all, because the length is half of what Vela knows and C would not.
-extern c def abs(x: i32) -> i32
+unsafe extern c def abs(x: i32) -> i32
 
 def main() -> None {
     mut a: Array[int, 4] = [1, 2, 3, 4]

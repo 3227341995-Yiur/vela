@@ -7,8 +7,10 @@
 # (extern_u8_argument_out_of_range.vel).  `u8` exists so that a C `unsigned char`
 # can be declared exactly; whether a declaration matches a C prototype is the
 # user's to get right, which is why a name no library has is enough here.
-extern c def double_byte(x: u8) -> i32
+unsafe extern c def double_byte(x: u8) -> i32
 
 def main() -> None {
-    print(double_byte(200))
+    unsafe {
+        print(double_byte(200))
+    }
 }

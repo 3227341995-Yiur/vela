@@ -185,8 +185,16 @@ async def main() -> None {
   `vela_block_on`、`vela_task_ctl`。`vela_promise_fulfill` 同时是任务的结构化完成钩子
   （等待自有 group/首错传播后才结算）；`vela_task_ctl` 的 op 0..4 依次为
   cancel/group_new/group_adopt/group_cancel/group_wait。源文件诊断位置设置
-  `vela_async_set_file` 不属于 Promise 执行器导出；连同它及非 async 导出计算，
-  raw `vela_*` 从 33 减到 31（`vela_llvm_*` 仍为 12）。
+  `vela_async_set_file` 不属于 Promise 执行器导出。
+- task-18 同时合并 main `4a968b7` 的 selfhost/FFI 切片：7 个 raw memory 导出
+  （alloc/release/load/store/copy）迁入 LLVM 生成的 `vl$mem_*`，raw 33→26、
+  `vela_runtime.h` 1556→1269 行、`vela_llvm_runtime.c` 764→718 行；在其之上
+  task-18 再把 raw 26→24（async/Promise 12 = 执行器 11 + `vela_async_set_file`，
+  加 thread/lock/condvar/cpu 12）。最终导出面 **12 个 `vela_llvm_*` + 24 个 raw
+  `vela_*` = 36**，`vela_llvm_runtime.c` 1057 行、`vela_runtime.h` 1269 行。
+  合并 FFI `unsafe` 边界（`unsafe def`/`unsafe {}`）与取消/TaskGroup 后重建原生
+  seed `2,341,257` 字节；`tools/build.ps1 -RegenerateSeed` fixpoint
+  **45,379,506 bytes identical**，完整套件与 FFI/digests 同最终 seed 验证。
 - 旧的 legacy future/args/dispatch **导出与头文件静态 helper**（`vela_future_start`/
   `wait`、`vela_args_*`、`vela_disp0..4`、`vela_impl_future_*`、`vela_impl_args_*`、
   `vela_impl_disp*`）已从 runtime 与 `vela_runtime.h` 物理移除。`runtime/vela_runtime.h`

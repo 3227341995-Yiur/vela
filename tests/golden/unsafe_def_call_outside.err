@@ -1,0 +1,2 @@
+vela: safety error: 'risky' is an `unsafe def` function: calling it requires an `unsafe` context -- wrap the call in `unsafe { ... }` or declare the enclosing function `unsafe def ...`
+  at tests/cases/core/check_cases/unsafe_def_call_outside.vel:7

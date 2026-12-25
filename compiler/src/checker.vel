@@ -1335,6 +1335,12 @@ def ck_body_has_defer(nd: Array[int, 1310720], head: int) -> int {
             if ck_body_has_defer(nd, nd[s * 10 + 2]) == 1 {
                 return 1
             }
+        } else if k == 62 {
+            # `unsafe { ... }`: a block that always runs; a `defer` in it is still
+            # a defer for the whole function
+            if ck_body_has_defer(nd, nd[s * 10 + 1]) == 1 {
+                return 1
+            }
         } else if k == 12 {
             # a `for` node keeps its body in word 8 (word 5 is the line number)
             if ck_body_has_defer(nd, nd[s * 10 + 8]) == 1 {
@@ -1605,6 +1611,13 @@ def ck_has_break(nd: Array[int, 1310720], head: int) -> bool {
                 return True
             }
         }
+        if k == 62 {
+            # an `unsafe { ... }` block: a `break` inside it breaks the loop the
+            # block is written in, exactly like one written without the block
+            if ck_has_break(nd, nd[s * 10 + 1]) {
+                return True
+            }
+        }
         s = nd_nx(nd, s)
     }
     return False
@@ -1626,6 +1639,13 @@ def ck_always_returns(nd: Array[int, 1310720], mem: Array[int, 3741696],
                         return True
                     }
                 }
+            }
+        }
+        if k == 62 {
+            # an `unsafe { ... }` block runs its statements in place: if the block
+            # always returns, so does the function
+            if ck_always_returns(nd, mem, vm, nd[s * 10 + 1]) {
+                return True
             }
         }
         if k == 11 {
@@ -2643,6 +2663,7 @@ def ck_expr(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         # last, so that a verdict about the arguments themselves keeps the
         # precedence it has always had
         ck_extern_call(nd, mem, path, vm, e)
+        ck_unsafe_call(nd, mem, path, vm, e)
         ck_to_str(nd, mem, path, vm, e)
         return
     }
@@ -2768,6 +2789,25 @@ def ck_expr(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
             if ck_prelude_ctor(bq2) {
                 ck_type(path, nd_line(nd, e),
                         f"{"'"}{interned(nd[e * 10 + 1])}{"' is a constructor of the built-in Option/Result types and is only valid where an expected type can resolve it: bind it with a declared type, return it, or pass it where such a type is expected"}")
+            }
+        }
+        if nt_get(mem, e, NT_SYM()) == SYM_FUNC() {
+            # task-13: a function name in *value* position (not the callee of a
+            # direct call, which never reaches this arm).  A foreign function has
+            # no function value at all, and an `unsafe def` must not be laundered
+            # through a function value into a safe call site: both are refused
+            # here, so that the only way across the boundary is a call written
+            # inside an unsafe context.
+            fv25: int = nt_get(mem, e, NT_VAL())
+            if ft_get(mem, fv25, FT_BODY()) < 0 {
+                ck_safety(path, nd_line(nd, e),
+                          ck_quoted("'", nd[e * 10 + 1],
+                                    "' is an `extern c` function: it is not a value -- call it directly from an `unsafe { ... }` block"))
+            }
+            if ck_fn_is_unsafe(nd, mem, fv25) {
+                ck_safety(path, nd_line(nd, e),
+                          ck_quoted("'", nd[e * 10 + 1],
+                                    "' is an `unsafe def` function: it is not a value -- an unsafe function may only be called directly, inside an `unsafe` context"))
             }
         }
         return
@@ -3778,6 +3818,12 @@ def ck_own_stmt(nd: Array[int, 1310720], ty: Array[int, 1048576],
         ck_own_body(nd, ty, mem, path, vm, nd[s * 10 + 1], nlocal)
         return
     }
+    if k == 62 {
+        # `unsafe { ... }`: a block that always runs, so its body's moves are
+        # just the enclosing body's moves, in order
+        ck_own_body(nd, ty, mem, path, vm, nd[s * 10 + 1], nlocal)
+        return
+    }
     if k == 46 {
         ck_own_expr(nd, ty, mem, path, vm, nd[s * 10 + 2], nlocal, 1)
         mut t: int = nd[s * 10 + 1]
@@ -4200,6 +4246,18 @@ def ck_stmt(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         vm.scn = m2
         return
     }
+    if k == 62 {
+        # `unsafe { ... }` (task-13): its body is an unsafe context.  A depth and
+        # not a flag, so an unsafe block nests (inside an `unsafe def`, inside
+        # another unsafe block) and the capability ends exactly where the block
+        # does.  `ck_body` gives the block its own scope the way it does for any
+        # other block; a `return` inside it returns from the enclosing function.
+        mut savedu62: int = vm.unsd
+        vm.unsd = vm.unsd + 1
+        ck_body(nd, mem, path, vm, nd[s * 10 + 1])
+        vm.unsd = savedu62
+        return
+    }
     if k == 37 {
         ck_match(nd, mem, path, vm, s)
         return
@@ -4484,6 +4542,65 @@ def ck_extern_call(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
     }
 }
 
+# ------------------------------------------------------------ unsafe boundary
+#
+# task-13: the FFI boundary is a capability, not a convention.
+#
+# A declaration of a C function is written `unsafe extern c def ...`, and a
+# function whose own body may call one is written `unsafe def ...`.  The rule the
+# checker enforces at every call site is one sentence: **a call to an `extern c`
+# function or to an `unsafe def` is admitted only inside an unsafe context**.
+# That context is the body of an `unsafe def` or an `unsafe { ... }` block;
+# `vm.unsd` is its depth while a body is being checked (0 in ordinary code,
+# raised by `ck_function` and by the kind-62 arm of `ck_stmt`).  The callee's
+# body starts again from its own declaration, so an unsafe block does not leak
+# into a function it calls.
+#
+# What this is and is not: the boundary is a *static* rule and the only way to
+# cross it is to write the word `unsafe` where the crossing happens.  It does not
+# make the C code behind a declaration safe -- a wrong prototype, a bad pointer
+# or a missing length is still the author's to get right; the type rules of
+# `ck_is_extern_param` / `ck_is_extern_scalar` are the rest of the contract.  It
+# also does not cover the runtime builtins (`read_text`, `env`, `now`), which are
+# the language's own operations rather than a foreign capability.
+def ck_fn_is_unsafe(nd: Array[int, 1310720], mem: Array[int, 3741696],
+                    f: int) -> bool {
+    # only a `def` node (kind 2) carries the flag: a lambda's word 6 packs its
+    # signature type index above the flags, so the bit cannot be read from one
+    d: int = ft_get(mem, f, FT_DEF())
+    if nd_kind(nd, d) != 2 {
+        return False
+    }
+    return (nd[d * 10 + 6] & FLAG_UNSAFE()) != 0
+}
+
+def ck_unsafe_call(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
+                   path: str, vm: VM, e: int) -> None {
+    if vm.unsd > 0 {
+        return
+    }
+    callee: int = nd[e * 10 + 1]
+    if nd_kind(nd, callee) != 25 {
+        return
+    }
+    sk: int = nt_get(mem, callee, NT_SYM())
+    if sk != SYM_FUNC() {
+        return
+    }
+    f: int = nt_get(mem, callee, NT_VAL())
+    if ft_get(mem, f, FT_BODY()) < 0 {
+        ck_safety(path, nd_line(nd, e),
+                  ck_quoted("'", nd[callee * 10 + 1],
+                            "' is an `extern c` function: calling it requires an `unsafe` context -- wrap the call in `unsafe { ... }` or declare the enclosing function `unsafe def ...`"))
+        return
+    }
+    if ck_fn_is_unsafe(nd, mem, f) {
+        ck_safety(path, nd_line(nd, e),
+                  ck_quoted("'", nd[callee * 10 + 1],
+                            "' is an `unsafe def` function: calling it requires an `unsafe` context -- wrap the call in `unsafe { ... }` or declare the enclosing function `unsafe def ...`"))
+    }
+}
+
 def ck_function(nd: Array[int, 1310720], ty: Array[int, 1048576],
                 mut mem: Array[int, 3741696],
                 path: str, mut vm: VM, f: int) -> None {
@@ -4551,6 +4668,16 @@ def ck_function(nd: Array[int, 1310720], ty: Array[int, 1048576],
     mark: int = vm.scn
     mut saved: int = vm.cret
     vm.cret = retp
+    # task-13: a function body starts in a safe context; only an `unsafe def`
+    # makes its whole body unsafe.  The caller's depth never carries into the
+    # callee -- an unsafe block does not make a function it calls unsafe.  (The
+    # `nd_kind` guard keeps a lambda's word 6 out of this test: a lambda packs
+    # its signature type index above the flags.)
+    mut savedu: int = vm.unsd
+    vm.unsd = 0
+    if nd_kind(nd, d) == 2 and (nd[d * 10 + 6] & FLAG_UNSAFE()) != 0 {
+        vm.unsd = 1
+    }
     # `?` early-returns past every cleanup unless both executors learn to run
     # the defer chains on that path; until then the checker refuses it in a
     # function that has one rather than silently skipping them.
@@ -4619,6 +4746,7 @@ def ck_function(nd: Array[int, 1310720], ty: Array[int, 1048576],
     }
     vm.cret = saved
     vm.fdefer = saveddef
+    vm.unsd = savedu
     vm.scn = mark
 }
 
@@ -5157,53 +5285,45 @@ def as_builtin_call(nd: Array[int, 1310720], ty: Array[int, 1048576],
         return K_INT()
     }
     if b == B_CANCEL() {
-        pp: int = expr_packed(nd, ty, mem, vm, a1)
-        if unpack_kind(pp) != K_FUTURE() {
+        fp: int = expr_packed(nd, ty, mem, vm, a1)
+        if unpack_kind(fp) != K_FUTURE() {
             ck_type(path, line, "`cancel` expects a Future[T] as its argument")
             return 0
         }
-        ti: int = unpack_len(pp)
+        ti: int = unpack_len(fp)
         if not as_concrete_kind(type_kind(ty, ti, mem, vm)) {
             ck_type(path, line,
                     f"{"`cancel` needs Future[T] with a concrete T; this future carries "}{as_type_name(ty, mem, vm, ti)}")
             return 0
         }
-        nt_put(mem, e, NT_TY(), K_BOOL())
         return K_BOOL()
     }
     if b == B_GROUP_NEW() {
-        pk: int = pack_kind(K_GROUP(), 0)
-        nt_put(mem, e, NT_TY(), pk)
-        return pk
+        return K_GROUP()
     }
     if b == B_GROUP_ADOPT() {
-        gp: int = expr_packed(nd, ty, mem, vm, a1)
-        if unpack_kind(gp) != K_GROUP() {
+        if unpack_kind(expr_packed(nd, ty, mem, vm, a1)) != K_GROUP() {
             ck_type(path, line, "`group_adopt` expects a TaskGroup as its first argument")
             return 0
         }
-        pp: int = expr_packed(nd, ty, mem, vm, a2)
-        if unpack_kind(pp) != K_FUTURE() {
-            ck_type(path, line, "`group_adopt` expects a Future[T] as its second argument")
+        fp: int = expr_packed(nd, ty, mem, vm, a2)
+        if unpack_kind(fp) != K_FUTURE() {
+            ck_type(path, line, "`group_adopt` expects a Future[T] as its argument")
             return 0
         }
-        ti: int = unpack_len(pp)
+        ti: int = unpack_len(fp)
         if not as_concrete_kind(type_kind(ty, ti, mem, vm)) {
             ck_type(path, line,
                     f"{"`group_adopt` needs Future[T] with a concrete T; this future carries "}{as_type_name(ty, mem, vm, ti)}")
             return 0
         }
-        pk: int = pack_kind(K_NONE(), 0)
-        nt_put(mem, e, NT_TY(), pk)
-        return pk
+        return K_NONE()
     }
     if b == B_GROUP_CANCEL() {
-        gp: int = expr_packed(nd, ty, mem, vm, a1)
-        if unpack_kind(gp) != K_GROUP() {
+        if unpack_kind(expr_packed(nd, ty, mem, vm, a1)) != K_GROUP() {
             ck_type(path, line, "`group_cancel` expects a TaskGroup argument")
             return 0
         }
-        nt_put(mem, e, NT_TY(), K_BOOL())
         return K_BOOL()
     }
     if b == B_GROUP_WAIT() {
@@ -5212,14 +5332,11 @@ def as_builtin_call(nd: Array[int, 1310720], ty: Array[int, 1048576],
                     "`group_wait` is only allowed inside the body of an `async def`: it is a structured wait point for the current task")
             return 0
         }
-        gp: int = expr_packed(nd, ty, mem, vm, a1)
-        if unpack_kind(gp) != K_GROUP() {
+        if unpack_kind(expr_packed(nd, ty, mem, vm, a1)) != K_GROUP() {
             ck_type(path, line, "`group_wait` expects a TaskGroup argument")
             return 0
         }
-        pk: int = pack_kind(K_NONE(), 0)
-        nt_put(mem, e, NT_TY(), pk)
-        return pk
+        return K_NONE()
     }
     return builtin_kind(b)
 }
