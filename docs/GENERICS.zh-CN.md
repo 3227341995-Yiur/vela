@@ -359,23 +359,26 @@ resolver 只沿函数体链（以及 marker 的 block）走语句，所以克隆
 - **`VSHIM_BUF_MAX` 64 → 128 MiB 的评估**（`runtime/vela_llvm_shim.h`）：
   - main 691819c 的编译器（patterns + lambdas）自举 IR 是 **58,183,641 字节**，
     低于 64 MiB = 67,108,864 字节，所以 main 自身不需要提高上限。
-  - 合并本分支后，同一 `build/compiler.vel` 的 IR 是 **76,710,233 字节**
-    （`tools/build.ps1` 的 fixpoint 实测），超过 64 MiB **9,601,369 字节**。
-    增长来自 `generics.vel`（~2000 行单态化/trait/克隆实现）被编进编译器、
-    trait 命名空间/可见性 pass，以及泛型 clone 对 main lambda/pattern AST 的
-    支持；它们都在编译器自身源码里，都会进 IR。
+  - 合并本分支（含 main 573d6d3 的 selfhost output slice）后，同一
+    `build/compiler.vel` 的 IR 是 **77,321,839 字节**（`tools/build.ps1` 的
+    fixpoint 实测），超过 64 MiB **10,212,975 字节**。只合入 main 691819c
+    时是 76,710,233 字节；再加 573d6d3 的 selfhost 输出下沉，增至
+    77,321,839。增长来自 `generics.vel`（~2000 行单态化/trait/克隆实现）被编进
+    编译器、trait 命名空间/可见性 pass，以及泛型 clone 对 main lambda/pattern
+    AST 的支持；它们都在编译器自身源码里，都会进 IR。
   - 因此 128 MiB 对当前树是**必要的**（64 MiB 会在自举 emit-llvm 时被
-    `vshim_module_ir_buf` 拒绝），不是顺手放宽。128 MiB 的 57.2% 被使用，
-    还剩约 54.9 MB；常量注释与本节记录了测量值，`VSHIM_ERR_TOO_LONG` 仍会在
+    `vshim_module_ir_buf` 拒绝），不是顺手放宽。128 MiB 的 57.6% 被使用，
+    还剩约 56.9 MB；常量注释与本节记录了测量值，`VSHIM_ERR_TOO_LONG` 仍会在
     上限处拒绝，没有静默扩容。
 - `compiler/bootstrap/vela.c` 用 `build/old-emitter.exe emit-c build/compiler.vel`
-  重新生成（1,677,438 字节 C；main 的 seed 为 1,656,193 字节）；`tools/build.ps1`
-  重新走 C seed → stage2 → IR 不动点：**76,710,233 字节逐字节相同**，
-  耗时约 114 秒，RESULT: ok。
+  重新生成（1,679,793 字节 C；main 的 seed 为 1,656,193 字节）；`tools/build.ps1`
+  重新走 C seed → stage2 → IR 不动点：**77,321,839 字节逐字节相同**，
+  耗时约 253 秒，RESULT: ok。
 
 ### 2.10 与 main（patterns + lambdas）合并
 
-- 合并基线：main 691819c（含 team/patterns、team/lambda、runtime intern 迁移）。
+- 合并基线：main **573d6d3**（先合入 691819c 的 team/patterns、team/lambda、
+  runtime intern 迁移，再叠 573d6d3 的 selfhost 输出下沉；main 全量 326/326）。
 - main 的 AST 新节点：46 unpack、47 wildcard、48 lambda、49 pattern、50
   or-pattern；本分支的泛型节点从 47–51 改为 **56 tparam / 57 bound / 58 targ /
   59 trait / 60 impl**（`state.vel` 的 `NK_*` 常量；`generics.vel`、parser、
@@ -385,6 +388,13 @@ resolver 只沿函数体链（以及 marker 的 block）走语句，所以克隆
 - main 的 patterns（嵌套 pattern、or-pattern、guard、exhaustiveness）与 lambda
   （闭包、thunk、`VSHIM_MAX_PARAMS=20`、24 字节函数值）代码全部保留；合并后
   `-Filter lambda` 3/3、`-Filter pattern` 12/12 通过。
+- 573d6d3 的 selfhost 输出下沉（`llvm_backend.vel` 把 `emit_int`/`print` 的
+  整数、分隔符、换行等下沉到共享 helper；`runtime/vela_llvm_runtime.c` 删除
+  `vela_llvm_emit_int` 等 wrapper）也一并合并：该 delta 新增的 48 处
+  `Array[int, 262144]` 改成 `Array[int, 1048576]`；`llvm_backend.vel` 从
+  main 573d6d3 版本 + 尺寸替换得到（与旧 HEAD 的语义差异恰为 main 的 159 行
+  delta）。构建走 old-emitter C seed → stage1 → stage2，不依赖旧的 runtime
+  包装符号。
 - 类型表保持本分支的 8-word 记录：main 新增的函数签名/类型 helper 全部改为
   `Array[int, 1048576]` 并走 `ty_*` helper（`driver.rename_ty` 等也处理 app/
   arg/fn 记录）。
@@ -562,14 +572,16 @@ def main() -> None {
 ```
 tools\build.ps1 -Quiet                      # C seed → stage2 → IR fixpoint
 tests\run.ps1 -Filter generics -Quiet       # 23 passed, 0 failed
-tests\run.ps1 -Quiet                        # 全量；TBD_FULL_RESULT
+tests\run.ps1 -Quiet                        # 349 passed, 0 failed (of 349 checks, 647 captures)
 tests\run.ps1 -Filter lambda -Quiet         # 3 passed, 0 failed（main 特性保留）
 tests\run.ps1 -Filter pattern -Quiet        # 12 passed, 0 failed（main 特性保留）
 ```
 
 `tests/golden/digests.txt` 已用 update-digests 机制重新锁定（合并 main 后
 compiler 源文件变化较大；这是对源文件的正常重锁，不是放松）。完整构建的
-IR 不动点结果见第 2.9 节。
+IR 不动点结果见第 2.9 节；全量运行中 `selfhost_fixpoint` 也通过（generation 2
+逐字节复现 IR）。main 573d6d3 的基线是 326/326，本分支增加 23 个 generics
+检查后共 349/349。
 
 ## 7. 明确的缺口（不在本次切片内）
 
