@@ -59,12 +59,22 @@ rewrites constrained `T.method(...)` calls to the concrete impl functions. The
 rest of the pipeline sees ordinary monomorphic declarations. Design and gaps:
 [GENERICS.zh-CN.md](GENERICS.zh-CN.md).
 
+Typed raw pointers (`*const T`/`*mut T`) are a language type: their type record keeps
+the pointee in word 5, their packed kind is `K_PTR` with the pointee kind and
+mutability in the payload, and `unsafe def` is a flag on the def node checked while
+its body is walked. The pointer primitives (`ptr_load/store/offset/eq/is_null/
+to_int/size_of/align_of/addr_of`) are shared checker rules and LLVM lowering; the
+interpreter refuses them by name (native-only slice), because it has no host address
+space. Pointees are scalar only in this slice, and safe `&T`/`&mut T` references,
+dynamic provenance and bounds are not implemented. Details, references and the full
+gap list: [MEMORY_MODEL.zh-CN.md](MEMORY_MODEL.zh-CN.md).
+
 ## Self-hosting
 
 `compiler/bootstrap/vela-seed.exe.gz` is a native compiler binary seed: a Vela
 compiler executable produced by this repository's own LLVM backend from the Vela
 compiler sources (no C code generator and no generated C compiler are involved in
-producing or using it). It is checked in gzip-compressed (2,108,746 bytes) and
+producing or using it). It is checked in gzip-compressed (2,264,065 bytes) and
 only starts a fresh checkout; `build/vela.exe` is regenerated from source in
 every build.
 

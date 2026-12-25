@@ -93,7 +93,7 @@ Vela 还没有完成的用户级模块系统。为了自举，`tools/link-compil
 
 ## 4. 自举与标记
 
-`compiler/bootstrap/vela-seed.exe.gz` 是已检入的原生编译器二进制种子：本仓库自己的 LLVM 后端口从 Vela 编译器源码生成的 Vela 编译器可执行文件（生成或使用它都不涉及 C 代码生成器或生成的 C 编译器）。它以 gzip 压缩形式入库（2,108,746 字节），只负责让全新 checkout 启动；`build/vela.exe` 每次构建都由源码重新产生。
+`compiler/bootstrap/vela-seed.exe.gz` 是已检入的原生编译器二进制种子：本仓库自己的 LLVM 后端口从 Vela 编译器源码生成的 Vela 编译器可执行文件（生成或使用它都不涉及 C 代码生成器或生成的 C 编译器）。它以 gzip 压缩形式入库（2,264,065 字节），只负责让全新 checkout 启动；`build/vela.exe` 每次构建都由源码重新产生。
 
 `tools/build.ps1` 的顺序：
 

@@ -84,6 +84,11 @@ unsafe def touch(p: *mut int) -> None {
   “安全调用者调用 unsafe 函数必须再写 unsafe”做跨函数传播，调用者必须自己阅读
   API 的契约（这是本切片的已知限制，见第 7 节）。
 
+`ptr_store` 的整数宽度规则沿用绑定规则：`int` 值可以存入 `*mut i32`/`*mut u8`，
+按低位截断，**不**做运行期范围检查（本切片没有窄化检查）；浮点只接受同宽
+`float`。`ptr_addr_of_mut` 不检查变量是否声明为 `mut`——它是 unsafe 原语，
+把可变性责任交给调用者。两者都在第 7 节列为缺口。
+
 ## 4. 原语语义
 
 | 原语 | 类型规则 | 语义 / 契约 |
@@ -158,6 +163,8 @@ Vela 侧 `extern c def` 的参数/返回类型就是 `*mut T`/`*const T`——LL
    `ptr_addr_of` 的借用生命周期检查不存在。
 8. **std.mem 旧整数 API 仍在**：`block/load_i64/...` 保留给旧代码，没有迁移到
    typed API；新代码应使用 `alloc_*`/原语。
+9. **窄化/别名细节**：`ptr_store` 对 `int -> i32/u8` 低位截断，不做范围检查；
+   `ptr_addr_of_mut` 不检查变量是否 `mut`；没有运行期别名检查。
 
 ## 8. 测试
 
