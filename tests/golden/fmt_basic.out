@@ -1,0 +1,23 @@
+show 42 -7 hi True False
+right [00042]
+left [42...]
+center_even [..42..]
+center_odd [..42...]
+exact [42] [42]
+direct [00042]
+point (1,2)
+point_center [.(1,2)..]
+unicode 2e2ec3a9
+unicode_fill c2b76162c2b7
+unicode_self c3a9c3a9
+fixed1 [0001.25]
+fixed2 [-1.5..]
+fixed3 [0.500  ]
+err_width width:-1
+err_align align:9
+err_fill_empty fill:
+err_fill_many fill:6162
+err_fill_bad fill:c0af
+err_text text:invalid UTF-8 lead byte at byte 0
+err_precision precision:-1
+err_text_message err:value is not valid UTF-8 text: invalid UTF-8 lead byte at byte 0

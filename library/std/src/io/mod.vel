@@ -1,28 +1,36 @@
-# library/std/src/io/mod.vel -- files, the environment, child processes, and the clock: the
-# standard library's answer to "how does a Vela program talk to the machine".
+# library/std/src/io/mod.vel -- files, typed in-memory streams, the environment,
+# child processes, and the clock.
 #
-# Two rules of the language shape every signature in this file, and they are worth
-# stating once because a reader coming from another language will otherwise read
-# them as design mistakes:
+# The legacy whole-file primitives are the runtime's own shape: `read_text`
+# reads a missing or empty file as "", and `write_text` answers only whether
+# the write succeeded.  `read_file`/`write_file`/`append_file`/`is_present`
+# keep that honest limitation stated here rather than pretending a missing file
+# is distinguishable; typed file metadata/handles need runtime support that
+# does not exist yet.
 #
-#   * **An array cannot be returned.**  A returned `Array[str, 64]` would point
-#     into the frame of the function that made it, and that frame is gone by the
-#     time the caller looks.  So the functions that produce several lines take the
-#     storage from the caller and return *how many lines they wrote*.
-#   * **A `mut` scalar parameter does not write back.**  Measured, on this
-#     compiler: a `mut n: int` parameter is a copy, so a count has to be a return
-#     value.  (A `mut` *array* parameter is a reference, which is why the arrays
-#     above work.)
+# What is typed today lives in the stream section at the bottom:
 #
-# And one rule of the runtime, said here rather than discovered:
+#   * `Reader` returns `ReadOutcome` (ChunkData/StreamEnd/ReadError) and
+#     `Writer` returns `Result[int, IoError]`; both are real traits with
+#     `mut self` receivers, so a generic function over `R: Reader`/`W: Writer`
+#     works on any implementation.
+#   * `str_reader` is a zero-copy reader over a `str`; `copy` and `read_all`
+#     are generic consumers that work in the interpreter and in compiled
+#     programs.  `StdoutWriter`/`StderrWriter` write real output, and
+#     `CountingWriter` keeps a byte count (its `mut self` receiver is updated
+#     through the trait call).
+#   * There is no memory Writer and no file Reader/Writer yet: an owned
+#     growable string buffer is not available on the interpreted path, and the
+#     runtime exposes no file handles or metadata.  No fake bool/empty API is
+#     added to cover that gap.
 #
-#   * `read_text` reads a missing file as the empty string.  `read_file` returns
-#     that unchanged instead of inventing a "could not open" flag the runtime does
-#     not have; `is_present` is the honest spelling of the question, and it answers
-#     `False` for both a missing file and a file of zero bytes.
+# Line helpers now use the lazy `str.Lines` iterator instead of a fixed
+# 64-slot array.  The caller brings no storage and no line count limit applies.
 import std.str as str
+from std.str import Parts, Lines
 
-# The whole file, byte for byte, with no translation of line endings.
+# The whole file, byte for byte, with no translation of line endings.  A
+# missing file and an empty file both answer ""; see the module note.
 pub def read_file(path: str) -> str {
     return read_text(path)
 }
@@ -40,26 +48,30 @@ pub def append_file(path: str, body: str) -> bool {
     return write_text(path, f"{read_text(path)}{body}")
 }
 
-# A file that exists and holds at least one byte.  See the note at the top: an
-# empty file and a missing file are the same answer from this runtime.
+# A file that exists and holds at least one byte.  An empty file and a missing
+# file are the same answer from this runtime.
 pub def is_present(path: str) -> bool {
     return len(read_text(path)) > 0
 }
 
-# How many lines the file holds, counted the way `lines` counts them.
+# Lazy line iterator over the file's contents (CRLF and LF, trailing newline
+# does not produce an extra empty line).  A missing/empty file has zero lines.
+pub def lines(path: str) -> Lines {
+    return str.lines(read_text(path))
+}
+
+# How many lines the file holds, counted with `lines`.
 pub def count_lines(path: str) -> int {
-    mut buf: Array[str, 64]
-    return str.lines(read_text(path), buf)
+    mut n: int = 0
+    for line in lines(path) {
+        n += 1
+    }
+    return n
 }
 
-# Up to 64 lines into the caller's storage; the return value is how many are valid.
-pub def read_lines(path: str, mut out: Array[str, 64]) -> int {
-    return str.lines(read_text(path), out)
-}
-
-# Joins the first `n` entries with newlines and writes them as the whole file.
-pub def write_lines(path: str, parts: Array[str, 64], n: int) -> bool {
-    return write_text(path, str.join_lines(parts, n))
+# Join any `str.Parts` source with `sep` and write it as the whole file.
+pub def write_joined[P: Parts](path: str, mut parts: P, sep: str) -> bool {
+    return write_text(path, str.join[P](parts, sep))
 }
 
 # An environment variable, or "" when it is not set -- the runtime's rule, kept.
@@ -101,4 +113,245 @@ pub def shell(cmd: str) -> int {
 # standard library has no io of its own to fail with.
 pub def fail(msg: str) -> None {
     panic(msg)
+}
+
+# ---------------------------------------------------------------- typed streams
+
+pub enum IoError {
+    IoReadFailed(reason: str)
+    IoWriteFailed(reason: str)
+}
+
+pub def error_text(e: IoError) -> str {
+    mut out: str = ""
+    match e {
+        IoReadFailed(reason) {
+            out = f"read failed: {reason}"
+        }
+        IoWriteFailed(reason) {
+            out = f"write failed: {reason}"
+        }
+    }
+    return out
+}
+
+# Typed wrapper for whole-file writes: Ok(bytes) when `write_text` accepted the
+# body, Err(IoWriteFailed(path)) otherwise.  There is deliberately no typed
+# whole-file read counterpart: missing and empty are indistinguishable here.
+pub def try_write_file(path: str, body: str) -> Result[int, IoError] {
+    if write_text(path, body) {
+        return Result.Ok(len(body))
+    }
+    return Result.Err(IoWriteFailed(path))
+}
+
+# One step of a reader: a non-empty chunk of bytes, normal end of input, or a
+# failure.  `ReadError` carries the reader's own reason; `copy`/`read_all`
+# expose it as `IoError.IoReadFailed`.
+pub enum ReadOutcome {
+    ChunkData(text: str)
+    StreamEnd
+    ReadError(reason: str)
+}
+
+pub trait Reader {
+    def read(mut self: Self, max_bytes: int) -> ReadOutcome
+}
+
+# Contract: `write_all` writes every byte of `text` or returns Err.  A writer
+# that returns Ok(n) with n != len(text) is treated by `copy` as a short write
+# and reported as an error.
+pub trait Writer {
+    def write_all(mut self: Self, text: str) -> Result[int, IoError]
+}
+
+# Zero-copy byte reader over a string.  `read(max)` returns up to `max` bytes
+# as a borrowed slice; max <= 0 is a typed ReadError, never an empty success.
+pub struct StrReader {
+    data: str
+    offset: int
+
+    pub def position(self: StrReader) -> int {
+        return self.offset
+    }
+
+    pub def remaining(self: StrReader) -> int {
+        return len(self.data) - self.offset
+    }
+}
+
+pub def str_reader(data: str) -> StrReader {
+    return StrReader(data, 0)
+}
+
+impl Reader for StrReader {
+    def read(mut self: StrReader, max_bytes: int) -> ReadOutcome {
+        if max_bytes <= 0 {
+            return ReadError("read size must be positive")
+        }
+        if self.offset >= len(self.data) {
+            return StreamEnd
+        }
+        mut end: int = len(self.data)
+        if max_bytes < len(self.data) - self.offset {
+            end = self.offset + max_bytes
+        }
+        part: str = substr(self.data, self.offset, end)
+        self.offset = end
+        return ChunkData(part)
+    }
+}
+
+pub struct StdoutWriter {
+    written: int
+
+    pub def bytes_written(self: StdoutWriter) -> int {
+        return self.written
+    }
+}
+
+pub def stdout_writer() -> StdoutWriter {
+    return StdoutWriter(0)
+}
+
+impl Writer for StdoutWriter {
+    def write_all(mut self: StdoutWriter, text: str) -> Result[int, IoError] {
+        emit_str(text)
+        self.written = self.written + len(text)
+        return Result.Ok(len(text))
+    }
+}
+
+pub struct StderrWriter {
+    written: int
+
+    pub def bytes_written(self: StderrWriter) -> int {
+        return self.written
+    }
+}
+
+pub def stderr_writer() -> StderrWriter {
+    return StderrWriter(0)
+}
+
+impl Writer for StderrWriter {
+    def write_all(mut self: StderrWriter, text: str) -> Result[int, IoError] {
+        warn_str(text)
+        self.written = self.written + len(text)
+        return Result.Ok(len(text))
+    }
+}
+
+# A real writer that discards the bytes and records how many it accepted; its
+# state advances through the `mut self` receiver of the Writer trait method.
+pub struct CountingWriter {
+    total: int
+
+    pub def count(self: CountingWriter) -> int {
+        return self.total
+    }
+}
+
+pub def counting_writer() -> CountingWriter {
+    return CountingWriter(0)
+}
+
+impl Writer for CountingWriter {
+    def write_all(mut self: CountingWriter, text: str) -> Result[int, IoError] {
+        self.total = self.total + len(text)
+        return Result.Ok(len(text))
+    }
+}
+
+# Generic convenience so a caller can invoke a Writer without defining its own
+# one-line forwarding function.
+pub def write_all_to[W: Writer](mut w: W, text: str) -> Result[int, IoError] {
+    return W.write_all(w, text)
+}
+
+# Read chunks until StreamEnd and concatenate them with a binary-counter
+# accumulator of 48 levels (the same balanced merge `str.join` uses with no
+# separator), so a long stream is not re-copied once per chunk.  Reader
+# failures become Err(IoReadFailed(reason)).
+pub def read_all[R: Reader](mut r: R) -> Result[str, IoError] {
+    mut levels: Array[str, 48]
+    mut used: Array[bool, 48]
+    mut z: int = 0
+    while z < 48 {
+        levels[z] = ""
+        used[z] = False
+        z += 1
+    }
+    mut more: bool = True
+    while more {
+        got: ReadOutcome = R.read(r, 4096)
+        match got {
+            ChunkData(text) {
+                mut carry: str = text
+                mut lvl: int = 0
+                mut placed: bool = False
+                while not placed {
+                    if lvl >= 48 {
+                        levels[47] = f"{levels[47]}{carry}"
+                        placed = True
+                    } else {
+                        if used[lvl] {
+                            carry = f"{levels[lvl]}{carry}"
+                            used[lvl] = False
+                            lvl += 1
+                        } else {
+                            levels[lvl] = carry
+                            used[lvl] = True
+                            placed = True
+                        }
+                    }
+                }
+            }
+            StreamEnd {
+                more = False
+            }
+            ReadError(reason) {
+                return Result.Err(IoReadFailed(reason))
+            }
+        }
+    }
+    mut out: str = ""
+    mut k: int = 47
+    while k >= 0 {
+        if used[k] {
+            out = f"{out}{levels[k]}"
+        }
+        k -= 1
+    }
+    return Result.Ok(out)
+}
+
+# Copy every chunk from `r` to `w`, returning the number of bytes written.
+# A reader failure maps to IoReadFailed; a writer Err is returned unchanged
+# (through `?`), and a short write (Ok(n) with n != chunk length) becomes
+# IoWriteFailed.  Both traits are generic parameters, so the same function
+# connects any Reader to any Writer.
+pub def copy[R: Reader, W: Writer](mut r: R, mut w: W) -> Result[int, IoError] {
+    mut total: int = 0
+    mut more: bool = True
+    while more {
+        got: ReadOutcome = R.read(r, 4096)
+        match got {
+            ChunkData(text) {
+                sent: Result[int, IoError] = W.write_all(w, text)
+                n: int = sent?
+                if n != len(text) {
+                    return Result.Err(IoWriteFailed("writer reported a short write"))
+                }
+                total += n
+            }
+            StreamEnd {
+                more = False
+            }
+            ReadError(reason) {
+                return Result.Err(IoReadFailed(reason))
+            }
+        }
+    }
+    return Result.Ok(total)
 }

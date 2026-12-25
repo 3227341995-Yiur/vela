@@ -1,8 +1,21 @@
-# The run that proves `library/std/src/str/mod.vel`: one line per function, expected output beside it.
+# The run that proves `library/std/src/str/mod.vel`: one line per function.
+# `split` and `lines` return lazy iterators (no fixed 64-slot output array) and
+# `join[P: Parts]` consumes any source of pieces with balanced accumulation.
 import std.str as str
 
+def slot(o: Option[str]) -> str {
+    match o {
+        Option.Some(v) {
+            return f"[{v}]"
+        }
+        Option.None {
+            return "none"
+        }
+    }
+}
+
 def main() -> None {
-    text3: str = concat("one\n", concat("two\n", "three"))
+    text3: str = f"one\ntwo\nthree"
     print(str.int_text(0))
     print(str.int_text(42))
     print(str.int_text(0 - 7))
@@ -29,18 +42,30 @@ def main() -> None {
     print(str.line_at(text3, 1))
     print(str.int_text(str.count_of("mississippi", "is")))
 
-    # split / join: the storage is the caller's, the count is the answer
-    mut parts: Array[str, 64]
-    n: int = str.split("a,b,,c", ",", parts)
+    # Checked byte slice: Some(view) or None.
+    print(slot(str.slice("abcdef", 1, 4)))
+    print(slot(str.slice("abcdef", 3, 3)))
+    print(slot(str.slice("abcdef", 4, 2)))
+    print(slot(str.slice("abcdef", 0 - 1, 2)))
+    print(slot(str.slice("abcdef", 2, 7)))
+
+    # Lazy split and join: pieces are produced one at a time.
+    parts: str.Split = str.split("a,b,,c", ",")
+    print(parts.join("|"))
+    print(str.join[str.Split](str.split("x-y-z", "-"), " + "))
+    mut n: int = 0
+    for p in str.split("a,b,,c", ",") {
+        n += 1
+    }
     print(str.int_text(n))
-    print(parts[0])
-    print(parts[1])
-    print(parts[2])
-    print(parts[3])
-    print(str.join(parts, n, "|"))
-    mut ls: Array[str, 64]
-    ln: int = str.lines(text3, ls)
-    print(str.int_text(ln))
-    print(str.join_lines(ls, ln))
-    print(str.int_text(str.split("", ",", parts)))
+    mut empty_parsed: int = 0
+    for p in str.split("", ",") {
+        empty_parsed += 1
+    }
+    print(str.int_text(empty_parsed))
+
+    # Lazy lines, CRLF stripped, trailing newline not an extra line.
+    ls: str.Lines = str.lines("one\r\ntwo\nthree\n")
+    print(ls.join("/"))
+    print(str.line_at("one\r\ntwo\nthree\n", 2))
 }

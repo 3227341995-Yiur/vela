@@ -1,0 +1,257 @@
+# std.text: strict UTF-8 scalar iteration, checked byte/scalar slicing,
+# validated split/lines, and no-limit splitting/joining.  Runs interpreted and
+# compiled; every golden line is checked on both paths.
+import std.encoding as encoding
+import std.str as str
+import std.text as text
+
+def b2(a: int, b: int) -> str {
+    return f"{str.byte_of(a)}{str.byte_of(b)}"
+}
+
+def b3(a: int, b: int, c: int) -> str {
+    return f"{str.byte_of(a)}{str.byte_of(b)}{str.byte_of(c)}"
+}
+
+def b4(a: int, b: int, c: int, d: int) -> str {
+    return f"{str.byte_of(a)}{str.byte_of(b)}{str.byte_of(c)}{str.byte_of(d)}"
+}
+
+def validation_error(s: str) -> str {
+    mut out: str = "valid"
+    r: encoding.DecodeResult = encoding.utf8_validate(s)
+    match r {
+        encoding.Decoded(v) {
+            out = "valid"
+        }
+        encoding.Invalid(reason) {
+            out = reason
+        }
+    }
+    return out
+}
+
+def show_count(r: Result[int, text.TextError]) -> str {
+    mut out: str = ""
+    match r {
+        Result.Ok(v) {
+            out = f"ok:{v}"
+        }
+        Result.Err(e) {
+            out = f"err:{text.error_text(e)}"
+        }
+    }
+    return out
+}
+
+def show_hex(r: Result[str, text.TextError]) -> str {
+    mut out: str = ""
+    match r {
+        Result.Ok(v) {
+            out = f"ok:{encoding.hex_encode(v)}"
+        }
+        Result.Err(e) {
+            out = f"err:{text.error_text(e)}"
+        }
+    }
+    return out
+}
+
+def show_chars(r: Result[text.CharSeq, text.TextError]) -> str {
+    mut out: str = ""
+    match r {
+        Result.Ok(seq) {
+            mut n: int = 0
+            mut hexes: str = ""
+            for ch in seq {
+                if n > 0 {
+                    hexes = f"{hexes}."
+                }
+                hexes = f"{hexes}{encoding.hex_encode(ch)}"
+                n += 1
+            }
+            out = f"{n}:{hexes}"
+        }
+        Result.Err(e) {
+            out = f"err:{text.error_text(e)}"
+        }
+    }
+    return out
+}
+
+def show_lines(r: Result[str.Lines, text.TextError]) -> str {
+    mut out: str = ""
+    match r {
+        Result.Ok(it) {
+            mut n: int = 0
+            mut hexes: str = ""
+            for line in it {
+                if n > 0 {
+                    hexes = f"{hexes}|"
+                }
+                hexes = f"{hexes}{encoding.hex_encode(line)}"
+                n += 1
+            }
+            out = f"{n}:{hexes}"
+        }
+        Result.Err(e) {
+            out = f"err:{text.error_text(e)}"
+        }
+    }
+    return out
+}
+
+def show_parts(r: Result[str.Split, text.TextError]) -> str {
+    mut out: str = ""
+    match r {
+        Result.Ok(it) {
+            mut n: int = 0
+            mut joined: str = ""
+            for p in it {
+                if n > 0 {
+                    joined = f"{joined}|"
+                }
+                joined = f"{joined}{encoding.hex_encode(p)}"
+                n += 1
+            }
+            out = f"{n}:{joined}"
+        }
+        Result.Err(e) {
+            out = f"err:{text.error_text(e)}"
+        }
+    }
+    return out
+}
+
+def checked_prefix(s: str, n: int) -> Result[str, text.TextError] {
+    v: str = text.slice_chars(s, 0, n)?
+    return Result.Ok(v)
+}
+
+def main() -> None {
+    eacute: str = b2(195, 169)
+    euro: str = b3(226, 130, 172)
+    face: str = b4(240, 159, 152, 128)
+    mix: str = f"A{eacute}{euro}{face}"
+
+    print(f"valid {text.is_valid(mix)} {text.is_valid("")} {text.is_valid(b2(192, 175))}")
+    print(f"char_count {show_count(text.char_count(mix))} {show_count(text.char_count(""))}")
+    print(f"chars {show_chars(text.chars(mix))}")
+    print(f"chars_empty {show_chars(text.chars(""))}")
+    print(f"chars_nul {show_chars(text.chars(str.byte_of(0)))}")
+
+    # Joining scalar parts with text.join / str.join forwards through Parts.
+    cr: Result[text.CharSeq, text.TextError] = text.chars(mix)
+    match cr {
+        Result.Ok(seq) {
+            print(f"join_chars {encoding.hex_encode(text.join[text.CharSeq](seq, "-"))}")
+        }
+        Result.Err(e) {
+            print(f"join_chars err:{text.error_text(e)}")
+        }
+    }
+    cr2: Result[text.CharSeq, text.TextError] = text.chars(f"A{eacute}")
+    match cr2 {
+        Result.Ok(seq) {
+            print(f"join_chars2 {encoding.hex_encode(str.join[text.CharSeq](seq, ""))}")
+        }
+        Result.Err(e) {
+            print(f"join_chars2 err:{text.error_text(e)}")
+        }
+    }
+
+    # Strict lines: CRLF dropped, trailing newline not an extra line, "\n" is
+    # one empty line, empty text has zero lines, lone final CR stays.
+    print(f"lines {show_lines(text.lines("one\r\ntwo\n\nthree\n"))}")
+    print(f"lines_crlf {show_lines(text.lines("a\r\nb\r\n"))}")
+    print(f"lines_empty {show_lines(text.lines(""))}")
+    print(f"lines_blank {show_lines(text.lines("\n"))}")
+    print(f"lines_lonecr {show_lines(text.lines("a\r"))}")
+    print(f"lines_crlfblank {show_lines(text.lines("a\r\n\r\n"))}")
+
+    # Splitting is lazy and has no part count limit.
+    uni_parts: str = f"a{euro}b{euro}c"
+    utf8_parts: str = f"{eacute},x"
+    print(f"split {show_parts(text.split("a,b,,c", ","))}")
+    print(f"split_trailing {show_parts(text.split("a,b,", ","))}")
+    print(f"split_none {show_parts(text.split("abc", ","))}")
+    print(f"split_empty {show_parts(text.split("", ","))}")
+    print(f"split_unicode {show_parts(text.split(uni_parts, euro))}")
+    print(f"split_utf8_text {show_parts(text.split(utf8_parts, ","))}")
+    print(f"split_empty_sep {show_parts(text.split("abc", ""))}")
+
+    mut source: str = ""
+    mut i: int = 0
+    while i < 150 {
+        if i > 0 {
+            source = f"{source},"
+        }
+        source = f"{source}{i}"
+        i += 1
+    }
+    many: Result[str.Split, text.TextError] = text.split(source, ",")
+    match many {
+        Result.Ok(parts) {
+            mut n: int = 0
+            for p in parts {
+                n += 1
+            }
+            joined: str = str.split(source, ",").join(":")
+            print(f"many {n} {len(joined)} {encoding.hex_encode(substr(joined, 0, 5))} {encoding.hex_encode(substr(joined, len(joined) - 3, len(joined)))} {joined == str.replace(source, ",", ":")}")
+        }
+        Result.Err(e) {
+            print(f"many err:{text.error_text(e)}")
+        }
+    }
+    empty_join: str = str.join[str.Lines](str.lines(""), "-")
+    print(f"join_empty [{empty_join}]")
+    print(f"lines_join {str.lines("a\r\nb\nc").join("-")}")
+
+    # Checked byte slicing on scalar boundaries.
+    print(f"bytes {show_hex(text.slice_bytes(mix, 0, 1))}")
+    print(f"bytes {show_hex(text.slice_bytes(mix, 1, 3))}")
+    print(f"bytes {show_hex(text.slice_bytes(mix, 3, 6))}")
+    print(f"bytes {show_hex(text.slice_bytes(mix, 0, 10))}")
+    print(f"bytes_empty {show_hex(text.slice_bytes(mix, 1, 1))} {show_hex(text.slice_bytes(mix, 10, 10))}")
+    print(f"bytes_notboundary {show_hex(text.slice_bytes(mix, 2, 3))} {show_hex(text.slice_bytes(mix, 1, 2))}")
+    print(f"bytes_range {show_hex(text.slice_bytes(mix, 0 - 1, 2))} {show_hex(text.slice_bytes(mix, 4, 2))} {show_hex(text.slice_bytes(mix, 0, 11))}")
+    print(f"bytes_empty_input {show_hex(text.slice_bytes("", 0, 0))}")
+
+    # Checked scalar-index slicing and scalar_at.
+    print(f"char_slice {show_hex(text.slice_chars(mix, 0, 1))} {show_hex(text.slice_chars(mix, 1, 2))} {show_hex(text.slice_chars(mix, 2, 3))} {show_hex(text.slice_chars(mix, 3, 4))}")
+    print(f"char_slice2 {show_hex(text.slice_chars(mix, 1, 3))} {show_hex(text.slice_chars(mix, 0, 4))}")
+    print(f"char_slice_empty {show_hex(text.slice_chars(mix, 0, 0))} {show_hex(text.slice_chars(mix, 2, 2))} {show_hex(text.slice_chars(mix, 4, 4))}")
+    print(f"char_slice_range {show_hex(text.slice_chars(mix, 0 - 1, 2))} {show_hex(text.slice_chars(mix, 2, 1))} {show_hex(text.slice_chars(mix, 0, 5))} {show_hex(text.slice_chars(mix, 5, 5))}")
+    print(f"char_at {show_hex(text.char_at(mix, 0))} {show_hex(text.char_at(mix, 1))} {show_hex(text.char_at(mix, 2))} {show_hex(text.char_at(mix, 3))}")
+    print(f"char_at_range {show_hex(text.char_at(mix, 4))} {show_hex(text.char_at(mix, 0 - 1))}")
+
+    # `?` propagation through Result<T, TextError>.
+    print(f"try_ok {show_hex(checked_prefix(mix, 3))}")
+    print(f"try_err {show_hex(checked_prefix(mix, 5))}")
+
+    # Malformed UTF-8 is refused with the shared encoding diagnostic; every
+    # strict operation agrees with encoding.utf8_validate.
+    bad2: str = b2(192, 175)
+    bad3: str = b3(237, 160, 128)
+    bad4: str = b4(244, 144, 128, 128)
+    trunc: str = b2(226, 130)
+    stray: str = str.byte_of(128)
+    badeof: str = b4(240, 128, 128, 128)
+    print(f"bad_lead {validation_error(bad2)} {show_count(text.char_count(bad2))} {show_chars(text.chars(bad2))}")
+    print(f"bad_surrogate {validation_error(bad3)} {show_hex(text.slice_bytes(bad3, 0, 3))}")
+    print(f"bad_above {validation_error(bad4)} {show_hex(text.char_at(bad4, 0))}")
+    print(f"bad_trunc {validation_error(trunc)} {show_lines(text.lines(trunc))}")
+    print(f"bad_stray {validation_error(stray)} {show_parts(text.split(stray, ","))}")
+    print(f"bad_eof {validation_error(badeof)} {show_hex(checked_prefix(badeof, 0))}")
+    print(f"split_bad_sep {show_parts(text.split("ok", b2(192, 175)))}")
+    print(f"bytes_bad_precedence {show_hex(text.slice_bytes(b2(192, 175), 0 - 1, 0 - 1))}")
+    bad_plus: str = f"A{b2(192, 175)}"
+    print(f"chars_bad_slice {show_hex(text.slice_chars(bad_plus, 0, 1))}")
+    print(f"chars_bad_tail {show_chars(text.chars(bad_plus))} {show_lines(text.lines(bad_plus))}")
+
+    print(f"error_text {text.error_text(text.InvalidUtf8("bad"))}")
+    print(f"error_text {text.error_text(text.OutOfRange(5))}")
+    print(f"error_text {text.error_text(text.NotBoundary(2))}")
+    print(f"error_text {text.error_text(text.Range(3, 1))}")
+    print(f"error_text {text.error_text(text.EmptySeparator)}")
+}

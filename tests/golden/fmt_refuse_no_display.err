@@ -1,0 +1,2 @@
+vela: type error: type 'Plain$0' does not implement trait 'Display$1', required by type parameter 'T'
+  at tests/cases/core/check_cases/fmt_refuse_no_display.vel:8
