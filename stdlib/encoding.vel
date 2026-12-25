@@ -319,3 +319,153 @@ def utf8_encode_codepoint(cp: int) -> DecodeResult {
                                  concat(str.byte_of(128 | ((cp >> 6) & 63)),
                                         str.byte_of(128 | (cp & 63))))))
 }
+
+# ---------------------------------------------------------------- UTF-16
+#
+# Explicit little/big-endian UTF-16, no BOM guessing.  Encoding validates UTF-8
+# first and writes surrogate pairs for >= U+10000; decoding rejects odd byte
+# counts, truncated pairs, unpaired low surrogates and bad pairs with the byte
+# offset of the problem.  These functions work on byte strings, so `len` is a
+# byte count, not a code-unit or scalar count.
+def utf8_width(first: int) -> int {
+    if first < 128 {
+        return 1
+    }
+    if first < 224 {
+        return 2
+    }
+    if first < 240 {
+        return 3
+    }
+    return 4
+}
+
+# Only called after `utf8_validate`; the inputs here are well-formed sequences.
+def utf8_decode_at(text: str, i: int) -> int {
+    b: int = bytes_at(text, i)
+    if b < 128 {
+        return b
+    }
+    if b < 224 {
+        return ((b & 31) << 6) | (bytes_at(text, i + 1) & 63)
+    }
+    if b < 240 {
+        tail: int = ((bytes_at(text, i + 1) & 63) << 6) | (bytes_at(text, i + 2) & 63)
+        return ((b & 15) << 12) | tail
+    }
+    tail2: int = ((bytes_at(text, i + 1) & 63) << 12) | (((bytes_at(text, i + 2) & 63) << 6) | (bytes_at(text, i + 3) & 63))
+    return ((b & 7) << 18) | tail2
+}
+
+def utf16_read_unit(data: str, i: int, big: bool) -> int {
+    a: int = bytes_at(data, i)
+    b: int = bytes_at(data, i + 1)
+    if big {
+        return (a << 8) | b
+    }
+    return (b << 8) | a
+}
+
+def utf16_unit(unit: int, big: bool) -> str {
+    if big {
+        return concat(str.byte_of((unit >> 8) & 255), str.byte_of(unit & 255))
+    }
+    return concat(str.byte_of(unit & 255), str.byte_of((unit >> 8) & 255))
+}
+
+def utf16_scalar_utf8(cp: int) -> str {
+    if cp <= 127 {
+        return str.byte_of(cp)
+    }
+    if cp <= 2047 {
+        return concat(str.byte_of(192 | (cp >> 6)), str.byte_of(128 | (cp & 63)))
+    }
+    if cp <= 65535 {
+        return concat(str.byte_of(224 | (cp >> 12)),
+                      concat(str.byte_of(128 | ((cp >> 6) & 63)),
+                             str.byte_of(128 | (cp & 63))))
+    }
+    return concat(str.byte_of(240 | (cp >> 18)),
+                  concat(str.byte_of(128 | ((cp >> 12) & 63)),
+                         concat(str.byte_of(128 | ((cp >> 6) & 63)),
+                                str.byte_of(128 | (cp & 63)))))
+}
+
+def utf16_encode(text: str, big: bool) -> DecodeResult {
+    checked: DecodeResult = utf8_validate(text)
+    mut answer: DecodeResult = Invalid("")
+    match checked {
+        Decoded(value) {
+            mut out: str = ""
+            mut i: int = 0
+            while i < len(value) {
+                b: int = bytes_at(value, i)
+                cp: int = utf8_decode_at(value, i)
+                if cp < 65536 {
+                    out = concat(out, utf16_unit(cp, big))
+                } else {
+                    x: int = cp - 65536
+                    hi: int = 55296 + (x >> 10)
+                    lo: int = 56320 + (x & 1023)
+                    out = concat(out, concat(utf16_unit(hi, big),
+                                             utf16_unit(lo, big)))
+                }
+                i += utf8_width(b)
+            }
+            answer = Decoded(out)
+        }
+        Invalid(reason) {
+            answer = Invalid(concat("invalid UTF-8 source: ", reason))
+        }
+    }
+    return answer
+}
+
+def utf16le_encode(text: str) -> DecodeResult {
+    return utf16_encode(text, False)
+}
+
+def utf16be_encode(text: str) -> DecodeResult {
+    return utf16_encode(text, True)
+}
+
+def utf16_decode(data: str, big: bool) -> DecodeResult {
+    n: int = len(data)
+    if n % 2 != 0 {
+        return Invalid("UTF-16 input must have an even number of bytes")
+    }
+    mut out: str = ""
+    mut i: int = 0
+    while i < n {
+        u1: int = utf16_read_unit(data, i, big)
+        if u1 >= 55296 and u1 <= 56319 {
+            if i + 4 > n {
+                return Invalid(concat("truncated UTF-16 surrogate pair at byte ",
+                                      to_str(i)))
+            }
+            u2: int = utf16_read_unit(data, i + 2, big)
+            if u2 < 56320 or u2 > 57343 {
+                return Invalid(concat("invalid UTF-16 surrogate pair at byte ",
+                                      to_str(i)))
+            }
+            cp: int = 65536 + ((u1 - 55296) << 10) + (u2 - 56320)
+            out = concat(out, utf16_scalar_utf8(cp))
+            i += 4
+        } else if u1 >= 56320 and u1 <= 57343 {
+            return Invalid(concat("unpaired UTF-16 low surrogate at byte ",
+                                  to_str(i)))
+        } else {
+            out = concat(out, utf16_scalar_utf8(u1))
+            i += 2
+        }
+    }
+    return Decoded(out)
+}
+
+def utf16le_decode(data: str) -> DecodeResult {
+    return utf16_decode(data, False)
+}
+
+def utf16be_decode(data: str) -> DecodeResult {
+    return utf16_decode(data, True)
+}

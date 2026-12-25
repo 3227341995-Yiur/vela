@@ -1,0 +1,15 @@
+le ascii 4100
+be ascii 0041
+le euro ac20
+be euro 20ac
+le emoji 3dd800de
+be emoji d83dde00
+le mixed 4100ac203dd800de
+be mixed 004120acd83dde00
+le roundtrip True
+be roundtrip True
+odd UTF-16 input must have an even number of bytes
+trunc truncated UTF-16 surrogate pair at byte 0
+lone unpaired UTF-16 low surrogate at byte 0
+pair invalid UTF-16 surrogate pair at byte 0
+source invalid UTF-8 source: invalid UTF-8 lead byte at byte 0
