@@ -1,0 +1,106 @@
+# std.str byte-layer addition: checked slice, lazy Split/Lines iterators,
+# zero-copy runs, the Parts trait, and generic balanced join without a 64-slot
+# limit.  Runs interpreted and compiled.
+import std.encoding as encoding
+import std.str as str
+from std.str import Parts
+
+struct Feed {
+    data: str
+    pos: int
+}
+
+impl Parts for Feed {
+    def next_part(mut self: Feed) -> Option[str] {
+        if self.pos >= len(self.data) {
+            return Option.None
+        }
+        c: str = substr(self.data, self.pos, self.pos + 1)
+        self.pos = self.pos + 1
+        return Option.Some(c)
+    }
+}
+
+def slot(o: Option[str]) -> str {
+    match o {
+        Option.Some(v) {
+            return f"[{v}]"
+        }
+        Option.None {
+            return "none"
+        }
+    }
+}
+
+def join_check(n: int) -> bool {
+    mut source: str = ""
+    mut i: int = 0
+    while i < n {
+        if i > 0 {
+            source = f"{source},"
+        }
+        source = f"{source}{str.int_text(i)}"
+        i += 1
+    }
+    sp: str.Split = str.split(source, ",")
+    joined: str = sp.join("+")
+    want: str = str.replace(source, ",", "+")
+    return joined == want
+}
+
+def main() -> None {
+    # Checked byte slice returns None for negative, inverted or past-the-end
+    # ranges; the built-in substr clamp is not used here.
+    print(f"slice {slot(str.slice("abcdef", 1, 4))} {slot(str.slice("abcdef", 3, 3))} {slot(str.slice("abcdef", 4, 2))} {slot(str.slice("abcdef", 0 - 1, 2))} {slot(str.slice("abcdef", 2, 7))} {slot(str.slice("", 0, 0))}")
+    print(f"slice_edges {slot(str.slice("abc", 0, 3))} {slot(str.slice("abc", 3, 3))} {slot(str.slice("abc", 0, 0))}")
+
+    # Lazy split: order, empty pieces, trailing separator, no separator.
+    print(f"split {str.split("a,b,,c", ",").join("|")} | {str.split("a,b,", ",").join("|")} | {str.split("abc", ",").join("|")}")
+    print(f"split_empty [{str.split("", ",").join("|")}] [{str.split("", ",").join("|")}]")
+    print(f"split_emptysep [{str.split("abc", "").join("|")}] count {count_parts(str.split("abc", ""))} [{str.split("", "").join("|")}] count {count_parts(str.split("", ""))}")
+    print(f"split_generic {str.join[str.Split](str.split("x-y-z", "-"), " + ")}")
+    print(f"split_many {count_parts(str.split("a,b,,c", ","))} {count_parts(str.split("", ","))}")
+
+    # Lines: CRLF drops CR, trailing newline is not an extra line, empty text
+    # has no lines, a single newline is one empty line, lone final CR stays.
+    lines1: str.Lines = str.lines("one\r\ntwo\n\nthree\n")
+    print(f"lines1 {lines1.join("/")}")
+    print(f"lines2 [{str.lines("").join("/")}] count {count_lines(str.lines(""))}")
+    print(f"lines3 [{str.lines("\n").join("/")}] count {count_lines(str.lines("\n"))}")
+    lonecr: str = str.lines("a\r").join("/")
+    print(f"lines4 {len(lonecr)} {bytes_at(lonecr, 1)} {encoding.hex_encode(lonecr)}")
+    print(f"lines5 [{str.lines("a\r\nb\r\n").join("/")}] [{str.lines("a\r\n\r\n").join("/")}]")
+    print(f"line_at [{str.line_at("one\r\ntwo\nthree\n", 0)}] [{str.line_at("one\r\ntwo\nthree\n", 2)}] [{str.line_at("one\r\ntwo\nthree\n", 3)}] [{str.line_at("", 0)}] [{str.line_at("\n", 0)}]")
+    print(f"lines_generic [{str.join[str.Lines](str.lines("a\nb\nc"), "-")}] [{str.join[str.Lines](str.lines(""), "-")}]")
+
+    # Balanced join over every part count up to 70 (crosses 1,2,4,8,16,32,64).
+    mut all_ok: bool = True
+    mut n: int = 1
+    while n <= 70 {
+        if not join_check(n) {
+            all_ok = False
+        }
+        n += 1
+    }
+    print(f"join_1_to_70 {all_ok}")
+    print(f"join_big {join_check(150)}")
+
+    # A user struct joins through the public Parts trait.
+    print(f"feed [{str.join[Feed](Feed("xyz", 0), ":")}] [{str.join[Feed](Feed("", 0), ":")}]")
+}
+
+def count_parts(it: str.Split) -> int {
+    mut n: int = 0
+    for p in it {
+        n += 1
+    }
+    return n
+}
+
+def count_lines(it: str.Lines) -> int {
+    mut n: int = 0
+    for line in it {
+        n += 1
+    }
+    return n
+}

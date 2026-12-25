@@ -1,10 +1,14 @@
-# Vela's string module: the operations every program reaches for, in Vela itself.
+# Vela's string module: byte-oriented string operations, checked byte slicing,
+# and lazy splitting/joining with no fixed part count.
 #
-# There is no `int -> str` in the language and no `split`, because a dynamic array of
-# strings does not exist yet -- so everything here works on byte offsets and returns
-# strings, and the one operation a caller might expect (`join`) is named in the comment
-# where it would have been.  Every function is exercised by `examples/str.vel`, which is
-# the run that proves this file.
+# `str` is an immutable byte sequence.  `split` and `lines` now return lazy
+# iterator structs instead of filling a caller's `Array[str, 64]`, so a value
+# can have any number of parts and no part is dropped.  `join[P: Parts]`
+# consumes any source of pieces and concatenates them with a binary-counter
+# accumulator: the result is built from balanced merges (at most 48 levels)
+# rather than re-copying a growing prefix for every part, so it is not
+# quadratic in the number of parts.  `slice` is a checked byte slice returning
+# Option[str]; the UTF-8-aware slicing/splitting layer is `std.text`.
 
 pub def int_text(n: int) -> str {
     if n == 0 {
@@ -341,92 +345,231 @@ pub def hex_of(n: int) -> str {
     return out
 }
 
-# The i-th line of `s`, splitting on '\n'.  A trailing newline does not produce an empty
-# last line here, which is the one convention this file picks: `lines_count` in
-# `library/std/src/io/mod.vel` counts it the other way.
+# The i-th line of `s`, splitting on '\n' (and dropping a single '\r' before
+# each '\n').  A trailing newline does not produce an empty last line, and an
+# empty string has no lines.  Out-of-range indices answer "".
 pub def line_at(s: str, i: int) -> str {
+    mut it: Lines = lines(s)
     mut n: int = 0
-    mut start: int = 0
-    mut k: int = 0
-    while k <= len(s) {
-        mut at_end: bool = False
-        if k == len(s) {
-            at_end = True
-        }
-        if at_end {
-            if n == i {
-                return substr(s, start, k)
+    mut go: bool = True
+    while go {
+        step: LineStep = it.next()
+        match step {
+            LineDone {
+                go = False
             }
-            return ""
-        }
-        if bytes_at(s, k) == 10 {
-            if n == i {
-                return substr(s, start, k)
+            LineValue(line) {
+                if n == i {
+                    return line
+                }
+                n += 1
             }
-            n += 1
-            start = k + 1
         }
-        k += 1
     }
     return ""
 }
 
-# Split `s` on `sep` into `out`, and answer how many pieces were written.  An array
-# cannot be *returned* in this language (a returned array would point into a released
-# frame), so the caller brings the storage and this fills it: `out` is a `mut` parameter
-# and the count is the return value.  `shots` smaller than the number of pieces are
-# dropped, which is why the return value matters rather than `len(out)`.
-pub def split(s: str, sep: str, mut out: Array[str, 64]) -> int {
-    if len(sep) == 0 {
-        if len(s) > 0 {
-            out[0] = s
-            return 1
-        }
-        return 0
+# Checked byte slice: None unless 0 <= start <= end <= len(s).  The bytes are
+# returned as a view (no copy); UTF-8 boundary checks live in `std.text`.
+pub def slice(s: str, start: int, end: int) -> Option[str] {
+    if start < 0 or end < 0 or start > end or end > len(s) {
+        return Option.None
     }
-    mut n: int = 0
-    mut from: int = 0
-    while from <= len(s) - len(sep) {
-        rest: str = substr(s, from, len(s))
-        at: int = index_of(rest, sep)
-        if at < 0 {
-            break
-        }
-        if n < 64 {
-            out[n] = substr(s, from, from + at)
-        }
-        n += 1
-        from = from + at + len(sep)
-    }
-    if n < 64 {
-        out[n] = substr(s, from, len(s))
-    }
-    return n + 1
+    return Option.Some(substr(s, start, end))
 }
 
-# Join the first `n` pieces of `parts` with `sep`.  The inverse of `split`, and the
-# reason both take a count: the storage may be longer than what is live.
-pub def join(parts: Array[str, 64], n: int, sep: str) -> str {
-    mut out: str = ""
-    mut i: int = 0
-    while i < n {
-        if i > 0 {
-            out = f"{out}{sep}"
+# A source of text pieces that `join` can consume.  Implement this trait on a
+# struct with a `mut self` cursor to feed any producer (a splitter, a line
+# reader, a user type) into the generic joiner.
+pub trait Parts {
+    def next_part(mut self: Self) -> Option[str]
+}
+
+pub enum SplitStep {
+    SplitDone
+    SplitValue(part: str)
+}
+
+# Lazy splitter over `sep`.  A non-empty separator yields every piece between
+# separators, including empty pieces and the final piece after a trailing
+# separator; a separator that is not present yields the whole string as one
+# piece.  With an empty separator a non-empty string is one piece and an empty
+# string is zero pieces (the legacy byte rule); `std.text.split` rejects empty
+# separators with a typed error instead.
+pub struct Split {
+    source: str
+    sep: str
+    pos: int
+    done: bool
+
+    pub def next(mut self: Split) -> SplitStep {
+        if self.done {
+            return SplitDone
         }
-        out = f"{out}{parts[i]}"
-        i += 1
+        if len(self.sep) == 0 {
+            self.done = True
+            if len(self.source) == 0 {
+                return SplitDone
+            }
+            return SplitValue(self.source)
+        }
+        at: int = index_of_from(self.source, self.sep, self.pos)
+        if at < 0 {
+            self.done = True
+            return SplitValue(substr(self.source, self.pos, len(self.source)))
+        }
+        part: str = substr(self.source, self.pos, at)
+        self.pos = at + len(self.sep)
+        return SplitValue(part)
+    }
+
+    pub def join(self: Split, glued: str) -> str {
+        return join[Split](self, glued)
+    }
+}
+
+impl Parts for Split {
+    def next_part(mut self: Split) -> Option[str] {
+        step: SplitStep = self.next()
+        match step {
+            SplitDone {
+                return Option.None
+            }
+            SplitValue(v) {
+                return Option.Some(v)
+            }
+        }
+    }
+}
+
+pub def split(s: str, sep: str) -> Split {
+    return Split(s, sep, 0, False)
+}
+
+pub enum LineStep {
+    LineDone
+    LineValue(line: str)
+}
+
+# Lazy line iterator.  Lines end at '\n'; a '\r' immediately before that '\n'
+# is dropped (CRLF).  A trailing newline does not create an extra empty line;
+# an empty string has zero lines; "\n" has one empty line.
+pub struct Lines {
+    source: str
+    pos: int
+    done: bool
+
+    pub def next(mut self: Lines) -> LineStep {
+        if self.done {
+            return LineDone
+        }
+        if self.pos >= len(self.source) {
+            self.done = True
+            return LineDone
+        }
+        at: int = index_of_from(self.source, "\n", self.pos)
+        mut end: int = len(self.source)
+        mut more: bool = False
+        if at >= 0 {
+            end = at
+            more = True
+        }
+        mut stop: int = end
+        if more and stop > self.pos and bytes_at(self.source, stop - 1) == 13 {
+            stop = stop - 1
+        }
+        part: str = substr(self.source, self.pos, stop)
+        if more {
+            self.pos = end + 1
+        } else {
+            self.done = True
+        }
+        return LineValue(part)
+    }
+
+    pub def join(self: Lines, glued: str) -> str {
+        return join[Lines](self, glued)
+    }
+}
+
+impl Parts for Lines {
+    def next_part(mut self: Lines) -> Option[str] {
+        step: LineStep = self.next()
+        match step {
+            LineDone {
+                return Option.None
+            }
+            LineValue(v) {
+                return Option.Some(v)
+            }
+        }
+    }
+}
+
+pub def lines(s: str) -> Lines {
+    return Lines(s, 0, False)
+}
+
+# Join every part of `parts`, putting `glued` between consecutive parts (never
+# before the first or after the last).  The accumulator is a binary counter of
+# up to 48 levels held in local arrays: each arriving chunk is merged with the
+# occupied level of the same size, so every byte is copied O(log k) times
+# instead of once per earlier part.  More than 2^48 parts still stay correct
+# by folding into the top level; only balance degrades there.
+pub def join[P: Parts](mut parts: P, glued: str) -> str {
+    mut levels: Array[str, 48]
+    mut used: Array[bool, 48]
+    mut z: int = 0
+    while z < 48 {
+        levels[z] = ""
+        used[z] = False
+        z += 1
+    }
+    mut first: bool = True
+    mut more: bool = True
+    while more {
+        nxt: Option[str] = P.next_part(parts)
+        match nxt {
+            Option.Some(part) {
+                mut chunk: str = part
+                if not first {
+                    chunk = f"{glued}{chunk}"
+                }
+                first = False
+                mut carry: str = chunk
+                mut lvl: int = 0
+                mut placed: bool = False
+                while not placed {
+                    if lvl >= 48 {
+                        levels[47] = f"{levels[47]}{carry}"
+                        placed = True
+                    } else {
+                        if used[lvl] {
+                            carry = f"{levels[lvl]}{carry}"
+                            used[lvl] = False
+                            lvl += 1
+                        } else {
+                            levels[lvl] = carry
+                            used[lvl] = True
+                            placed = True
+                        }
+                    }
+                }
+            }
+            Option.None {
+                more = False
+            }
+        }
+    }
+    mut out: str = ""
+    mut k: int = 47
+    while k >= 0 {
+        if used[k] {
+            out = f"{out}{levels[k]}"
+        }
+        k -= 1
     }
     return out
-}
-
-# The lines of a multi-line string, and back again.  A trailing newline does not
-# produce a final empty line, which is `line_at`'s convention in this same file.
-pub def lines(s: str, mut out: Array[str, 64]) -> int {
-    return split(s, "\n", out)
-}
-
-pub def join_lines(parts: Array[str, 64], n: int) -> str {
-    return join(parts, n, "\n")
 }
 
 # Lexicographic order -- the one comparison a str cannot do with an operator.  < and

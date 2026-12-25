@@ -1,0 +1,32 @@
+pos0 0 8
+r1 chunk:616263 pos 3 rem 5
+r2 error:read size must be positive pos 3 rem 5
+r3 error:read size must be positive pos 3 rem 5
+r4 chunk:6465666768 pos 8 rem 0
+r5 end pos 8 rem 0
+read_empty ok:
+read_raw ok:0080ff41
+read_big 5000 True
+tick_read_all ok:616261626162
+tick70_read_all 140 True
+tick_copy ok:6 count 6
+copy_count ok:11 count 11
+copy_empty ok:0 count 0
+stdout-copy stdout ok:11 written 11
+! bang ok:1 written 12
+stderr ok:10 written 10
+fail_read_all err:read failed: boom
+fail_copy_read err:read failed: boom count 3
+fail_write err:write failed: disk full tries 1
+short_write err:write failed: writer reported a short write calls 1
+write_empty ok:0 count 0
+try_write ok:19
+try_lines 3
+try_line [first]
+try_line [second]
+try_line [third]
+try_empty ok:0 lines 0
+try_bad err:write failed: tests/.work
+missing_lines 0
+error_read read failed: boom | write failed: disk
+write_once ok:3 count 3

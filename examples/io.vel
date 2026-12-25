@@ -1,28 +1,22 @@
-# The run that proves `library/std/src/io/mod.vel`, one line per function.  It is also the corpus's
-# only case that reaches `library/std/src/` -- a module there is found from a program beside it
-# or from one at the repository root -- and the only case with two levels of import
-# (`io_app` -> `io` -> `str`), which is the shape a loader's literal offsets get
-# wrong.
-#
-# It writes a scratch file under `tests/.work/`, which git ignores, so a run leaves
-# the tree clean.  `shell` runs `cmd`, like every other gate in this repository: the
-# toolchain is Windows-first by construction (`lld-link`, `cl`, `vcvars64`).
+# The run that proves the file, environment and clock half of
+# `library/std/src/io/mod.vel`, plus the lazy `io.lines` iterator and generic
+# `io.write_joined[str.Split]` built on `str.join`.  Typed memory streams are
+# covered by tests/cases/core/io_stream.vel.
 import std.io as io
+import std.str as str
 
 def main() -> None {
     path: str = "tests/.work/io_scratch.txt"
     print(io.write_file(path, "alpha\nbeta\n"))
     print(io.is_present(path))
     print(io.count_lines(path))
-    mut parts: Array[str, 64]
-    n: int = io.read_lines(path, parts)
-    print(n)
-    print(parts[0])
-    print(parts[1])
+    for line in io.lines(path) {
+        print(line)
+    }
     print(io.append_file(path, "gamma\n"))
     print(io.count_lines(path))
     print(len(io.read_file(path)))
-    print(io.write_lines(path, parts, 2))
+    print(io.write_joined[str.Split](path, str.split("alpha\nbeta\n", "\n"), "\n"))
     print(len(io.read_file(path)))
     print(io.is_present("tests/.work/io_scratch_absent.txt"))
     print(io.env_or("VELA_IO_DEMO_UNSET", "unset"))

@@ -1,0 +1,228 @@
+# std.io typed streams: Reader/Writer traits, a zero-copy memory reader,
+# stdout/stderr/counting writers, generic read_all/copy, typed errors, and
+# Error/Result propagation through `?`.  Runs interpreted and compiled.
+import std.encoding as encoding
+import std.io as io
+import std.str as str
+from std.io import Reader, Writer, ReadOutcome, IoError
+
+struct TickReader {
+    left: int
+}
+
+impl Reader for TickReader {
+    def read(mut self: TickReader, max_bytes: int) -> ReadOutcome {
+        if max_bytes <= 0 {
+            return io.ReadError("size must be positive")
+        }
+        if self.left > 0 {
+            self.left = self.left - 1
+            return io.ChunkData("ab")
+        }
+        return io.StreamEnd
+    }
+}
+
+struct FailReader {
+    sent: bool
+}
+
+impl Reader for FailReader {
+    def read(mut self: FailReader, max_bytes: int) -> ReadOutcome {
+        if max_bytes <= 0 {
+            return io.ReadError("bad size")
+        }
+        if not self.sent {
+            self.sent = True
+            return io.ChunkData("abc")
+        }
+        return io.ReadError("boom")
+    }
+}
+
+struct FailWriter {
+    tries: int
+}
+
+impl Writer for FailWriter {
+    def write_all(mut self: FailWriter, text: str) -> Result[int, IoError] {
+        self.tries = self.tries + 1
+        return Result.Err(io.IoWriteFailed("disk full"))
+    }
+}
+
+struct ShortWriter {
+    calls: int
+}
+
+impl Writer for ShortWriter {
+    def write_all(mut self: ShortWriter, text: str) -> Result[int, IoError] {
+        self.calls = self.calls + 1
+        return Result.Ok(len(text) - 1)
+    }
+}
+
+def pull[R: Reader](mut r: R, max_bytes: int) -> ReadOutcome {
+    return R.read(r, max_bytes)
+}
+
+def write_once[W: Writer](mut w: W, text: str) -> Result[int, IoError] {
+    return W.write_all(w, text)
+}
+
+def show_outcome(o: ReadOutcome) -> str {
+    mut out: str = ""
+    match o {
+        io.ChunkData(text) {
+            out = f"chunk:{encoding.hex_encode(text)}"
+        }
+        io.StreamEnd {
+            out = "end"
+        }
+        io.ReadError(reason) {
+            out = f"error:{reason}"
+        }
+    }
+    return out
+}
+
+def show_result(r: Result[int, IoError]) -> str {
+    mut out: str = ""
+    match r {
+        Result.Ok(v) {
+            out = f"ok:{v}"
+        }
+        Result.Err(e) {
+            out = f"err:{io.error_text(e)}"
+        }
+    }
+    return out
+}
+
+def show_text(r: Result[str, IoError]) -> str {
+    mut out: str = ""
+    match r {
+        Result.Ok(v) {
+            out = f"ok:{encoding.hex_encode(v)}"
+        }
+        Result.Err(e) {
+            out = f"err:{io.error_text(e)}"
+        }
+    }
+    return out
+}
+
+def main() -> None {
+    mut multi: io.StrReader = io.str_reader("abcdefgh")
+    print(f"pos0 {multi.position()} {multi.remaining()}")
+    o1: ReadOutcome = pull[io.StrReader](multi, 3)
+    print(f"r1 {show_outcome(o1)} pos {multi.position()} rem {multi.remaining()}")
+    o2: ReadOutcome = pull[io.StrReader](multi, 0)
+    print(f"r2 {show_outcome(o2)} pos {multi.position()} rem {multi.remaining()}")
+    o3: ReadOutcome = pull[io.StrReader](multi, 0 - 2)
+    print(f"r3 {show_outcome(o3)} pos {multi.position()} rem {multi.remaining()}")
+    o4: ReadOutcome = pull[io.StrReader](multi, 100)
+    print(f"r4 {show_outcome(o4)} pos {multi.position()} rem {multi.remaining()}")
+    o5: ReadOutcome = pull[io.StrReader](multi, 1)
+    print(f"r5 {show_outcome(o5)} pos {multi.position()} rem {multi.remaining()}")
+
+    # read_all: empty, arbitrary bytes incl NUL/high bytes, > one 4096 chunk.
+    er: Result[str, IoError] = io.read_all[io.StrReader](io.str_reader(""))
+    print(f"read_empty {show_text(er)}")
+    raw: str = f"{str.byte_of(0)}{str.byte_of(128)}{str.byte_of(255)}{str.byte_of(65)}"
+    rr: Result[str, IoError] = io.read_all[io.StrReader](io.str_reader(raw))
+    print(f"read_raw {show_text(rr)}")
+    bigdata: str = str.repeat("0123456789", 500)
+    br: Result[str, IoError] = io.read_all[io.StrReader](io.str_reader(bigdata))
+    match br {
+        Result.Ok(v) {
+            print(f"read_big {len(v)} {v == bigdata}")
+        }
+        Result.Err(e) {
+            print(f"read_big err:{io.error_text(e)}")
+        }
+    }
+
+    # A custom Reader drives both read_all and copy; copy advances its cursor.
+    tick: TickReader = TickReader(3)
+    tr: Result[str, IoError] = io.read_all[TickReader](tick)
+    print(f"tick_read_all {show_text(tr)}")
+    tick70: TickReader = TickReader(70)
+    tr70: Result[str, IoError] = io.read_all[TickReader](tick70)
+    match tr70 {
+        Result.Ok(v) {
+            print(f"tick70_read_all {len(v)} {v == str.repeat("ab", 70)}")
+        }
+        Result.Err(e) {
+            print(f"tick70_read_all err:{io.error_text(e)}")
+        }
+    }
+    mut tick2: TickReader = TickReader(3)
+    mut cw4: io.CountingWriter = io.counting_writer()
+    tc: Result[int, IoError] = io.copy[TickReader, io.CountingWriter](tick2, cw4)
+    print(f"tick_copy {show_result(tc)} count {cw4.count()}")
+
+    # StrReader -> CountingWriter; empty input copies zero bytes.
+    mut cw: io.CountingWriter = io.counting_writer()
+    mut cr: io.StrReader = io.str_reader("hello world")
+    c1: Result[int, IoError] = io.copy[io.StrReader, io.CountingWriter](cr, cw)
+    print(f"copy_count {show_result(c1)} count {cw.count()}")
+    mut cw2: io.CountingWriter = io.counting_writer()
+    c2: Result[int, IoError] = io.copy[io.StrReader, io.CountingWriter](io.str_reader(""), cw2)
+    print(f"copy_empty {show_result(c2)} count {cw2.count()}")
+
+    # Real stdout writer: copy prints "stdout-copy" with no newline, then the
+    # status print continues the same line; write_all_to appends "!".
+    mut sw: io.StdoutWriter = io.stdout_writer()
+    mut sr: io.StrReader = io.str_reader("stdout-copy")
+    c3: Result[int, IoError] = io.copy[io.StrReader, io.StdoutWriter](sr, sw)
+    print(f" stdout {show_result(c3)} written {sw.bytes_written()}")
+    w3: Result[int, IoError] = io.write_all_to[io.StdoutWriter](sw, "!")
+    print(f" bang {show_result(w3)} written {sw.bytes_written()}")
+
+    # Real stderr writer (stderr is separate from the golden stdout stream).
+    mut ew: io.StderrWriter = io.stderr_writer()
+    mut esr: io.StrReader = io.str_reader("err-stream")
+    ec: Result[int, IoError] = io.copy[io.StrReader, io.StderrWriter](esr, ew)
+    print(f"stderr {show_result(ec)} written {ew.bytes_written()}")
+
+    # Failure paths: reader failure maps to IoReadFailed; writer Err passes
+    # through unchanged; a short write is reported as IoWriteFailed.
+    fr: FailReader = FailReader(False)
+    far: Result[str, IoError] = io.read_all[FailReader](fr)
+    print(f"fail_read_all {show_text(far)}")
+    mut cw3: io.CountingWriter = io.counting_writer()
+    fr2: FailReader = FailReader(False)
+    fc: Result[int, IoError] = io.copy[FailReader, io.CountingWriter](fr2, cw3)
+    print(f"fail_copy_read {show_result(fc)} count {cw3.count()}")
+    mut fw: FailWriter = FailWriter(0)
+    mut sr3: io.StrReader = io.str_reader("data")
+    fwr: Result[int, IoError] = io.copy[io.StrReader, FailWriter](sr3, fw)
+    print(f"fail_write {show_result(fwr)} tries {fw.tries}")
+    mut sh: ShortWriter = ShortWriter(0)
+    mut sr4: io.StrReader = io.str_reader("data")
+    shr: Result[int, IoError] = io.copy[io.StrReader, ShortWriter](sr4, sh)
+    print(f"short_write {show_result(shr)} calls {sh.calls}")
+    mut cw5: io.CountingWriter = io.counting_writer()
+    wo: Result[int, IoError] = io.write_all_to[io.CountingWriter](cw5, "")
+    print(f"write_empty {show_result(wo)} count {cw5.count()}")
+
+    # Typed whole-file write wrapper; lines iterator reads CRLF/LF back.
+    body: str = "first\nsecond\r\nthird"
+    tw: Result[int, IoError] = io.try_write_file("tests/.work/io_typed_scratch.txt", body)
+    print(f"try_write {show_result(tw)}")
+    print(f"try_lines {io.count_lines("tests/.work/io_typed_scratch.txt")}")
+    for line in io.lines("tests/.work/io_typed_scratch.txt") {
+        print(f"try_line [{line}]")
+    }
+    tw2: Result[int, IoError] = io.try_write_file("tests/.work/io_typed_empty.txt", "")
+    print(f"try_empty {show_result(tw2)} lines {io.count_lines("tests/.work/io_typed_empty.txt")}")
+    tw3: Result[int, IoError] = io.try_write_file("tests/.work", "x")
+    print(f"try_bad {show_result(tw3)}")
+    print(f"missing_lines {io.count_lines("tests/.work/io_typed_missing.txt")}")
+    print(f"error_read {io.error_text(io.IoReadFailed("boom"))} | {io.error_text(io.IoWriteFailed("disk"))}")
+    # `write_once` forwards through a Writer bound directly.
+    mut cw6: io.CountingWriter = io.counting_writer()
+    w6: Result[int, IoError] = write_once[io.CountingWriter](cw6, "abc")
+    print(f"write_once {show_result(w6)} count {cw6.count()}")
+}

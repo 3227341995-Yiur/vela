@@ -1,0 +1,115 @@
+# std.fmt: generic Display trait and structured FormatSpec formatting.
+# Runs interpreted and compiled with byte-identical stdout.
+import std.encoding as encoding
+import std.fmt as fmt
+import std.str as str
+from std.fmt import Display
+
+struct Point {
+    x: int
+    y: int
+}
+
+impl Display for Point {
+    def display(self: Point) -> str {
+        return f"({self.x},{self.y})"
+    }
+}
+
+def rendered(r: Result[str, fmt.FormatError]) -> str {
+    mut out: str = ""
+    match r {
+        Result.Ok(v) {
+            out = f"[{v}]"
+        }
+        Result.Err(e) {
+            out = f"err:{fmt.error_text(e)}"
+        }
+    }
+    return out
+}
+
+def rendered_kind(r: Result[str, fmt.FormatError]) -> str {
+    mut out: str = ""
+    match r {
+        Result.Ok(v) {
+            out = f"ok:{encoding.hex_encode(v)}"
+        }
+        Result.Err(e) {
+            match e {
+                fmt.NegativeWidth(w) {
+                    out = f"width:{w}"
+                }
+                fmt.NegativePrecision(p) {
+                    out = f"precision:{p}"
+                }
+                fmt.InvalidAlign(a) {
+                    out = f"align:{a}"
+                }
+                fmt.InvalidFill(f) {
+                    out = f"fill:{encoding.hex_encode(f)}"
+                }
+                fmt.InvalidText(reason) {
+                    out = f"text:{reason}"
+                }
+            }
+        }
+    }
+    return out
+}
+
+def fmt_ok(r: Result[str, fmt.FormatError]) -> str {
+    mut out: str = ""
+    match r {
+        Result.Ok(v) {
+            out = v
+        }
+        Result.Err(e) {
+            out = f"unexpected:{fmt.error_text(e)}"
+        }
+    }
+    return out
+}
+
+def main() -> None {
+    eacute: str = f"{str.byte_of(195)}{str.byte_of(169)}"
+    dot: str = f"{str.byte_of(194)}{str.byte_of(183)}"
+    bad: str = f"{str.byte_of(192)}{str.byte_of(175)}"
+
+    # Display implementations for the built-in scalar text types.
+    print(f"show {fmt.show[int](42)} {fmt.show[int](0 - 7)} {fmt.show[str]("hi")} {fmt.show[bool](True)} {fmt.show[bool](False)}")
+
+    # Width/fill/alignment on int.
+    print(f"right {rendered(fmt.format[int](42, fmt.spec(5, fmt.right(), "0")))}")
+    print(f"left {rendered(fmt.format[int](42, fmt.spec(5, fmt.left(), ".")))}")
+    print(f"center_even {rendered(fmt.format[int](42, fmt.spec(6, fmt.center(), ".")))}")
+    print(f"center_odd {rendered(fmt.format[int](42, fmt.spec(7, fmt.center(), ".")))}")
+    print(f"exact {rendered(fmt.format[int](42, fmt.spec(2, fmt.center(), ".")))} {rendered(fmt.format[int](42, fmt.spec(0, fmt.left(), ".")))}")
+    print(f"direct {rendered(fmt.format[int](42, fmt.FormatSpec(5, fmt.right(), "0")))}")
+
+    # A user type joins the generic layer through its own impl Display.
+    p: Point = Point(1, 2)
+    print(f"point {fmt.show[Point](p)}")
+    print(f"point_center {rendered(fmt.format[Point](p, fmt.spec(8, fmt.center(), ".")))}")
+
+    # Width counts Unicode scalars, not bytes; fill must be exactly one scalar
+    # and may itself be multi-byte.
+    print(f"unicode {encoding.hex_encode(fmt_ok(fmt.format[str](eacute, fmt.spec(3, fmt.right(), "."))))}")
+    print(f"unicode_fill {encoding.hex_encode(fmt_ok(fmt.format[str]("ab", fmt.spec(4, fmt.center(), dot))))}")
+    print(f"unicode_self {encoding.hex_encode(fmt_ok(fmt.format[str](eacute, fmt.spec(2, fmt.left(), eacute))))}")
+
+    # Fixed-point floats keep an explicit precision, then share the same padding.
+    print(f"fixed1 {rendered(fmt.format_fixed(1.25, 2, fmt.spec(7, fmt.right(), "0")))}")
+    print(f"fixed2 {rendered(fmt.format_fixed(0.0 - 1.5, 1, fmt.spec(6, fmt.left(), ".")))}")
+    print(f"fixed3 {rendered(fmt.format_fixed(0.5, 3, fmt.spec(7, fmt.left(), " ")))}")
+
+    # Typed errors instead of silently ignoring a bad spec or invalid text.
+    print(f"err_width {rendered_kind(fmt.format[int](1, fmt.spec(0 - 1, fmt.left(), " ")))}")
+    print(f"err_align {rendered_kind(fmt.format[int](1, fmt.spec(3, 9, " ")))}")
+    print(f"err_fill_empty {rendered_kind(fmt.format[int](1, fmt.spec(3, fmt.left(), "")))}")
+    print(f"err_fill_many {rendered_kind(fmt.format[int](1, fmt.spec(3, fmt.left(), "ab")))}")
+    print(f"err_fill_bad {rendered_kind(fmt.format[int](1, fmt.spec(3, fmt.left(), bad)))}")
+    print(f"err_text {rendered_kind(fmt.format[str](bad, fmt.spec(4, fmt.left(), " ")))}")
+    print(f"err_precision {rendered_kind(fmt.format_fixed(1.5, 0 - 1, fmt.spec(3, fmt.left(), " ")))}")
+    print(f"err_text_message {rendered(fmt.format[str](bad, fmt.spec(4, fmt.left(), " ")))}")
+}

@@ -44,16 +44,12 @@ pub def listing(path: str) -> str {
 # "missing" from "empty", so this module does not pretend it can.
 pub def names_of(path: str, mut out: Array[str, 64]) -> int {
     text: str = listing(path)
-    if len(text) == 0 {
-        return 0
-    }
-    n: int = str.lines(text, out)
-    # the listing ends with a newline, so `lines` hands back one empty segment for it:
-    # a trailing newline is how every line ends, not an extra entry
-    if n > 0 {
-        if len(out[n - 1]) == 0 {
-            return n - 1
+    mut n: int = 0
+    for line in str.lines(text) {
+        if n < 64 {
+            out[n] = line
         }
+        n += 1
     }
     return n
 }

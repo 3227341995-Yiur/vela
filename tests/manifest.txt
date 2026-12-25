@@ -455,3 +455,12 @@ run           generics_patterns_lambda               tests/cases/generics/patter
 run           generics_option_result                 tests/cases/generics/option_result.vel
 run           generics_sugar                         tests/cases/generics/sugar.vel
 run           generics_iterators                     tests/cases/generics/iterators.vel
+
+# --- stdlib text / formatting / typed IO (task-14) ---
+run           text_basic                              tests/cases/core/text_basic.vel
+run           fmt_basic                               tests/cases/core/fmt_basic.vel
+run           str_stream                              tests/cases/core/str_stream.vel
+run           io_stream                               tests/cases/core/io_stream.vel
+run           str_library                             examples/str.vel
+refuse        fmt_refuse_no_display                   tests/cases/core/check_cases/fmt_refuse_no_display.vel
+refuse        std_private_text                        tests/cases/core/check_cases/std_private_text.vel
