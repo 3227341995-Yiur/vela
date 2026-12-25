@@ -821,6 +821,22 @@ int64_t vshim_type_str(int64_t module)
     return cache_type(m, LLVMStructTypeInContext(m->ctx, elems, 2, 0), "str { { ptr, i64 } }", &m->h_str);
 }
 
+int64_t vshim_type_size(int64_t module, int64_t type)
+{
+    shim_module *m, *owner = NULL;
+    LLVMTypeRef t;
+    clear_error();
+    m = module_of(module);
+    if (!m) return 0;
+    t = (LLVMTypeRef)lookup(type, SHIM_KIND_TYPE, &owner);
+    if (!t) return 0;
+    if (owner != m) {
+        fail("the type belongs to another module");
+        return 0;
+    }
+    return (int64_t)LLVMABISizeOfType(LLVMGetModuleDataLayout(m->mod), t);
+}
+
 /* ================================================================ signatures */
 
 int64_t vshim_sig_begin(int64_t module, int64_t return_type)

@@ -1,0 +1,58 @@
+# Closures capture lexically, by value.
+#
+# Creating a closure copies each captured binding into the closure's own
+# environment: changing the source after creation is not visible through the
+# closure, and a lambda returned from a function keeps its captured values
+# alive after the creating frame is gone.  Captured names are read-only inside
+# the lambda.  Nested lambdas propagate captures through the enclosing lambda.
+def make_adder(n: int) -> (int) -> int {
+    return lambda(x: int) -> int: x + n
+}
+
+def make_nested(a: int) -> (int) -> (int) -> int {
+    return lambda(b: int) -> (int) -> int: lambda(c: int) -> int: a + b + c
+}
+
+def compose(f: (int) -> int, g: (int) -> int) -> (int) -> int {
+    return lambda(x: int) -> int: f(g(x))
+}
+
+struct Box {
+    v: int
+    tag: str
+}
+
+def make_reader(b: Box, s: str, scale: float) -> (int) -> int {
+    mut local: Box = b
+    local.v = 99
+    return lambda(x: int) -> int: x + local.v + to_int(scale * 2.0)
+}
+
+def main() -> None {
+    mut n: int = 10
+    addn: (int) -> int = lambda(x: int) -> int: x + n
+    n = 1000
+    print(addn(1))
+    mut k: int = 5
+    make: (int) -> (int) -> int = lambda(a: int) -> (int) -> int: lambda(b: int) -> int: a + b + k
+    k = 500
+    plus: (int) -> int = make(20)
+    print(plus(3))
+    add100: (int) -> int = make_adder(100)
+    print(add100(23))
+    deep: (int) -> (int) -> int = make_nested(100)
+    mid: (int) -> int = deep(20)
+    print(mid(3))
+    inc: (int) -> int = lambda(x: int) -> int: x + 1
+    dbl: (int) -> int = lambda(x: int) -> int: x * 2
+    h: (int) -> int = compose(inc, dbl)
+    print(h(10))
+    mut b: Box = Box(7, "b")
+    r: (int) -> int = make_reader(b, "ignored", 1.5)
+    b.v = 500
+    print(r(2))
+    mut s: str = "hello"
+    greet: (int) -> str = lambda(x: int) -> str: s + ":" + to_str(x)
+    s = "bye"
+    print(greet(7))
+}

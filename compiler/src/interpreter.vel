@@ -120,6 +120,21 @@ def set_fn(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
     fmem[c] = 0.0
 }
 
+# A closure cell: `A` is the function-table index, `B` is the heap cell that
+# starts its environment and `C` how many cells the environment has.  An
+# ordinary `def` value has an empty environment (`B == C == 0`).  The
+# environment is a snapshot: `eval_lambda` copies the captured values into
+# their own heap cells when the closure is made, so a later mutation of the
+# original binding is not visible through the closure.
+def set_closure(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
+                c: int, fn: int, envbase: int, ncap: int) -> None {
+    mem[c * 4 + 0] = K_FN()
+    mem[c * 4 + 1] = fn
+    mem[c * 4 + 2] = envbase
+    mem[c * 4 + 3] = ncap
+    fmem[c] = 0.0
+}
+
 def set_none(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
              c: int) -> None {    mem[c * 4 + 0] = K_NONE()
     mem[c * 4 + 1] = 0
@@ -663,6 +678,42 @@ def eval_str_lit(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
     set_str(mem, fmem, dst, cached - 1)
 }
 
+# `|x: int| -> int ...` in value position: build the closure cell and copy each
+# captured binding by value into the environment.  The environment cells live
+# in the heap above `vm.hp`; `vm.hkeep` is the floor that keeps them alive when
+# the frame that created the closure returns.
+def eval_lambda(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
+                path: str, mut vm: VM, e: int) -> None {
+    fn: int = nt_get(mem, e, NT_VAL())
+    mut nc: int = 0
+    mut c: int = ft_get(mem, fn, FT_CAP())
+    while c > 0 {
+        nc += 1
+        c = cap_get(mem, c, CAP_NEXT())
+    }
+    if nc == 0 {
+        set_fn(mem, fmem, vm.dst, fn)
+        return
+    }
+    if vm.hp + nc >= CELL_HEAP_MAX() {
+        selflimit("the interpreter ran out of heap cells")
+    }
+    envbase: int = vm.hp
+    vm.hp += nc
+    c = ft_get(mem, fn, FT_CAP())
+    mut i: int = 0
+    while c > 0 {
+        copy_value(mem, fmem, path, vm, envbase + i,
+                   vm.fp + cap_get(mem, c, CAP_SRC()))
+        i += 1
+        c = cap_get(mem, c, CAP_NEXT())
+    }
+    if vm.hp > vm.hkeep {
+        vm.hkeep = vm.hp
+    }
+    set_closure(mem, fmem, vm.dst, fn, envbase, nc)
+}
+
 def eval_name(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
               path: str, mut vm: VM, e: int) -> None {
     sk: int = nt_get(mem, e, NT_SYM())
@@ -944,6 +995,13 @@ def eval_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
     }
     if k == 25 {
         eval_name(mem, fmem, path, vm, e)
+        return
+    }
+    if k == 48 {
+        # A lambda expression builds a closure from the capture records the
+        # resolver filed for its function: each captured binding is copied by
+        # value into a heap cell of the environment.
+        eval_lambda(mem, fmem, path, vm, e)
         return
     }
     if k == 26 {
@@ -1817,7 +1875,7 @@ def call_method(nd: Array[int, 1310720], ty: Array[int, 262144],
         i += 1
     }
     enter_call(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, fn,
-               argbase, keep)
+               argbase, 0, keep)
     vm.sp = mark
 }
 
@@ -1871,7 +1929,7 @@ def eval_call(nd: Array[int, 1310720], ty: Array[int, 262144],
         }
         keepf: int = vm.dst
         call_user(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
-                  mem[c * 4 + 1], args, keepf)
+                  mem[c * 4 + 1], mem[c * 4 + 2], args, keepf)
         return
     }
     if sk == SYM_FUNC() {
@@ -1882,7 +1940,7 @@ def eval_call(nd: Array[int, 1310720], ty: Array[int, 262144],
                  "calling an `async def` needs a thread: the interpreter has none, so `async` and `await` are compiled-only (the corpus mode is `native`)")
         }
         call_user(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, sv,
-                  args, vm.dst)
+                  0, args, vm.dst)
         return
     }
     if sk == SYM_BUILTIN() {
@@ -1909,7 +1967,7 @@ def call_user(nd: Array[int, 1310720], ty: Array[int, 262144],
               mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
               flt: Array[float, 262144], mut ipool: Array[int, 2097152],
               mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
-              src: str, path: str, mut vm: VM, fn: int, args: int,
+              src: str, path: str, mut vm: VM, fn: int, envbase: int, args: int,
               dst: int) -> None {
     if vm.depth >= 500 {
         trap(path, vm.line, "call depth exceeded (500 frames)")
@@ -1934,7 +1992,7 @@ def call_user(nd: Array[int, 1310720], ty: Array[int, 262144],
     }
     vm.dst = saved_dst
     enter_call(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, fn,
-               argbase, dst)
+               argbase, envbase, dst)
 }
 
 # The frame itself: bind the arguments that are already sitting in argbase, run
@@ -1946,7 +2004,7 @@ def enter_call(nd: Array[int, 1310720], ty: Array[int, 262144],
                flt: Array[float, 262144], mut ipool: Array[int, 2097152],
                mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
                src: str, path: str, mut vm: VM, fn: int, argbase: int,
-               dst: int) -> None {
+               envbase: int, dst: int) -> None {
     nparam: int = ft_get(mem, fn, FT_NPARAM())
     nlocal: int = ft_get(mem, fn, FT_NLOCAL())
     fp: int = vm.sp
@@ -1996,8 +2054,28 @@ def enter_call(nd: Array[int, 1310720], ty: Array[int, 262144],
         }
         k += 1
     }
-    run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
-             ft_get(mem, fn, FT_BODY()))
+    # A lambda's hidden capture slots are ordinary frame locals; fill them from
+    # the closure's environment before the body runs.
+    if envbase > 0 {
+        mut cap: int = ft_get(mem, fn, FT_CAP())
+        mut ci: int = 0
+        while cap > 0 {
+            copy_value(mem, fmem, path, vm, fp + cap_get(mem, cap, CAP_DST()),
+                       envbase + ci)
+            ci += 1
+            cap = cap_get(mem, cap, CAP_NEXT())
+        }
+    }
+    bodyfn: int = ft_get(mem, fn, FT_DEF())
+    if nd_kind(nd, bodyfn) == 48 and lam_is_expr(nd, bodyfn) {
+        # expression-bodied lambda: its body is a value, not a statement chain
+        vm.dst = dst
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  ft_get(mem, fn, FT_BODY()))
+    } else {
+        run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                 ft_get(mem, fn, FT_BODY()))
+    }
 
     # A struct this call returned lives in cells this frame allocated, and those
     # cells are about to be given back.  The compiled program copies the struct
@@ -2021,8 +2099,14 @@ def enter_call(nd: Array[int, 1310720], ty: Array[int, 262144],
         }
     }
     vm.sp = fp
+    mut lowhp: int = vm.hmark
+    if vm.hkeep > lowhp {
+        lowhp = vm.hkeep
+    }
     if not escaped {
-        vm.hp = vm.hmark
+        # Closure environments are heap cells that outlive the frame that made
+        # them, so the heap cursor never drops below the persistent floor.
+        vm.hp = lowhp
     }
     vm.ipc = vm.ipm
     vm.fpc = vm.fpm
@@ -3477,8 +3561,8 @@ def run_main(nd: Array[int, 1310720], ty: Array[int, 262144],
         dbg_start(mem, fmem, nd, path, vm)
     }
     dst: int = cell_alloc(vm)
-    call_user(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, fn, -1,
-              dst)
+    call_user(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, fn, 0,
+              -1, dst)
     # The end of the run is an *event* to a driver, not the absence of one.
     # Which function that is has to be a table id because Vela 0.1 has no
     # function values, so `after_main` is filed by whoever starts a session.
@@ -3502,6 +3586,6 @@ def dbg_call_name(nd: Array[int, 1310720], ty: Array[int, 262144],
                   mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
                   src: str, path: str, mut vm: VM, fn: int) -> None {
     dst: int = cell_alloc(vm)
-    call_user(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, fn, -1,
-              dst)
+    call_user(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, fn, 0,
+              -1, dst)
 }

@@ -325,3 +325,6 @@ refuse        module_visibility_type_private            tests/cases/core/modules
 run           module_types_namespace_ok                tests/cases/core/modules/types_namespace_ok.vel
 run           module_types_from_ok                     tests/cases/core/modules/types_from_ok.vel
 refuse        module_types_from_private                tests/cases/core/modules/types_from_private.vel
+run           lambda_basic                             tests/cases/core/lambda_basic.vel
+run           lambda_capture                           tests/cases/core/lambda_capture.vel
+run           lambda_str                               tests/cases/core/lambda_str.vel
