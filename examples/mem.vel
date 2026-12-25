@@ -1,8 +1,10 @@
-# LOW-LEVEL: std.mem works with raw addresses.  It is the unsafe layer under
-# std.bytes and FFI: these calls perform no bounds, ownership or lifetime
-# checks, so a wrong address, size or offset is a memory error.  This
-# native-only example stays inside one allocated block and never prints an
-# address, so its output is the same on every run.
+# LOW-LEVEL: std.mem exposes raw-address memory through safe wrapper
+# functions.  Their bodies sit inside the standard library's unsafe FFI
+# boundary (see docs/FFI_BOUNDARY.zh-CN.md), but the operations themselves
+# perform no bounds, ownership or lifetime checks: a wrong address, size or
+# offset is a memory error.  This native-only example stays inside one
+# allocated block and never prints an address, so its output is the same on
+# every run.
 import std.mem as mem
 
 def main() -> None {
