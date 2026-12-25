@@ -50,7 +50,7 @@
 #define VELA_NO_THREAD_WRAPPERS
 #include "vela_runtime.h"
 
-/* `bool` is used below (`vela_llvm_print_bool`, `vela_llvm_str_eq`) and in C it is
+/* `bool` is used below (`vela_llvm_write_text`) and in C it is
  * not a keyword: `cl /std:c11` happens to get it from its own headers, and clang
  * does not.  Measured the first time this file met clang-cl, which is the whole
  * point of building it with the compiler the LLVM backend will use:
@@ -124,12 +124,9 @@ void vela_llvm_runtime_init(void)
  * this file's `vela_str s` and the IR's `ptr %s` are the same argument (see
  * `vela_llvm_concat` above, where the header's comment says so at length). */
 void vela_llvm_emit_str(vela_str s)  { vela_emit_str(s); }
-void vela_llvm_emit_int(int64_t v)   { vela_emit_int(v); }
 void vela_llvm_emit_float(double v)  { vela_emit_float(v); }
-void vela_llvm_emit_nl(void)         { vela_emit_nl(); }
 
 void vela_llvm_warn_str(vela_str s)  { vela_warn_str(s); }
-void vela_llvm_warn_int(int64_t v)   { vela_warn_int(v); }
 void vela_llvm_warn_nl(void)         { vela_warn_nl(); }
 
 double vela_llvm_now(void) { return vela_now(); }
@@ -145,17 +142,13 @@ vela_str vela_llvm_env(vela_str name) { return vela_env(name); }
  * CR LF and why an emitter that formats its own floats would pass every test until
  * it silently diverged on the one value where its format and this one disagree.
  *
- * `vela_print_sep` is the space *between* the arguments of one `print`, and it is
- * separate from `print_nl` because those are two different decisions the language
- * made.
+ * Integer and bool text, `print` separators/newlines, and `emit_int`/`emit_nl`/
+ * `warn_int` are lowered by the Vela-written backend to its shared integer helper
+ * and the string sinks; only the float spelling and raw byte sinks remain here.
  */
 
-void vela_llvm_print_i64(int64_t v)   { vela_print_i64(v); }
 void vela_llvm_print_f64(double v)    { vela_print_f64(v); }
 void vela_llvm_print_str(vela_str s)  { vela_print_str(s); }
-void vela_llvm_print_bool(bool b)     { vela_print_bool(b); }
-void vela_llvm_print_sep(void)        { vela_print_sep(); }
-void vela_llvm_print_nl(void)         { vela_print_nl(); }
 
 /* ------------------------------------------------------------------ strings
  *
