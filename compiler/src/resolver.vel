@@ -157,6 +157,16 @@ def builtin_id(h: int) -> int {
     if s == "run_command" { return B_RUN_CMD() }
     if s == "env" { return B_ENV() }
     if s == "addr" { return B_ADDR() }
+    if s == "ptr_load" { return B_PTR_LOAD() }
+    if s == "ptr_store" { return B_PTR_STORE() }
+    if s == "ptr_offset" { return B_PTR_OFFSET() }
+    if s == "ptr_eq" { return B_PTR_EQ() }
+    if s == "ptr_is_null" { return B_PTR_IS_NULL() }
+    if s == "ptr_to_int" { return B_PTR_TO_INT() }
+    if s == "ptr_size_of" { return B_PTR_SIZE_OF() }
+    if s == "ptr_align_of" { return B_PTR_ALIGN_OF() }
+    if s == "ptr_addr_of" { return B_PTR_ADDR_OF() }
+    if s == "ptr_addr_of_mut" { return B_PTR_ADDR_OF_MUT() }
     if s == "Option.Some" { return B_OPTION_SOME() }
     if s == "Option.None" { return B_OPTION_NONE() }
     if s == "Result.Ok" { return B_RESULT_OK() }
@@ -193,6 +203,9 @@ def builtin_arity(b: int) -> int {
     if b == B_MAX_FLT() { return 2 }
     if b == B_BYTES_AT() { return 2 }
     if b == B_ADDR() { return 2 }
+    if b == B_PTR_STORE() { return 2 }
+    if b == B_PTR_OFFSET() { return 2 }
+    if b == B_PTR_EQ() { return 2 }
     if b == B_THEN() { return 3 }
     if b == B_MAP() { return 2 }
     if b == B_FLAT_MAP() { return 2 }
@@ -322,6 +335,9 @@ def type_kind(ty: Array[int, 1048576], t: int, mem: Array[int, 3741696],
         return K_FN()
     }
     base0: str = interned(ty_base(ty, t))
+    if base0 == "*const" or base0 == "*mut" {
+        return K_PTR()
+    }
     if base0 == "Future" {
         return K_FUTURE()
     }
@@ -406,6 +422,14 @@ def type_packed(ty: Array[int, 1048576], t: int,
         # `declare_local` and `param_packed` put in a binding -- not `ty_len`,
         # which for a signature is its parameter count
         return pack_kind(K_FN(), t)
+    }
+    if k == K_PTR() {
+        ep: int = type_packed(ty, ty_ptr_elem(ty, t), mem, vm)
+        mut m: int = 0
+        if ty_ptr_is_mut(ty, t) {
+            m = 1
+        }
+        return pack_kind(K_PTR(), ep * 2 + m)
     }
     if k == K_FUTURE() {
         return pack_kind(K_FUTURE(), ty_elem(ty, t))
@@ -1241,6 +1265,9 @@ def declare_local(nd: Array[int, 1392640], ty: Array[int, 1048576],
              "f32 is the element type of Array[f32, N]; a scalar f32 binding is not implemented")
     }
     mut ck: int = pack_kind(kind, ty_len(ty, t))
+    if kind == K_PTR() {
+        ck = type_packed(ty, t, mem, vm)
+    }
     mut sid: int = -1
     if kind == K_ST() {
         sid = struct_of_type(ty, t, mem, vm)

@@ -85,6 +85,7 @@ def ck_kind_name(k: int) -> str {
     # row), but "?" in a diagnostic is worse than a phrase: it reads as a compiler
     # that does not know what it is looking at
     if k == K_ENUM() { return "an enum value" }
+    if k == K_PTR() { return "a raw pointer" }
     return "?"
 }
 
@@ -865,6 +866,11 @@ def ck_unary(nd: Array[int, 1392640], mem: Array[int, 3741696], path: str,
              vm: VM, e: int) -> None {
     op: int = nd[e * 10 + 1]
     t: int = ck_etype(nd, mem, vm, nd[e * 10 + 2])
+    if unpack_kind(t) == K_PTR() {
+        ck_type(path, nd_line(nd, e),
+                "raw pointers have no unary operator: use `ptr_offset`, `ptr_to_int` or `ptr_eq`")
+        return
+    }
     if not ck_is_scalar_kind(t) {
         return
     }
@@ -907,6 +913,11 @@ def ck_compare_pair(nd: Array[int, 1392640], mem: Array[int, 3741696],
                     line: int) -> None {
     lt: int = ck_etype(nd, mem, vm, lhs)
     rt: int = ck_etype(nd, mem, vm, rhs)
+    if unpack_kind(lt) == K_PTR() or unpack_kind(rt) == K_PTR() {
+        ck_type(path, line,
+                "raw pointers cannot be compared with operators: use `ptr_eq(a, b)` or `ptr_is_null(p)`")
+        return
+    }
     if not ck_is_scalar_kind(lt) or not ck_is_scalar_kind(rt) {
         return
     }
@@ -1119,6 +1130,9 @@ def ck_same_type(a: int, b: int) -> bool {
     if ak != bk {
         return False
     }
+    if ak == K_PTR() {
+        return unpack_len(a) == unpack_len(b)
+    }
     if ck_is_int_kind(ak) {
         return True
     }
@@ -1146,6 +1160,15 @@ def ck_packed(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
     k: int = nd_kind(nd, e)
     if k == 51 {
         return nt_get(mem, e, NT_TY())
+    }
+    if k == 26 {
+        callee0: int = nd[e * 10 + 1]
+        if nd_kind(nd, callee0) == 25 and nt_get(mem, callee0, NT_SYM()) == SYM_BUILTIN() {
+            q0: int = ck_ptr_builtin_result(nd, mem, vm, e, nt_get(mem, callee0, NT_VAL()))
+            if q0 != 0 {
+                return q0
+            }
+        }
     }
     r: int = ck_recv_ck(nd, mem, vm, e)
     if r > 0 {
@@ -2658,6 +2681,13 @@ def ck_expr(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
             if ck_prelude_ctor(bq) {
                 ck_type(path, nd_line(nd, e),
                         f"{"the type of '"}{interned(nd[callee * 10 + 1])}{"' cannot be inferred here: give it an expected Option[T] or Result[T, E] type -- a declaration annotation, a parameter, a return type or a field"}")
+            }
+            if ck_ptr_builtin(bq) {
+                if vm.unsd == 0 {
+                    ck_type(path, nd_line(nd, e),
+                            f"{"`"}{interned(nd[callee * 10 + 1])}{"` is a raw-pointer operation; it may only be called inside an `unsafe def` or `unsafe { ... }` block"}")
+                }
+                ck_ptr_builtin_call(nd, mem, path, vm, e, bq)
             }
         }
         # last, so that a verdict about the arguments themselves keeps the
@@ -4292,6 +4322,7 @@ def ck_is_extern_scalar(pk: int) -> bool {
 
 def ck_extern_ok(pk: int) -> bool {
     if unpack_kind(pk) == K_NONE() { return True }
+    if unpack_kind(pk) == K_PTR() { return True }
     return ck_is_extern_scalar(pk)
 }
 
@@ -4304,6 +4335,7 @@ def ck_extern_ok(pk: int) -> bool {
 # contract rather than a fact the boundary knows.
 def ck_is_extern_param(pk: int) -> bool {
     if unpack_kind(pk) == K_STR() { return True }
+    if unpack_kind(pk) == K_PTR() { return True }
     return ck_is_extern_scalar(pk)
 }
 
@@ -4413,6 +4445,9 @@ def ck_packed_of(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
                                          ENB_SID()))
             }
             if sk == SYM_BUILTIN() {
+                if ck_ptr_builtin(sv) {
+                    return ck_ptr_builtin_result(nd, mem, vm, e, sv)
+                }
                 return ck_builtin_kind(sv)
             }
         }
@@ -4423,6 +4458,136 @@ def ck_packed_of(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
         return ak
     }
     return 0
+}
+
+def ck_ptr_builtin(b: int) -> bool {
+    return b >= B_PTR_LOAD() and b <= B_PTR_ADDR_OF_MUT()
+}
+
+def ck_ptr_elem_ok(pk: int) -> bool {
+    k: int = unpack_kind(pk)
+    return k == K_INT() or k == K_I32() or k == K_U8() or k == K_FLT()
+}
+
+def ck_ptr_builtin_result(nd: Array[int, 1392640], mem: Array[int, 3741696],
+                          vm: VM, e: int, b: int) -> int {
+    if b == B_PTR_LOAD() {
+        return ptr_elem_pk(ck_packed_of(nd, mem, vm, nd[e * 10 + 2]))
+    }
+    if b == B_PTR_OFFSET() {
+        return ck_packed_of(nd, mem, vm, nd[e * 10 + 2])
+    }
+    if b == B_PTR_EQ() or b == B_PTR_IS_NULL() {
+        return K_BOOL()
+    }
+    if b == B_PTR_TO_INT() or b == B_PTR_SIZE_OF() or b == B_PTR_ALIGN_OF() {
+        return K_INT()
+    }
+    if b == B_PTR_ADDR_OF() or b == B_PTR_ADDR_OF_MUT() {
+        ap: int = ck_packed_of(nd, mem, vm, nd[e * 10 + 2])
+        mut m: int = 0
+        if b == B_PTR_ADDR_OF_MUT() {
+            m = 1
+        }
+        return pack_kind(K_PTR(), ap * 2 + m)
+    }
+    if b == B_PTR_STORE() {
+        return K_NONE()
+    }
+    return 0
+}
+
+def ck_ptr_builtin_call(nd: Array[int, 1392640], mem: Array[int, 3741696],
+                        path: str, vm: VM, e: int, b: int) -> None {
+    a1: int = nd[e * 10 + 2]
+    a2: int = nd_nx(nd, a1)
+    if b == B_PTR_LOAD() {
+        p: int = ck_packed_of(nd, mem, vm, a1)
+        if unpack_kind(p) != K_PTR() {
+            ck_type(path, nd_line(nd, e), "`ptr_load` needs a typed raw pointer argument")
+            return
+        }
+        if not ck_ptr_elem_ok(ptr_elem_pk(p)) {
+            ck_type(path, nd_line(nd, e), "`ptr_load` supports scalar pointees only (int, i32, u8, float) in this slice")
+            return
+        }
+        return
+    }
+    if b == B_PTR_STORE() {
+        p: int = ck_packed_of(nd, mem, vm, a1)
+        v: int = ck_packed_of(nd, mem, vm, a2)
+        if unpack_kind(p) != K_PTR() {
+            ck_type(path, nd_line(nd, e), "`ptr_store` needs a typed raw pointer argument")
+            return
+        }
+        if not ck_ptr_elem_ok(ptr_elem_pk(p)) {
+            ck_type(path, nd_line(nd, e), "`ptr_store` supports scalar pointees only (int, i32, u8, float) in this slice")
+            return
+        }
+        if not ptr_is_mut(p) {
+            ck_type(path, nd_line(nd, e), "`ptr_store` needs a `*mut T` pointer; a `*const T` cannot write")
+            return
+        }
+        if v != 0 and not ck_same_type(ptr_elem_pk(p), v) and not (ck_is_int_kind(unpack_kind(ptr_elem_pk(p))) and ck_is_int_kind(unpack_kind(v))) {
+            ck_type(path, nd_line(nd, e), "`ptr_store` value does not match the pointee type")
+            return
+        }
+        return
+    }
+    if b == B_PTR_OFFSET() {
+        p: int = ck_packed_of(nd, mem, vm, a1)
+        if unpack_kind(p) != K_PTR() {
+            ck_type(path, nd_line(nd, e), "`ptr_offset` needs a typed raw pointer argument")
+            return
+        }
+        if not ck_ptr_elem_ok(ptr_elem_pk(p)) {
+            ck_type(path, nd_line(nd, e), "`ptr_offset` supports scalar pointees only (int, i32, u8, float) in this slice")
+            return
+        }
+        t: int = ck_etype(nd, mem, vm, a2)
+        if t != K_BAD() and t != K_INT() {
+            ck_type(path, nd_line(nd, e), "`ptr_offset` count must be an int")
+            return
+        }
+        return
+    }
+    if b == B_PTR_EQ() {
+        x: int = ck_packed_of(nd, mem, vm, a1)
+        y: int = ck_packed_of(nd, mem, vm, a2)
+        if unpack_kind(x) != K_PTR() or unpack_kind(y) != K_PTR() {
+            ck_type(path, nd_line(nd, e), "`ptr_eq` needs two typed raw pointers")
+            return
+        }
+        if not ck_same_type(x, y) {
+            ck_type(path, nd_line(nd, e), "`ptr_eq` needs pointers of the same type")
+            return
+        }
+        return
+    }
+    if b == B_PTR_ADDR_OF() or b == B_PTR_ADDR_OF_MUT() {
+        if nd_kind(nd, a1) != 25 {
+            ck_type(path, nd_line(nd, e), "`ptr_addr_of` takes a variable name")
+            return
+        }
+        p: int = ck_packed_of(nd, mem, vm, a1)
+        if p == 0 or not ck_ptr_elem_ok(p) {
+            ck_type(path, nd_line(nd, e), "`ptr_addr_of` supports scalar variables only (int, i32, u8, float, f32) in this slice")
+            return
+        }
+        return
+    }
+    # is_null, to_int, size_of, align_of
+    p: int = ck_packed_of(nd, mem, vm, a1)
+    if unpack_kind(p) != K_PTR() {
+        ck_type(path, nd_line(nd, e), "this raw-pointer operation needs a typed raw pointer argument")
+        return
+    }
+    if b == B_PTR_SIZE_OF() or b == B_PTR_ALIGN_OF() {
+        if not ck_ptr_elem_ok(ptr_elem_pk(p)) {
+            ck_type(path, nd_line(nd, e), "`ptr_size_of`/`ptr_align_of` support scalar pointees only in this slice")
+            return
+        }
+    }
 }
 
 # Declarations first, once, before any body is walked: the verdict must not

@@ -723,6 +723,7 @@ def ll_enum_ty(mut lg: LG, mem: Array[int, 3741696], vm: VM,
 }
 
 def ll_type_of(lg: LG, k: int) -> int {
+    if k == K_PTR() { return lg.t_ptr }
     if k == K_INT() { return lg.t_i64 }
     if k == K_FLT() { return lg.t_f64 }
     if k == K_BOOL() { return lg.t_i1 }
@@ -1394,6 +1395,7 @@ def ll_alloca_ptr(mut lg: LG, what: str) -> int {
 # the arena for the same number of bytes or a program's arena use would differ
 # between them.  `0` means "no spelling yet" and refuses.
 def ll_esize(k: int) -> int {
+    if k == K_PTR() { return 8 }
     if k == K_INT() { return 8 }
     if k == K_F32() { return 4 }
     if k == K_FLT() { return 8 }
@@ -5778,6 +5780,72 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1392640], ty: Array[int, 1048576],
             if b == B_ADDR() {
                 return ll_addr_of(lg, nd, ty, flt, src, path, mem, vm, slots,
                                   slotkind, lit, fns, e)
+            }
+            if b == B_PTR_LOAD() {
+                a1: int = nd[e * 10 + 2]
+                p: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, a1)
+                ek: int = unpack_kind(ptr_elem_pk(expr_packed(nd, ty, mem, vm, a1)))
+                v: int = ll_ck(lg, "loading through a raw pointer",
+                               vshim_build_load(lg.m, ll_type_of(lg, ek), p))
+                return v
+            }
+            if b == B_PTR_STORE() {
+                a1: int = nd[e * 10 + 2]
+                p: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, a1)
+                v0: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns,
+                                  nd_nx(nd, a1))
+                ek: int = unpack_kind(ptr_elem_pk(expr_packed(nd, ty, mem, vm, a1)))
+                sk: int = unpack_kind(expr_packed(nd, ty, mem, vm, nd_nx(nd, a1)))
+                v: int = ll_adapt(lg, ek, sk, v0)
+                vshim_build_store(lg.m, v, p)
+                return vshim_const_i64(lg.m, 0)
+            }
+            if b == B_PTR_OFFSET() {
+                a1: int = nd[e * 10 + 2]
+                p: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, a1)
+                n: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns,
+                                 nd_nx(nd, a1))
+                ek: int = unpack_kind(ptr_elem_pk(expr_packed(nd, ty, mem, vm, a1)))
+                return ll_ck(lg, "offsetting a raw pointer",
+                             vshim_build_gep(lg.m, ll_type_of(lg, ek), p, n))
+            }
+            if b == B_PTR_EQ() {
+                a1: int = nd[e * 10 + 2]
+                x: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, a1)
+                y: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns,
+                                 nd_nx(nd, a1))
+                x64: int = ll_ck(lg, "comparing raw pointers",
+                                 vshim_build_ptrtoint(lg.m, lg.t_i64, x))
+                y64: int = ll_ck(lg, "comparing raw pointers",
+                                 vshim_build_ptrtoint(lg.m, lg.t_i64, y))
+                return ll_ck(lg, "comparing raw pointers", vshim_build_icmp(lg.m, 0, x64, y64))
+            }
+            if b == B_PTR_IS_NULL() {
+                a1: int = nd[e * 10 + 2]
+                p: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, a1)
+                p64: int = ll_ck(lg, "testing a raw pointer for null",
+                                 vshim_build_ptrtoint(lg.m, lg.t_i64, p))
+                z: int = vshim_const_i64(lg.m, 0)
+                return ll_ck(lg, "testing a raw pointer for null", vshim_build_icmp(lg.m, 0, p64, z))
+            }
+            if b == B_PTR_TO_INT() {
+                a1: int = nd[e * 10 + 2]
+                p: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, a1)
+                return ll_ck(lg, "converting a raw pointer to int",
+                             vshim_build_ptrtoint(lg.m, lg.t_i64, p))
+            }
+            if b == B_PTR_SIZE_OF() or b == B_PTR_ALIGN_OF() {
+                a1: int = nd[e * 10 + 2]
+                ek: int = unpack_kind(ptr_elem_pk(expr_packed(nd, ty, mem, vm, a1)))
+                return vshim_const_i64(lg.m, ll_esize(ek))
+            }
+            if b == B_PTR_ADDR_OF() or b == B_PTR_ADDR_OF_MUT() {
+                a1: int = nd[e * 10 + 2]
+                pk0: int = local_kind(mem, a1)
+                k0: int = unpack_kind(pk0)
+                slot0: int = nt_get(mem, a1, NT_VAL())
+                h0: int = ll_slot_for(lg, slots, slotkind, slot0, k0, path, nd_line(nd, e))
+                return h0
             }
             if b == B_WRITE_TEXT() {
                 a1: int = nd[e * 10 + 2]

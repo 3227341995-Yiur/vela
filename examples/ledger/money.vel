@@ -1,0 +1,33 @@
+# money.vel -- money arithmetic and spelling on integer cents.
+#
+# Only the `pub` functions below leave this module.  `whole` and `part` are
+# private helpers; the rest of the program never needs to know how the
+# dollars-and-cents spelling is assembled.
+import std.str as str
+
+def whole(cents: int) -> int {
+    return cents // 100
+}
+
+def part(cents: int) -> int {
+    return cents % 100
+}
+
+# "$3.20": whole dollars, then two cents digits.  The prices in the cafe
+# example are non-negative, which this spelling relies on.
+pub def text(cents: int) -> str {
+    return f"${whole(cents)}.{str.pad_left(str.int_text(part(cents)), 2, "0")}"
+}
+
+pub def plus(a: int, b: int) -> int {
+    return a + b
+}
+
+pub def scaled(cents: int, factor: int) -> int {
+    return cents * factor
+}
+
+# A discount in whole percentage points, floored to the cent.
+pub def discounted(cents: int, percent: int) -> int {
+    return cents - cents * percent // 100
+}

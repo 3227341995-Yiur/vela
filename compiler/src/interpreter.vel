@@ -1598,6 +1598,10 @@ def do_builtin(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
         set_flt(mem, fmem, dst, max_float(fmem[argbase], fmem[argbase + 1]))
         return
     }
+    if b >= B_PTR_LOAD() and b <= B_PTR_ADDR_OF_MUT() {
+        trap(path, vm.line,
+             "raw-pointer operations are native-only in this slice: compile and run this program with `vela build` (the interpreter has no raw memory address space)")
+    }
     if b == B_ADDR() {
         # The interpreter's arrays live in pools of its own, so an address inside one
         # names nothing outside it -- a number a compiled program could not use and this

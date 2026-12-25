@@ -162,6 +162,28 @@ def expr_packed(nd: Array[int, 1392640], ty: Array[int, 1048576],
             # A combinator's result type depends on its callback's signature, so the
             # typed async pass files the packed result on the call node.  Prelude
             # enum constructors already use NT_TY for the concrete expected enum.
+            if sv2 == B_PTR_LOAD() {
+                return ptr_elem_pk(expr_packed(nd, ty, mem, vm, nd[e * 10 + 2]))
+            }
+            if sv2 == B_PTR_OFFSET() {
+                return expr_packed(nd, ty, mem, vm, nd[e * 10 + 2])
+            }
+            if sv2 == B_PTR_EQ() or sv2 == B_PTR_IS_NULL() {
+                return K_BOOL()
+            }
+            if sv2 == B_PTR_TO_INT() or sv2 == B_PTR_SIZE_OF() or sv2 == B_PTR_ALIGN_OF() {
+                return K_INT()
+            }
+            if sv2 == B_PTR_ADDR_OF() or sv2 == B_PTR_ADDR_OF_MUT() {
+                ap: int = expr_packed(nd, ty, mem, vm, nd[e * 10 + 2])
+                if sv2 == B_PTR_ADDR_OF_MUT() {
+                    return pack_kind(K_PTR(), ap * 2 + 1)
+                }
+                return pack_kind(K_PTR(), ap * 2)
+            }
+            if sv2 == B_PTR_STORE() {
+                return K_NONE()
+            }
             tnty: int = nt_get(mem, e, NT_TY())
             if tnty > 0 {
                 return tnty
@@ -259,6 +281,9 @@ def param_packed(nd: Array[int, 1392640], ty: Array[int, 1048576],
     }
     if k == K_ERROR() {
         return pack_kind(K_ERROR(), 0)
+    }
+    if k == K_PTR() {
+        return type_packed(ty, t, mem, vm)
     }
     if k == K_GROUP() {
         return pack_kind(K_GROUP(), 0)

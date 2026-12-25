@@ -1,0 +1,13 @@
+== Vela Cafe ==
+   special:                 Oat Latte [coffee] $4.75
+   item                     price
+   ------------------------ -----
+   Espresso [coffee]....... $3.20
+   Oat Latte [coffee]...... $4.75
+   Cinnamon Roll [bakery].. $3.90
+   House Mug [merch]....... $12.00
+   total (10% off)          $21.47
+   pricier of first two: Oat Latte [coffee]
+   tag espresso: $3.20 each, three for $9.60
+   featured Oat Latte       $4.75
+   Matcha is not on the menu
