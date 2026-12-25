@@ -1,0 +1,11 @@
+# A module that deliberately uses both convenience expressions: the loader
+# rewrites names in anonymous syntax nodes generically (rename_refs walks the
+# node pool), so a chain and a conditional expression must keep their names
+# bound like any other expression.
+pub def classify(n: int) -> str {
+    return "small" if n < 10 else "big"
+}
+
+pub def grade(n: int) -> str {
+    return "low" if 0 <= n < 10 else "high"
+}

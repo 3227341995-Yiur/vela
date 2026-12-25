@@ -1219,6 +1219,59 @@ def eval_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.sp = mark4
         return
     }
+    if k == 52 {
+        # `a if cond else b`: evaluate the condition, then exactly one arm, into
+        # the caller's destination.  The not-taken arm is never evaluated.
+        markI: int = vm.sp
+        cc: int = cell_alloc(vm)
+        keepI: int = vm.dst
+        vm.dst = cc
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[e * 10 + 2])
+        vm.dst = keepI
+        takeI: bool = as_bool(path, vm, mem, cc)
+        if takeI {
+            eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                      vm, nd[e * 10 + 1])
+        } else {
+            eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                      vm, nd[e * 10 + 3])
+        }
+        vm.sp = markI
+        return
+    }
+    if k == 53 {
+        # `a < b < c`: the first operand is evaluated once, every rhs is
+        # evaluated only after the previous comparison held, and the value that
+        # was the rhs becomes the next comparison's lhs without being
+        # recomputed.  The first false link short-circuits the rest.
+        markC: int = vm.sp
+        keepC: int = vm.dst
+        mut prevC: int = cell_alloc(vm)
+        vm.dst = prevC
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[e * 10 + 1])
+        mut okC: bool = True
+        mut linkC: int = nd[e * 10 + 2]
+        while linkC > 0 {
+            curC: int = cell_alloc(vm)
+            vm.dst = curC
+            eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                      vm, nd[linkC * 10 + 2])
+            cmp_op_ok(path, vm, mem, prevC, nd[linkC * 10 + 1])
+            signC: int = cmp_sign(path, vm, mem, fmem, prevC, curC)
+            if not rel_ok(nd[linkC * 10 + 1], signC) {
+                okC = False
+                break
+            }
+            prevC = curC
+            linkC = nd_nx(nd, linkC)
+        }
+        vm.dst = keepC
+        set_bool(mem, fmem, keepC, okC)
+        vm.sp = markC
+        return
+    }
     if k == 31 {
         markA: int = vm.sp
         ac: int = cell_alloc(vm)

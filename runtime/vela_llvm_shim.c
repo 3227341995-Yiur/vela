@@ -334,6 +334,7 @@ typedef struct {
     LLVMTypeRef   ret;
     LLVMTypeRef   params[VSHIM_MAX_PARAMS];
     unsigned      count;
+    unsigned      is_vararg;
 } shim_sig;
 
 typedef struct {
@@ -421,6 +422,7 @@ static int32_t check_callee(shim_module *m, LLVMValueRef fn, shim_args *a)
 {
     LLVMTypeRef fnty;
     unsigned want, i;
+    int variadic;
 
     if (!value_is_function(fn)) {
         fail("the callee is not a function; declare one with vshim_fn_declare()/vshim_fn_define() first");
@@ -431,13 +433,14 @@ static int32_t check_callee(shim_module *m, LLVMValueRef fn, shim_args *a)
         fail("the callee has no function type");
         return VSHIM_ERR_ARG;
     }
-    if (LLVMIsFunctionVarArg(fnty)) {
-        fail("this callee is variadic, and variadic call sites are not supported by this layer yet");
+    variadic = LLVMIsFunctionVarArg(fnty) != 0;
+    want = LLVMCountParams(fn);
+    if (!variadic && a->count != want) {
+        fail("the callee takes %u arguments but %u were added to the list", want, a->count);
         return VSHIM_ERR_ARG;
     }
-    want = LLVMCountParams(fn);
-    if (a->count != want) {
-        fail("the callee takes %u arguments but %u were added to the list", want, a->count);
+    if (variadic && a->count < want) {
+        fail("the variadic callee needs at least %u fixed argument(s) but %u were added to the list", want, a->count);
         return VSHIM_ERR_ARG;
     }
     for (i = 0; i < want; i++) {
@@ -904,6 +907,17 @@ int32_t vshim_sig_param(int64_t signature, int64_t parameter_type)
     return VSHIM_OK;
 }
 
+int32_t vshim_sig_vararg(int64_t signature)
+{
+    shim_sig *sig;
+
+    clear_error();
+    sig = (shim_sig *)lookup(signature, SHIM_KIND_SIG, NULL);
+    if (!sig) return VSHIM_ERR_ARG;
+    sig->is_vararg = 1;
+    return VSHIM_OK;
+}
+
 int64_t vshim_sig_finish(int64_t signature)
 {
     shim_sig *sig;
@@ -913,7 +927,7 @@ int64_t vshim_sig_finish(int64_t signature)
     clear_error();
     sig = (shim_sig *)lookup(signature, SHIM_KIND_SIG, NULL);
     if (!sig) return 0;
-    fn_ty = LLVMFunctionType(sig->ret, sig->params, sig->count, 0);
+    fn_ty = LLVMFunctionType(sig->ret, sig->params, sig->count, sig->is_vararg);
     if (!fn_ty) {
         fail("LLVMFunctionType() returned NULL");
         return 0;
