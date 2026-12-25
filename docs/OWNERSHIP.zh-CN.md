@@ -49,16 +49,24 @@ vela: safety error: use of moved value 'a': its value was moved earlier; give a 
 时被拒绝（`cannot move out of a field` / `cannot move out of an array element`）。
 部分移动（partial move）不在这一切片里。
 
+**不能从参数里移出**：参数不是拥有值。`def f(a: Array[...]) { mut b = a }`、在
+lambda 中按值捕获一个数组参数、把参数作为 `return` / 构造实参等消费位置的值，
+都会被拒绝：
+
+```
+vela: safety error: cannot move out of borrowed parameter 'a': a parameter is a borrow, not an owned value
+  at tests/cases/core/check_cases/own_move_param.vel:5
+```
+
+否则一个非 `mut` 参数可以先把调用者的句柄移进 `mut` 局部绑定，再通过该局部
+绑定改写调用者的数组，参数借用就失去意义。
+
 ## 3. 借用（函数参数）
 
-函数参数是**借用**，不是移动：
-
-- 非 `mut` 参数是共享借用；
-- `mut` 参数是可变借用；
-- 借用只持续到调用返回。
-
-所以 `bump(a)` 之后 `a` 仍然可用，`sum2(a, a)`（两个共享借用）合法。一次调用
-中同一个绑定不能被可变借用两次，也不能同时被可变借用和共享借用：
+非 Copy 实参传给函数时**不移交所有权**：它按借用传递，调用返回后实参仍然
+可用；参数本身不允许被移出（见第 2 节）。所以 `bump(a)` 之后 `a` 仍然可用，
+`sum2(a, a)`（两个非 `mut` 参数读取同一数组）合法。一次调用中同一个绑定不能
+被 `mut` 借用两次，也不能同时被 `mut` 借用和非 `mut` 借用：
 
 ```
 vela: safety error: cannot borrow 'a' as mutable because it is also borrowed by another argument of this call
@@ -69,6 +77,14 @@ vela: safety error: cannot borrow 'a' as mutable because it is also borrowed by 
 `cx.pos` 同时传 `mut cx` 不构成别名（编译器自己的
 `push_tok(tk, cx, 46, cx.pos, ...)` 就是这种形状）。`mut self` 方法的接收者
 是对接收者根绑定的可变借用，所以 `s.bump(s)` 在 `s` 非 Copy 时被拒绝。
+
+**这里的“借用”不是 Rust 式独占借用。** Vela 既有的 `mut` 是“本函数是否可写
+这个绑定”的权限，不是调用者的独占许可：非 `mut` 绑定仍可传给 `mut` 参数，
+非 `mut` 参数也可以再传给另一个函数的 `mut` 参数（既有语义由
+`mut_parameter_needs_no_mut_argument` 固定）。因此被调函数可经这种下传改写
+调用者的数组，调用者若要求数组不被改写，就不能把它的句柄交给会继续下传的
+路径。本切片只保证上列两条：非 Copy 参数不能被移出；单次直接调用的非 Copy
+实参别名检查。它不是完整的借用检查器（见第 6 节）。
 
 ## 4. 可变性与重新初始化
 
@@ -91,6 +107,15 @@ print(a[0])                  # 10
 
 对仍然存活的数组绑定赋值仍按旧规则拒绝。非 `mut` 绑定永远不能被赋值。
 
+重新初始化的右侧必须是**另一个数组绑定的名字**：两个执行器都只实现句柄转移
+（加载指针、存入目标槽），不把新分配的数组字面量装进已存在的绑定。因此
+`a = [4, 5, 6]`（即使 `a` 已移动）被前端以普通安全诊断拒绝：
+
+```
+vela: safety error: an array assignment needs another array binding name
+  at tests/cases/core/check_cases/own_array_literal_reinit.vel:7
+```
+
 ## 5. 控制流合并
 
 移动状态按函数的帧槽（`FT_NLOCAL` 个槽）记录，而不是按名字：内层块里的移动
@@ -107,10 +132,12 @@ print(a[0])                  # 10
   检查。
 - `lambda`：lambda 表达式在创建闭包时按值捕获其函数体引用到的外层绑定。Copy
   捕获是复制；非 Copy 捕获（今天的 `Array`）把值移入闭包（源绑定随即已移动，
-  之后再使用是 use-after-move）。lambda 的函数体是独立的函数记录，按普通函数
-  接受同一套所有权检查（包括只有表达式体的 lambda）。
+  之后再使用是 use-after-move）；捕获数组参数则按“不能从参数移出”拒绝。lambda
+  的函数体是独立的函数记录，按普通函数接受同一套所有权检查（包括只有表达式体
+  的 lambda）。
 
-这是保守的（可能拒绝一些其实安全的程序），但不会接受不安全的程序。
+这是保守的（可能拒绝一些其实安全的程序）。它检查移动、根绑定可变性和单次
+直接调用的别名，不是完整借用检查器，不能当作整个语言的内存安全证明。
 
 ## 6. 明确没有做的部分
 
@@ -122,6 +149,8 @@ print(a[0])                  # 10
   Copy 分类已经按结构写好，允许数组字段时会自动生效。
 - 闭包捕获按值：Copy 捕获复制，非 Copy（数组）捕获移动；没有可变引用捕获，
   没有迭代器 / `Send` / `Sync` 的所有权规则。
+- 没有独占借用/共享只读借用：`mut` 仍可经非 `mut` 实参或非 `mut` 参数下传给
+  另一个 `mut` 参数并改写调用者存储；单次调用别名检查不跨越被调函数。
 - 没有两阶段借用：`f(a, a)` 在任一参数为 `mut` 时被拒绝，即使两次借用并不
   重叠。
 - 没有 NLL 式的借用结束分析：借用在调用返回时结束，这是唯一的借用范围。
@@ -134,6 +163,8 @@ print(a[0])                  # 10
 | 可变借用与另一实参别名 | `cannot borrow 'a' as mutable because it is also borrowed by another argument of this call` |
 | 从字段移出 | `cannot move out of a field: move the whole value, or copy the field into a binding first` |
 | 从元素移出 | `cannot move out of an array element: move the whole array, or copy the element into a binding first` |
+| 从参数移出（初始化、捕获等消费位置） | `cannot move out of borrowed parameter 'a': a parameter is a borrow, not an owned value` |
 | 写非 `mut` 根绑定的字段 | `cannot write to a field of 'o': it was not declared mut` |
 | 在非 `mut` 根绑定上调用 `mut self` 方法 | `cannot call the mut self method 'bump': the receiver was not declared mut` |
 | 重新绑定存活的数组 | `cannot rebind array 'a'` |
+| 数组重新初始化的右侧不是数组绑定名 | `an array assignment needs another array binding name` |

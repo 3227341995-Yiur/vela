@@ -245,6 +245,9 @@ refuse        own_field_write_nested                   tests/cases/core/check_ca
 refuse        own_lambda_capture_move                 tests/cases/core/check_cases/own_lambda_capture_move.vel
 refuse        own_lambda_body_move                    tests/cases/core/check_cases/own_lambda_body_move.vel
 refuse        own_match_arm_move                      tests/cases/core/check_cases/own_match_arm_move.vel
+refuse        own_move_param                          tests/cases/core/check_cases/own_move_param.vel
+refuse        own_lambda_capture_param                tests/cases/core/check_cases/own_lambda_capture_param.vel
+refuse        own_array_literal_reinit                tests/cases/core/check_cases/own_array_literal_reinit.vel
 
 # --- refuse-interp ---
 refuse-interp extern_c_probe_interp                    tests/cases/core/extern/extern_c_probe.vel

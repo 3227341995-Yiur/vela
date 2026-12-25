@@ -2540,45 +2540,6 @@ def ck_member_write(nd: Array[int, 1310720], mem: Array[int, 3741696],
 #     borrow lasts for the call.  In one call a binding may not be borrowed
 #     mutably twice, nor mutably and immutably at the same time; the receiver
 #     of a `mut self` method is a mutable borrow of the receiver's root
-#     binding.
-#   * Mutability.  A write through a field or an array element is a write to
-#     the *root* binding, so `o.w.l.x = 7` needs `o` to be `mut`, and
-#     `o.w.bump()` needs `o` to be `mut` for a `mut self` method.
-#
-# The move state lives in a small array indexed by the function's frame slot
-# (`FT_NLOCAL` slots, the same number the interpreter and the back ends use),
-# not in the checker's scope stack: a slot is a binding's identity for the
-# whole function, so a move in an inner block is still a move after the block
-# ends, and a shadowing declaration in an inner block is a different slot.
-# Branches are merged by snapshotting the state: after an `if` a binding is
-# moved if it was moved on *either* path, and a loop body is walked twice so a
-# value moved on the first iteration is caught on the second.
-
-# ------------------------------------------------------------------ ownership
-#
-# The first slice of Vela's ownership discipline.  The rules are stated in
-# docs/OWNERSHIP.zh-CN.md; this section is their enforcement, and it is a
-# *front-end* rule: the interpreter and the LLVM back end both run after this
-# pass, so a program this section refuses is refused on both execution paths
-# with the same diagnostic, and a program it accepts means the same thing on
-# both.
-#
-#   * Copy classification.  A scalar (int, i32, u8, float, f32, bool, str,
-#     None), a function value, a struct all of whose fields are Copy, and an
-#     enum all of whose payload fields are Copy are Copy.  An Array is an
-#     owning handle and is never Copy.  The classification is structural, so a
-#     struct that ever gains a non-Copy field becomes non-Copy by itself.
-#   * Move.  A non-Copy binding is moved when it is used as a value in a
-#     consuming position: the initialiser of a binding, the right-hand side of
-#     an assignment, a `return` value, an element of an array literal, or an
-#     argument of a struct/variant constructor.  After the move the binding is
-#     dead: any use of it is a safety error until a `mut` binding is given a
-#     new value by an assignment (which re-initialises it).
-#   * Borrow.  A function argument is a borrow, not a move: a non-`mut`
-#     parameter is a shared borrow, a `mut` parameter a mutable borrow.  The
-#     borrow lasts for the call.  In one call a binding may not be borrowed
-#     mutably twice, nor mutably and immutably at the same time; the receiver
-#     of a `mut self` method is a mutable borrow of the receiver's root
 #     binding.  Only a non-Copy value can alias: a Copy argument is evaluated
 #     into its own value before the call.
 #   * Mutability.  A write through a field or an array element is a write to
@@ -2601,8 +2562,9 @@ def ck_member_write(nd: Array[int, 1310720], mem: Array[int, 3741696],
 
 def OWN_SLOTS() -> int { return 2048 }
 def OWN_WORDS() -> int { return 32 }
-def OWN_STATE() -> int { return 1 }
-def OWN_SNAP() -> int { return 33 }
+def OWN_NP() -> int { return 1 }      # FT_NPARAM of the function being walked
+def OWN_STATE() -> int { return 2 }   # OWN_WORDS state words: 2..33
+def OWN_SNAP() -> int { return 34 }
 def OWN_SNAP_MAX() -> int { return 32768 }
 
 def MEM_OWN() -> int { return 1360000 }
@@ -2747,6 +2709,21 @@ def ck_own_alias_err(path: str, line: int, name: int) -> None {
     ck_safety(path, line,
               ck_quoted("cannot borrow '", name,
                         "' as mutable because it is also borrowed by another argument of this call"))
+}
+
+# A parameter is a non-owning borrow: the callee does not own its value.
+# Moving a non-Copy binding out of a parameter would hand the caller's storage
+# to a `mut` local (`mut b: Array[...] = a` in a function whose `a` is a
+# by-value parameter), so it is refused wherever a consuming position names a
+# parameter.  Parameters occupy the first FT_NPARAM frame slots (the resolver
+# pushes them first, for `def` and for lambda alike).
+def ck_own_no_param_move(path: str, line: int, name: int, slot: int,
+                         mem: Array[int, 3741696]) -> None {
+    if slot < mem[MEM_OWN() + OWN_NP()] {
+        ck_safety(path, line,
+                  ck_quoted("cannot move out of borrowed parameter '", name,
+                            "': a parameter is a borrow, not an owned value"))
+    }
 }
 
 # The binding a place expression is rooted at: `a`, `a[i]`, `s.f`, `a[i].f`
@@ -2985,7 +2962,13 @@ def ck_own_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
                 }
                 if not ck_is_copy_packed(mem, vm,
                                          cap_get(mem, c, CAP_SRCP()), 0) {
-                    own_set(mem, srcslot, 1)
+                    if srcslot < mem[MEM_OWN() + OWN_NP()] {
+                        ck_own_no_param_move(path, nd_line(nd, e),
+                                             cap_get(mem, c, CAP_NAME()),
+                                             srcslot, mem)
+                    } else {
+                        own_set(mem, srcslot, 1)
+                    }
                 }
             }
             c = cap_get(mem, c, CAP_NEXT())
@@ -3002,7 +2985,12 @@ def ck_own_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
                 if consume == 1 {
                     if not ck_is_copy_packed(mem, vm, nt_get(mem, e, NT_LIT()),
                                              0) {
-                        own_set(mem, slot, 1)
+                        if slot < mem[MEM_OWN() + OWN_NP()] {
+                            ck_own_no_param_move(path, nd_line(nd, e),
+                                                 nd[e * 10 + 1], slot, mem)
+                        } else {
+                            own_set(mem, slot, 1)
+                        }
                     }
                 }
             }
@@ -3147,6 +3135,15 @@ def ck_own_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
                         ck_safety(path, nd_line(nd, s),
                                   ck_quoted("cannot rebind array '",
                                             nd[tgt * 10 + 1], "'"))
+                    } else {
+                        # A re-initialisation only transfers another array
+                        # binding's handle in both engines.  A fresh literal
+                        # is not a handle transfer, and must not reach a back
+                        # end that only implements the transfer.
+                        if v <= 0 or nd_kind(nd, v) != 25 or nt_get(mem, v, NT_SYM()) != SYM_LOCAL() {
+                            ck_safety(path, nd_line(nd, s),
+                                      "an array assignment needs another array binding name")
+                        }
                     }
                 }
             }
@@ -3285,6 +3282,9 @@ def ck_own_function(nd: Array[int, 1310720], ty: Array[int, 262144],
     }
     # a fresh function: an empty snapshot stack and a live state for every slot
     mem[MEM_OWN()] = 0
+    # the first FT_NPARAM frame slots are the parameters; moving a non-Copy
+    # value out of one is refused (see ck_own_no_param_move)
+    mem[MEM_OWN() + OWN_NP()] = ft_get(mem, f, FT_NPARAM())
     mut i: int = 0
     while i < OWN_WORDS() {
         mem[MEM_OWN() + OWN_STATE() + i] = 0
