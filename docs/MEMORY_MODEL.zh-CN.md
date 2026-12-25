@@ -219,3 +219,6 @@ unsafe def touch(p: *mut int) -> None {
   fixpoint 45,723,477 字节；随后切换到上面的 team/pkg 139264 双 bank 布局，
   再用该种子重建（seed → stage2）——**LLVM IR fixpoint 45,755,594 字节一致**，
   `-RegenerateSeed` 生成最终种子 **2,357,629 字节**。
+- **最终验证**：`tests/run.ps1 -UpdateDigests -Quiet`：**450 passed, 0 failed
+  （450 checks, 846 captures）**，含 `selfhost_fixpoint`；指针 6 项（7 captures）
+  与 main 的 unsafe 10 项（15 captures）均通过；`tools/check-repository.ps1` ok。
