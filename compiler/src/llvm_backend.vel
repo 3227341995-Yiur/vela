@@ -2714,6 +2714,13 @@ def ll_reserve_stmt(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576]
                         lit, nd[s * 10 + 3])
         return
     }
+    if k == 62 {
+        # an `unsafe { ... }` block (task-13): word 1 is its statement list; the
+        # declarations inside it reserve their frame slots like any other block's
+        ll_reserve_body(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                        lit, nd[s * 10 + 1])
+        return
+    }
     if k == 37 {
         # A `match` reserves, in this order, the subject's own slots and then -- for
         # every arm -- the arm's binding slots and everything its body needs.  A
@@ -4378,10 +4385,10 @@ def ll_floor_int(mut lg: LG, a: int, b: int, is_mod: bool,
                          vshim_build_icmp(lg.m, 0, b, minus_one))
     overflow: int = ll_ck(lg, "a division-overflow test",
                           vshim_build_and(lg.m, atmin, bnegone))
-    unsafe: int = ll_ck(lg, "an unsafe-divisor test",
+    unsafed: int = ll_ck(lg, "an unsafe-divisor test",
                         vshim_build_or(lg.m, bzero, overflow))
     safe_b: int = ll_ck(lg, "a sanitized divisor",
-                        vshim_build_select(lg.m, unsafe, one, b))
+                        vshim_build_select(lg.m, unsafed, one, b))
     q: int = ll_ck(lg, "a signed quotient", vshim_build_sdiv(lg.m, a, safe_b))
     r: int = ll_ck(lg, "a signed remainder", vshim_build_srem(lg.m, a, safe_b))
     rnz: int = ll_ck(lg, "a nonzero-remainder test",
@@ -7624,6 +7631,13 @@ def ll_stmt(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
         if k == 56 {
             ll_forin(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, s)
             return
+    }
+    if k == 62 {
+        # `unsafe { ... }` (task-13): the boundary was the checker's; here the
+        # block is the statements it contains
+        ll_body(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns,
+                nd[s * 10 + 1])
+        return
     }
     if k == 13 {
         if lg.brkb == 0 {

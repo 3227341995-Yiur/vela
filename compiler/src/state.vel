@@ -742,6 +742,13 @@ struct VM {
     rdst: int
     unwind: int
     fdefer: int
+    # --- the FFI safety boundary (task-13) -------------------------------------
+    # `unsd` is the checker's unsafe depth: 0 in ordinary code, 1 or more while
+    # checking the body of an `unsafe def` or an `unsafe { ... }` block.  The
+    # checker reads it at a call site: an `extern c` call, a call to an `unsafe
+    # def`, and the `run_command` builtin are allowed only when it is positive.
+    # Appended at the end so no earlier positional field of `vm_new` moves.
+    unsd: int
 }
 
 def vm_new() -> VM {
@@ -755,7 +762,7 @@ def vm_new() -> VM {
     # the field is read at all.  The three enum-table cursors (nenum, nvr, vfln)
     # are the 36th, 37th and 38th, which is why they were appended rather than
     # grouped with the other cursors: this list does not have to be recounted.
-    return VM(0, 0, 0, 0, 0, 0, 0, 0, HEAP0(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    return VM(0, 0, 0, 0, 0, 0, 0, 0, HEAP0(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 }
 
 # ------------------------------------------------------------- small accessors
@@ -987,3 +994,8 @@ def NK_TRAIT() -> int { return 60 }
 def NK_IMPL() -> int { return 61 }
 def FLAG_GENERIC() -> int { return 64 }
 def FLAG_SIG() -> int { return 128 }
+# Flag bit 256 on a `def` node: an `unsafe def` (task-13).  Its body is an unsafe
+# context, and a call to it needs one.  An `unsafe extern c def` carries this bit
+# plus the extern bit 8, but a foreign function is recognised by its body being
+# negative (FT_BODY < 0), the way it always was.
+def FLAG_UNSAFE() -> int { return 256 }

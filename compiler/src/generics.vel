@@ -1270,6 +1270,14 @@ def gen_clone_stmt(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
         nd[n * 10 + 3] = nd[s * 10 + 3]
         return n
     }
+    if k == 62 {
+        # `unsafe { ... }` (task-13) inside a generic body: clone its statement
+        # list like any other block body (word 1 first, word 2 count)
+        n = new_node(nd, cx, 62, line)
+        nd[n * 10 + 1] = gen_clone_body(nd, ty, mem, path, cx, nd[s * 10 + 1], tpl, pnames, ptypes, np)
+        nd[n * 10 + 2] = nd[s * 10 + 2]
+        return n
+    }
     if k == 12 {
         n = new_node(nd, cx, 12, line)
         nd[n * 10 + 1] = nd[s * 10 + 1]
@@ -1472,6 +1480,10 @@ def gen_fix_returns_stmt(mut nd: Array[int, 1310720], s: int, obody: int,
     }
     if k == 11 {
         gen_fix_returns_chain(nd, nd[s * 10 + 2], obody, cbody)
+        return
+    }
+    if k == 62 {
+        gen_fix_returns_chain(nd, nd[s * 10 + 1], obody, cbody)
         return
     }
     if k == 12 {
@@ -1772,6 +1784,10 @@ def gen_mono_stmt(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
     if k == 11 {
         gen_mono_expr(nd, ty, mem, path, cx, nd[s * 10 + 1])
         gen_mono_chain(nd, ty, mem, path, cx, nd[s * 10 + 2])
+        return
+    }
+    if k == 62 {
+        gen_mono_chain(nd, ty, mem, path, cx, nd[s * 10 + 1])
         return
     }
     if k == 12 {

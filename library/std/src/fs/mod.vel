@@ -21,8 +21,8 @@
 import std.io as io
 import std.str as str
 
-extern c def vela_llvm_file_remove(path: str) -> int
-extern c def vela_llvm_file_rename(from: str, to: str) -> int
+unsafe extern c def vela_llvm_file_remove(path: str) -> int
+unsafe extern c def vela_llvm_file_rename(from: str, to: str) -> int
 
 # The whole listing as text, one name per line, `.` and `..` left out.
 pub def listing(path: str) -> str {
@@ -81,11 +81,15 @@ pub def contains(dir: str, name: str) -> bool {
 # Removes a file, or an empty directory.  False when the name is not there or the
 # directory is not empty -- never a silent success.
 pub def remove(path: str) -> bool {
-    return vela_llvm_file_remove(path) != 0
+    unsafe {
+        return vela_llvm_file_remove(path) != 0
+    }
 }
 
 # Renames or moves a name inside one filesystem.  False when the destination exists: a
 # rename that silently replaced a file would be data loss with a friendly return value.
 pub def rename(from: str, to: str) -> bool {
-    return vela_llvm_file_rename(from, to) != 0
+    unsafe {
+        return vela_llvm_file_rename(from, to) != 0
+    }
 }

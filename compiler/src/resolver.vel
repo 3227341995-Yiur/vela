@@ -1774,6 +1774,17 @@ def walk_stmt(nd: Array[int, 1310720], ty: Array[int, 1048576],
         vm.scn = mark
         return
     }
+    if k == 62 {
+        # an `unsafe { ... }` block (task-13): its body is an ordinary block and
+        # gets its own scope.  The capability rules are the checker's -- resolve
+        # has nothing to say about `unsafe`, which is why the node needs no
+        # symbol, no slot and no type: word 1 is the first statement and word 2
+        # its count.
+        markU: int = vm.scn
+        walk_body(nd, ty, mem, path, vm, nd[s * 10 + 1])
+        vm.scn = markU
+        return
+    }
     if k == 37 {
         walk_expr(nd, ty, mem, path, vm, nd[s * 10 + 1])
         # The subject's packed type is read before the arms: a prelude pattern
