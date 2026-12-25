@@ -5,8 +5,9 @@
 
 结论：当前标准库是原型级，不是成熟标准库。它的主要问题不是“少几个函数”，而是
 错误模型会吞掉失败、容器是固定容量的一种元素、字符串只有字节原语、没有通用
-迭代/格式化层；网络有 IPv4 TCP/UDP、主机名首个 IPv4 解析和 socket 收发超时的阻塞起步，时间日期、完整编码、哈希、
-压缩、进程和同步等域仍大面积缺失。
+迭代/格式化层；网络有 IPv4 TCP/UDP、主机名首个 IPv4 解析和 socket 收发超时的阻塞起步，
+编码有 UTF-8/UTF-16/percent/URL-safe Base64，时间有 UTC 公历转换与严格
+YYYY-MM-DDTHH:MM:SSZ 子集；哈希、压缩、进程、同步、时区和泛型容器等域仍大面积缺失。
 
 ## 当前真实清单
 
@@ -19,7 +20,7 @@
 | 容器/算法 | `list`、`map` 的函数和固定 64 槽的 int/str 原型 | 容量固定、元素类型单一、没有 Slice/Vec/Set/Deque/Heap、迭代器、范围、排序、二分、稳定梯度；也没有泛型 |
 | 错误处理 | 各域 API 自带带载荷的错误枚举（如 `DecodeResult`、`StartupResult`、`SocketResult`）配合穷尽 `match` 和 `errdefer` 语法；固定 `Ok(int)`/`Err(str)` 的玩具 `result` 模块已删除 | 没有通用 `Result<T,E>`、错误来源/链，不能统一表达 IO/网络/DNS 错误；`io` 仍用 bool 和空串报告失败。通用 Result 要等泛型，不再用固定 int/str 的假 Result 冒充 |
 | 数学/数值 | `math`、int/float 基本运算、部分 `sqrt/pow` 等 | 没有随机数（更无 CSPRNG）、统计、矩阵、复数、大整数、常量集合；浮点转换和格式化语义不统一 |
-| 时间 | `time` 的秒/毫秒、hms/mss | 没有日期、Instant/Duration 分离、日历、时区、单调时钟保证、解析/格式化 |
+| 时间 | `time` 的秒/毫秒、hms/mss；UTC 时间戳与 proleptic Gregorian 日历互转（days_from_civil/civil_from_days、weekday_from_days、闰年/月长）；严格 format_utc/parse_utc（YYYY-MM-DDTHH:MM:SSZ，0000–9999）返回域专用 UtcResult | 仅 UTC 与公历，无本地时区/DST、时区数据库、Instant/Duration 分离、单调时钟保证、亚秒/闰秒、宽松解析、本地化格式；`now_seconds` 仍过 float，精度/范围未成熟 |
 | 路径 | 新增纯 Vela 的 `path`（basename/dirname/extension/stem/combine/is_absolute，均为词法操作） | 没有规范化/相对路径/glob/大小写规则/链接解析；`combine` 暂不能叫 `join`，因为模块限定调用与 `str.join` 冲突时当前解析器不能区分 |
 | 文件系统 | `io` 整文件读写、`fs` 删除/重命名/通过 shell + 临时文件列举 | 缺失文件与空文件都是空串；没有流式读写、追加原子性、元数据、目录遍历、权限、符号链接、原子替换；列举依赖子进程和 scratch 文件 |
 | 进程/环境 | `io` 的 getenv/env_or/shell、内置 arg | 没有 argv 结构化封装、stdin/stdout/stderr 分离、捕获与管道、退出码/信号语义、超时、子进程生命周期 |

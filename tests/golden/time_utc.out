@@ -1,0 +1,21 @@
+epoch 1970-01-01T00:00:00Z
+before epoch 1969-12-31T23:59:59Z
+leap day 2000-02-29T12:34:56Z
+max 9999-12-31T23:59:59Z
+year zero 0000-01-01T00:00:00Z
+overflow error UTC year is outside 0000..9999
+parse epoch 0
+parse leap 951827696
+parse year zero -62167219200
+roundtrip 951827696
+bad length error UTC timestamp must be YYYY-MM-DDTHH:MM:SSZ
+bad month error month is out of range
+bad day error day is out of range for this month
+bad hour error hour is out of range
+bad separator error UTC timestamp needs '-' at byte 4
+leap bool True False True False
+month lengths 29 28 30 0
+day numbers 0 -1 11016 19782
+civil 11016 2000-2-29
+civil -1 1969-12-31
+weekday 4 3 2 4

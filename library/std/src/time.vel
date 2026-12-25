@@ -1,5 +1,18 @@
 # library/std/src/time.vel -- the clock, and the arithmetic a program needs around it.
 # The runtime gives exactly one primitive: now(), UTC seconds as a float.
+
+struct CivilDate {
+    year: int
+    month: int
+    day: int
+}
+
+enum UtcResult {
+    UtcText(text: str)
+    UtcTimestamp(seconds: int)
+    UtcError(reason: str)
+}
+
 def now_seconds() -> float {
     return now()
 }
@@ -49,4 +62,174 @@ def mss(seconds_value: int) -> str {
     m: int = s // 60
     sec: int = s - m * 60
     return concat(concat(to_str(m), ":"), two_digits(sec))
+}
+
+# Proleptic Gregorian calendar arithmetic, days counted from 1970-01-01 UTC.
+# These functions are timezone-free: they never call the OS clock or localtime.
+def is_leap_year(year: int) -> bool {
+    if year % 4 != 0 {
+        return False
+    }
+    if year % 100 != 0 {
+        return True
+    }
+    return year % 400 == 0
+}
+
+def days_in_month(year: int, month: int) -> int {
+    if month < 1 or month > 12 {
+        return 0
+    }
+    if month == 2 {
+        if is_leap_year(year) {
+            return 29
+        }
+        return 28
+    }
+    if month == 4 or month == 6 or month == 9 or month == 11 {
+        return 30
+    }
+    return 31
+}
+
+# Howard Hinnant's civil-from-days algorithms, valid for the proleptic
+# Gregorian calendar.  Callers validate month/day before calling days_from_civil;
+# parse_utc below does so.
+def days_from_civil(year: int, month: int, day: int) -> int {
+    mut y: int = year
+    if month <= 2 {
+        y -= 1
+    }
+    era: int = y // 400
+    yoe: int = y - era * 400
+    mut mp: int = month - 3
+    if month <= 2 {
+        mp = month + 9
+    }
+    doy: int = (153 * mp + 2) // 5 + day - 1
+    doe: int = yoe * 365 + yoe // 4 - yoe // 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+def civil_from_days(days: int) -> CivilDate {
+    z: int = days + 719468
+    era: int = z // 146097
+    doe: int = z - era * 146097
+    yoe: int = (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365
+    mut y: int = yoe + era * 400
+    doy: int = doe - (365 * yoe + yoe // 4 - yoe // 100)
+    mp: int = (5 * doy + 2) // 153
+    d: int = doy - (153 * mp + 2) // 5 + 1
+    mut m: int = mp - 9
+    if mp < 10 {
+        m = mp + 3
+    }
+    if m <= 2 {
+        y += 1
+    }
+    return CivilDate(y, m, d)
+}
+
+# 0 = Sunday, 1 = Monday, ... 6 = Saturday.  1970-01-01 was a Thursday.
+def weekday_from_days(days: int) -> int {
+    return (days + 4) % 7
+}
+
+def four_digits(v: int) -> str {
+    if v < 0 {
+        return "0000"
+    }
+    if v < 10 {
+        return concat("000", to_str(v))
+    }
+    if v < 100 {
+        return concat("00", to_str(v))
+    }
+    if v < 1000 {
+        return concat("0", to_str(v))
+    }
+    return to_str(v)
+}
+
+def format_utc(seconds: int) -> UtcResult {
+    days: int = seconds // 86400
+    rem: int = seconds - days * 86400
+    date: CivilDate = civil_from_days(days)
+    if date.year < 0 or date.year > 9999 {
+        return UtcError("UTC year is outside 0000..9999")
+    }
+    hour: int = rem // 3600
+    minute: int = (rem - hour * 3600) // 60
+    second: int = rem - hour * 3600 - minute * 60
+    mut text: str = concat(four_digits(date.year), "-")
+    text = concat(text, concat(two_digits(date.month), "-"))
+    text = concat(text, concat(two_digits(date.day), "T"))
+    text = concat(text, concat(two_digits(hour), ":"))
+    text = concat(text, concat(two_digits(minute), ":"))
+    text = concat(text, concat(two_digits(second), "Z"))
+    return UtcText(text)
+}
+
+def parse_digits(text: str, start: int, count: int) -> int {
+    mut value: int = 0
+    mut i: int = 0
+    while i < count {
+        b: int = bytes_at(text, start + i)
+        if b < 48 or b > 57 {
+            return -1
+        }
+        value = value * 10 + (b - 48)
+        i += 1
+    }
+    return value
+}
+
+def parse_utc(text: str) -> UtcResult {
+    if len(text) != 20 {
+        return UtcError("UTC timestamp must be YYYY-MM-DDTHH:MM:SSZ")
+    }
+    if substr(text, 4, 5) != "-" {
+        return UtcError("UTC timestamp needs '-' at byte 4")
+    }
+    if substr(text, 7, 8) != "-" {
+        return UtcError("UTC timestamp needs '-' at byte 7")
+    }
+    if substr(text, 10, 11) != "T" {
+        return UtcError("UTC timestamp needs 'T' at byte 10")
+    }
+    if substr(text, 13, 14) != ":" {
+        return UtcError("UTC timestamp needs ':' at byte 13")
+    }
+    if substr(text, 16, 17) != ":" {
+        return UtcError("UTC timestamp needs ':' at byte 16")
+    }
+    if substr(text, 19, 20) != "Z" {
+        return UtcError("UTC timestamp must end in 'Z'")
+    }
+    year: int = parse_digits(text, 0, 4)
+    month: int = parse_digits(text, 5, 2)
+    day: int = parse_digits(text, 8, 2)
+    hour: int = parse_digits(text, 11, 2)
+    minute: int = parse_digits(text, 14, 2)
+    second: int = parse_digits(text, 17, 2)
+    if year < 0 or month < 1 or day < 1 or hour < 0 or minute < 0 or second < 0 {
+        return UtcError("date and time fields must be digits")
+    }
+    if month > 12 {
+        return UtcError("month is out of range")
+    }
+    if day > days_in_month(year, month) {
+        return UtcError("day is out of range for this month")
+    }
+    if hour > 23 {
+        return UtcError("hour is out of range")
+    }
+    if minute > 59 {
+        return UtcError("minute is out of range")
+    }
+    if second > 59 {
+        return UtcError("second is out of range")
+    }
+    days: int = days_from_civil(year, month, day)
+    return UtcTimestamp(days * 86400 + hour * 3600 + minute * 60 + second)
 }

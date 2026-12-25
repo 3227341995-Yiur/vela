@@ -1,0 +1,70 @@
+import stdlib.time as time
+
+def fmt(seconds: int) -> str {
+    mut out: str = ""
+    r: time.UtcResult = time.format_utc(seconds)
+    match r {
+        UtcText(text) {
+            out = text
+        }
+        UtcError(reason) {
+            out = f"error {reason}"
+        }
+        UtcTimestamp(v) {
+            out = "unexpected timestamp"
+        }
+    }
+    return out
+}
+
+def secs(text: str) -> str {
+    mut out: str = ""
+    r: time.UtcResult = time.parse_utc(text)
+    match r {
+        UtcTimestamp(value) {
+            out = to_str(value)
+        }
+        UtcError(reason) {
+            out = f"error {reason}"
+        }
+        UtcText(t) {
+            out = "unexpected text"
+        }
+    }
+    return out
+}
+
+def main() -> None {
+    print(f"epoch {fmt(0)}")
+    print(f"before epoch {fmt(-1)}")
+    print(f"leap day {fmt(951827696)}")
+    print(f"max {fmt(253402300799)}")
+    print(f"year zero {fmt(-62167219200)}")
+    print(f"overflow {fmt(253402300800)}")
+    epoch: str = "1970-01-01T00:00:00Z"
+    leap: str = "2000-02-29T12:34:56Z"
+    zero: str = "0000-01-01T00:00:00Z"
+    print(f"parse epoch {secs(epoch)}")
+    print(f"parse leap {secs(leap)}")
+    print(f"parse year zero {secs(zero)}")
+    rt: str = fmt(951827696)
+    print(f"roundtrip {secs(rt)}")
+    badlen: str = "2024-01-01"
+    badmonth: str = "2024-13-01T00:00:00Z"
+    badday: str = "2023-02-29T00:00:00Z"
+    badhour: str = "2024-01-01T24:00:00Z"
+    badsep: str = "2024/01/01T00:00:00Z"
+    print(f"bad length {secs(badlen)}")
+    print(f"bad month {secs(badmonth)}")
+    print(f"bad day {secs(badday)}")
+    print(f"bad hour {secs(badhour)}")
+    print(f"bad separator {secs(badsep)}")
+    print(f"leap bool {time.is_leap_year(2000)} {time.is_leap_year(1900)} {time.is_leap_year(2024)} {time.is_leap_year(2023)}")
+    print(f"month lengths {time.days_in_month(2000, 2)} {time.days_in_month(1900, 2)} {time.days_in_month(2023, 4)} {time.days_in_month(2023, 13)}")
+    print(f"day numbers {time.days_from_civil(1970, 1, 1)} {time.days_from_civil(1969, 12, 31)} {time.days_from_civil(2000, 2, 29)} {time.days_from_civil(2024, 2, 29)}")
+    d: time.CivilDate = time.civil_from_days(11016)
+    print(f"civil 11016 {d.year}-{d.month}-{d.day}")
+    d2: time.CivilDate = time.civil_from_days(-1)
+    print(f"civil -1 {d2.year}-{d2.month}-{d2.day}")
+    print(f"weekday {time.weekday_from_days(0)} {time.weekday_from_days(-1)} {time.weekday_from_days(11016)} {time.weekday_from_days(19782)}")
+}
