@@ -1,0 +1,345 @@
+# library/std/src/text/mod.vel -- strict UTF-8 text operations over `str`.
+#
+# `std.str` stays the byte-oriented layer: its offsets are byte offsets and
+# `split`/`slice` do not validate encoding.  `std.text` is the Unicode-aware
+# layer on top: every operation that takes text validates it first and reports
+# `TextError` instead of guessing or replacing malformed bytes.  A scalar (code
+# point) is a one-scalar substring of the source, so iterating scalars returns
+# borrowed views and copies nothing.
+#
+#   import std.text as text
+#   match text.chars("hello") {
+#       Result.Ok(cs) { for c in cs { print(c) } }
+#       Result.Err(e) { print(text.error_text(e)) }
+#   }
+#
+# Scope and honest gaps: this layer iterates Unicode scalars, not grapheme
+# clusters; it has no normalization, case folding or locale collation, and
+# widths in `std.fmt` count scalars, not terminal display columns.  There is no
+# owned growable string here because no interpreter-visible owned heap value
+# exists yet (`bytes.Buffer` is compiled-only raw memory).
+import std.encoding as encoding
+from std.encoding import Utf8Decoder, ScalarResult, Scalar, ScalarEnd, ScalarInvalid
+import std.str as str
+from std.str import Parts, Lines, Split
+
+pub enum TextError {
+    InvalidUtf8(reason: str)
+    OutOfRange(index: int)
+    NotBoundary(index: int)
+    Range(start: int, end: int)
+    EmptySeparator
+}
+
+# A printable sentence for a typed error; the structured variant remains
+# available for callers that branch on the kind.
+pub def error_text(e: TextError) -> str {
+    mut out: str = ""
+    match e {
+        InvalidUtf8(reason) {
+            out = reason
+        }
+        OutOfRange(index) {
+            out = f"index {index} is out of range"
+        }
+        NotBoundary(index) {
+            out = f"byte {index} is not a UTF-8 scalar boundary"
+        }
+        Range(start, end) {
+            out = f"invalid range [{start}, {end})"
+        }
+        EmptySeparator {
+            out = "separator must not be empty"
+        }
+    }
+    return out
+}
+
+# Validate `s` and count its Unicode scalar values in one pass.  All other
+# strict operations start here, so malformed input is refused with the reason
+# and byte offset reported by the shared strict decoder in `std.encoding`.
+def validated_count(s: str) -> Result[int, TextError] {
+    mut d: Utf8Decoder = encoding.utf8_decoder(s)
+    mut count: int = 0
+    mut go: bool = True
+    mut failed: bool = False
+    mut reason: str = ""
+    while go {
+        r: ScalarResult = d.next()
+        match r {
+            Scalar(value, at, next) {
+                count += 1
+            }
+            ScalarEnd {
+                go = False
+            }
+            ScalarInvalid(why) {
+                reason = why
+                failed = True
+                go = False
+            }
+        }
+    }
+    if failed {
+        return Result.Err(InvalidUtf8(reason))
+    }
+    return Result.Ok(count)
+}
+
+pub def is_valid(s: str) -> bool {
+    return encoding.utf8_valid(s)
+}
+
+pub def char_count(s: str) -> Result[int, TextError] {
+    return validated_count(s)
+}
+
+# UTF-8 scalar iterator state.  Only `chars` constructs one, and only after
+# validating the whole source, so `next` never sees a malformed sequence.
+pub enum CharStep {
+    CharDone
+    CharValue(c: str)
+}
+
+pub struct CharSeq {
+    source: str
+    offset: int
+
+    pub def next(mut self: CharSeq) -> CharStep {
+        if self.offset >= len(self.source) {
+            return CharDone
+        }
+        b: int = bytes_at(self.source, self.offset)
+        mut width: int = 1
+        if b >= 194 and b <= 223 {
+            width = 2
+        } else {
+            if b >= 224 and b <= 239 {
+                width = 3
+            } else {
+                if b >= 240 and b <= 244 {
+                    width = 4
+                }
+            }
+        }
+        c: str = substr(self.source, self.offset, self.offset + width)
+        self.offset = self.offset + width
+        return CharValue(c)
+    }
+}
+
+# A `CharSeq` is also a `str.Parts` source: joining scalars with `str.join`
+# (or the forwarding `join` below) inserts a separator between codepoints.
+impl Parts for CharSeq {
+    def next_part(mut self: CharSeq) -> Option[str] {
+        step: CharStep = self.next()
+        match step {
+            CharDone {
+                return Option.None
+            }
+            CharValue(c) {
+                return Option.Some(c)
+            }
+        }
+    }
+}
+
+# Strict scalar iterator: Err on malformed UTF-8 before yielding anything.
+# Valid text yields one borrowed substring per Unicode scalar (including NUL).
+pub def chars(s: str) -> Result[CharSeq, TextError] {
+    mut answer: Result[CharSeq, TextError] = Result.Err(EmptySeparator)
+    checked: Result[int, TextError] = validated_count(s)
+    match checked {
+        Result.Ok(n) {
+            answer = Result.Ok(CharSeq(s, 0))
+        }
+        Result.Err(e) {
+            answer = Result.Err(e)
+        }
+    }
+    return answer
+}
+
+# Strict line iterator over CRLF/LF text (same line rules as `str.lines`):
+# Err on malformed UTF-8; valid text yields borrowed line slices and no extra
+# empty line after a trailing newline.
+pub def lines(s: str) -> Result[Lines, TextError] {
+    mut answer: Result[Lines, TextError] = Result.Err(EmptySeparator)
+    checked: Result[int, TextError] = validated_count(s)
+    match checked {
+        Result.Ok(n) {
+            answer = Result.Ok(str.lines(s))
+        }
+        Result.Err(e) {
+            answer = Result.Err(e)
+        }
+    }
+    return answer
+}
+
+# Strict UTF-8 splitter.  Both text and separator must be valid UTF-8 and the
+# separator must not be empty.  The returned lazy `str.Split` has no part
+# limit; every piece (including empty ones) is a borrowed slice of `s`.
+pub def split(s: str, sep: str) -> Result[Split, TextError] {
+    if len(sep) == 0 {
+        return Result.Err(EmptySeparator)
+    }
+    mut answer: Result[Split, TextError] = Result.Err(EmptySeparator)
+    checked_s: Result[int, TextError] = validated_count(s)
+    match checked_s {
+        Result.Ok(ns) {
+            checked_sep: Result[int, TextError] = validated_count(sep)
+            match checked_sep {
+                Result.Ok(nt) {
+                    answer = Result.Ok(str.split(s, sep))
+                }
+                Result.Err(e) {
+                    answer = Result.Err(e)
+                }
+            }
+        }
+        Result.Err(e) {
+            answer = Result.Err(e)
+        }
+    }
+    return answer
+}
+
+# Forwarding over the shared `str.Parts` joiner so text callers can write
+# `text.join[CharSeq](chars, "-")` without importing the byte layer's trait.
+pub def join[P: Parts](mut parts: P, glued: str) -> str {
+    return str.join[P](parts, glued)
+}
+
+# Checked byte slice with UTF-8 scalar-boundary checks.  Validation comes
+# first (any malformed byte in `s` is `InvalidUtf8`), then range checks
+# (`Range`), then the two endpoints must sit on scalar boundaries
+# (`NotBoundary`).  Empty slices at any boundary, including 0 and len(s), are
+# valid.  The result is a borrowed view.
+pub def slice_bytes(s: str, start: int, end: int) -> Result[str, TextError] {
+    mut answer: Result[str, TextError] = Result.Err(Range(start, end))
+    checked: Result[int, TextError] = validated_count(s)
+    match checked {
+        Result.Err(e) {
+            answer = Result.Err(e)
+        }
+        Result.Ok(count) {
+            if start < 0 or end < 0 or start > end or end > len(s) {
+                answer = Result.Err(Range(start, end))
+            } else {
+                mut bad: int = 0 - 1
+                if start > 0 and start < len(s) {
+                    b: int = bytes_at(s, start)
+                    if b >= 128 and b <= 191 {
+                        bad = start
+                    }
+                }
+                if bad < 0 and end > 0 and end < len(s) {
+                    b2: int = bytes_at(s, end)
+                    if b2 >= 128 and b2 <= 191 {
+                        bad = end
+                    }
+                }
+                if bad >= 0 {
+                    answer = Result.Err(NotBoundary(bad))
+                } else {
+                    answer = Result.Ok(substr(s, start, end))
+                }
+            }
+        }
+    }
+    return answer
+}
+
+# Checked Unicode-scalar slice: 0 <= start <= end <= char_count(s).  Byte
+# offsets are found while decoding; the result is a borrowed substring.
+# Errors: InvalidUtf8 first, then Range(start, end) for out-of-range indices
+# or start > end.
+pub def slice_chars(s: str, start: int, end: int) -> Result[str, TextError] {
+    mut d: Utf8Decoder = encoding.utf8_decoder(s)
+    mut index: int = 0
+    mut start_byte: int = 0 - 1
+    mut end_byte: int = 0 - 1
+    mut failed: bool = False
+    mut reason: str = ""
+    mut go: bool = True
+    while go {
+        r: ScalarResult = d.next()
+        match r {
+            Scalar(value, at, next) {
+                if index == start {
+                    start_byte = at
+                }
+                if index == end {
+                    end_byte = at
+                }
+                index += 1
+            }
+            ScalarEnd {
+                go = False
+            }
+            ScalarInvalid(why) {
+                reason = why
+                failed = True
+                go = False
+            }
+        }
+    }
+    if failed {
+        return Result.Err(InvalidUtf8(reason))
+    }
+    if start < 0 or end < 0 or start > end or start > index or end > index {
+        return Result.Err(Range(start, end))
+    }
+    if start == index {
+        start_byte = len(s)
+    }
+    if end == index {
+        end_byte = len(s)
+    }
+    return Result.Ok(substr(s, start_byte, end_byte))
+}
+
+# The Unicode scalar at scalar index `index`, as a borrowed substring.
+# Validates `s` first; then index outside [0, char_count) is OutOfRange.
+pub def char_at(s: str, index: int) -> Result[str, TextError] {
+    mut count: int = 0
+    mut failed: bool = False
+    checked: Result[int, TextError] = validated_count(s)
+    match checked {
+        Result.Ok(n) {
+            count = n
+        }
+        Result.Err(e) {
+            return Result.Err(e)
+        }
+    }
+    if index < 0 or index >= count {
+        return Result.Err(OutOfRange(index))
+    }
+    mut d: Utf8Decoder = encoding.utf8_decoder(s)
+    mut idx: int = 0
+    mut answer: Result[str, TextError] = Result.Err(OutOfRange(index))
+    mut go: bool = True
+    while go {
+        r: ScalarResult = d.next()
+        match r {
+            Scalar(value, at, next) {
+                if idx == index {
+                    answer = Result.Ok(substr(s, at, next))
+                    go = False
+                } else {
+                    idx += 1
+                }
+            }
+            ScalarEnd {
+                go = False
+            }
+            ScalarInvalid(reason) {
+                answer = Result.Err(InvalidUtf8(reason))
+                go = False
+            }
+        }
+    }
+    return answer
+}

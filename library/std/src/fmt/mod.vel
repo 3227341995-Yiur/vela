@@ -1,0 +1,190 @@
+# library/std/src/fmt/mod.vel -- typed formatting over a generic Display trait.
+#
+# Formatting is two layers:
+#
+#   * `Display` is a real trait with a monomorphised implementation per type:
+#     `int`, `str` and `bool` below, plus any user type that writes
+#     `impl Display for ThatType` after importing the trait.  `show[T: Display]`
+#     and `format[T: Display]` call `T.display(value)`, so a missing
+#     implementation is a type error at the call, not a runtime surprise.
+#   * `FormatSpec` adds a width, fill and alignment.  Width is measured in
+#     Unicode scalar values through `std.text`; text is validated before it is
+#     padded.  Invalid widths, align codes, fills and non-UTF-8 input come back
+#     as a typed `FormatError` instead of being silently ignored.
+#
+# The alignment of a `FormatSpec` is one of the module constants `left()`,
+# `right()` or `center()`: a struct field cannot hold an enum value at this
+# baseline (the backend's enum-field slot rule), so the code is an `int` that
+# `format` validates against those three constants.
+#
+# Honest gaps: widths count scalars, not grapheme clusters or terminal display
+# columns; the formatter does not parse a printf-style pattern string, and
+# `f"..."` interpolation still has its own built-in lowering (formatting does
+# not flow through `Display` yet).  `float` has no default `Display` because
+# its rounding policy is explicit: callers use `format_fixed(value, precision,
+# spec)` or implement `Display` for their own wrapper type.
+import std.str as str
+import std.text as text
+from std.text import TextError
+
+pub trait Display {
+    def display(self: Self) -> str
+}
+
+impl Display for int {
+    def display(self: int) -> str {
+        return str.int_text(self)
+    }
+}
+
+impl Display for str {
+    def display(self: str) -> str {
+        return self
+    }
+}
+
+impl Display for bool {
+    def display(self: bool) -> str {
+        if self {
+            return "True"
+        }
+        return "False"
+    }
+}
+
+pub enum FormatError {
+    NegativeWidth(width: int)
+    NegativePrecision(precision: int)
+    InvalidAlign(align: int)
+    InvalidFill(fill: str)
+    InvalidText(reason: str)
+}
+
+pub def error_text(e: FormatError) -> str {
+    mut out: str = ""
+    match e {
+        NegativeWidth(width) {
+            out = f"format width must not be negative: {width}"
+        }
+        NegativePrecision(precision) {
+            out = f"format precision must not be negative: {precision}"
+        }
+        InvalidAlign(align) {
+            out = f"align must be left(), right() or center(): {align}"
+        }
+        InvalidFill(fill) {
+            out = f"fill must be exactly one valid UTF-8 scalar: [{fill}]"
+        }
+        InvalidText(reason) {
+            out = f"value is not valid UTF-8 text: {reason}"
+        }
+    }
+    return out
+}
+
+# Alignment codes for FormatSpec; invalid codes are rejected by `format`.
+pub def left() -> int {
+    return 0
+}
+
+pub def right() -> int {
+    return 1
+}
+
+pub def center() -> int {
+    return 2
+}
+
+pub struct FormatSpec {
+    pub width: int
+    pub align: int
+    pub fill: str
+}
+
+# Constructor for a spec: width in scalar values, alignment code, fill text.
+# Nothing is validated until `format`/`format_fixed` consumes the spec.
+pub def spec(width: int, align: int, fill: str) -> FormatSpec {
+    return FormatSpec(width, align, fill)
+}
+
+# Width in Unicode scalars per `text.char_count`; a single scalar fill is
+# repeated to reach the width.  Center puts the extra scalar (when the missing
+# count is odd) on the right.
+def apply_padding(body: str, spec: FormatSpec) -> Result[str, FormatError] {
+    if spec.width < 0 {
+        return Result.Err(NegativeWidth(spec.width))
+    }
+    if spec.align < left() or spec.align > center() {
+        return Result.Err(InvalidAlign(spec.align))
+    }
+    fill_check: Result[int, TextError] = text.char_count(spec.fill)
+    mut fill_count: int = 0
+    mut fill_failed: bool = False
+    match fill_check {
+        Result.Ok(n) {
+            fill_count = n
+        }
+        Result.Err(e) {
+            fill_failed = True
+        }
+    }
+    if fill_failed or fill_count != 1 {
+        return Result.Err(InvalidFill(spec.fill))
+    }
+    body_check: Result[int, TextError] = text.char_count(body)
+    mut body_count: int = 0
+    mut body_failed: bool = False
+    mut body_reason: str = ""
+    match body_check {
+        Result.Ok(n) {
+            body_count = n
+        }
+        Result.Err(e) {
+            body_failed = True
+            body_reason = text.error_text(e)
+        }
+    }
+    if body_failed {
+        return Result.Err(InvalidText(body_reason))
+    }
+    if body_count >= spec.width {
+        return Result.Ok(body)
+    }
+    missing: int = spec.width - body_count
+    mut left_count: int = 0
+    mut right_count: int = 0
+    if spec.align == right() {
+        left_count = missing
+    }
+    if spec.align == left() {
+        right_count = missing
+    }
+    if spec.align == center() {
+        left_count = missing // 2
+        right_count = missing - left_count
+    }
+    left_pad: str = str.repeat(spec.fill, left_count)
+    right_pad: str = str.repeat(spec.fill, right_count)
+    return Result.Ok(f"{left_pad}{body}{right_pad}")
+}
+
+# Default text of a value through its `Display` implementation.
+pub def show[T: Display](value: T) -> str {
+    return T.display(value)
+}
+
+# Render a value and apply width/fill/alignment.
+pub def format[T: Display](value: T, spec: FormatSpec) -> Result[str, FormatError] {
+    body: str = T.display(value)
+    return apply_padding(body, spec)
+}
+
+# Fixed-point decimal text for a float, truncated/zero-padded to `precision`
+# digits after the point by `str.to_str_f`, then padded/validated like `format`.
+pub def format_fixed(value: float, precision: int, spec: FormatSpec) -> Result[str, FormatError] {
+    if precision < 0 {
+        return Result.Err(NegativePrecision(precision))
+    }
+    body: str = str.to_str_f(value, precision)
+    return apply_padding(body, spec)
+}

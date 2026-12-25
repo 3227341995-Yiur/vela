@@ -59,6 +59,7 @@
  *
  * The header it includes is C, so this file is C, and C's `bool` comes from here. */
 #include <stdbool.h>
+#include <setjmp.h>
 
 /* ------------------------------------------------------------------- startup
  *
@@ -333,29 +334,431 @@ int64_t vela_cond_wake_all(int64_t cond)
     return vela_impl_cond_wake_all(cond);
 }
 int64_t vela_cpu_count(void) { return vela_impl_cpu_count(); }
-int64_t vela_future_start(int64_t fn, int64_t arg)
+/* ------------------------------------------------ shared Promise executor
+ *
+ * One single-thread FIFO job queue and a shared multi-observer Promise table,
+ * the compiled twin of the interpreter's `af_*` executor.  Handlers are queued
+ * when a Promise settles (or immediately when registered on an already settled
+ * Promise), and are never invoked inline.  `await` drives the same queue until
+ * its Promise settles; `block_on` is the explicit root boundary and drains to
+ * quiescence.  `async_fail` and an awaited rejection unwind with longjmp to the
+ * active task's job frame, which rejects that task's Promise.
+ */
+
+typedef struct vela_async_error {
+    int64_t kind;             /* 0 rejected, 1 cancelled */
+    int64_t line;
+    char *msg;
+    int64_t len;
+} vela_async_error;
+
+typedef struct vela_promise vela_promise;
+typedef struct vela_observer vela_observer;
+
+typedef void (*vela_async_cb)(int64_t closure, void *in_ptr, void *out_ptr);
+
+struct vela_observer {
+    int kind;                 /* 0 then, 1 map, 2 flat_map, 3 recover, 4 adopt */
+    vela_promise *src;
+    vela_promise *dest;
+    int64_t okc;
+    vela_async_cb okt;
+    int64_t errc;
+    vela_async_cb errt;
+    vela_observer *next;
+};
+
+struct vela_promise {
+    int state;                /* 0 pending, 1 fulfilled, 2 rejected */
+    void *data;
+    int64_t size;
+    int64_t expect;
+    vela_async_error *err;
+    vela_observer *head;
+    vela_observer *tail;
+};
+
+typedef struct vela_async_job vela_async_job;
+struct vela_async_job {
+    int kind;                 /* 0 task start, 1 observer handler */
+    void (*run)(int64_t promise, void *env);
+    vela_promise *promise;
+    void *env;
+    vela_observer *obs;
+    vela_async_job *next;
+};
+
+typedef struct vela_async_frame {
+    jmp_buf env;
+    struct vela_async_frame *prev;
+    vela_async_error *pending;
+} vela_async_frame;
+
+static vela_async_job *g_ajob_head;
+static vela_async_job *g_ajob_tail;
+static vela_async_frame *g_aframe;
+static int g_adept;
+static const char *g_afile = "<async>";
+
+void vela_async_set_file(const char *p)
 {
-    return vela_impl_future_start(fn, arg);
+    if (p != NULL) g_afile = p;
 }
-int64_t vela_future_wait(int64_t rec) { return vela_impl_future_wait(rec); }
 
-int64_t vela_args_new(int64_t n)
+static vela_async_error *va_error_new(int64_t kind, int64_t line,
+                                      const char *msg, int64_t len)
 {
-    return (int64_t)(intptr_t)vela_impl_args_new(n);
+    vela_async_error *e = (vela_async_error *)malloc(sizeof(vela_async_error));
+    if (e == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
+    e->kind = kind;
+    e->line = line;
+    e->len = len < 0 ? 0 : len;
+    e->msg = (char *)malloc((size_t)e->len + 1);
+    if (e->msg == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
+    if (e->len > 0 && msg != NULL) memcpy(e->msg, msg, (size_t)e->len);
+    e->msg[e->len] = 0;
+    return e;
 }
 
-int64_t vela_disp0(int64_t p) { return vela_impl_disp0(p); }
-int64_t vela_disp1(int64_t p) { return vela_impl_disp1(p); }
-int64_t vela_disp2(int64_t p) { return vela_impl_disp2(p); }
-int64_t vela_disp3(int64_t p) { return vela_impl_disp3(p); }
-int64_t vela_disp4(int64_t p) { return vela_impl_disp4(p); }
-
-void vela_args_set(int64_t rec, int64_t i, int64_t v)
+static void va_fatal_error(vela_async_error *e, const char *prefix)
 {
-    vela_impl_args_set(rec, i, v);
+    fflush(stdout);
+    fputs("\nvela: panic: ", stderr);
+    if (prefix != NULL) fputs(prefix, stderr);
+    if (e != NULL) {
+        fwrite(e->msg, 1, (size_t)e->len, stderr);
+        fprintf(stderr, "\n  at %s:%lld\n", g_afile, (long long)e->line);
+    } else {
+        fputc('\n', stderr);
+    }
+    fflush(stderr);
+    exit(2);
 }
 
-void vela_args_free(int64_t p)
+static void va_raise(vela_async_error *e)
 {
-    vela_impl_args_free(p);
+    if (g_aframe != NULL && g_adept > 0) {
+        g_aframe->pending = e;
+        longjmp(g_aframe->env, 1);
+    }
+    va_fatal_error(e, "unhandled async rejection: ");
+}
+
+static void va_enqueue_job(vela_async_job *j)
+{
+    j->next = NULL;
+    if (g_ajob_tail != NULL) g_ajob_tail->next = j;
+    else g_ajob_head = j;
+    g_ajob_tail = j;
+}
+
+static void va_enqueue_handler(vela_observer *ob)
+{
+    vela_async_job *j = (vela_async_job *)calloc(1, sizeof(vela_async_job));
+    if (j == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
+    j->kind = 1;
+    j->obs = ob;
+    va_enqueue_job(j);
+}
+
+static void va_observe(vela_promise *src, vela_observer *ob)
+{
+    ob->next = NULL;
+    if (src->tail != NULL) src->tail->next = ob;
+    else src->head = ob;
+    src->tail = ob;
+    if (src->state != 0) va_enqueue_handler(ob);
+}
+
+static void va_notify(vela_promise *p)
+{
+    vela_observer *ob = p->head;
+    while (ob != NULL) {
+        va_enqueue_handler(ob);
+        ob = ob->next;
+    }
+}
+
+int64_t vela_promise_new(int64_t expect)
+{
+    vela_promise *p = (vela_promise *)calloc(1, sizeof(vela_promise));
+    if (p == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
+    p->expect = expect;
+    return (int64_t)(intptr_t)p;
+}
+
+void vela_promise_fulfill(int64_t ph, void *src, int64_t size)
+{
+    vela_promise *p = (vela_promise *)(intptr_t)ph;
+    if (p == NULL || p->state != 0) return;
+    if (size < 0) size = 0;
+    p->data = malloc((size_t)(size > 0 ? size : 1));
+    if (p->data == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
+    if (size > 0 && src != NULL) memcpy(p->data, src, (size_t)size);
+    p->size = size;
+    p->state = 1;
+    va_notify(p);
+}
+
+static void va_reject(vela_promise *p, vela_async_error *e)
+{
+    if (p == NULL || p->state != 0) return;
+    p->err = e;
+    p->state = 2;
+    va_notify(p);
+}
+
+void vela_async_start(void *run, int64_t promise, void *env)
+{
+    vela_async_job *j = (vela_async_job *)calloc(1, sizeof(vela_async_job));
+    if (j == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
+    j->kind = 0;
+    j->run = (void (*)(int64_t, void *))run;
+    j->promise = (vela_promise *)(intptr_t)promise;
+    j->env = env;
+    va_enqueue_job(j);
+}
+
+static void va_adopt(vela_promise *dest, vela_promise *src);
+
+static void va_run_observer(vela_observer *ob)
+{
+    vela_promise *src = ob->src;
+    vela_promise *dest = ob->dest;
+    if (ob->kind == 4) {
+        if (src->state == 1) {
+            vela_promise_fulfill((int64_t)(intptr_t)dest, src->data, src->size);
+        } else if (src->state == 2) {
+            va_reject(dest, src->err);
+        }
+        return;
+    }
+    if (src->state == 1) {
+        if (ob->kind == 0 || ob->kind == 1 || ob->kind == 2) {
+            int64_t want = (ob->kind == 2) ? 8 : dest->expect;
+            void *out = calloc(1, (size_t)(want > 0 ? want : 1));
+            if (out == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
+            ob->okt(ob->okc, src->data, out);
+            if (ob->kind == 2) {
+                int64_t fut = 0;
+                memcpy(&fut, out, sizeof(fut));
+                free(out);
+                if (fut <= 0) {
+                    vela_async_error *e = va_error_new(0, 0,
+                        "flat_map callback did not return a Future", 40);
+                    va_reject(dest, e);
+                } else {
+                    va_adopt(dest, (vela_promise *)(intptr_t)fut);
+                }
+            } else {
+                vela_promise_fulfill((int64_t)(intptr_t)dest, out, dest->expect);
+                free(out);
+            }
+        } else if (ob->kind == 3) {
+            vela_promise_fulfill((int64_t)(intptr_t)dest, src->data, src->size);
+        }
+    } else if (src->state == 2) {
+        if (ob->kind == 0 || ob->kind == 3) {
+            int64_t want = dest->expect;
+            void *out = calloc(1, (size_t)(want > 0 ? want : 1));
+            int64_t errbits = (int64_t)(intptr_t)src->err;
+            if (out == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
+            ob->errt(ob->errc, &errbits, out);
+            vela_promise_fulfill((int64_t)(intptr_t)dest, out, dest->expect);
+            free(out);
+        } else {
+            va_reject(dest, src->err);
+        }
+    }
+}
+
+static void va_run_job(vela_async_job *j)
+{
+    if (j->kind == 0) {
+        vela_async_frame frame;
+        frame.prev = g_aframe;
+        frame.pending = NULL;
+        g_aframe = &frame;
+        g_adept++;
+        if (setjmp(frame.env) == 0) {
+            j->run((int64_t)(intptr_t)j->promise, j->env);
+        } else {
+            vela_async_error *e = frame.pending;
+            if (e == NULL) e = va_error_new(0, 0, "async task failed", 17);
+            va_reject(j->promise, e);
+        }
+        g_adept--;
+        g_aframe = frame.prev;
+        free(j->env);
+        free(j);
+    } else {
+        vela_observer *ob = j->obs;
+        g_adept++;
+        va_run_observer(ob);
+        g_adept--;
+        free(j);
+    }
+}
+
+static void va_drain_one(void)
+{
+    if (g_ajob_head == NULL) return;
+    vela_async_job *j = g_ajob_head;
+    g_ajob_head = j->next;
+    if (g_ajob_head == NULL) g_ajob_tail = NULL;
+    va_run_job(j);
+}
+
+static vela_promise *va_expect_future(int64_t ph)
+{
+    vela_promise *p = (vela_promise *)(intptr_t)ph;
+    if (p == NULL) va_raise(va_error_new(0, 0, "expected a Future value", 23));
+    return p;
+}
+
+void vela_future_await(int64_t ph, void *out)
+{
+    vela_promise *p = va_expect_future(ph);
+    while (p->state == 0) {
+        if (g_ajob_head == NULL) {
+            va_raise(va_error_new(0, 0,
+                "`await` cannot return: the future is pending and the job queue is empty", 77));
+        }
+        va_drain_one();
+    }
+    if (p->state == 1) {
+        if (out != NULL && p->size > 0) memcpy(out, p->data, (size_t)p->size);
+        return;
+    }
+    va_raise(p->err);
+}
+
+void vela_async_fail(void *strp, int64_t line)
+{
+    vela_str *s = (vela_str *)strp;
+    const char *data = "";
+    int64_t len = 0;
+    if (s != NULL) {
+        data = (const char *)s->data;
+        len = s->len;
+    }
+    vela_async_error *e = va_error_new(0, line, data, len);
+    va_raise(e);
+}
+
+int64_t vela_error_kind(int64_t eh)
+{
+    vela_async_error *e = (vela_async_error *)(intptr_t)eh;
+    return e != NULL ? e->kind : 0;
+}
+
+int64_t vela_error_line(int64_t eh)
+{
+    vela_async_error *e = (vela_async_error *)(intptr_t)eh;
+    return e != NULL ? e->line : 0;
+}
+
+void vela_error_message(int64_t eh, void *out)
+{
+    vela_async_error *e = (vela_async_error *)(intptr_t)eh;
+    vela_str *s = (vela_str *)out;
+    if (s == NULL) return;
+    if (e == NULL) {
+        s->data = (const uint8_t *)"";
+        s->len = 0;
+    } else {
+        s->data = (const uint8_t *)e->msg;
+        s->len = e->len;
+    }
+}
+
+int64_t vela_then(int64_t sph, int64_t okc, void *okt,
+                  int64_t errc, void *errt, int64_t out_size)
+{
+    vela_promise *src = va_expect_future(sph);
+    vela_promise *dest = (vela_promise *)(intptr_t)vela_promise_new(out_size);
+    vela_observer *ob = (vela_observer *)calloc(1, sizeof(vela_observer));
+    if (ob == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
+    ob->kind = 0;
+    ob->src = src;
+    ob->dest = dest;
+    ob->okc = okc;
+    ob->okt = (vela_async_cb)okt;
+    ob->errc = errc;
+    ob->errt = (vela_async_cb)errt;
+    va_observe(src, ob);
+    return (int64_t)(intptr_t)dest;
+}
+
+int64_t vela_map(int64_t sph, int64_t c, void *t, int64_t out_size)
+{
+    vela_promise *src = va_expect_future(sph);
+    vela_promise *dest = (vela_promise *)(intptr_t)vela_promise_new(out_size);
+    vela_observer *ob = (vela_observer *)calloc(1, sizeof(vela_observer));
+    if (ob == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
+    ob->kind = 1;
+    ob->src = src;
+    ob->dest = dest;
+    ob->okc = c;
+    ob->okt = (vela_async_cb)t;
+    va_observe(src, ob);
+    return (int64_t)(intptr_t)dest;
+}
+
+int64_t vela_flat_map(int64_t sph, int64_t c, void *t, int64_t out_size)
+{
+    vela_promise *src = va_expect_future(sph);
+    vela_promise *dest = (vela_promise *)(intptr_t)vela_promise_new(out_size);
+    vela_observer *ob = (vela_observer *)calloc(1, sizeof(vela_observer));
+    if (ob == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
+    ob->kind = 2;
+    ob->src = src;
+    ob->dest = dest;
+    ob->okc = c;
+    ob->okt = (vela_async_cb)t;
+    va_observe(src, ob);
+    return (int64_t)(intptr_t)dest;
+}
+
+int64_t vela_recover(int64_t sph, int64_t c, void *t, int64_t out_size)
+{
+    vela_promise *src = va_expect_future(sph);
+    vela_promise *dest = (vela_promise *)(intptr_t)vela_promise_new(out_size);
+    vela_observer *ob = (vela_observer *)calloc(1, sizeof(vela_observer));
+    if (ob == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
+    ob->kind = 3;
+    ob->src = src;
+    ob->dest = dest;
+    ob->errc = c;
+    ob->errt = (vela_async_cb)t;
+    va_observe(src, ob);
+    return (int64_t)(intptr_t)dest;
+}
+
+static void va_adopt(vela_promise *dest, vela_promise *src)
+{
+    vela_observer *ob = (vela_observer *)calloc(1, sizeof(vela_observer));
+    if (ob == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
+    ob->kind = 4;
+    ob->src = src;
+    ob->dest = dest;
+    va_observe(src, ob);
+}
+
+void vela_block_on(int64_t sph, void *out)
+{
+    if (g_adept > 0) {
+        va_fatal_error(va_error_new(0, 0,
+            "`block_on` cannot be used inside an async task or callback", 57), "");
+    }
+    vela_promise *p = va_expect_future(sph);
+    while (g_ajob_head != NULL) va_drain_one();
+    if (p->state == 0) {
+        va_fatal_error(va_error_new(0, 0,
+            "`block_on` cannot return: the future is pending and the job queue is empty", 77), "");
+    }
+    if (p->state == 2) {
+        va_fatal_error(p->err, "unhandled async rejection: ");
+    }
+    if (out != NULL && p->size > 0) memcpy(out, p->data, (size_t)p->size);
 }

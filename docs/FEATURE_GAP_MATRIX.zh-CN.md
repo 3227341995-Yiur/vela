@@ -1,8 +1,8 @@
 # Vela 特性缺口矩阵（持续更新）
 
-状态基线：集成后的 main `6c25fd6`，构建成功，LLVM IR fixpoint
-40,349,910 bytes identical；完整测试 419 passed / 0 failed（419 checks，790
-captures）。本表按 Python 语言参考/PEP（async/await、数据模型、迭代/生成器、
+状态基线：集成后的 main `e6d4748`（含 async、strings/text/IO、原生 seed 自举链），
+构建成功，LLVM IR fixpoint 43,341,352 bytes identical；完整测试 430 passed / 0 failed
+（430 checks，816 captures）。本表按 Python 语言参考/PEP（async/await、数据模型、迭代/生成器、
 模式匹配、typing 与错误传播）、Rust Reference/async book（泛型、traits、
 所有权/借用、Future）、Go/C 标准等权威规范的语义要求审计当前代码；
 **不是功能已完成声明**。
@@ -14,19 +14,19 @@ captures）。本表按 Python 语言参考/PEP（async/await、数据模型、�
 |---|---|---|---|---|
 | 模块系统 | 文件=模块、默认私有、显式 pub、import/from、类型/函数/成员/枚举可见性 | 集成验证，`aa10683`；模块过滤与完整套件覆盖可见性正负例 | — | 模块级重新导出/签名文件；逻辑模块身份不再依赖内部 `$file` 链接名 |
 | 并发同步原语 | 真实 mutex/condvar/有界多生产多消费通道、正确唤醒/关闭 | 集成验证，`3001a3b` + `ccfe2d1`；原生线程/通道测试 | task-6 completed | 无静态 Send/Sync、句柄可复制、消息只有 64 位 word、无超时/取消/select/poisoning；Windows-only |
-| stdlib 字节/编码 | 可增长缓冲、严格 UTF-8/BOM、公开/私有 API 收口 | 集成验证，`08c212c` + `7146379` | task-7 completed | Buffer 是具体 u8 缓冲且仅编译路径；非泛型集合；无流式转码、Unicode 规范化、固定 64 槽 split/join 仍在 |
-| runtime 自托管 | 语言语义/runtime 从 C 迁到 Vela/LLVM 生成码，C 只剩 OS ABI | 部分：`b1bd3e6`/`6697b62`/`037aa10` 删除 intern；`cfbc4ed` 删整/布尔输出；`d24e6aa`/`4b02f09` 再删 stdout/stderr/float 输出 6 个导出，`vela_llvm_*` 18→12；task-17 切片（2026-12-26）删除 1,932,946 字节/29,851 行生成 C 编译器 `compiler/bootstrap/vela.c` 与 old-emitter→C 引导依赖，改为 LLVM 构建的原生编译器种子 `vela-seed.exe.gz`（2,108,746 字节）解压引导；去 C 导出仍 12+29 个 | task-17 in_progress（不等于完成） | 仍剩 12 个 `vela_llvm_*` + 29 个 raw `vela_*` 导出；`vela_runtime.h` static 语义 helper 与 `vela_llvm_shim.c/.h` 仍在；种子仍是预编译二进制（非最小 seed）；PowerShell/LLVM/MSVC 工具链仍在；**不是完整自举** |
+| stdlib 字节/编码/文本/IO | 可增长缓冲、严格 UTF-8/BOM、公开/私有 API 收口；无上限 split/join、文本切片、泛型 Display、类型化 Reader/Writer | 集成验证：`08c212c` + `7146379`（字节/编码）；`9416b3e`/`ff93491`（`text` 严格 UTF-8 标量层、`fmt` 泛型 Display+FormatSpec、`io` Reader/Writer/Result；`str.split/lines` 惰性结构、`join` 无固定槽限制） | task-7 + task-14 completed | 尚未有 owned growable `String`/builder（Copy 约束/解释器无裸内存）；无 grapheme/规范化/列宽排版；f-string 仍走编译器内建；无缓冲/异步流或带错误码文件 IO；Buffer 仍仅编译路径 |
+| runtime 自托管 | 语言语义/runtime 从 C 迁到 Vela/LLVM 生成码，C 只剩 OS ABI | 部分：`b1bd3e6`/`6697b62`/`037aa10` 删除 intern；`cfbc4ed` 删整/布尔输出；`d24e6aa`/`4b02f09` 再删 stdout/stderr/float 输出 6 个导出，`vela_llvm_*` 18→12；task-17 切片（2026-12-26）删除 1,932,946 字节/29,851 行生成 C 编译器 `compiler/bootstrap/vela.c` 与 old-emitter→C 引导依赖，改为 LLVM 构建的原生编译器种子 `vela-seed.exe.gz`（集成 async/strings 后重生成 2,246,414 字节）解压引导；主树已验证 build fixpoint 43,341,352 identical | task-17 in_progress（不等于完成） | 仍剩 12 个 `vela_llvm_*` + 33 个 raw `vela_*` 导出（async 执行器新增 13 个）；`vela_runtime.h` static 语义 helper 与 `vela_llvm_shim.c/.h` 仍在；种子仍是预编译二进制（非最小 seed，可复现性待定义）；PowerShell/LLVM/MSVC 工具链仍在；**不是完整自举** |
 | Lambda/闭包/函数式 | 一等函数、lambda、词法捕获、闭包作为参数/返回值/局部值 | 集成验证，`a157fa8`/`2e421a2`；lambda 正例与捕获正负例 | task-1 completed | 不可变按值捕获，无可变引用捕获、递归 lambda、async lambda；闭包环境无 GC |
 | Python 语法糖 | 链式比较（中间操作数一次求值）、条件表达式、for-in、更多复合语法 | 集成验证：`5a15abb`/`7bf1d0f` 提供链式比较（52/53/54）与条件表达式；for-in 由迭代器协议负责 | task-2 completed | 数组值条件表达式尚被检查器拒绝；默认/关键字/可变参数、解包、更多推导式未分配 |
 | 泛型/约束/traits | 真类型参数、约束/trait、静态实例化、泛型函数/类型/容器 | 集成验证，`98d7e52`/`6c25fd6`；泛型过滤 26/26，完整 419/419；节点 57 tparam/58 bound/59 targ/60 trait/61 impl（56 留给 for-in） | task-10 completed | 仅显式类型实参；无泛型 enum/method、trait objects/dyn、默认方法、supertrait、关联类型、泛型 impl/特化、const generics；单态化代码膨胀；`std.collections` Box/Pair 是值容器不是可增长集合 |
 | Result/Option/?/空值 | Result/Option 载荷、`?` 提前返回、非空类型、错误传播 | 集成验证，`ce38dd4`/`224bf47`；Option/Result 正例、嵌套 enum、拒绝例 | task-3 completed | 非空类型仍是 Option 概念，无真正 non-null 引用类型；`?` 无 From 转换、禁用于带 defer/errdefer 的函数；泛型 enum 尚缺；无 stdlib 组合子 |
 | 模式匹配 | 嵌套解构、or-pattern、guard、enum 穷尽/可达性诊断 | 集成验证，`c797b5e`/`5a79392`；嵌套 enum、or、guard、穷尽性测试 | task-4 completed | 无 struct 解构、字面量模式、嵌套 or、限定变体受限；无绑定 `@`、切片模式 |
 | 所有权/可变性/生命周期 | move/复制、借用冲突、mutability、生命周期/值语义 | 集成验证，`e4d8e33`/`84e0e00`；`5fa1d06` 把所有权遍历补到 `?`/条件/链式比较；参数移出、数组重新初始化正负例 | task-5 completed | 无引用类型 `&T/&mut T`、生命周期/返回引用、Drop、部分移动；`mut` 不是独占借用（可经非 mut 实参/形参下传），本切片不是内存安全证明；数组不能从函数返回/做 struct 字段；Buffer 等裸句柄仍靠约定 |
-| Async/await/Future | `async def` 返回类型化 Future、`await` 类型传播、执行器/调度、错误/取消/超时/结构化并发 | 进行中：`team/async` 的新的重设计实现（typed Promise/Future、lambda/闭包回调、`await`、`block_on`、FIFO 解释器+编译执行器，见 `ASYNC_MODEL.zh-CN.md`）；当前 main 仍保留旧的受限原型，**尚未合并** | lambda-dev / task-9（重分配给 lambda-dev） | 尚待完整套件与合并；单线程/协作式第一版，不是并行 M:N/Send-Sync；TaskGroup/取消超时等需按实现报告；旧原型不得再当完成 |
+| Async/await/Future | `async def` 返回类型化 Future、`await` 类型传播、执行器/调度、错误/取消/超时/结构化并发 | 集成验证（`f61a72a`/`77edfe5` 已并入 main，见 `ASYNC_MODEL.zh-CN.md`）：typed `Future[T]`/`Promise[T]`/`Error` + `fail`、`async def`/`await`、`then`/`map`/`flat_map`/`recover`、`block_on`、`async def main`、lambda/闭包/具名 def 回调（含 closure-capture parity）、单线程 FIFO 解释器 + C runtime/LLVM runner+trampoline | lambda-dev / task-9 completed | 单线程协作式第一版，不是并行 M:N/Send-Sync；`TaskGroup`/取消级联、async 方法、async lambda、`Array[Future[T],N]` 是后续 gap；旧 worker-pool 原型不得再当完成；executor 仍新增 C runtime 债务 |
 | 迭代器/生成器/推导式 | 可复用迭代器协议、for-in 消费迭代器、惰性 yield/生成器、推导式 | 集成验证，`f3466f7`/`c97dc3f`：结构协议 + `for x in expr`（数组/`str`/struct 迭代器/`iter()`）+ `std.iter`，节点 56；正负例 | task-11 completed | 无 `yield` 协程、推导式、`with`、泛型适配器；自定义 `next()`/`iter()` 协议未在泛型体内系统测试；字符串迭代仍是字节 |
-| FFI 安全边界 | 能力化/显式 unsafe 边界、类型/ABI 校验、C 依赖最小化 | 部分/未分配 | task-13 pending | `extern c` 仍较裸；无 capability 模型、结构体/字符串函数边界限制；需补审计与实现 |
-| 异常/错误模型与诊断 | 通用错误模型、来源/链、错误信息位置/恢复 | 部分：Option/Result + `?`；异步分支有 typed Error 切片（未合并） | task-3/9 部分 | 无统一错误来源/链；stdlib 仍大量 bool/空串失败；panic 与 Result 未统一 |
-| 标准库成熟度 | 泛型集合、IO/Reader/Writer、格式化、网络/DNS/TLS、时间、路径、解析/序列化、并发 | 部分：字节/编码/同步/迭代器等切片；泛型 Box/Pair/Order 值容器 | task-7/10/11 后无全面 owner | 泛型可增长容器/哈希/IO/JSON/HTTP/TLS/时区/日志/测试框架/随机/哈希/压缩等大量缺口（见 STD_AUDIT） |
+| FFI 安全边界 | 能力化/显式 unsafe 边界、类型/ABI 校验、C 依赖最小化 | 进行中（未合并）：`team/ffi` stage A/B 已提交 `ffc47e9`/`035a9e2`，实现 `unsafe extern c def`、`unsafe def`/`unsafe { }` 与检查器调用门禁、stdlib/LLVM shim 迁移、10 个 unsafe 正负例；full suite 在暂停前 198 行全 ok、未完成 | iterator-dev / task-13 in_progress | 无 capability 值/句柄生命周期、无模块级策略、补丁未合 main；`run_command`/shell 内建未门禁；ABI 仍仅标量+str；mem 安全封装仍裸地址 |
+| 异常/错误模型与诊断 | 通用错误模型、来源/链、错误信息位置/恢复 | 部分：Option/Result + `?`；异步分支已合并 typed `Error`/`fail`（`recover`/`then` 的 on_err 可读 kind/line/message） | task-3/9 部分 | 无统一错误来源/链；stdlib 仍大量 bool/空串失败；panic 与 Result 未统一 |
+| 标准库成熟度 | 泛型集合、IO/Reader/Writer、格式化、网络/DNS/TLS、时间、路径、解析/序列化、并发 | 部分：字节/编码/同步/迭代器/文本/泛型 Display/类型化内存流切片已合并；泛型 Box/Pair/Order 值容器 | task-7/10/11/14 后无全面 owner | 尚无 owned growable String、泛型可增长集合/哈希、文件句柄/缓冲流、JSON/HTTP/TLS/时区/日志/测试框架/随机/压缩等大量缺口（见 STD_AUDIT、TEXT_FMT_IO） |
 | 顶层语法补全 | 装饰器/上下文管理器、格式化说明符、异常处理糖、模块化包/重新导出等 Python 风格便利 | 未分配 | task-15 pending | 需以 Python 参考逐项建 conformance；不得只做关键字 |
 | 内存安全/所有权后运行时 | 安全分配对象生命周期、越界/释放检查、并发安全、无泄漏 | 部分：ownership 前端规则 + O2 后 14 个安全/边界测试（`team/perf`）；仍有裸 `mem`/Buffer 别名 | ownership task-5 + perf task-16 completed | 当前 `mem`/Buffer 裸地址可别名；解释器路径缺 Buffer；ownership 不覆盖全部借用/生命周期；需与 runtime、Send/Sync 协同 |
 
@@ -36,30 +36,31 @@ captures）。本表按 Python 语言参考/PEP（async/await、数据模型、�
   task-3 types（`ce38dd4`/`224bf47`）、task-4 patterns（`c797b5e`/`5a79392`）、
   task-5 ownership（`e4d8e33`/`84e0e00` + `5fa1d06`）、task-6 concurrency
   （`3001a3b`/`ccfe2d1`）、task-7 stdlib（`08c212c`/`7146379`）、task-8 runtime
-  切片（`b1bd3e6`/`6697b62`）、task-10 generics（`98d7e52`/`6c25fd6`）、
-  task-11 iterators（`c97dc3f`/`f3466f7`）、task-16 perf（`113b06d`/`55e3f3a`）。
-- **进行中**：task-9 async（lambda-dev，worktree `team/async`，未合并）；
-  task-17 完整自举收口（runtime-dev；12 个 `vela_llvm_*` + 29 个 raw `vela_*`
-  仍待迁）。
-- **待认领**：task-13 FFI 安全边界、task-14 字符串/格式化/IO、
-  task-15 内建清理/错误诊断统一/语法补全 backlog。
+  切片（`b1bd3e6`/`6697b62`）、task-9 async（`f61a72a`/`77edfe5`；typed Promise/await/block_on + closure parity）、task-10 generics
+  （`98d7e52`/`6c25fd6`）、task-11 iterators（`c97dc3f`/`f3466f7`）、task-16 perf
+  （`113b06d`/`55e3f3a`）、task-14 text/fmt/IO（`9416b3e`/`ff93491`）、
+  task-17 原生 seed 切片（`e8c1c54`/`be771ce` + `e6d4748` 重生成，C seed 已删但运行时/工具链债仍在）。
+- **进行中**：task-13 FFI 安全边界（`team/ffi`，未合 main）；task-17 完整自举收口
+  （仍剩 12 个 `vela_llvm_*` + 33 raw `vela_*`，不是完整自举）。
+- **待认领**：task-15 内建清理/错误诊断统一/语法补全 backlog。
 
 ## 从既有审计补记、尚未开始的 backlog（不冒充在开发）
 
-- **task-13**（pending）：FFI 安全边界与跨平台 OS/ABI 抽象；独立 unsafe/能力边界、
-  类型化句柄/生命周期/资源契约，不再让 `extern c` 与 shell 泄漏成普通 API。
-- **task-14**（pending）：字符串/格式化/IO 完整层：owned UTF-8 `String` 与 bytes、
-  f-string 的 `Display`/格式说明符、builder/rope、泛型 `Reader`/`Writer` 与 Result
-  错误；替换现有固定槽 split/join 和仅编译 Buffer。
+- **task-13**（in_progress，iterator-dev）：FFI 安全边界与跨平台 OS/ABI 抽象；
+  `team/ffi` 进行中，见上表；尚未合并/验收。
+- **task-14**（completed）：已交付 `std.text`/`std.fmt`/`std.io` 切片；owned
+  growable String/builder、f-string Display 迁移、真实文件句柄/缓冲流仍是缺口。
 - **task-15**（pending）：内建函数表清理/错误与诊断统一/语法补全 backlog：
   内建迁到类型化 stdlib，`defer`/`errdefer` 围绕 Result 重整，并补齐
   default/keyword/varargs/splat、推导式/装饰器/上下文管理器、字面量/运算符/切片
   表面和 typed parallel-for/结构化迭代。
-- **task-17**（type-dev，in_progress，不等于完成）：移除其余 C runtime
-  语义 helper、bootstrap C 种子与 PowerShell/LLVM 工具链依赖。2026-12-26 切片
-  已移除 1.93MB 生成 C 编译器 seed 与 old-emitter→C 引导路径（改为 LLVM 构建的
-  原生种子 `vela-seed.exe.gz` 解压引导，见 RUNTIME_SELFHOST）；仍剩 12+29 个 C
+- **task-17**（in_progress，不等于完成）：移除其余 C runtime 语义 helper、
+  bootstrap 种子与 PowerShell/LLVM 工具链依赖。2026-12-26 切片已移除
+  1.93MB 生成 C 编译器 seed 与 old-emitter→C 引导路径（改为 LLVM 构建的原生
+  种子 `vela-seed.exe.gz` 解压引导，见 RUNTIME_SELFHOST）；仍剩 12+29 个 C
   导出、C runtime/shim 语义、预编译种子最小化与 PowerShell/LLVM/MSVC 工具链。
+  async 切片新增 13 个 Promise executor C 导出，并保留头文件中无调用者的旧
+  future/args/dispatch 静态 helper，属于诚实记录中的后续清理债务。
 
 当前 agent slot 已不再被早期 8 个任务占满；按依赖与明确验收顺序继续认领，
 不因用户举例才补。

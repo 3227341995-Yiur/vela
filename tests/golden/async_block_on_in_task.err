@@ -1,0 +1,2 @@
+vela: type error: `block_on` cannot be used inside an `async def`: it is the explicit synchronous boundary outside async tasks; await inside the task or return the Future to the caller
+  at tests/cases/core/check_cases/async_block_on_in_task.vel:9

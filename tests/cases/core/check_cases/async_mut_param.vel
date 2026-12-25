@@ -1,0 +1,9 @@
+# Refuse: an `async def` parameter is captured by value when its task starts, so
+# `mut` has no caller to write back to.  The checker names the parameter rule.
+async def scale(mut x: float) -> int {
+    return 1
+}
+
+async def main() -> None {
+    print(await scale(1.5))
+}

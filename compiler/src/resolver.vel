@@ -161,6 +161,15 @@ def builtin_id(h: int) -> int {
     if s == "Option.None" { return B_OPTION_NONE() }
     if s == "Result.Ok" { return B_RESULT_OK() }
     if s == "Result.Err" { return B_RESULT_ERR() }
+    if s == "then" { return B_THEN() }
+    if s == "map" { return B_MAP() }
+    if s == "flat_map" { return B_FLAT_MAP() }
+    if s == "recover" { return B_RECOVER() }
+    if s == "block_on" { return B_BLOCK_ON() }
+    if s == "fail" { return B_FAIL() }
+    if s == "error_kind" { return B_ERROR_KIND() }
+    if s == "error_line" { return B_ERROR_LINE() }
+    if s == "error_message" { return B_ERROR_MESSAGE() }
     return 0
 }
 
@@ -179,7 +188,10 @@ def builtin_arity(b: int) -> int {
     if b == B_MAX_FLT() { return 2 }
     if b == B_BYTES_AT() { return 2 }
     if b == B_ADDR() { return 2 }
-    if b == B_FUTURE_START() { return 2 }
+    if b == B_THEN() { return 3 }
+    if b == B_MAP() { return 2 }
+    if b == B_FLAT_MAP() { return 2 }
+    if b == B_RECOVER() { return 2 }
     if b == B_SUBSTR() { return 3 }
     if b == B_WRITE_TEXT() { return 2 }
     if b == B_CONCAT() { return 2 }
@@ -299,6 +311,13 @@ def type_kind(ty: Array[int, 1048576], t: int, mem: Array[int, 3741696],
     if ty_is_fn(ty, t) {
         return K_FN()
     }
+    base0: str = interned(ty_base(ty, t))
+    if base0 == "Future" {
+        return K_FUTURE()
+    }
+    if base0 == "Error" {
+        return K_ERROR()
+    }
     e: int = ty_elem(ty, t)
     if e >= 0 {
         ek: int = type_kind(ty, e, mem, vm)
@@ -374,6 +393,12 @@ def type_packed(ty: Array[int, 1048576], t: int,
         # `declare_local` and `param_packed` put in a binding -- not `ty_len`,
         # which for a signature is its parameter count
         return pack_kind(K_FN(), t)
+    }
+    if k == K_FUTURE() {
+        return pack_kind(K_FUTURE(), ty_elem(ty, t))
+    }
+    if k == K_ERROR() {
+        return pack_kind(K_ERROR(), 0)
     }
     if k == K_ST() {
         return pack_kind(K_ST(), struct_of_type(ty, t, mem, vm))
@@ -1232,6 +1257,12 @@ def declare_local(nd: Array[int, 1310720], ty: Array[int, 1048576],
         # the parameter and result types, and that is the one number that reaches
         # all three
         ck = pack_kind(K_FN(), t)
+    }
+    if kind == K_FUTURE() {
+        ck = pack_kind(K_FUTURE(), ty_elem(ty, t))
+    }
+    if kind == K_ERROR() {
+        ck = pack_kind(K_ERROR(), 0)
     }
     sc_push(mem, vm, name, SYM_LOCAL(), slot, ck, sid)
     nt_put(mem, decl, NT_LIT(), ck)
