@@ -1,8 +1,9 @@
 # Vela 特性缺口矩阵（持续更新）
 
-状态基线：集成后的 main `e6d4748`（含 async、strings/text/IO、原生 seed 自举链），
-构建成功，LLVM IR fixpoint 43,341,352 bytes identical；完整测试 430 passed / 0 failed
-（430 checks，816 captures）。本表按 Python 语言参考/PEP（async/await、数据模型、迭代/生成器、
+状态基线：`team/async` task-18 集成分支（基于 main `e6d4748`；源提交 `9c7e58c`，待 lead
+合入 main），构建成功，LLVM IR fixpoint 45,033,108 bytes identical；完整测试
+434 passed / 0 failed（434 checks，824 captures，含 `selfhost_fixpoint`）。本表按
+Python 语言参考/PEP（async/await、数据模型、迭代/生成器、
 模式匹配、typing 与错误传播）、Rust Reference/async book（泛型、traits、
 所有权/借用、Future）、Go/C 标准等权威规范的语义要求审计当前代码；
 **不是功能已完成声明**。
@@ -40,7 +41,7 @@
   （`98d7e52`/`6c25fd6`）、task-11 iterators（`c97dc3f`/`f3466f7`）、task-16 perf
   （`113b06d`/`55e3f3a`）、task-14 text/fmt/IO（`9416b3e`/`ff93491`）、
   task-17 原生 seed 切片（`e8c1c54`/`be771ce` + `e6d4748` 重生成，C seed 已删但运行时/工具链债仍在）、
-  task-18 async 下一阶段（`262a310` 协作取消/TaskGroup parity，`b08474c` C 导出精简/legacy helper 清理/docs，最终 seed+digests 提交）。
+  task-18 async 下一阶段（`262a310` 协作取消/TaskGroup parity，`b08474c` C 导出精简/legacy helper 清理/docs，`9c7e58c` 最终 native seed+digests；待 lead 合入 main）。
 - **进行中**：task-13 FFI 安全边界（`team/ffi`，未合 main）；task-17 完整自举收口
   （仍剩 12 个 `vela_llvm_*` + 33 raw `vela_*`，不是完整自举）。
 - **待认领**：task-15 内建清理/错误诊断统一/语法补全 backlog。
