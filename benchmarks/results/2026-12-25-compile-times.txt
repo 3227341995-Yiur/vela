@@ -1,0 +1,7 @@
+﻿compile-time protocol: each compiler invoked as <compiler> build <src> with VELA_LLD=C:\Users\Administrator\Downloads\llvm\clang+llvm-23.1.1-x86_64-pc-windows-msvc\bin\lld-link.exe; milliseconds wall-clock around the process (PowerShell Stopwatch); alternating baseline/optimized each round; cwd=C:\Users\Administrator\Downloads\vela-team-perf
+build benchmarks\sieve.vel: baseline_ms=[3233, 3021, 2929, 3051, 3085] optimized_ms=[3001, 2888, 2948, 2983, 3092]
+build benchmarks\matmul_serial.vel: baseline_ms=[3243, 2916, 3034, 3196, 2957] optimized_ms=[3152, 3013, 2816, 3124, 2857]
+build benchmarks\run_bench.vel: baseline_ms=[3309, 2895, 2855] optimized_ms=[3461, 3158, 3168]
+baseline compiler: C:\Users\Administrator\Downloads\vela-perf-baseline\build\vela.exe sha256 4160e052710a3b6bddafa4e17215ce8abc0c442ef96092fa4f1583a4c223a9d5 (commit 691819c)
+optimized compiler: C:\Users\Administrator\Downloads\vela-team-perf\build\vela.exe sha256 4a003a7b73eb54f84036b532e14c0cdebc23889024760f601ee94148cb0c5ce9 (merged head c373a46, compiler sources = 9aa8c8c + digest commit)
+note: runs were made while other team worktrees were possibly building/running suites; treat differences below ~10% as noise. Each number is one process wall-clock sample including LLVM codegen/report and lld-link.
