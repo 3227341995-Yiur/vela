@@ -37,7 +37,8 @@ library/std/src/         standard-library packages, one directory per module:
 examples/                runnable examples; never nested inside the library
 benchmarks/             runtime benchmark sources, C++ twins, harness
 tests/                   manifest, Vela test runner, cases/, golden/
-tools/                   build, LLVM fetch, source linker, shim generator, repo checks
+tools/                   build, LLVM fetch, source linker, shim generator, repo checks;
+                         vela-pkg.vel: package manager / CLI front end
 docs/                    architecture, redesign, roadmap
 build/                   generated output (ignored)
 ```
@@ -52,6 +53,19 @@ build/                   generated output (ignored)
   flow, so passes remove only what they can prove redundant.
 - `build` is the only native build command. `emit-llvm` exists only as an
   inspection/debugging command.
+
+## Packages and workspaces
+
+`build/vela-pkg.exe` (from `tools/vela-pkg.vel`) owns the strict line-oriented
+`vela.pkg` manifest, virtual workspaces, path dependencies, the canonical
+`vela.lock`, target discovery (`tests/`, `examples/`), `vela new`, and the
+package commands `new/manifest/lock/check/build/run/test`. `build/vela.exe`
+delegates those commands to it. The compiler does not parse manifests: the
+package tool passes a tab-separated package context with `--pkg-context`, and
+`compiler/src/pkgctx.vel` uses it only for package-qualified imports and the
+workspace `stdlib/` overlay. Plain `.vel` arguments keep the original
+single-file compiler commands and their interpreter/native behaviour. Details,
+predecessor comparison and gaps: [PACKAGES.zh-CN.md](PACKAGES.zh-CN.md).
 
 `generics.vel` runs before the resolver: it expands generic `def`/`struct`
 templates at explicit type arguments, validates `trait`/`impl` constraints, and

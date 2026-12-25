@@ -252,6 +252,20 @@ if ($RegenerateSeed) {
     Say "[ ok ] regenerated native bootstrap seed ($((Get-Item -LiteralPath $seedPkg).Length) bytes)"
 }
 
+# Package manager / CLI front end for manifests, workspaces and lockfiles. It
+# is a separate Vela program (tools/vela-pkg.vel) built with the promoted
+# compiler; it resolves packages and drives the compiler per target with an
+# explicit package context, keeping manifest semantics out of the compiler.
+$pkgToolSrcExe = Join-Path $root 'tools\vela-pkg.exe'
+$pkgToolExe = Join-Path $buildDir 'vela-pkg.exe'
+Remove-Item -LiteralPath $pkgToolSrcExe -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $pkgToolExe -Force -ErrorAction SilentlyContinue
+$code = Invoke-Tool 'build package tool' $seedExe @('build', 'tools\vela-pkg.vel')
+if ($code -ne 0 -or -not (Test-Path -LiteralPath $pkgToolSrcExe)) {
+    Fail 'could not build tools/vela-pkg.vel.'
+}
+Move-Item -LiteralPath $pkgToolSrcExe -Destination $pkgToolExe -Force
+
 # Standalone lexer is a useful small frontend binary; build it with the promoted compiler.
 $lexerSource = Join-Path $root 'compiler\src\lexer.vel'
 $code = Invoke-Tool 'build standalone lexer' $seedExe @('build', $lexerSource)

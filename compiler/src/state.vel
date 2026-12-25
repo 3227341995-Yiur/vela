@@ -187,6 +187,9 @@ def SCOPE_MAX() -> int { return 62000 }         # entries of stride 4
 #   MEM_LDECL  count, then (name handle, file index) pairs -- duplicate detection
 #   MEM_LSTK   depth, then the interned paths currently being loaded -- cycles
 def MEM_SRCS() -> int { return 1300000 }
+# Set by the driver for `check --lib-root`: the root module is a package
+# library, so it has no `main` and `ck_module` skips the entry-point check.
+def MEM_LIBROOT() -> int { return 1450000 }
 def MEM_LDECL() -> int { return 1310000 }
 def MEM_LSTK() -> int { return 1320000 }
 def MEM_LPUB() -> int { return 1330000 }

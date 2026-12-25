@@ -4735,7 +4735,9 @@ def ck_module(nd: Array[int, 1310720], ty: Array[int, 1048576],
     # on a future's payload (`await`, `block_on`) is judged here, with `ty` in
     # hand, and the packed result is filed on the call node for both executors.
     ck_async_module(nd, ty, mem, path, vm)
-    ck_check_main(nd, ty, mem, path, vm)
+    if mem[MEM_LIBROOT()] == 0 {
+        ck_check_main(nd, ty, mem, path, vm)
+    }
 }
 
 # ------------------------------------------------------- typed async checks
