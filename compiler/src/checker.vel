@@ -2397,6 +2397,25 @@ def ck_stmt(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         vm.scn = m2
         return
     }
+    if k == 47 {
+        # `for x in expr`: the resolver already decided the element type from the
+        # iterator protocol and wrote it into the node (`NT_LIT`/`NT_ROW`); the
+        # checker binds the loop variable to that type and checks the body.
+        ck_expr(nd, mem, path, vm, nd[s * 10 + 2])
+        name: int = nd[s * 10 + 1]
+        mut lmark: int = vm.scn
+        if ck_seen(mem, vm, name, lmark) {
+            ck_type(path, nd_line(nd, s),
+                    ck_quoted("'", name,
+                              "' is already declared in this scope"))
+        }
+        m2: int = vm.scn
+        ck_push(mem, vm, name, nt_get(mem, s, NT_LIT()), False,
+                nt_get(mem, s, NT_ROW()))
+        ck_block(nd, mem, path, vm, nd[s * 10 + 3])
+        vm.scn = m2
+        return
+    }
     if k == 37 {
         ck_match(nd, mem, path, vm, s)
         return

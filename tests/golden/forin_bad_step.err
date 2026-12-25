@@ -1,0 +1,2 @@
+vela: type error: this value is not iterable: `for x in expr` needs an array, a `str`, a struct with a `next` method returning a two-variant step enum, or a struct with `iter()` returning one
+  at tests/cases/core/forin_bad_step.vel:23

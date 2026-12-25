@@ -1,0 +1,12 @@
+# Refuse-case.  A struct with neither `next` nor `iter()` is not iterable: the
+# protocol is structural, and a plain data struct does not accidentally satisfy
+# it.
+struct Plain {
+    n: int
+}
+
+def main() -> None {
+    for x in Plain(1) {
+        print(x)
+    }
+}

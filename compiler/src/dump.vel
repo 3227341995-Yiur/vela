@@ -500,6 +500,15 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 262144],
         d_body(src, nd, ty, flt, nd[n * 10 + 8], depth + 1)
         return
     }
+    if k == 47 {
+        d_indent(depth)
+        emit_str("forin var=")
+        d_name(nd, n)
+        emit_nl()
+        d_node(src, nd, ty, flt, nd[n * 10 + 2], depth + 1)
+        d_body(src, nd, ty, flt, nd[n * 10 + 3], depth + 1)
+        return
+    }
     if k == 13 {
         d_indent(depth)
         emit_str("break")
