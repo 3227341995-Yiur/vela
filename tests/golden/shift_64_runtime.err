@@ -1,0 +1,2 @@
+vela: panic: shift count out of range 0..63
+  at tests/cases/core/safety/shift_64_runtime.vel:5

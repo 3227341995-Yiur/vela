@@ -1,0 +1,2 @@
+vela: panic: integer overflow (negation)
+  at tests/cases/core/safety/abs_min_runtime.vel:4

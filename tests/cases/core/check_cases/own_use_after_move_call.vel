@@ -1,0 +1,10 @@
+# Refuse-case.  A moved binding may not be passed to a function either.
+def total(xs: Array[int, 3]) -> int {
+    return xs[0]
+}
+
+def main() -> None {
+    mut a: Array[int, 3] = [1, 2, 3]
+    mut b: Array[int, 3] = a
+    print(total(a))
+}

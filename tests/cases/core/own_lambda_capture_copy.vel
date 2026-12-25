@@ -1,0 +1,15 @@
+# A Copy capture is a copy: a later write to the original is not visible
+# through the closure, and the source stays live.
+#
+# Expected stdout, byte for byte:
+#     7 9
+struct Box {
+    pub n: int
+}
+
+def main() -> None {
+    mut b: Box = Box(7)
+    f: () -> int = lambda() -> int: b.n
+    b.n = 9
+    print(f(), b.n)
+}

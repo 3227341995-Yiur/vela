@@ -1,0 +1,22 @@
+# A function argument is a borrow, not a move: a shared borrow may be repeated,
+# and a `mut` borrow ends when the call returns.
+#
+# Expected stdout, byte for byte:
+#     2 3
+#     9
+#     9
+def sum2(xs: Array[int, 3], ys: Array[int, 3]) -> int {
+    return xs[0] + ys[0]
+}
+
+def bump(mut xs: Array[int, 3]) -> None {
+    xs[0] = 9
+}
+
+def main() -> None {
+    mut a: Array[int, 3] = [1, 2, 3]
+    print(sum2(a, a), len(a))
+    bump(a)
+    print(a[0])
+    print(a[0])
+}

@@ -103,13 +103,13 @@ pub struct TakeSpan {
         if self.left <= 0 {
             return TakeDone
         }
-        # The inner iterator is stepped through a local and written back: in the
-        # current main (before the ownership slice lands) the interpreter does not
-        # advance a `mut self` receiver that is a struct field (`o.inner.bump()`
-        # leaves the field alone there, while the compiled program mutates it), and
-        # this module must mean the same thing on both paths.  A local copy and a
-        # whole-struct store are the shape both agree on -- and it stays correct
-        # once the interpreter advances the field in place.
+        # The inner iterator is stepped through a local and written back: before the
+        # ownership slice (main 84e0e00) the interpreter did not advance a `mut self`
+        # receiver that is a struct field (`o.inner.bump()` left the field alone
+        # there, while the compiled program mutated it), and this module must mean
+        # the same thing on both paths.  A local copy and a whole-struct store are
+        # the shape both agree on, and it stays correct now that the interpreter
+        # advances the field in place (ownership's place_cell).
         mut inner: Span = self.inner
         mut step: SpanStep = inner.next()
         self.inner = inner

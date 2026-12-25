@@ -2813,6 +2813,25 @@ def ll_array_decl(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     if n <= 0 {
         trap(path, line, "this array declaration has no declared length")
     }
+    v: int = nd[s * 10 + 2]
+    if v > 0 {
+        if nd_kind(nd, v) != 33 {
+            # A move: the initialiser is another array value.  An array binding's
+            # slot holds the pointer to its storage, so the move is a load of the
+            # source's pointer and a store into this binding's slot; no new
+            # storage is allocated.  The checker has already marked the source
+            # moved, so the two bindings never both name the storage.
+            if nd_kind(nd, v) == 25 {
+                if nt_get(mem, v, NT_SYM()) == SYM_LOCAL() {
+                    srcp: int = ll_array_ptr(lg, nd, mem, slots, slotkind, path, v)
+                    ll_ckst(lg, "storing a moved array's address",
+                            vshim_build_store(lg.m, srcp, h))
+                    return
+                }
+            }
+            trap(path, line, "an array declaration needs an array literal")
+        }
+    }
     ek: int = elem_kind_of(unpack_kind(kp))
     # `Array[S, N]`: the element's struct row is on the declaration node's type row, and
     # the byte count is `n * sizeof`, which a GEP's scaled index *is* -- so `ll_esize_of`
@@ -2840,7 +2859,6 @@ def ll_array_decl(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                            vshim_const_i64(lg.m, n * esz)))
     }
     ll_ckst(lg, "storing an array's address", vshim_build_store(lg.m, p, h))
-    v: int = nd[s * 10 + 2]
     if v <= 0 {
         return
     }
@@ -6198,6 +6216,22 @@ def ll_assign(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
         ll_ckst(lg, "copying a str", vshim_build_store(lg.m, sv, h))
         return
     }
+    if is_array(k) {
+        # `a = b`: an array binding's slot holds the pointer to its storage, so
+        # assigning one array to another is a load of the source's pointer and a
+        # store into the destination's slot.  The checker only allows this when
+        # the destination is moved (a re-initialisation), so the two bindings
+        # never both name the storage.
+        if nd_kind(nd, v) == 25 {
+            if nt_get(mem, v, NT_SYM()) == SYM_LOCAL() {
+                srcp: int = ll_array_ptr(lg, nd, mem, slots, slotkind, path, v)
+                ll_ckst(lg, "storing an array's address",
+                        vshim_build_store(lg.m, srcp, h))
+                return
+            }
+        }
+        trap(path, line, "an array assignment needs another array name")
+    }
     val: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
                        lit, fns, v)
     ll_ckst(lg, "storing into a local",
@@ -6846,7 +6880,13 @@ def ll_forin(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     sth: int = ll_slot_for(lg, slots, slotkind, sslot, K_ENUM(), path, line)
     row: int = iter_step_row(ty, mem, vm, sid)
     et2: int = ll_enum_ty(lg, mem, vm, lit, row, path, line)
-    imi: int = iter_iter_of(mem, vm, sid)
+    # `sid` is the *iterator* struct (for a Pair that is PairIter), so the `iter`
+    # method has to be looked up on the iterable's own struct id -- the one the
+    # iterable's packed kind carries.  `iter_sid_of` already decided the type
+    # (`next` first, else `iter()`'s result); this is the same precedence the
+    # interpreter uses at run time.
+    own: int = unpack_len(pk)
+    imi: int = iter_iter_of(mem, vm, own)
     if imi >= 0 {
         mf: int = met_get(mem, imi, MET_FN())
         mut iargs: Array[int, 16]
@@ -7481,6 +7521,16 @@ def ll_build(nd: Array[int, 1310720], ty: Array[int, 262144],
     return lg
 }
 
+# Run LLVM's standard release (`default<O2>`) pipeline over the module the
+# emitter just built.  The emitter writes direct IR: every local is an alloca,
+# every source operator is its own instruction, and every check is explicit
+# control flow.  Optimising here removes the alloca traffic, constant range
+# tests and dead panic paths while keeping every check that can still fail;
+# without it every native program runs the unoptimised translation.
+def ll_optimize(lg: LG) -> None {
+    ll_ckst(lg, "optimising the module with LLVM -O2", vshim_optimize_module(lg.m))
+}
+
 # `vm.exe emit-llvm FILE` -- the module's IR text on stdout, exactly the way
 # `emit-c` prints C on stdout (and for the same use: reading and diffing what
 # the back end built).  Nothing is written beside the source.
@@ -7488,6 +7538,7 @@ def ll_emit_ir(nd: Array[int, 1310720], ty: Array[int, 262144],
                flt: Array[float, 262144], src: str, path: str,
                mut mem: Array[int, 3741696], mut vm: VM) -> None {
     lg: LG = ll_build(nd, ty, flt, src, path, mem, vm)
+    ll_optimize(lg)
     ll_ckst(lg, "verifying the module", vshim_verify(lg.m))
     if vshim_module_ir_buf(lg.m) != 0 {
         ll_fail(lg, "reading the module back as IR text")
@@ -7516,5 +7567,6 @@ def ll_emit_object(nd: Array[int, 1310720], ty: Array[int, 262144],
     if not ll_buf(objpath) {
         ll_fail(lg, "the object's path")
     }
+    ll_optimize(lg)
     ll_ckst(lg, "writing the object file", vshim_emit_object_buf(lg.m))
 }

@@ -1,0 +1,22 @@
+# Refuse-case.  A move in one match arm is a move after the match: the arms'
+# states are united (the arm that does not move still leaves the binding moved
+# on the other path).
+enum Shape {
+    Dot
+    Sized(w: int)
+}
+
+def main() -> None {
+    mut a: Array[int, 2] = [1, 2]
+    mut s: Shape = Sized(3)
+    match s {
+        Sized(w) {
+            mut b: Array[int, 2] = a
+            print(w, b[0])
+        }
+        Dot {
+            pass
+        }
+    }
+    print(a[0])
+}

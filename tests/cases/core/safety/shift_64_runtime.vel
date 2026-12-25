@@ -1,0 +1,6 @@
+# Shift guard: a runtime count above 63 is refused on the right-shift path too.
+def main() -> None {
+    mut k: int = 64
+    mut a: int = 1024
+    print(a >> k)
+}

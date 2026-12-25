@@ -1,0 +1,6 @@
+# Refuse-case.  `a` is moved into `b`; reading `a` afterwards is a use after move.
+def main() -> None {
+    mut a: Array[int, 3] = [1, 2, 3]
+    mut b: Array[int, 3] = a
+    print(a[0])
+}
