@@ -823,6 +823,10 @@ static void vl_ll_set_str_slice(struct vl_LG*, int64_t, int64_t, int64_t);
 static void vl_ll_concat_into(struct vl_LG*, int64_t, int64_t, int64_t);
 static void vl_ll_substr_into(struct vl_LG*, int64_t, int64_t, int64_t, int64_t);
 static void vl_ll_int_text_into(struct vl_LG*, int64_t, int64_t);
+static void vl_ll_bool_text_into(struct vl_LG*, int64_t, int64_t);
+static int64_t vl_ll_const_text_value(struct vl_LG*, vela_str, int64_t, vela_str);
+static int64_t vl_ll_int_text_value(struct vl_LG*, int64_t);
+static void vl_ll_int_text_body(struct vl_LG*);
 static int64_t vl_ll_raw_byte_load(struct vl_LG*, int64_t, int64_t);
 static void vl_ll_raw_byte_store(struct vl_LG*, int64_t, int64_t, int64_t);
 static int64_t vl_ll_unesc_hexval(struct vl_LG*, int64_t);
@@ -15513,10 +15517,10 @@ static bool vl_ll_buf(vela_str vl_s) {
     }
     int64_t vl_i = 0LL;
     while ((vl_i < (((int64_t)vl_s.len)))) {
-        if ((vshim_buf_byte((vela_bytes_at(vl_s, vl_i, "build\\compiler.vel", 14959))) != 0LL)) {
+        if ((vshim_buf_byte((vela_bytes_at(vl_s, vl_i, "build\\compiler.vel", 14960))) != 0LL)) {
             return false;
         }
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 14962);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 14963);
     }
     return true;
 }
@@ -15530,13 +15534,13 @@ static vela_str vl_ll_cstr(vela_str vl_s) {
 
 static void vl_ll_err_byte(struct vl_LG vl_lg, int64_t vl_b) {
 {
-    (void)((vela_warn_str((vela_substr(vl_lg.f_tbl, vl_b, vela_add_range((vl_b), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 14979))))));
+    (void)((vela_warn_str((vela_substr(vl_lg.f_tbl, vl_b, vela_add_range((vl_b), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 14980))))));
 }
 }
 
 static void vl_ll_out_byte(struct vl_LG vl_lg, int64_t vl_b) {
 {
-    (void)((vela_emit_str((vela_substr(vl_lg.f_tbl, vl_b, vela_add_range((vl_b), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 14983))))));
+    (void)((vela_emit_str((vela_substr(vl_lg.f_tbl, vl_b, vela_add_range((vl_b), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 14984))))));
 }
 }
 
@@ -15554,7 +15558,7 @@ static void vl_ll_fail(struct vl_LG vl_lg, vela_str vl_what) {
                 break;
             }
             (void)(vl_ll_err_byte(vl_lg, vl_b));
-            vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15002);
+            vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15003);
         }
     } else {
         (void)((vela_warn_str(vela_str_lit("(the shim recorded no message)", 30))));
@@ -15595,7 +15599,7 @@ static int64_t vl_LL_STY_MAX(void) {
 
 static int64_t vl_ll_sty_slot(int64_t vl_sid) {
 {
-    return vela_add_range((vl_LL_NODES()), (vl_sid), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15064);
+    return vela_add_range((vl_LL_NODES()), (vl_sid), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15065);
 }
 }
 
@@ -15606,28 +15610,28 @@ static int64_t vl_ll_sty_of(struct vl_LG* vl_lg, int64_t* vl_mem, struct vl_VM v
     }
     int64_t vl_s = vl_ll_sty_slot(vl_sid);
     int64_t vl_ix_51566;
-    if (((vela_bounds_check((vl_ix_51566 = vl_s), 132096, "build\\compiler.vel", 15075), vl_sty[vl_ix_51566]) != 0LL)) {
+    if (((vela_bounds_check((vl_ix_51566 = vl_s), 132096, "build\\compiler.vel", 15076), vl_sty[vl_ix_51566]) != 0LL)) {
         int64_t vl_ix_51572;
-        return (vela_bounds_check((vl_ix_51572 = vl_s), 132096, "build\\compiler.vel", 15076), vl_sty[vl_ix_51572]);
+        return (vela_bounds_check((vl_ix_51572 = vl_s), 132096, "build\\compiler.vel", 15077), vl_sty[vl_ix_51572]);
     }
-    if ((!vl_ll_buf((vela_concat((vela_str_lit("vl_", 3)), ((vela_interned(vl_stb_get(vl_mem, vl_sid, vl_STB_NAME()), "build\\compiler.vel", 15078)))))))) {
+    if ((!vl_ll_buf((vela_concat((vela_str_lit("vl_", 3)), ((vela_interned(vl_stb_get(vl_mem, vl_sid, vl_STB_NAME()), "build\\compiler.vel", 15079)))))))) {
         (void)(vl_ll_fail((*vl_lg), vela_str_lit("naming a struct type", 20)));
     }
     int64_t vl_t = vl_ll_ck((*vl_lg), vela_str_lit("an opaque struct type", 21), vshim_struct_type_opaque_buf(vl_lg->f_m));
     int64_t vl_ix_51610;
-    vela_bounds_check((vl_ix_51610 = vl_s), 132096, "build\\compiler.vel", 15082);
+    vela_bounds_check((vl_ix_51610 = vl_s), 132096, "build\\compiler.vel", 15083);
     vl_sty[vl_ix_51610] = vl_t;
     int64_t vl_n = vl_stb_get(vl_mem, vl_sid, vl_STB_NFIELD());
     int64_t vl_off = vl_stb_get(vl_mem, vl_sid, vl_STB_FOFF());
     int64_t vl_i = 0LL;
     while ((vl_i < vl_n)) {
-        int64_t vl_fk = vl_sfl_get(vl_mem, vela_add_range((vela_add_range((vl_off), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15087)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15087)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15087));
+        int64_t vl_fk = vl_sfl_get(vl_mem, vela_add_range((vela_add_range((vl_off), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15088)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15088)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15088));
         int64_t vl_ft = vl_ll_type_of_st(vl_lg, vl_mem, vl_vm, vl_sty, vl_path, vl_line, vl_unpack_kind(vl_fk), vl_unpack_len(vl_fk));
         if ((vl_ft == 0LL)) {
             (void)(vl_trap(vl_path, vl_line, vela_str_lit("a struct field's type has no IR spelling, so this struct has no IR layout", 73)));
         }
         (void)(vl_ll_ckst((*vl_lg), vela_str_lit("setting a struct field type", 27), vshim_struct_set_body(vl_lg->f_m, vl_t, vl_ft)));
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15102);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15103);
     }
     return vl_t;
 }
@@ -15639,12 +15643,12 @@ static int64_t vl_ll_find_field(int64_t* vl_mem, int64_t vl_sid, int64_t vl_name
     int64_t vl_off = vl_stb_get(vl_mem, vl_sid, vl_STB_FOFF());
     int64_t vl_i = 0LL;
     while ((vl_i < vl_n)) {
-        if ((vl_sfl_get(vl_mem, vela_add_range((vl_off), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15112)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15112)) == vl_name)) {
+        if ((vl_sfl_get(vl_mem, vela_add_range((vl_off), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15113)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15113)) == vl_name)) {
             return vl_i;
         }
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15115);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15116);
     }
-    return vela_neg_int(1LL, "build\\compiler.vel", 15117);
+    return vela_neg_int(1LL, "build\\compiler.vel", 15118);
 }
 }
 
@@ -15654,7 +15658,7 @@ static int64_t vl_ll_field_kind(int64_t* vl_mem, int64_t vl_sid, int64_t vl_name
     if ((vl_idx < 0LL)) {
         return vl_K_BAD();
     }
-    return vl_sfl_get(vl_mem, vela_add_range((vela_add_range((vl_stb_get(vl_mem, vl_sid, vl_STB_FOFF())), (vela_mul_range((vl_idx), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15125)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15125)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15125));
+    return vl_sfl_get(vl_mem, vela_add_range((vela_add_range((vl_stb_get(vl_mem, vl_sid, vl_STB_FOFF())), (vela_mul_range((vl_idx), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15126)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15126)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15126));
 }
 }
 
@@ -15713,10 +15717,10 @@ static int64_t vl_ll_field_cells(int64_t vl_k) {
         return 2LL;
     }
     if ((vl_k == vl_K_ST())) {
-        return vela_neg_int(1LL, "build\\compiler.vel", 15202);
+        return vela_neg_int(1LL, "build\\compiler.vel", 15203);
     }
     if ((vl_k == vl_K_ENUM())) {
-        return vela_neg_int(1LL, "build\\compiler.vel", 15203);
+        return vela_neg_int(1LL, "build\\compiler.vel", 15204);
     }
     if ((vl_k == vl_K_INT())) {
         return 1LL;
@@ -15733,7 +15737,7 @@ static int64_t vl_ll_field_cells(int64_t vl_k) {
     if ((vl_k == vl_K_BOOL())) {
         return 1LL;
     }
-    return vela_neg_int(1LL, "build\\compiler.vel", 15209);
+    return vela_neg_int(1LL, "build\\compiler.vel", 15210);
 }
 }
 
@@ -15750,8 +15754,8 @@ static int64_t vl_ll_payload_cells(int64_t* vl_mem, struct vl_VM vl_vm, int64_t 
         int64_t vl_total = 0LL;
         int64_t vl_i = 0LL;
         while ((vl_i < vl_n)) {
-            vl_total = vela_add_range(vl_total, vl_ll_payload_cells(vl_mem, vl_vm, vl_sfl_get(vl_mem, vela_add_range((vela_add_range((vl_off), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15228)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15228)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15228)), vl_path, vl_line), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15228);
-            vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15229);
+            vl_total = vela_add_range(vl_total, vl_ll_payload_cells(vl_mem, vl_vm, vl_sfl_get(vl_mem, vela_add_range((vela_add_range((vl_off), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15229)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15229)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15229)), vl_path, vl_line), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15229);
+            vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15230);
         }
         return vl_total;
     }
@@ -15761,7 +15765,7 @@ static int64_t vl_ll_payload_cells(int64_t* vl_mem, struct vl_VM vl_vm, int64_t 
         if ((vl_eid < 0LL)) {
             (void)(vl_trap(vl_path, vl_line, vela_str_lit("this enum payload has no enum row", 33)));
         }
-        return vela_add_range((1LL), (vl_ll_enum_cells(vl_mem, vl_vm, vl_eid, vl_path, vl_line)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15243);
+        return vela_add_range((1LL), (vl_ll_enum_cells(vl_mem, vl_vm, vl_eid, vl_path, vl_line)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15244);
     }
     int64_t vl_w = vl_ll_field_cells(vl_k);
     if ((vl_w < 0LL)) {
@@ -15778,8 +15782,8 @@ static int64_t vl_ll_variant_cells(int64_t* vl_mem, struct vl_VM vl_vm, int64_t 
     int64_t vl_n = 0LL;
     int64_t vl_f = 0LL;
     while ((vl_f < vl_nf)) {
-        vl_n = vela_add_range(vl_n, vl_ll_payload_cells(vl_mem, vl_vm, vl_vfl_get(vl_mem, vela_add_range((vela_add_range((vl_off), (vela_mul_range((vl_f), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15260)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15260)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15260)), vl_path, vl_line), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15260);
-        vl_f = vela_add_range(vl_f, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15262);
+        vl_n = vela_add_range(vl_n, vl_ll_payload_cells(vl_mem, vl_vm, vl_vfl_get(vl_mem, vela_add_range((vela_add_range((vl_off), (vela_mul_range((vl_f), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15261)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15261)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15261)), vl_path, vl_line), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15261);
+        vl_f = vela_add_range(vl_f, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15263);
     }
     return vl_n;
 }
@@ -15791,8 +15795,8 @@ static int64_t vl_ll_payload_cell_of(int64_t* vl_mem, struct vl_VM vl_vm, int64_
     int64_t vl_n = 0LL;
     int64_t vl_f = 0LL;
     while ((vl_f < vl_j)) {
-        vl_n = vela_add_range(vl_n, vl_ll_payload_cells(vl_mem, vl_vm, vl_vfl_get(vl_mem, vela_add_range((vela_add_range((vl_off), (vela_mul_range((vl_f), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15276)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15276)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15276)), vl_path, vl_line), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15276);
-        vl_f = vela_add_range(vl_f, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15278);
+        vl_n = vela_add_range(vl_n, vl_ll_payload_cells(vl_mem, vl_vm, vl_vfl_get(vl_mem, vela_add_range((vela_add_range((vl_off), (vela_mul_range((vl_f), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15277)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15277)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15277)), vl_path, vl_line), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15277);
+        vl_f = vela_add_range(vl_f, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15279);
     }
     return vl_n;
 }
@@ -15808,11 +15812,11 @@ static int64_t vl_ll_enum_cells(int64_t* vl_mem, struct vl_VM vl_vm, int64_t vl_
     int64_t vl_widest = 0LL;
     int64_t vl_i = 0LL;
     while ((vl_i < vl_nv)) {
-        int64_t vl_n = vl_ll_variant_cells(vl_mem, vl_vm, vela_add_range((vl_voff), (vl_i), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15293), vl_path, vl_line);
+        int64_t vl_n = vl_ll_variant_cells(vl_mem, vl_vm, vela_add_range((vl_voff), (vl_i), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15294), vl_path, vl_line);
         if ((vl_n > vl_widest)) {
             vl_widest = vl_n;
         }
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15297);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15298);
     }
     return vl_widest;
 }
@@ -15834,26 +15838,26 @@ static int64_t vl_ll_enum_ty(struct vl_LG* vl_lg, int64_t* vl_mem, struct vl_VM 
 {
     int64_t vl_s = vl_ll_sty_slot(vl_sid);
     int64_t vl_ix_52346;
-    if (((vela_bounds_check((vl_ix_52346 = vl_s), 132096, "build\\compiler.vel", 15317), vl_sty[vl_ix_52346]) != 0LL)) {
+    if (((vela_bounds_check((vl_ix_52346 = vl_s), 132096, "build\\compiler.vel", 15318), vl_sty[vl_ix_52346]) != 0LL)) {
         int64_t vl_ix_52352;
-        return (vela_bounds_check((vl_ix_52352 = vl_s), 132096, "build\\compiler.vel", 15318), vl_sty[vl_ix_52352]);
+        return (vela_bounds_check((vl_ix_52352 = vl_s), 132096, "build\\compiler.vel", 15319), vl_sty[vl_ix_52352]);
     }
     int64_t vl_eid = vl_enum_of_row(vl_mem, vl_vm, vl_sid);
     if ((vl_eid < 0LL)) {
         (void)(vl_trap(vl_path, vl_line, vela_str_lit("this enum has no layout row", 27)));
     }
-    if ((!vl_ll_buf((vela_concat((vela_str_lit("vl_", 3)), ((vela_interned(vl_stb_get(vl_mem, vl_sid, vl_STB_NAME()), "build\\compiler.vel", 15324)))))))) {
+    if ((!vl_ll_buf((vela_concat((vela_str_lit("vl_", 3)), ((vela_interned(vl_stb_get(vl_mem, vl_sid, vl_STB_NAME()), "build\\compiler.vel", 15325)))))))) {
         (void)(vl_ll_fail((*vl_lg), vela_str_lit("naming an enum type", 19)));
     }
     int64_t vl_t = vl_ll_ck((*vl_lg), vela_str_lit("an opaque enum type", 19), vshim_struct_type_opaque_buf(vl_lg->f_m));
     int64_t vl_ix_52407;
-    vela_bounds_check((vl_ix_52407 = vl_s), 132096, "build\\compiler.vel", 15328);
+    vela_bounds_check((vl_ix_52407 = vl_s), 132096, "build\\compiler.vel", 15329);
     vl_sty[vl_ix_52407] = vl_t;
-    int64_t vl_cells = vela_add_range((1LL), (vl_ll_enum_cells(vl_mem, vl_vm, vl_eid, vl_path, vl_line)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15329);
+    int64_t vl_cells = vela_add_range((1LL), (vl_ll_enum_cells(vl_mem, vl_vm, vl_eid, vl_path, vl_line)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15330);
     int64_t vl_i = 0LL;
     while ((vl_i < vl_cells)) {
         (void)(vl_ll_ckst((*vl_lg), vela_str_lit("setting an enum field type", 26), vshim_struct_set_body(vl_lg->f_m, vl_t, vl_lg->f_t_i64)));
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15334);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15335);
     }
     return vl_t;
 }
@@ -15892,7 +15896,7 @@ static int64_t vl_ll_type_of(struct vl_LG vl_lg, int64_t vl_k) {
 static int64_t vl_ll_field_addr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, int64_t* vl_mem, struct vl_VM vl_vm, int64_t* vl_slots, int64_t* vl_slotkind, int64_t* vl_lit, vela_str vl_path, int64_t vl_e, double* vl_flt, vela_str vl_src, int64_t* vl_fns) {
 {
     int64_t vl_ix_52534;
-    int64_t vl_base = (vela_bounds_check((vl_ix_52534 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15374)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15374)), 1310720, "build\\compiler.vel", 15374), vl_nd[vl_ix_52534]);
+    int64_t vl_base = (vela_bounds_check((vl_ix_52534 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15375)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15375)), 1310720, "build\\compiler.vel", 15375), vl_nd[vl_ix_52534]);
     if ((vl_nd_kind(vl_nd, vl_base) == 31LL)) {
         int64_t vl_bp1 = vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, vl_base);
         int64_t vl_sid1 = vl_unpack_len(vl_bp1);
@@ -15902,7 +15906,7 @@ static int64_t vl_ll_field_addr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl
         int64_t vl_st1 = vl_ll_sty_of(vl_lg, vl_mem, vl_vm, vl_lit, vl_sid1, vl_path, vl_nd_line(vl_nd, vl_e));
         int64_t vl_ea1 = vl_ll_index_addr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_base);
         int64_t vl_ix_52610;
-        int64_t vl_idx1 = vl_ll_find_field(vl_mem, vl_sid1, (vela_bounds_check((vl_ix_52610 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15388)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15388)), 1310720, "build\\compiler.vel", 15388), vl_nd[vl_ix_52610]));
+        int64_t vl_idx1 = vl_ll_find_field(vl_mem, vl_sid1, (vela_bounds_check((vl_ix_52610 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15389)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15389)), 1310720, "build\\compiler.vel", 15389), vl_nd[vl_ix_52610]));
         if ((vl_idx1 < 0LL)) {
             (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("this struct has no field of that name", 37)));
         }
@@ -15917,7 +15921,7 @@ static int64_t vl_ll_field_addr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl
         int64_t vl_st0 = vl_ll_sty_of(vl_lg, vl_mem, vl_vm, vl_lit, vl_sid0, vl_path, vl_nd_line(vl_nd, vl_e));
         int64_t vl_h0 = vl_ll_field_addr(vl_lg, vl_nd, vl_ty, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_path, vl_base, vl_flt, vl_src, vl_fns);
         int64_t vl_ix_52715;
-        int64_t vl_name0 = (vela_bounds_check((vl_ix_52715 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15409)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15409)), 1310720, "build\\compiler.vel", 15409), vl_nd[vl_ix_52715]);
+        int64_t vl_name0 = (vela_bounds_check((vl_ix_52715 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15410)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15410)), 1310720, "build\\compiler.vel", 15410), vl_nd[vl_ix_52715]);
         int64_t vl_idx0 = vl_ll_find_field(vl_mem, vl_sid0, vl_name0);
         if ((vl_idx0 < 0LL)) {
             (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("this struct has no field of that name", 37)));
@@ -15933,7 +15937,7 @@ static int64_t vl_ll_field_addr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl
         (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("this struct has no id this back end knows", 41)));
     }
     int64_t vl_ix_52805;
-    int64_t vl_name = (vela_bounds_check((vl_ix_52805 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15426)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15426)), 1310720, "build\\compiler.vel", 15426), vl_nd[vl_ix_52805]);
+    int64_t vl_name = (vela_bounds_check((vl_ix_52805 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15427)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15427)), 1310720, "build\\compiler.vel", 15427), vl_nd[vl_ix_52805]);
     int64_t vl_idx = vl_ll_find_field(vl_mem, vl_sid, vl_name);
     if ((vl_idx < 0LL)) {
         (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("this struct has no field of that name", 37)));
@@ -15949,7 +15953,7 @@ static int64_t vl_ll_field_kind_at(int64_t* vl_mem, int64_t vl_sid, int64_t vl_i
     if (((vl_i < 0LL) || (vl_i >= vl_stb_get(vl_mem, vl_sid, vl_STB_NFIELD())))) {
         return vl_K_BAD();
     }
-    return vl_sfl_get(vl_mem, vela_add_range((vela_add_range((vl_stb_get(vl_mem, vl_sid, vl_STB_FOFF())), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15452)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15452)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15452));
+    return vl_sfl_get(vl_mem, vela_add_range((vela_add_range((vl_stb_get(vl_mem, vl_sid, vl_STB_FOFF())), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15453)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15453)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15453));
 }
 }
 
@@ -15990,7 +15994,7 @@ static int64_t vl_ll_construct(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_
     int64_t vl_bp = vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, vl_e);
     int64_t vl_sid = vl_unpack_len(vl_bp);
     int64_t vl_ix_53154;
-    int64_t vl_dst = (vela_bounds_check((vl_ix_53154 = vl_e), 132096, "build\\compiler.vel", 15521), vl_lit[vl_ix_53154]);
+    int64_t vl_dst = (vela_bounds_check((vl_ix_53154 = vl_e), 132096, "build\\compiler.vel", 15522), vl_lit[vl_ix_53154]);
     if ((vl_dst == 0LL)) {
         (void)(vl_trap(vl_path, vl_line, vela_str_lit("this constructor was never given a slot in the entry block", 58)));
     }
@@ -15998,14 +16002,14 @@ static int64_t vl_ll_construct(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_
     int64_t vl_n = vl_stb_get(vl_mem, vl_sid, vl_STB_NFIELD());
     int64_t vl_i = 0LL;
     int64_t vl_ix_53195;
-    int64_t vl_a = (vela_bounds_check((vl_ix_53195 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15529)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15529)), 1310720, "build\\compiler.vel", 15529), vl_nd[vl_ix_53195]);
+    int64_t vl_a = (vela_bounds_check((vl_ix_53195 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15530)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15530)), 1310720, "build\\compiler.vel", 15530), vl_nd[vl_ix_53195]);
     while ((vl_a > 0LL)) {
         if ((vl_i >= vl_n)) {
             (void)(vl_trap(vl_path, vl_line, vela_str_lit("this constructor has more arguments than the struct has fields", 62)));
         }
         int64_t vl_fa = vl_ll_ck((*vl_lg), vela_str_lit("a field's address", 17), vshim_build_gep_field(vl_lg->f_m, vl_st, vl_dst, vl_i));
         (void)(vl_ll_store_into(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_ll_field_kind_at(vl_mem, vl_sid, vl_i), vl_fa, vl_a));
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15539);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15540);
         vl_a = vl_nd_nx(vl_nd, vl_a);
     }
     if ((vl_i != vl_n)) {
@@ -16049,17 +16053,17 @@ static int64_t vl_ll_variant_slot(struct vl_LG* vl_lg, int64_t* vl_nd, vela_str 
     int64_t vl_sid = vl_ll_enum_sid(vl_mem, vl_eid);
     int64_t vl_et = vl_ll_enum_ty(vl_lg, vl_mem, vl_vm, vl_lit, vl_sid, vl_path, vl_line);
     int64_t vl_ix_53420;
-    int64_t vl_dst = (vela_bounds_check((vl_ix_53420 = vl_e), 132096, "build\\compiler.vel", 15609), vl_lit[vl_ix_53420]);
+    int64_t vl_dst = (vela_bounds_check((vl_ix_53420 = vl_e), 132096, "build\\compiler.vel", 15610), vl_lit[vl_ix_53420]);
     if ((vl_dst == 0LL)) {
         (void)(vl_trap(vl_path, vl_line, vela_str_lit("this variant value was never given a slot in the entry block", 60)));
     }
-    int64_t vl_cells = vela_add_range((1LL), (vl_ll_enum_cells(vl_mem, vl_vm, vl_eid, vl_path, vl_line)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15614);
+    int64_t vl_cells = vela_add_range((1LL), (vl_ll_enum_cells(vl_mem, vl_vm, vl_eid, vl_path, vl_line)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15615);
     int64_t vl_i = 0LL;
     while ((vl_i < vl_cells)) {
         (void)(vl_ll_cell_store(vl_lg, vl_et, vl_dst, vl_i, vl_const_i64((*vl_lg), 0LL), vela_str_lit("clearing an enum payload cell", 29), vl_path, vl_line));
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15619);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15620);
     }
-    (void)(vl_ll_cell_store(vl_lg, vl_et, vl_dst, 0LL, vl_const_i64((*vl_lg), vela_add_range((vl_vi), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15621)), vela_str_lit("tagging a variant", 17), vl_path, vl_line));
+    (void)(vl_ll_cell_store(vl_lg, vl_et, vl_dst, 0LL, vl_const_i64((*vl_lg), vela_add_range((vl_vi), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15622)), vela_str_lit("tagging a variant", 17), vl_path, vl_line));
     return vl_dst;
 }
 }
@@ -16081,7 +16085,7 @@ static void vl_ll_enum_put(struct vl_LG* vl_lg, vela_str vl_path, int64_t* vl_me
         int64_t vl_ln = vl_ll_ck((*vl_lg), vela_str_lit("reading a str payload's length", 30), vshim_build_load(vl_lg->f_m, vl_lg->f_t_i64, vl_ll_ck((*vl_lg), vela_str_lit("the length field of a str", 25), vshim_build_gep_field(vl_lg->f_m, vl_lg->f_t_str, vl_av, 1LL))));
         int64_t vl_pv = vl_ll_ck((*vl_lg), vela_str_lit("boxing a str payload's pointer", 30), vshim_build_ptrtoint(vl_lg->f_m, vl_lg->f_t_i64, vl_dp));
         (void)(vl_ll_cell_store(vl_lg, vl_et, vl_base, vl_off, vl_pv, vela_str_lit("storing a str payload's pointer", 31), vl_path, vl_line));
-        (void)(vl_ll_cell_store(vl_lg, vl_et, vl_base, vela_add_range((vl_off), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15668), vl_ln, vela_str_lit("storing a str payload's length", 30), vl_path, vl_line));
+        (void)(vl_ll_cell_store(vl_lg, vl_et, vl_base, vela_add_range((vl_off), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15669), vl_ln, vela_str_lit("storing a str payload's length", 30), vl_path, vl_line));
         return;
     }
     if ((vl_fk == vl_K_FLT())) {
@@ -16106,7 +16110,7 @@ static void vl_ll_enum_put(struct vl_LG* vl_lg, vela_str vl_path, int64_t* vl_me
         int64_t vl_acc = 0LL;
         int64_t vl_i = 0LL;
         while ((vl_i < vl_n)) {
-            int64_t vl_fpk = vl_sfl_get(vl_mem, vela_add_range((vela_add_range((vl_foff), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15704)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15704)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15704));
+            int64_t vl_fpk = vl_sfl_get(vl_mem, vela_add_range((vela_add_range((vl_foff), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15705)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15705)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15705));
             int64_t vl_fk2 = vl_unpack_kind(vl_fpk);
             int64_t vl_fa = vl_ll_ck((*vl_lg), vela_str_lit("the address of a struct payload's field", 39), vshim_build_gep_field(vl_lg->f_m, vl_st, vl_av, vl_i));
             int64_t vl_fv = 0LL;
@@ -16119,9 +16123,9 @@ static void vl_ll_enum_put(struct vl_LG* vl_lg, vela_str vl_path, int64_t* vl_me
                 }
                 vl_fv = vl_ll_ck((*vl_lg), vela_str_lit("loading a struct payload's field", 32), vshim_build_load(vl_lg->f_m, vl_ft, vl_fa));
             }
-            (void)(vl_ll_enum_put(vl_lg, vl_path, vl_mem, vl_vm, vl_lit, vl_et, vl_base, vela_add_range((vl_off), (vl_acc), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15719), vl_fpk, vl_fv, vl_fk2, vl_line));
-            vl_acc = vela_add_range(vl_acc, vl_ll_payload_cells(vl_mem, vl_vm, vl_fpk, vl_path, vl_line), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15720);
-            vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15721);
+            (void)(vl_ll_enum_put(vl_lg, vl_path, vl_mem, vl_vm, vl_lit, vl_et, vl_base, vela_add_range((vl_off), (vl_acc), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15720), vl_fpk, vl_fv, vl_fk2, vl_line));
+            vl_acc = vela_add_range(vl_acc, vl_ll_payload_cells(vl_mem, vl_vm, vl_fpk, vl_path, vl_line), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15721);
+            vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15722);
         }
         return;
     }
@@ -16135,13 +16139,13 @@ static void vl_ll_enum_put(struct vl_LG* vl_lg, vela_str vl_path, int64_t* vl_me
             (void)(vl_trap(vl_path, vl_line, vela_str_lit("this enum payload has no enum row", 33)));
         }
         int64_t vl_iet = vl_ll_enum_ty(vl_lg, vl_mem, vl_vm, vl_lit, vl_sid2, vl_path, vl_line);
-        int64_t vl_cells = vela_add_range((1LL), (vl_ll_enum_cells(vl_mem, vl_vm, vl_ieid, vl_path, vl_line)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15739);
+        int64_t vl_cells = vela_add_range((1LL), (vl_ll_enum_cells(vl_mem, vl_vm, vl_ieid, vl_path, vl_line)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15740);
         int64_t vl_i = 0LL;
         while ((vl_i < vl_cells)) {
             int64_t vl_sp2 = vl_ll_ck((*vl_lg), vela_str_lit("the address of a nested enum payload cell", 41), vshim_build_gep_field(vl_lg->f_m, vl_iet, vl_av, vl_i));
             int64_t vl_sv = vl_ll_ck((*vl_lg), vela_str_lit("loading a nested enum payload cell", 34), vshim_build_load(vl_lg->f_m, vl_lg->f_t_i64, vl_sp2));
-            (void)(vl_ll_cell_store(vl_lg, vl_et, vl_base, vela_add_range((vl_off), (vl_i), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15746), vl_sv, vela_str_lit("storing a nested enum payload cell", 34), vl_path, vl_line));
-            vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15748);
+            (void)(vl_ll_cell_store(vl_lg, vl_et, vl_base, vela_add_range((vl_off), (vl_i), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15747), vl_sv, vela_str_lit("storing a nested enum payload cell", 34), vl_path, vl_line));
+            vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15749);
         }
         return;
     }
@@ -16163,7 +16167,7 @@ static int64_t vl_ll_variant_make(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* 
 {
     int64_t vl_line = vl_nd_line(vl_nd, vl_e);
     int64_t vl_ix_54087;
-    int64_t vl_callee = (vela_bounds_check((vl_ix_54087 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15778)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15778)), 1310720, "build\\compiler.vel", 15778), vl_nd[vl_ix_54087]);
+    int64_t vl_callee = (vela_bounds_check((vl_ix_54087 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15779)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15779)), 1310720, "build\\compiler.vel", 15779), vl_nd[vl_ix_54087]);
     int64_t vl_vi = vl_nt_get(vl_mem, vl_callee, vl_NT_VAL());
     int64_t vl_eid = vl_ll_enum_of_var(vl_mem, vl_vi);
     int64_t vl_sid = vl_ll_enum_sid(vl_mem, vl_eid);
@@ -16173,17 +16177,17 @@ static int64_t vl_ll_variant_make(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* 
     int64_t vl_foff = vl_vrb_get(vl_mem, vl_vi, vl_VRB_FOFF());
     int64_t vl_j = 0LL;
     int64_t vl_ix_54158;
-    int64_t vl_a = (vela_bounds_check((vl_ix_54158 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15787)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15787)), 1310720, "build\\compiler.vel", 15787), vl_nd[vl_ix_54158]);
+    int64_t vl_a = (vela_bounds_check((vl_ix_54158 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15788)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15788)), 1310720, "build\\compiler.vel", 15788), vl_nd[vl_ix_54158]);
     while ((vl_a > 0LL)) {
         if ((vl_j >= vl_nf)) {
             (void)(vl_trap(vl_path, vl_line, vela_str_lit("this variant takes fewer values than this construction has", 58)));
         }
-        int64_t vl_fpk = vl_vfl_get(vl_mem, vela_add_range((vela_add_range((vl_foff), (vela_mul_range((vl_j), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15793)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15793)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15793));
-        int64_t vl_off = vela_add_range((1LL), (vl_ll_payload_cell_of(vl_mem, vl_vm, vl_vi, vl_j, vl_path, vl_line)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15794);
+        int64_t vl_fpk = vl_vfl_get(vl_mem, vela_add_range((vela_add_range((vl_foff), (vela_mul_range((vl_j), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15794)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15794)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15794));
+        int64_t vl_off = vela_add_range((1LL), (vl_ll_payload_cell_of(vl_mem, vl_vm, vl_vi, vl_j, vl_path, vl_line)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15795);
         int64_t vl_av = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_a);
         int64_t vl_ak = vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, vl_a);
         (void)(vl_ll_enum_put(vl_lg, vl_path, vl_mem, vl_vm, vl_lit, vl_et, vl_dst, vl_off, vl_fpk, vl_av, vl_ak, vl_nd_line(vl_nd, vl_a)));
-        vl_j = vela_add_range(vl_j, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15802);
+        vl_j = vela_add_range(vl_j, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15803);
         vl_a = vl_nd_nx(vl_nd, vl_a);
     }
     if ((vl_j != vl_nf)) {
@@ -16204,11 +16208,11 @@ static void vl_ll_enum_take(struct vl_LG* vl_lg, vela_str vl_path, int64_t* vl_m
         int64_t vl_acc = 0LL;
         int64_t vl_i = 0LL;
         while ((vl_i < vl_n)) {
-            int64_t vl_fpk = vl_sfl_get(vl_mem, vela_add_range((vela_add_range((vl_foff), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15829)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15829)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15829));
+            int64_t vl_fpk = vl_sfl_get(vl_mem, vela_add_range((vela_add_range((vl_foff), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15830)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15830)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15830));
             int64_t vl_fa = vl_ll_ck((*vl_lg), vela_str_lit("the address of a struct binding's field", 39), vshim_build_gep_field(vl_lg->f_m, vl_st, vl_dst, vl_i));
-            (void)(vl_ll_enum_take(vl_lg, vl_path, vl_mem, vl_vm, vl_lit, vl_et, vl_base, vela_add_range((vl_off), (vl_acc), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15832), vl_fpk, vl_fa, vl_line));
-            vl_acc = vela_add_range(vl_acc, vl_ll_payload_cells(vl_mem, vl_vm, vl_fpk, vl_path, vl_line), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15833);
-            vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15834);
+            (void)(vl_ll_enum_take(vl_lg, vl_path, vl_mem, vl_vm, vl_lit, vl_et, vl_base, vela_add_range((vl_off), (vl_acc), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15833), vl_fpk, vl_fa, vl_line));
+            vl_acc = vela_add_range(vl_acc, vl_ll_payload_cells(vl_mem, vl_vm, vl_fpk, vl_path, vl_line), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15834);
+            vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15835);
         }
         return;
     }
@@ -16219,14 +16223,14 @@ static void vl_ll_enum_take(struct vl_LG* vl_lg, vela_str vl_path, int64_t* vl_m
             (void)(vl_trap(vl_path, vl_line, vela_str_lit("this enum payload has no enum row", 33)));
         }
         int64_t vl_iet = vl_ll_enum_ty(vl_lg, vl_mem, vl_vm, vl_lit, vl_sid2, vl_path, vl_line);
-        int64_t vl_cells = vela_add_range((1LL), (vl_ll_enum_cells(vl_mem, vl_vm, vl_ieid, vl_path, vl_line)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15845);
+        int64_t vl_cells = vela_add_range((1LL), (vl_ll_enum_cells(vl_mem, vl_vm, vl_ieid, vl_path, vl_line)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15846);
         int64_t vl_i = 0LL;
         while ((vl_i < vl_cells)) {
-            int64_t vl_cp = vl_ll_cell_addr(vl_lg, vl_et, vl_base, vela_add_range((vl_off), (vl_i), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15848), vl_path, vl_line);
+            int64_t vl_cp = vl_ll_cell_addr(vl_lg, vl_et, vl_base, vela_add_range((vl_off), (vl_i), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15849), vl_path, vl_line);
             int64_t vl_cv = vl_ll_ck((*vl_lg), vela_str_lit("loading a nested enum payload cell", 34), vshim_build_load(vl_lg->f_m, vl_lg->f_t_i64, vl_cp));
             int64_t vl_dp = vl_ll_ck((*vl_lg), vela_str_lit("the address of a nested enum payload field", 42), vshim_build_gep_field(vl_lg->f_m, vl_iet, vl_dst, vl_i));
             (void)(vl_ll_ckst((*vl_lg), vela_str_lit("restoring a nested enum payload cell", 36), vshim_build_store(vl_lg->f_m, vl_cv, vl_dp)));
-            vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15855);
+            vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 15856);
         }
         return;
     }
@@ -16234,7 +16238,7 @@ static void vl_ll_enum_take(struct vl_LG* vl_lg, vela_str vl_path, int64_t* vl_m
     int64_t vl_cv = vl_ll_ck((*vl_lg), vela_str_lit("loading an enum payload cell", 28), vshim_build_load(vl_lg->f_m, vl_lg->f_t_i64, vl_cp));
     if ((vl_k == vl_K_STR())) {
         int64_t vl_dpv = vl_ll_ck((*vl_lg), vela_str_lit("the pointer of a str payload", 28), vshim_build_inttoptr(vl_lg->f_m, vl_lg->f_t_ptr, vl_cv));
-        int64_t vl_cp2 = vl_ll_cell_addr(vl_lg, vl_et, vl_base, vela_add_range((vl_off), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15865), vl_path, vl_line);
+        int64_t vl_cp2 = vl_ll_cell_addr(vl_lg, vl_et, vl_base, vela_add_range((vl_off), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15866), vl_path, vl_line);
         int64_t vl_ln = vl_ll_ck((*vl_lg), vela_str_lit("the length of a str payload", 27), vshim_build_load(vl_lg->f_m, vl_lg->f_t_i64, vl_cp2));
         int64_t vl_h0 = vl_ll_ck((*vl_lg), vela_str_lit("the data field of a str", 23), vshim_build_gep_field(vl_lg->f_m, vl_lg->f_t_str, vl_dst, 0LL));
         (void)(vl_ll_ckst((*vl_lg), vela_str_lit("restoring a str payload's pointer", 33), vshim_build_store(vl_lg->f_m, vl_dpv, vl_h0)));
@@ -16272,7 +16276,7 @@ static void vl_ll_enum_bind(struct vl_LG* vl_lg, vela_str vl_path, int64_t* vl_m
     int64_t vl_k = vl_unpack_kind(vl_packed);
     int64_t vl_slot = vl_nt_get(vl_mem, vl_b, vl_NT_SLOT());
     int64_t vl_h = vl_ll_slot_for((*vl_lg), vl_slots, vl_slotkind, vl_slot, vl_k, vl_path, vl_line);
-    int64_t vl_off = vela_add_range((1LL), (vl_ll_payload_cell_of(vl_mem, vl_vm, vl_vi, vl_j, vl_path, vl_line)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15911);
+    int64_t vl_off = vela_add_range((1LL), (vl_ll_payload_cell_of(vl_mem, vl_vm, vl_vi, vl_j, vl_path, vl_line)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15912);
     if (((vl_k == vl_K_ST()) || (vl_k == vl_K_ENUM()))) {
         (void)(vl_ll_enum_take(vl_lg, vl_path, vl_mem, vl_vm, vl_lit, vl_et, vl_base, vl_off, vl_packed, vl_h, vl_line));
         return;
@@ -16281,7 +16285,7 @@ static void vl_ll_enum_bind(struct vl_LG* vl_lg, vela_str vl_path, int64_t* vl_m
     int64_t vl_cv = vl_ll_ck((*vl_lg), vela_str_lit("loading an enum payload cell", 28), vshim_build_load(vl_lg->f_m, vl_lg->f_t_i64, vl_cp));
     if ((vl_k == vl_K_STR())) {
         int64_t vl_dpv = vl_ll_ck((*vl_lg), vela_str_lit("the pointer of a str payload", 28), vshim_build_inttoptr(vl_lg->f_m, vl_lg->f_t_ptr, vl_cv));
-        int64_t vl_cp2 = vl_ll_cell_addr(vl_lg, vl_et, vl_base, vela_add_range((vl_off), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15924), vl_path, vl_line);
+        int64_t vl_cp2 = vl_ll_cell_addr(vl_lg, vl_et, vl_base, vela_add_range((vl_off), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 15925), vl_path, vl_line);
         int64_t vl_ln = vl_ll_ck((*vl_lg), vela_str_lit("the length of a str payload", 27), vshim_build_load(vl_lg->f_m, vl_lg->f_t_i64, vl_cp2));
         int64_t vl_h0 = vl_ll_ck((*vl_lg), vela_str_lit("the data field of a str", 23), vshim_build_gep_field(vl_lg->f_m, vl_lg->f_t_str, vl_h, 0LL));
         (void)(vl_ll_ckst((*vl_lg), vela_str_lit("binding a str payload's pointer", 31), vshim_build_store(vl_lg->f_m, vl_dpv, vl_h0)));
@@ -16463,10 +16467,10 @@ static void vl_ll_note(struct vl_LG* vl_lg, int64_t* vl_slots, int64_t* vl_slotk
         (void)(vl_trap(vl_path, vl_line, vela_str_lit("this function has more locals than the LLVM back end's slot table holds", 71)));
     }
     int64_t vl_ix_55553;
-    vela_bounds_check((vl_ix_55553 = vl_slot), 4096, "build\\compiler.vel", 16163);
+    vela_bounds_check((vl_ix_55553 = vl_slot), 4096, "build\\compiler.vel", 16164);
     vl_slots[vl_ix_55553] = vl_h;
     int64_t vl_ix_55558;
-    vela_bounds_check((vl_ix_55558 = vl_slot), 4096, "build\\compiler.vel", 16164);
+    vela_bounds_check((vl_ix_55558 = vl_slot), 4096, "build\\compiler.vel", 16165);
     vl_slotkind[vl_ix_55558] = vl_k;
 }
 }
@@ -16477,12 +16481,12 @@ static int64_t vl_ll_slot_for(struct vl_LG vl_lg, int64_t* vl_slots, int64_t* vl
         (void)(vl_trap(vl_path, vl_line, vela_str_lit("this local has no frame slot the LLVM back end can name", 55)));
     }
     int64_t vl_ix_55586;
-    int64_t vl_h = (vela_bounds_check((vl_ix_55586 = vl_slot), 4096, "build\\compiler.vel", 16173), vl_slots[vl_ix_55586]);
+    int64_t vl_h = (vela_bounds_check((vl_ix_55586 = vl_slot), 4096, "build\\compiler.vel", 16174), vl_slots[vl_ix_55586]);
     if ((vl_h == 0LL)) {
         (void)(vl_trap(vl_path, vl_line, vela_str_lit("this local was never reserved a slot in the entry block", 55)));
     }
     int64_t vl_ix_55601;
-    if (((vela_bounds_check((vl_ix_55601 = vl_slot), 4096, "build\\compiler.vel", 16177), vl_slotkind[vl_ix_55601]) != vl_k)) {
+    if (((vela_bounds_check((vl_ix_55601 = vl_slot), 4096, "build\\compiler.vel", 16178), vl_slotkind[vl_ix_55601]) != vl_k)) {
         (void)(vl_trap(vl_path, vl_line, vela_str_lit("this local's frame slot holds a different kind than the reference expects", 73)));
     }
     return vl_h;
@@ -16553,11 +16557,11 @@ static int64_t vl_ll_call_n(struct vl_LG vl_lg, int64_t vl_fn, int64_t* vl_args,
     int64_t vl_i = 0LL;
     while ((vl_i < vl_n)) {
         int64_t vl_ix_55780;
-        if ((vshim_arglist_add(vl_l, (vela_bounds_check((vl_ix_55780 = vl_i), 16, "build\\compiler.vel", 16240), vl_args[vl_ix_55780])) != 0LL)) {
+        if ((vshim_arglist_add(vl_l, (vela_bounds_check((vl_ix_55780 = vl_i), 16, "build\\compiler.vel", 16241), vl_args[vl_ix_55780])) != 0LL)) {
             (void)(vshim_arglist_abandon(vl_l));
             (void)(vl_ll_fail(vl_lg, vela_str_lit("adding an argument", 18)));
         }
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 16244);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 16245);
     }
     return vl_ll_ck(vl_lg, vela_str_lit("a call", 6), vshim_call(vl_l, vl_fn));
 }
@@ -16574,7 +16578,7 @@ static int64_t vl_ll_call1(struct vl_LG vl_lg, int64_t vl_fn, int64_t vl_x) {
 {
     int64_t* vl_a = (int64_t*)vela_arena_alloc((size_t)16 * sizeof(int64_t));
     int64_t vl_ix_55827;
-    vela_bounds_check((vl_ix_55827 = 0LL), 16, "build\\compiler.vel", 16256);
+    vela_bounds_check((vl_ix_55827 = 0LL), 16, "build\\compiler.vel", 16257);
     vl_a[vl_ix_55827] = vl_x;
     return vl_ll_call_n(vl_lg, vl_fn, vl_a, 1LL);
 }
@@ -16584,10 +16588,10 @@ static int64_t vl_ll_call2(struct vl_LG vl_lg, int64_t vl_fn, int64_t vl_x, int6
 {
     int64_t* vl_a = (int64_t*)vela_arena_alloc((size_t)16 * sizeof(int64_t));
     int64_t vl_ix_55846;
-    vela_bounds_check((vl_ix_55846 = 0LL), 16, "build\\compiler.vel", 16262);
+    vela_bounds_check((vl_ix_55846 = 0LL), 16, "build\\compiler.vel", 16263);
     vl_a[vl_ix_55846] = vl_x;
     int64_t vl_ix_55851;
-    vela_bounds_check((vl_ix_55851 = 1LL), 16, "build\\compiler.vel", 16263);
+    vela_bounds_check((vl_ix_55851 = 1LL), 16, "build\\compiler.vel", 16264);
     vl_a[vl_ix_55851] = vl_y;
     return vl_ll_call_n(vl_lg, vl_fn, vl_a, 2LL);
 }
@@ -16597,13 +16601,13 @@ static int64_t vl_ll_call3(struct vl_LG vl_lg, int64_t vl_fn, int64_t vl_x, int6
 {
     int64_t* vl_a = (int64_t*)vela_arena_alloc((size_t)16 * sizeof(int64_t));
     int64_t vl_ix_55871;
-    vela_bounds_check((vl_ix_55871 = 0LL), 16, "build\\compiler.vel", 16269);
+    vela_bounds_check((vl_ix_55871 = 0LL), 16, "build\\compiler.vel", 16270);
     vl_a[vl_ix_55871] = vl_x;
     int64_t vl_ix_55876;
-    vela_bounds_check((vl_ix_55876 = 1LL), 16, "build\\compiler.vel", 16270);
+    vela_bounds_check((vl_ix_55876 = 1LL), 16, "build\\compiler.vel", 16271);
     vl_a[vl_ix_55876] = vl_y;
     int64_t vl_ix_55881;
-    vela_bounds_check((vl_ix_55881 = 2LL), 16, "build\\compiler.vel", 16271);
+    vela_bounds_check((vl_ix_55881 = 2LL), 16, "build\\compiler.vel", 16272);
     vl_a[vl_ix_55881] = vl_z;
     return vl_ll_call_n(vl_lg, vl_fn, vl_a, 3LL);
 }
@@ -16613,22 +16617,22 @@ static int64_t vl_ll_call6(struct vl_LG vl_lg, int64_t vl_fn, int64_t vl_x0, int
 {
     int64_t* vl_a = (int64_t*)vela_arena_alloc((size_t)16 * sizeof(int64_t));
     int64_t vl_ix_55904;
-    vela_bounds_check((vl_ix_55904 = 0LL), 16, "build\\compiler.vel", 16280);
+    vela_bounds_check((vl_ix_55904 = 0LL), 16, "build\\compiler.vel", 16281);
     vl_a[vl_ix_55904] = vl_x0;
     int64_t vl_ix_55909;
-    vela_bounds_check((vl_ix_55909 = 1LL), 16, "build\\compiler.vel", 16281);
+    vela_bounds_check((vl_ix_55909 = 1LL), 16, "build\\compiler.vel", 16282);
     vl_a[vl_ix_55909] = vl_x1;
     int64_t vl_ix_55914;
-    vela_bounds_check((vl_ix_55914 = 2LL), 16, "build\\compiler.vel", 16282);
+    vela_bounds_check((vl_ix_55914 = 2LL), 16, "build\\compiler.vel", 16283);
     vl_a[vl_ix_55914] = vl_x2;
     int64_t vl_ix_55919;
-    vela_bounds_check((vl_ix_55919 = 3LL), 16, "build\\compiler.vel", 16283);
+    vela_bounds_check((vl_ix_55919 = 3LL), 16, "build\\compiler.vel", 16284);
     vl_a[vl_ix_55919] = vl_x3;
     int64_t vl_ix_55924;
-    vela_bounds_check((vl_ix_55924 = 4LL), 16, "build\\compiler.vel", 16284);
+    vela_bounds_check((vl_ix_55924 = 4LL), 16, "build\\compiler.vel", 16285);
     vl_a[vl_ix_55924] = vl_x4;
     int64_t vl_ix_55929;
-    vela_bounds_check((vl_ix_55929 = 5LL), 16, "build\\compiler.vel", 16285);
+    vela_bounds_check((vl_ix_55929 = 5LL), 16, "build\\compiler.vel", 16286);
     vl_a[vl_ix_55929] = vl_x5;
     return vl_ll_call_n(vl_lg, vl_fn, vl_a, 6LL);
 }
@@ -16643,10 +16647,10 @@ static int64_t vl_ll_sig_of(struct vl_LG vl_lg, int64_t vl_ret, int64_t* vl_ps, 
     int64_t vl_i = 0LL;
     while ((vl_i < vl_n)) {
         int64_t vl_ix_55971;
-        if ((vshim_sig_param(vl_sig, (vela_bounds_check((vl_ix_55971 = vl_i), 16, "build\\compiler.vel", 16298), vl_ps[vl_ix_55971])) != 0LL)) {
+        if ((vshim_sig_param(vl_sig, (vela_bounds_check((vl_ix_55971 = vl_i), 16, "build\\compiler.vel", 16299), vl_ps[vl_ix_55971])) != 0LL)) {
             (void)(vl_ll_fail(vl_lg, vl_what));
         }
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 16301);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 16302);
     }
     int64_t vl_t = vshim_sig_finish(vl_sig);
     if ((vl_t == 0LL)) {
@@ -16691,229 +16695,218 @@ static void vl_ll_declare_rt(struct vl_LG* vl_lg, vela_str vl_path) {
 {
     int64_t* vl_ps = (int64_t*)vela_arena_alloc((size_t)16 * sizeof(int64_t));
     int64_t vl_ix_56174;
-    vela_bounds_check((vl_ix_56174 = 0LL), 16, "build\\compiler.vel", 16346);
+    vela_bounds_check((vl_ix_56174 = 0LL), 16, "build\\compiler.vel", 16347);
     vl_ps[vl_ix_56174] = vl_lg->f_t_i32;
     int64_t vl_ix_56180;
-    vela_bounds_check((vl_ix_56180 = 1LL), 16, "build\\compiler.vel", 16347);
+    vela_bounds_check((vl_ix_56180 = 1LL), 16, "build\\compiler.vel", 16348);
     vl_ps[vl_ix_56180] = vl_lg->f_t_ptr;
     vl_lg->f_f_setargs = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_set_args", 18), vl_lg->f_t_void, vl_ps, 2LL, vela_str_lit("declaring vela_llvm_set_args", 28));
     vl_lg->f_f_init = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_runtime_init", 22), vl_lg->f_t_void, vl_ps, 0LL, vela_str_lit("declaring vela_llvm_runtime_init", 32));
     int64_t vl_ix_56210;
-    vela_bounds_check((vl_ix_56210 = 0LL), 16, "build\\compiler.vel", 16352);
+    vela_bounds_check((vl_ix_56210 = 0LL), 16, "build\\compiler.vel", 16353);
     vl_ps[vl_ix_56210] = vl_lg->f_t_ptr;
     vl_lg->f_f_pstr = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_print_str", 19), vl_lg->f_t_void, vl_ps, 1LL, vela_str_lit("declaring vela_llvm_print_str", 29));
     int64_t vl_ix_56228;
-    vela_bounds_check((vl_ix_56228 = 0LL), 16, "build\\compiler.vel", 16355);
-    vl_ps[vl_ix_56228] = vl_lg->f_t_i64;
-    vl_lg->f_f_pi64 = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_print_i64", 19), vl_lg->f_t_void, vl_ps, 1LL, vela_str_lit("declaring vela_llvm_print_i64", 29));
-    int64_t vl_ix_56246;
-    vela_bounds_check((vl_ix_56246 = 0LL), 16, "build\\compiler.vel", 16358);
-    vl_ps[vl_ix_56246] = vl_lg->f_t_f64;
+    vela_bounds_check((vl_ix_56228 = 0LL), 16, "build\\compiler.vel", 16356);
+    vl_ps[vl_ix_56228] = vl_lg->f_t_f64;
     vl_lg->f_f_pf64 = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_print_f64", 19), vl_lg->f_t_void, vl_ps, 1LL, vela_str_lit("declaring vela_llvm_print_f64", 29));
+    int64_t vl_ix_56246;
+    vela_bounds_check((vl_ix_56246 = 0LL), 16, "build\\compiler.vel", 16361);
+    vl_ps[vl_ix_56246] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56252;
+    vela_bounds_check((vl_ix_56252 = 1LL), 16, "build\\compiler.vel", 16362);
+    vl_ps[vl_ix_56252] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56258;
+    vela_bounds_check((vl_ix_56258 = 2LL), 16, "build\\compiler.vel", 16363);
+    vl_ps[vl_ix_56258] = vl_lg->f_t_i64;
     int64_t vl_ix_56264;
-    vela_bounds_check((vl_ix_56264 = 0LL), 16, "build\\compiler.vel", 16361);
-    vl_ps[vl_ix_56264] = vl_lg->f_t_i1;
-    vl_lg->f_f_pbool = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_print_bool", 20), vl_lg->f_t_void, vl_ps, 1LL, vela_str_lit("declaring vela_llvm_print_bool", 30));
-    vl_lg->f_f_sep = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_print_sep", 19), vl_lg->f_t_void, vl_ps, 0LL, vela_str_lit("declaring vela_llvm_print_sep", 29));
-    vl_lg->f_f_nl = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_print_nl", 18), vl_lg->f_t_void, vl_ps, 0LL, vela_str_lit("declaring vela_llvm_print_nl", 28));
-    int64_t vl_ix_56306;
-    vela_bounds_check((vl_ix_56306 = 0LL), 16, "build\\compiler.vel", 16370);
-    vl_ps[vl_ix_56306] = vl_lg->f_t_ptr;
-    int64_t vl_ix_56312;
-    vela_bounds_check((vl_ix_56312 = 1LL), 16, "build\\compiler.vel", 16371);
-    vl_ps[vl_ix_56312] = vl_lg->f_t_ptr;
-    int64_t vl_ix_56318;
-    vela_bounds_check((vl_ix_56318 = 2LL), 16, "build\\compiler.vel", 16372);
-    vl_ps[vl_ix_56318] = vl_lg->f_t_i64;
-    int64_t vl_ix_56324;
-    vela_bounds_check((vl_ix_56324 = 0LL), 16, "build\\compiler.vel", 16379);
-    vl_ps[vl_ix_56324] = vl_lg->f_t_i64;
+    vela_bounds_check((vl_ix_56264 = 0LL), 16, "build\\compiler.vel", 16370);
+    vl_ps[vl_ix_56264] = vl_lg->f_t_i64;
     vl_lg->f_f_alloc = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_arena_alloc", 21), vl_lg->f_t_ptr, vl_ps, 1LL, vela_str_lit("declaring vela_llvm_arena_alloc", 31));
-    int64_t vl_ix_56342;
-    vela_bounds_check((vl_ix_56342 = 0LL), 16, "build\\compiler.vel", 16386);
-    vl_ps[vl_ix_56342] = vl_lg->f_t_ptr;
-    int64_t vl_ix_56348;
-    vela_bounds_check((vl_ix_56348 = 1LL), 16, "build\\compiler.vel", 16387);
-    vl_ps[vl_ix_56348] = vl_lg->f_t_ptr;
-    int64_t vl_ix_56354;
-    vela_bounds_check((vl_ix_56354 = 2LL), 16, "build\\compiler.vel", 16388);
-    vl_ps[vl_ix_56354] = vl_lg->f_t_i64;
+    int64_t vl_ix_56282;
+    vela_bounds_check((vl_ix_56282 = 0LL), 16, "build\\compiler.vel", 16377);
+    vl_ps[vl_ix_56282] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56288;
+    vela_bounds_check((vl_ix_56288 = 1LL), 16, "build\\compiler.vel", 16378);
+    vl_ps[vl_ix_56288] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56294;
+    vela_bounds_check((vl_ix_56294 = 2LL), 16, "build\\compiler.vel", 16379);
+    vl_ps[vl_ix_56294] = vl_lg->f_t_i64;
     vl_lg->f_f_memcmp = vl_ll_declare((*vl_lg), vela_str_lit("memcmp", 6), vl_lg->f_t_i32, vl_ps, 3LL, vela_str_lit("declaring memcmp", 16));
-    int64_t vl_ix_56372;
-    vela_bounds_check((vl_ix_56372 = 0LL), 16, "build\\compiler.vel", 16396);
-    vl_ps[vl_ix_56372] = vl_lg->f_t_f64;
+    int64_t vl_ix_56312;
+    vela_bounds_check((vl_ix_56312 = 0LL), 16, "build\\compiler.vel", 16387);
+    vl_ps[vl_ix_56312] = vl_lg->f_t_f64;
     vl_lg->f_f_sqrt = vl_ll_declare((*vl_lg), vela_str_lit("sqrt", 4), vl_lg->f_t_f64, vl_ps, 1LL, vela_str_lit("declaring sqrt", 14));
     vl_lg->f_f_fabs = vl_ll_declare((*vl_lg), vela_str_lit("fabs", 4), vl_lg->f_t_f64, vl_ps, 1LL, vela_str_lit("declaring fabs", 14));
-    int64_t vl_ix_56402;
-    vela_bounds_check((vl_ix_56402 = 0LL), 16, "build\\compiler.vel", 16406);
-    vl_ps[vl_ix_56402] = vl_lg->f_t_ptr;
-    int64_t vl_ix_56408;
-    vela_bounds_check((vl_ix_56408 = 1LL), 16, "build\\compiler.vel", 16407);
-    vl_ps[vl_ix_56408] = vl_lg->f_t_ptr;
-    int64_t vl_ix_56414;
-    vela_bounds_check((vl_ix_56414 = 2LL), 16, "build\\compiler.vel", 16408);
-    vl_ps[vl_ix_56414] = vl_lg->f_t_ptr;
-    int64_t vl_ix_56420;
-    vela_bounds_check((vl_ix_56420 = 0LL), 16, "build\\compiler.vel", 16409);
-    vl_ps[vl_ix_56420] = vl_lg->f_t_ptr;
-    int64_t vl_ix_56426;
-    vela_bounds_check((vl_ix_56426 = 1LL), 16, "build\\compiler.vel", 16410);
-    vl_ps[vl_ix_56426] = vl_lg->f_t_ptr;
-    int64_t vl_ix_56432;
-    vela_bounds_check((vl_ix_56432 = 2LL), 16, "build\\compiler.vel", 16411);
-    vl_ps[vl_ix_56432] = vl_lg->f_t_i64;
-    int64_t vl_ix_56438;
-    vela_bounds_check((vl_ix_56438 = 3LL), 16, "build\\compiler.vel", 16412);
-    vl_ps[vl_ix_56438] = vl_lg->f_t_i64;
-    int64_t vl_ix_56444;
-    vela_bounds_check((vl_ix_56444 = 0LL), 16, "build\\compiler.vel", 16413);
-    vl_ps[vl_ix_56444] = vl_lg->f_t_ptr;
-    int64_t vl_ix_56450;
-    vela_bounds_check((vl_ix_56450 = 1LL), 16, "build\\compiler.vel", 16414);
-    vl_ps[vl_ix_56450] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56342;
+    vela_bounds_check((vl_ix_56342 = 0LL), 16, "build\\compiler.vel", 16397);
+    vl_ps[vl_ix_56342] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56348;
+    vela_bounds_check((vl_ix_56348 = 1LL), 16, "build\\compiler.vel", 16398);
+    vl_ps[vl_ix_56348] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56354;
+    vela_bounds_check((vl_ix_56354 = 2LL), 16, "build\\compiler.vel", 16399);
+    vl_ps[vl_ix_56354] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56360;
+    vela_bounds_check((vl_ix_56360 = 0LL), 16, "build\\compiler.vel", 16400);
+    vl_ps[vl_ix_56360] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56366;
+    vela_bounds_check((vl_ix_56366 = 1LL), 16, "build\\compiler.vel", 16401);
+    vl_ps[vl_ix_56366] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56372;
+    vela_bounds_check((vl_ix_56372 = 2LL), 16, "build\\compiler.vel", 16402);
+    vl_ps[vl_ix_56372] = vl_lg->f_t_i64;
+    int64_t vl_ix_56378;
+    vela_bounds_check((vl_ix_56378 = 3LL), 16, "build\\compiler.vel", 16403);
+    vl_ps[vl_ix_56378] = vl_lg->f_t_i64;
+    int64_t vl_ix_56384;
+    vela_bounds_check((vl_ix_56384 = 0LL), 16, "build\\compiler.vel", 16404);
+    vl_ps[vl_ix_56384] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56390;
+    vela_bounds_check((vl_ix_56390 = 1LL), 16, "build\\compiler.vel", 16405);
+    vl_ps[vl_ix_56390] = vl_lg->f_t_ptr;
     vl_lg->f_f_readtext = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_read_text", 19), vl_lg->f_t_void, vl_ps, 2LL, vela_str_lit("declaring vela_llvm_read_text", 29));
     (void)(vl_ll_ckst((*vl_lg), vela_str_lit("the sret on vela_llvm_read_text", 31), vshim_fn_sret_param(vl_lg->f_f_readtext, 0LL, vl_lg->f_t_str)));
-    int64_t vl_ix_56480;
-    vela_bounds_check((vl_ix_56480 = 0LL), 16, "build\\compiler.vel", 16419);
-    vl_ps[vl_ix_56480] = vl_lg->f_t_ptr;
-    int64_t vl_ix_56486;
-    vela_bounds_check((vl_ix_56486 = 1LL), 16, "build\\compiler.vel", 16420);
-    vl_ps[vl_ix_56486] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56420;
+    vela_bounds_check((vl_ix_56420 = 0LL), 16, "build\\compiler.vel", 16410);
+    vl_ps[vl_ix_56420] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56426;
+    vela_bounds_check((vl_ix_56426 = 1LL), 16, "build\\compiler.vel", 16411);
+    vl_ps[vl_ix_56426] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56432;
+    vela_bounds_check((vl_ix_56432 = 0LL), 16, "build\\compiler.vel", 16412);
+    vl_ps[vl_ix_56432] = vl_lg->f_t_i64;
+    int64_t vl_ix_56438;
+    vela_bounds_check((vl_ix_56438 = 1LL), 16, "build\\compiler.vel", 16413);
+    vl_ps[vl_ix_56438] = vl_lg->f_t_i64;
+    vl_lg->f_f_future_start = vl_ll_declare((*vl_lg), vela_str_lit("vela_future_start", 17), vl_lg->f_t_i64, vl_ps, 2LL, vela_str_lit("declaring vela_future_start", 27));
+    int64_t vl_ix_56456;
+    vela_bounds_check((vl_ix_56456 = 0LL), 16, "build\\compiler.vel", 16416);
+    vl_ps[vl_ix_56456] = vl_lg->f_t_i64;
+    vl_lg->f_f_future_wait = vl_ll_declare((*vl_lg), vela_str_lit("vela_future_wait", 16), vl_lg->f_t_i64, vl_ps, 1LL, vela_str_lit("declaring vela_future_wait", 26));
+    int64_t vl_ix_56474;
+    vela_bounds_check((vl_ix_56474 = 0LL), 16, "build\\compiler.vel", 16419);
+    vl_ps[vl_ix_56474] = vl_lg->f_t_i64;
+    vl_lg->f_f_args_new = vl_ll_declare((*vl_lg), vela_str_lit("vela_args_new", 13), vl_lg->f_t_i64, vl_ps, 1LL, vela_str_lit("declaring vela_args_new", 23));
     int64_t vl_ix_56492;
-    vela_bounds_check((vl_ix_56492 = 0LL), 16, "build\\compiler.vel", 16421);
+    vela_bounds_check((vl_ix_56492 = 0LL), 16, "build\\compiler.vel", 16422);
     vl_ps[vl_ix_56492] = vl_lg->f_t_i64;
     int64_t vl_ix_56498;
-    vela_bounds_check((vl_ix_56498 = 1LL), 16, "build\\compiler.vel", 16422);
+    vela_bounds_check((vl_ix_56498 = 1LL), 16, "build\\compiler.vel", 16423);
     vl_ps[vl_ix_56498] = vl_lg->f_t_i64;
-    vl_lg->f_f_future_start = vl_ll_declare((*vl_lg), vela_str_lit("vela_future_start", 17), vl_lg->f_t_i64, vl_ps, 2LL, vela_str_lit("declaring vela_future_start", 27));
-    int64_t vl_ix_56516;
-    vela_bounds_check((vl_ix_56516 = 0LL), 16, "build\\compiler.vel", 16425);
-    vl_ps[vl_ix_56516] = vl_lg->f_t_i64;
-    vl_lg->f_f_future_wait = vl_ll_declare((*vl_lg), vela_str_lit("vela_future_wait", 16), vl_lg->f_t_i64, vl_ps, 1LL, vela_str_lit("declaring vela_future_wait", 26));
-    int64_t vl_ix_56534;
-    vela_bounds_check((vl_ix_56534 = 0LL), 16, "build\\compiler.vel", 16428);
-    vl_ps[vl_ix_56534] = vl_lg->f_t_i64;
-    vl_lg->f_f_args_new = vl_ll_declare((*vl_lg), vela_str_lit("vela_args_new", 13), vl_lg->f_t_i64, vl_ps, 1LL, vela_str_lit("declaring vela_args_new", 23));
-    int64_t vl_ix_56552;
-    vela_bounds_check((vl_ix_56552 = 0LL), 16, "build\\compiler.vel", 16431);
-    vl_ps[vl_ix_56552] = vl_lg->f_t_i64;
-    int64_t vl_ix_56558;
-    vela_bounds_check((vl_ix_56558 = 1LL), 16, "build\\compiler.vel", 16432);
-    vl_ps[vl_ix_56558] = vl_lg->f_t_i64;
-    int64_t vl_ix_56564;
-    vela_bounds_check((vl_ix_56564 = 2LL), 16, "build\\compiler.vel", 16433);
-    vl_ps[vl_ix_56564] = vl_lg->f_t_i64;
+    int64_t vl_ix_56504;
+    vela_bounds_check((vl_ix_56504 = 2LL), 16, "build\\compiler.vel", 16424);
+    vl_ps[vl_ix_56504] = vl_lg->f_t_i64;
     vl_lg->f_f_args_set = vl_ll_declare((*vl_lg), vela_str_lit("vela_args_set", 13), vl_lg->f_t_void, vl_ps, 3LL, vela_str_lit("declaring vela_args_set", 23));
-    int64_t vl_ix_56582;
-    vela_bounds_check((vl_ix_56582 = 0LL), 16, "build\\compiler.vel", 16436);
-    vl_ps[vl_ix_56582] = vl_lg->f_t_i64;
+    int64_t vl_ix_56522;
+    vela_bounds_check((vl_ix_56522 = 0LL), 16, "build\\compiler.vel", 16427);
+    vl_ps[vl_ix_56522] = vl_lg->f_t_i64;
     vl_lg->f_f_args_free = vl_ll_declare((*vl_lg), vela_str_lit("vela_args_free", 14), vl_lg->f_t_void, vl_ps, 1LL, vela_str_lit("declaring vela_args_free", 24));
-    int64_t vl_ix_56600;
-    vela_bounds_check((vl_ix_56600 = 0LL), 16, "build\\compiler.vel", 16441);
-    vl_ps[vl_ix_56600] = vl_lg->f_t_i64;
+    int64_t vl_ix_56540;
+    vela_bounds_check((vl_ix_56540 = 0LL), 16, "build\\compiler.vel", 16432);
+    vl_ps[vl_ix_56540] = vl_lg->f_t_i64;
     vl_lg->f_f_disp0 = vl_ll_declare((*vl_lg), vela_str_lit("vela_disp0", 10), vl_lg->f_t_i64, vl_ps, 1LL, vela_str_lit("declaring vela_disp0", 20));
     vl_lg->f_f_disp1 = vl_ll_declare((*vl_lg), vela_str_lit("vela_disp1", 10), vl_lg->f_t_i64, vl_ps, 1LL, vela_str_lit("declaring vela_disp1", 20));
     vl_lg->f_f_disp2 = vl_ll_declare((*vl_lg), vela_str_lit("vela_disp2", 10), vl_lg->f_t_i64, vl_ps, 1LL, vela_str_lit("declaring vela_disp2", 20));
     vl_lg->f_f_disp3 = vl_ll_declare((*vl_lg), vela_str_lit("vela_disp3", 10), vl_lg->f_t_i64, vl_ps, 1LL, vela_str_lit("declaring vela_disp3", 20));
     vl_lg->f_f_disp4 = vl_ll_declare((*vl_lg), vela_str_lit("vela_disp4", 10), vl_lg->f_t_i64, vl_ps, 1LL, vela_str_lit("declaring vela_disp4", 20));
+    int64_t vl_ix_56606;
+    vela_bounds_check((vl_ix_56606 = 0LL), 16, "build\\compiler.vel", 16443);
+    vl_ps[vl_ix_56606] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56612;
+    vela_bounds_check((vl_ix_56612 = 1LL), 16, "build\\compiler.vel", 16444);
+    vl_ps[vl_ix_56612] = vl_lg->f_t_ptr;
+    vl_lg->f_f_writetext = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_write_text", 20), vl_lg->f_t_i1, vl_ps, 2LL, vela_str_lit("declaring vela_llvm_write_text", 30));
+    int64_t vl_ix_56630;
+    vela_bounds_check((vl_ix_56630 = 0LL), 16, "build\\compiler.vel", 16447);
+    vl_ps[vl_ix_56630] = vl_lg->f_t_ptr;
+    vl_lg->f_f_runcmd = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_run_command", 21), vl_lg->f_t_i64, vl_ps, 1LL, vela_str_lit("declaring vela_llvm_run_command", 31));
+    int64_t vl_ix_56648;
+    vela_bounds_check((vl_ix_56648 = 0LL), 16, "build\\compiler.vel", 16452);
+    vl_ps[vl_ix_56648] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56654;
+    vela_bounds_check((vl_ix_56654 = 1LL), 16, "build\\compiler.vel", 16453);
+    vl_ps[vl_ix_56654] = vl_lg->f_t_i64;
+    int64_t vl_ix_56660;
+    vela_bounds_check((vl_ix_56660 = 0LL), 16, "build\\compiler.vel", 16454);
+    vl_ps[vl_ix_56660] = vl_lg->f_t_ptr;
     int64_t vl_ix_56666;
-    vela_bounds_check((vl_ix_56666 = 0LL), 16, "build\\compiler.vel", 16452);
+    vela_bounds_check((vl_ix_56666 = 1LL), 16, "build\\compiler.vel", 16455);
     vl_ps[vl_ix_56666] = vl_lg->f_t_ptr;
     int64_t vl_ix_56672;
-    vela_bounds_check((vl_ix_56672 = 1LL), 16, "build\\compiler.vel", 16453);
-    vl_ps[vl_ix_56672] = vl_lg->f_t_ptr;
-    vl_lg->f_f_writetext = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_write_text", 20), vl_lg->f_t_i1, vl_ps, 2LL, vela_str_lit("declaring vela_llvm_write_text", 30));
-    int64_t vl_ix_56690;
-    vela_bounds_check((vl_ix_56690 = 0LL), 16, "build\\compiler.vel", 16456);
-    vl_ps[vl_ix_56690] = vl_lg->f_t_ptr;
-    vl_lg->f_f_runcmd = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_run_command", 21), vl_lg->f_t_i64, vl_ps, 1LL, vela_str_lit("declaring vela_llvm_run_command", 31));
-    int64_t vl_ix_56708;
-    vela_bounds_check((vl_ix_56708 = 0LL), 16, "build\\compiler.vel", 16461);
-    vl_ps[vl_ix_56708] = vl_lg->f_t_ptr;
-    int64_t vl_ix_56714;
-    vela_bounds_check((vl_ix_56714 = 1LL), 16, "build\\compiler.vel", 16462);
-    vl_ps[vl_ix_56714] = vl_lg->f_t_i64;
-    int64_t vl_ix_56720;
-    vela_bounds_check((vl_ix_56720 = 0LL), 16, "build\\compiler.vel", 16463);
-    vl_ps[vl_ix_56720] = vl_lg->f_t_ptr;
-    int64_t vl_ix_56726;
-    vela_bounds_check((vl_ix_56726 = 1LL), 16, "build\\compiler.vel", 16464);
-    vl_ps[vl_ix_56726] = vl_lg->f_t_ptr;
-    int64_t vl_ix_56732;
-    vela_bounds_check((vl_ix_56732 = 2LL), 16, "build\\compiler.vel", 16465);
-    vl_ps[vl_ix_56732] = vl_lg->f_t_i64;
+    vela_bounds_check((vl_ix_56672 = 2LL), 16, "build\\compiler.vel", 16456);
+    vl_ps[vl_ix_56672] = vl_lg->f_t_i64;
     vl_lg->f_f_memcpy = vl_ll_declare((*vl_lg), vela_str_lit("memcpy", 6), vl_lg->f_t_ptr, vl_ps, 3LL, vela_str_lit("declaring memcpy", 16));
-    int64_t vl_ix_56750;
-    vela_bounds_check((vl_ix_56750 = 0LL), 16, "build\\compiler.vel", 16468);
-    vl_ps[vl_ix_56750] = vl_lg->f_t_i64;
+    int64_t vl_ix_56690;
+    vela_bounds_check((vl_ix_56690 = 0LL), 16, "build\\compiler.vel", 16459);
+    vl_ps[vl_ix_56690] = vl_lg->f_t_i64;
     vl_lg->f_f_malloc = vl_ll_declare((*vl_lg), vela_str_lit("malloc", 6), vl_lg->f_t_ptr, vl_ps, 1LL, vela_str_lit("declaring malloc", 16));
+    int64_t vl_ix_56708;
+    vela_bounds_check((vl_ix_56708 = 0LL), 16, "build\\compiler.vel", 16465);
+    vl_ps[vl_ix_56708] = vl_lg->f_t_f64;
+    int64_t vl_ix_56714;
+    vela_bounds_check((vl_ix_56714 = 1LL), 16, "build\\compiler.vel", 16466);
+    vl_ps[vl_ix_56714] = vl_lg->f_t_f64;
+    vl_lg->f_f_powflt = vl_ll_declare((*vl_lg), vela_str_lit("pow", 3), vl_lg->f_t_f64, vl_ps, 2LL, vela_str_lit("declaring pow", 13));
+    int64_t vl_ix_56732;
+    vela_bounds_check((vl_ix_56732 = 0LL), 16, "build\\compiler.vel", 16468);
+    vl_ps[vl_ix_56732] = vl_lg->f_t_f64;
+    vl_lg->f_f_floor = vl_ll_declare((*vl_lg), vela_str_lit("floor", 5), vl_lg->f_t_f64, vl_ps, 1LL, vela_str_lit("declaring floor", 15));
+    int64_t vl_ix_56750;
+    vela_bounds_check((vl_ix_56750 = 0LL), 16, "build\\compiler.vel", 16471);
+    vl_ps[vl_ix_56750] = vl_lg->f_t_ptr;
+    vl_lg->f_f_emit_str = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_emit_str", 18), vl_lg->f_t_void, vl_ps, 1LL, vela_str_lit("declaring vela_llvm_emit_str", 28));
     int64_t vl_ix_56768;
     vela_bounds_check((vl_ix_56768 = 0LL), 16, "build\\compiler.vel", 16474);
     vl_ps[vl_ix_56768] = vl_lg->f_t_f64;
-    int64_t vl_ix_56774;
-    vela_bounds_check((vl_ix_56774 = 1LL), 16, "build\\compiler.vel", 16475);
-    vl_ps[vl_ix_56774] = vl_lg->f_t_f64;
-    vl_lg->f_f_powflt = vl_ll_declare((*vl_lg), vela_str_lit("pow", 3), vl_lg->f_t_f64, vl_ps, 2LL, vela_str_lit("declaring pow", 13));
-    int64_t vl_ix_56792;
-    vela_bounds_check((vl_ix_56792 = 0LL), 16, "build\\compiler.vel", 16477);
-    vl_ps[vl_ix_56792] = vl_lg->f_t_f64;
-    vl_lg->f_f_floor = vl_ll_declare((*vl_lg), vela_str_lit("floor", 5), vl_lg->f_t_f64, vl_ps, 1LL, vela_str_lit("declaring floor", 15));
-    int64_t vl_ix_56810;
-    vela_bounds_check((vl_ix_56810 = 0LL), 16, "build\\compiler.vel", 16480);
-    vl_ps[vl_ix_56810] = vl_lg->f_t_ptr;
-    vl_lg->f_f_emit_str = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_emit_str", 18), vl_lg->f_t_void, vl_ps, 1LL, vela_str_lit("declaring vela_llvm_emit_str", 28));
-    int64_t vl_ix_56828;
-    vela_bounds_check((vl_ix_56828 = 0LL), 16, "build\\compiler.vel", 16483);
-    vl_ps[vl_ix_56828] = vl_lg->f_t_i64;
-    vl_lg->f_f_emit_int = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_emit_int", 18), vl_lg->f_t_void, vl_ps, 1LL, vela_str_lit("declaring vela_llvm_emit_int", 28));
-    int64_t vl_ix_56846;
-    vela_bounds_check((vl_ix_56846 = 0LL), 16, "build\\compiler.vel", 16486);
-    vl_ps[vl_ix_56846] = vl_lg->f_t_f64;
     vl_lg->f_f_emit_float = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_emit_float", 20), vl_lg->f_t_void, vl_ps, 1LL, vela_str_lit("declaring vela_llvm_emit_float", 30));
-    vl_lg->f_f_emit_nl = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_emit_nl", 17), vl_lg->f_t_void, vl_ps, 0LL, vela_str_lit("declaring vela_llvm_emit_nl", 27));
-    int64_t vl_ix_56876;
-    vela_bounds_check((vl_ix_56876 = 0LL), 16, "build\\compiler.vel", 16491);
-    vl_ps[vl_ix_56876] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56786;
+    vela_bounds_check((vl_ix_56786 = 0LL), 16, "build\\compiler.vel", 16477);
+    vl_ps[vl_ix_56786] = vl_lg->f_t_ptr;
     vl_lg->f_f_warn_str = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_warn_str", 18), vl_lg->f_t_void, vl_ps, 1LL, vela_str_lit("declaring vela_llvm_warn_str", 28));
-    int64_t vl_ix_56894;
-    vela_bounds_check((vl_ix_56894 = 0LL), 16, "build\\compiler.vel", 16494);
-    vl_ps[vl_ix_56894] = vl_lg->f_t_i64;
-    vl_lg->f_f_warn_int = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_warn_int", 18), vl_lg->f_t_void, vl_ps, 1LL, vela_str_lit("declaring vela_llvm_warn_int", 28));
     vl_lg->f_f_warn_nl = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_warn_nl", 17), vl_lg->f_t_void, vl_ps, 0LL, vela_str_lit("declaring vela_llvm_warn_nl", 27));
-    int64_t vl_ix_56924;
-    vela_bounds_check((vl_ix_56924 = 0LL), 16, "build\\compiler.vel", 16499);
-    vl_ps[vl_ix_56924] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56816;
+    vela_bounds_check((vl_ix_56816 = 0LL), 16, "build\\compiler.vel", 16482);
+    vl_ps[vl_ix_56816] = vl_lg->f_t_ptr;
     vl_lg->f_f_intern = vl_ll_declare((*vl_lg), vela_str_lit("vl$intern", 9), vl_lg->f_t_i64, vl_ps, 1LL, vela_str_lit("declaring the generated intern helper", 37));
-    int64_t vl_ix_56942;
-    vela_bounds_check((vl_ix_56942 = 0LL), 16, "build\\compiler.vel", 16502);
-    vl_ps[vl_ix_56942] = vl_lg->f_t_ptr;
-    int64_t vl_ix_56948;
-    vela_bounds_check((vl_ix_56948 = 1LL), 16, "build\\compiler.vel", 16503);
-    vl_ps[vl_ix_56948] = vl_lg->f_t_ptr;
-    int64_t vl_ix_56954;
-    vela_bounds_check((vl_ix_56954 = 0LL), 16, "build\\compiler.vel", 16504);
-    vl_ps[vl_ix_56954] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56834;
+    vela_bounds_check((vl_ix_56834 = 0LL), 16, "build\\compiler.vel", 16485);
+    vl_ps[vl_ix_56834] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56840;
+    vela_bounds_check((vl_ix_56840 = 1LL), 16, "build\\compiler.vel", 16486);
+    vl_ps[vl_ix_56840] = vl_lg->f_t_i64;
+    vl_lg->f_f_inttext = vl_ll_declare((*vl_lg), vela_str_lit("vl$int_text", 11), vl_lg->f_t_void, vl_ps, 2LL, vela_str_lit("declaring the generated integer text helper", 43));
+    (void)(vl_ll_ckst((*vl_lg), vela_str_lit("the sret on the generated integer text helper", 45), vshim_fn_sret_param(vl_lg->f_f_inttext, 0LL, vl_lg->f_t_str)));
+    int64_t vl_ix_56870;
+    vela_bounds_check((vl_ix_56870 = 0LL), 16, "build\\compiler.vel", 16491);
+    vl_ps[vl_ix_56870] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56876;
+    vela_bounds_check((vl_ix_56876 = 1LL), 16, "build\\compiler.vel", 16492);
+    vl_ps[vl_ix_56876] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56882;
+    vela_bounds_check((vl_ix_56882 = 0LL), 16, "build\\compiler.vel", 16493);
+    vl_ps[vl_ix_56882] = vl_lg->f_t_ptr;
     vl_lg->f_f_env = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_env", 13), vl_lg->f_t_void, vl_ps, 2LL, vela_str_lit("declaring vela_llvm_env", 23));
     (void)(vl_ll_ckst((*vl_lg), vela_str_lit("the sret on vela_llvm_env", 25), vshim_fn_sret_param(vl_lg->f_f_env, 0LL, vl_lg->f_t_str)));
     vl_lg->f_f_now = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_now", 13), vl_lg->f_t_f64, vl_ps, 0LL, vela_str_lit("declaring vela_llvm_now", 23));
     vl_lg->f_f_argc = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_argc", 14), vl_lg->f_t_i64, vl_ps, 0LL, vela_str_lit("declaring vela_llvm_argc", 24));
-    int64_t vl_ix_57008;
-    vela_bounds_check((vl_ix_57008 = 0LL), 16, "build\\compiler.vel", 16513);
-    vl_ps[vl_ix_57008] = vl_lg->f_t_ptr;
-    int64_t vl_ix_57014;
-    vela_bounds_check((vl_ix_57014 = 1LL), 16, "build\\compiler.vel", 16514);
-    vl_ps[vl_ix_57014] = vl_lg->f_t_i64;
-    int64_t vl_ix_57020;
-    vela_bounds_check((vl_ix_57020 = 2LL), 16, "build\\compiler.vel", 16515);
-    vl_ps[vl_ix_57020] = vl_lg->f_t_ptr;
-    int64_t vl_ix_57026;
-    vela_bounds_check((vl_ix_57026 = 3LL), 16, "build\\compiler.vel", 16516);
-    vl_ps[vl_ix_57026] = vl_lg->f_t_i32;
+    int64_t vl_ix_56936;
+    vela_bounds_check((vl_ix_56936 = 0LL), 16, "build\\compiler.vel", 16502);
+    vl_ps[vl_ix_56936] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56942;
+    vela_bounds_check((vl_ix_56942 = 1LL), 16, "build\\compiler.vel", 16503);
+    vl_ps[vl_ix_56942] = vl_lg->f_t_i64;
+    int64_t vl_ix_56948;
+    vela_bounds_check((vl_ix_56948 = 2LL), 16, "build\\compiler.vel", 16504);
+    vl_ps[vl_ix_56948] = vl_lg->f_t_ptr;
+    int64_t vl_ix_56954;
+    vela_bounds_check((vl_ix_56954 = 3LL), 16, "build\\compiler.vel", 16505);
+    vl_ps[vl_ix_56954] = vl_lg->f_t_i32;
     vl_lg->f_f_arg = vl_ll_declare((*vl_lg), vela_str_lit("vela_llvm_arg", 13), vl_lg->f_t_void, vl_ps, 4LL, vela_str_lit("declaring vela_llvm_arg", 23));
     (void)(vl_ll_ckst((*vl_lg), vela_str_lit("the sret on vela_llvm_arg", 25), vshim_fn_sret_param(vl_lg->f_f_arg, 0LL, vl_lg->f_t_str)));
-    int64_t vl_ix_57056;
-    vela_bounds_check((vl_ix_57056 = 0LL), 16, "build\\compiler.vel", 16521);
-    vl_ps[vl_ix_57056] = vl_lg->f_t_i32;
+    int64_t vl_ix_56984;
+    vela_bounds_check((vl_ix_56984 = 0LL), 16, "build\\compiler.vel", 16510);
+    vl_ps[vl_ix_56984] = vl_lg->f_t_i32;
     vl_lg->f_f_exit = vl_ll_declare((*vl_lg), vela_str_lit("exit", 4), vl_lg->f_t_void, vl_ps, 1LL, vela_str_lit("declaring exit", 14));
     vl_lg->f_pfile = vl_ll_path_global(vl_lg, vl_path);
 }
@@ -16941,10 +16934,10 @@ static vela_str vl_ll_fn_name(int64_t* vl_nd, int64_t* vl_mem, struct vl_VM vl_v
 {
     int64_t vl_d = vl_ft_get(vl_mem, vl_f, vl_FT_DEF());
     if ((vl_ft_get(vl_mem, vl_f, vl_FT_BODY()) < 0LL)) {
-        int64_t vl_ix_57153;
-        return (vela_interned((vela_bounds_check((vl_ix_57153 = vela_add_range((vela_mul_range((vl_d), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16566)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16566)), 1310720, "build\\compiler.vel", 16566), vl_nd[vl_ix_57153]), "build\\compiler.vel", 16566));
+        int64_t vl_ix_57081;
+        return (vela_interned((vela_bounds_check((vl_ix_57081 = vela_add_range((vela_mul_range((vl_d), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16555)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16555)), 1310720, "build\\compiler.vel", 16555), vl_nd[vl_ix_57081]), "build\\compiler.vel", 16555));
     }
-    if ((vl_ft_get(vl_mem, vl_f, vl_FT_OWNER()) == vela_neg_int(2LL, "build\\compiler.vel", 16568))) {
+    if ((vl_ft_get(vl_mem, vl_f, vl_FT_OWNER()) == vela_neg_int(2LL, "build\\compiler.vel", 16557))) {
         return (vela_concat((vela_str_lit("vl_lambda$", 10)), (vela_int_text(vl_f))));
     }
     int64_t vl_owner = vl_ft_get(vl_mem, vl_f, vl_FT_OWNER());
@@ -16952,11 +16945,11 @@ static vela_str vl_ll_fn_name(int64_t* vl_nd, int64_t* vl_mem, struct vl_VM vl_v
         if ((vl_owner >= vl_vm.f_nstruct)) {
             (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_d), vela_str_lit("this method's struct has no id this back end knows", 50)));
         }
-        int64_t vl_ix_57228;
-        return (vela_concat((vela_concat((vela_concat((vela_str_lit("vl_", 3)), ((vela_interned(vl_stb_get(vl_mem, vl_owner, vl_STB_NAME()), "build\\compiler.vel", 16578))))), (vela_str_lit("__", 2)))), ((vela_interned((vela_bounds_check((vl_ix_57228 = vela_add_range((vela_mul_range((vl_d), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16578)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16578)), 1310720, "build\\compiler.vel", 16578), vl_nd[vl_ix_57228]), "build\\compiler.vel", 16578)))));
+        int64_t vl_ix_57156;
+        return (vela_concat((vela_concat((vela_concat((vela_str_lit("vl_", 3)), ((vela_interned(vl_stb_get(vl_mem, vl_owner, vl_STB_NAME()), "build\\compiler.vel", 16567))))), (vela_str_lit("__", 2)))), ((vela_interned((vela_bounds_check((vl_ix_57156 = vela_add_range((vela_mul_range((vl_d), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16567)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16567)), 1310720, "build\\compiler.vel", 16567), vl_nd[vl_ix_57156]), "build\\compiler.vel", 16567)))));
     }
-    int64_t vl_ix_57246;
-    return (vela_concat((vela_str_lit("vl_", 3)), ((vela_interned((vela_bounds_check((vl_ix_57246 = vela_add_range((vela_mul_range((vl_d), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16580)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16580)), 1310720, "build\\compiler.vel", 16580), vl_nd[vl_ix_57246]), "build\\compiler.vel", 16580)))));
+    int64_t vl_ix_57174;
+    return (vela_concat((vela_str_lit("vl_", 3)), ((vela_interned((vela_bounds_check((vl_ix_57174 = vela_add_range((vela_mul_range((vl_d), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16569)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16569)), 1310720, "build\\compiler.vel", 16569), vl_nd[vl_ix_57174]), "build\\compiler.vel", 16569)))));
 }
 }
 
@@ -17067,7 +17060,7 @@ static int64_t vl_ll_declare_fn(struct vl_LG vl_lg, int64_t* vl_nd, int64_t* vl_
         }
         vl_p = vl_nd_nx(vl_nd, vl_p);
     }
-    if ((vl_ft_get(vl_mem, vl_f, vl_FT_OWNER()) == vela_neg_int(2LL, "build\\compiler.vel", 16773))) {
+    if ((vl_ft_get(vl_mem, vl_f, vl_FT_OWNER()) == vela_neg_int(2LL, "build\\compiler.vel", 16762))) {
         if ((vshim_sig_param(vl_sig, vl_lg.f_t_ptr) != 0LL)) {
             (void)(vl_ll_fail(vl_lg, vela_str_lit("a lambda's environment pointer", 30)));
         }
@@ -17102,47 +17095,47 @@ static void vl_ll_reserve_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_
         return;
     }
     if ((vl_k == 22LL)) {
-        int64_t vl_ix_57846;
-        if (((vela_bounds_check((vl_ix_57846 = vl_e), 132096, "build\\compiler.vel", 16826), vl_lit[vl_ix_57846]) == 0LL)) {
-            int64_t vl_ix_57851;
-            vela_bounds_check((vl_ix_57851 = vl_e), 132096, "build\\compiler.vel", 16827);
-            vl_lit[vl_ix_57851] = vl_ll_ck((*vl_lg), vela_str_lit("a slot for a string literal", 27), vshim_build_alloca(vl_lg->f_m, vl_lg->f_t_str, 8LL));
+        int64_t vl_ix_57774;
+        if (((vela_bounds_check((vl_ix_57774 = vl_e), 132096, "build\\compiler.vel", 16815), vl_lit[vl_ix_57774]) == 0LL)) {
+            int64_t vl_ix_57779;
+            vela_bounds_check((vl_ix_57779 = vl_e), 132096, "build\\compiler.vel", 16816);
+            vl_lit[vl_ix_57779] = vl_ll_ck((*vl_lg), vela_str_lit("a slot for a string literal", 27), vshim_build_alloca(vl_lg->f_m, vl_lg->f_t_str, 8LL));
         }
         return;
     }
     if ((vl_k == 26LL)) {
         if ((vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, vl_e) == vl_K_STR())) {
-            int64_t vl_ix_57882;
-            if (((vela_bounds_check((vl_ix_57882 = vl_e), 132096, "build\\compiler.vel", 16843), vl_lit[vl_ix_57882]) == 0LL)) {
-                int64_t vl_ix_57887;
-                vela_bounds_check((vl_ix_57887 = vl_e), 132096, "build\\compiler.vel", 16844);
-                vl_lit[vl_ix_57887] = vl_ll_ck((*vl_lg), vela_str_lit("a slot for a string result", 26), vshim_build_alloca(vl_lg->f_m, vl_lg->f_t_str, 8LL));
+            int64_t vl_ix_57810;
+            if (((vela_bounds_check((vl_ix_57810 = vl_e), 132096, "build\\compiler.vel", 16832), vl_lit[vl_ix_57810]) == 0LL)) {
+                int64_t vl_ix_57815;
+                vela_bounds_check((vl_ix_57815 = vl_e), 132096, "build\\compiler.vel", 16833);
+                vl_lit[vl_ix_57815] = vl_ll_ck((*vl_lg), vela_str_lit("a slot for a string result", 26), vshim_build_alloca(vl_lg->f_m, vl_lg->f_t_str, 8LL));
             }
         }
         if ((vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, vl_e) == vl_K_ST())) {
             int64_t vl_bp = vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, vl_e);
             int64_t vl_st = vl_ll_sty_of(vl_lg, vl_mem, vl_vm, vl_lit, vl_unpack_len(vl_bp), vl_path, vl_nd_line(vl_nd, vl_e));
-            int64_t vl_ix_57939;
-            if (((vela_bounds_check((vl_ix_57939 = vl_e), 132096, "build\\compiler.vel", 16861), vl_lit[vl_ix_57939]) == 0LL)) {
-                int64_t vl_ix_57944;
-                vela_bounds_check((vl_ix_57944 = vl_e), 132096, "build\\compiler.vel", 16862);
-                vl_lit[vl_ix_57944] = vl_ll_ck((*vl_lg), vela_str_lit("a slot for a struct result", 26), vshim_build_alloca(vl_lg->f_m, vl_st, 8LL));
+            int64_t vl_ix_57867;
+            if (((vela_bounds_check((vl_ix_57867 = vl_e), 132096, "build\\compiler.vel", 16850), vl_lit[vl_ix_57867]) == 0LL)) {
+                int64_t vl_ix_57872;
+                vela_bounds_check((vl_ix_57872 = vl_e), 132096, "build\\compiler.vel", 16851);
+                vl_lit[vl_ix_57872] = vl_ll_ck((*vl_lg), vela_str_lit("a slot for a struct result", 26), vshim_build_alloca(vl_lg->f_m, vl_st, 8LL));
             }
         }
         if ((vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, vl_e) == vl_K_ENUM())) {
             int64_t vl_ep = vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, vl_e);
             int64_t vl_et = vl_ll_enum_ty(vl_lg, vl_mem, vl_vm, vl_lit, vl_unpack_len(vl_ep), vl_path, vl_nd_line(vl_nd, vl_e));
-            int64_t vl_ix_57995;
-            if (((vela_bounds_check((vl_ix_57995 = vl_e), 132096, "build\\compiler.vel", 16873), vl_lit[vl_ix_57995]) == 0LL)) {
-                int64_t vl_ix_58000;
-                vela_bounds_check((vl_ix_58000 = vl_e), 132096, "build\\compiler.vel", 16874);
-                vl_lit[vl_ix_58000] = vl_ll_ck((*vl_lg), vela_str_lit("a slot for an enum result", 25), vshim_build_alloca(vl_lg->f_m, vl_et, 8LL));
+            int64_t vl_ix_57923;
+            if (((vela_bounds_check((vl_ix_57923 = vl_e), 132096, "build\\compiler.vel", 16862), vl_lit[vl_ix_57923]) == 0LL)) {
+                int64_t vl_ix_57928;
+                vela_bounds_check((vl_ix_57928 = vl_e), 132096, "build\\compiler.vel", 16863);
+                vl_lit[vl_ix_57928] = vl_ll_ck((*vl_lg), vela_str_lit("a slot for an enum result", 25), vshim_build_alloca(vl_lg->f_m, vl_et, 8LL));
             }
         }
-        int64_t vl_ix_58031;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58031 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16879)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16879)), 1310720, "build\\compiler.vel", 16879), vl_nd[vl_ix_58031])));
-        int64_t vl_ix_58040;
-        int64_t vl_a = (vela_bounds_check((vl_ix_58040 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16880)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16880)), 1310720, "build\\compiler.vel", 16880), vl_nd[vl_ix_58040]);
+        int64_t vl_ix_57959;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_57959 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16868)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16868)), 1310720, "build\\compiler.vel", 16868), vl_nd[vl_ix_57959])));
+        int64_t vl_ix_57968;
+        int64_t vl_a = (vela_bounds_check((vl_ix_57968 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16869)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16869)), 1310720, "build\\compiler.vel", 16869), vl_nd[vl_ix_57968]);
         while ((vl_a > 0LL)) {
             (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, vl_a));
             vl_a = vl_nd_nx(vl_nd, vl_a);
@@ -17151,97 +17144,97 @@ static void vl_ll_reserve_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_
     }
     if ((vl_k == 27LL)) {
         if ((vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, vl_e) == vl_K_STR())) {
-            int64_t vl_ix_58084;
-            if (((vela_bounds_check((vl_ix_58084 = vl_e), 132096, "build\\compiler.vel", 16896), vl_lit[vl_ix_58084]) == 0LL)) {
-                int64_t vl_ix_58089;
-                vela_bounds_check((vl_ix_58089 = vl_e), 132096, "build\\compiler.vel", 16897);
-                vl_lit[vl_ix_58089] = vl_ll_ck((*vl_lg), vela_str_lit("a slot for a concatenated string", 32), vshim_build_alloca(vl_lg->f_m, vl_lg->f_t_str, 8LL));
+            int64_t vl_ix_58012;
+            if (((vela_bounds_check((vl_ix_58012 = vl_e), 132096, "build\\compiler.vel", 16885), vl_lit[vl_ix_58012]) == 0LL)) {
+                int64_t vl_ix_58017;
+                vela_bounds_check((vl_ix_58017 = vl_e), 132096, "build\\compiler.vel", 16886);
+                vl_lit[vl_ix_58017] = vl_ll_ck((*vl_lg), vela_str_lit("a slot for a concatenated string", 32), vshim_build_alloca(vl_lg->f_m, vl_lg->f_t_str, 8LL));
             }
         }
-        int64_t vl_ix_58121;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58121 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16901)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16901)), 1310720, "build\\compiler.vel", 16901), vl_nd[vl_ix_58121])));
-        int64_t vl_ix_58141;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58141 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16902)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16902)), 1310720, "build\\compiler.vel", 16902), vl_nd[vl_ix_58141])));
+        int64_t vl_ix_58049;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58049 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16890)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16890)), 1310720, "build\\compiler.vel", 16890), vl_nd[vl_ix_58049])));
+        int64_t vl_ix_58069;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58069 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16891)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16891)), 1310720, "build\\compiler.vel", 16891), vl_nd[vl_ix_58069])));
         return;
     }
     if ((vl_k == 28LL)) {
-        int64_t vl_ix_58166;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58166 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16906)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16906)), 1310720, "build\\compiler.vel", 16906), vl_nd[vl_ix_58166])));
+        int64_t vl_ix_58094;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58094 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16895)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16895)), 1310720, "build\\compiler.vel", 16895), vl_nd[vl_ix_58094])));
         return;
     }
     if ((vl_k == 29LL)) {
-        int64_t vl_ix_58176;
-        if (((vela_bounds_check((vl_ix_58176 = vl_e), 132096, "build\\compiler.vel", 16921), vl_lit[vl_ix_58176]) == 0LL)) {
-            int64_t vl_ix_58181;
-            vela_bounds_check((vl_ix_58181 = vl_e), 132096, "build\\compiler.vel", 16922);
-            vl_lit[vl_ix_58181] = vl_ll_ck((*vl_lg), vela_str_lit("a slot for a short circuit", 26), vshim_build_alloca(vl_lg->f_m, vl_lg->f_t_i1, 1LL));
+        int64_t vl_ix_58104;
+        if (((vela_bounds_check((vl_ix_58104 = vl_e), 132096, "build\\compiler.vel", 16910), vl_lit[vl_ix_58104]) == 0LL)) {
+            int64_t vl_ix_58109;
+            vela_bounds_check((vl_ix_58109 = vl_e), 132096, "build\\compiler.vel", 16911);
+            vl_lit[vl_ix_58109] = vl_ll_ck((*vl_lg), vela_str_lit("a slot for a short circuit", 26), vshim_build_alloca(vl_lg->f_m, vl_lg->f_t_i1, 1LL));
         }
-        int64_t vl_ix_58212;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58212 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16925)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16925)), 1310720, "build\\compiler.vel", 16925), vl_nd[vl_ix_58212])));
-        int64_t vl_ix_58232;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58232 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16926)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16926)), 1310720, "build\\compiler.vel", 16926), vl_nd[vl_ix_58232])));
+        int64_t vl_ix_58140;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58140 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16914)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16914)), 1310720, "build\\compiler.vel", 16914), vl_nd[vl_ix_58140])));
+        int64_t vl_ix_58160;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58160 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16915)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16915)), 1310720, "build\\compiler.vel", 16915), vl_nd[vl_ix_58160])));
         return;
     }
     if ((vl_k == 30LL)) {
-        int64_t vl_ix_58251;
-        if ((vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_58251 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16934)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16934)), 1310720, "build\\compiler.vel", 16934), vl_nd[vl_ix_58251])) == vl_K_STR())) {
-            int64_t vl_ix_58258;
-            if (((vela_bounds_check((vl_ix_58258 = vl_e), 132096, "build\\compiler.vel", 16935), vl_lit[vl_ix_58258]) == 0LL)) {
-                int64_t vl_ix_58263;
-                vela_bounds_check((vl_ix_58263 = vl_e), 132096, "build\\compiler.vel", 16936);
-                vl_lit[vl_ix_58263] = vl_ll_ck((*vl_lg), vela_str_lit("a slot for string equality", 26), vshim_build_alloca(vl_lg->f_m, vl_lg->f_t_i1, 1LL));
+        int64_t vl_ix_58179;
+        if ((vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_58179 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16923)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16923)), 1310720, "build\\compiler.vel", 16923), vl_nd[vl_ix_58179])) == vl_K_STR())) {
+            int64_t vl_ix_58186;
+            if (((vela_bounds_check((vl_ix_58186 = vl_e), 132096, "build\\compiler.vel", 16924), vl_lit[vl_ix_58186]) == 0LL)) {
+                int64_t vl_ix_58191;
+                vela_bounds_check((vl_ix_58191 = vl_e), 132096, "build\\compiler.vel", 16925);
+                vl_lit[vl_ix_58191] = vl_ll_ck((*vl_lg), vela_str_lit("a slot for string equality", 26), vshim_build_alloca(vl_lg->f_m, vl_lg->f_t_i1, 1LL));
             }
         }
-        int64_t vl_ix_58295;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58295 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16940)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16940)), 1310720, "build\\compiler.vel", 16940), vl_nd[vl_ix_58295])));
-        int64_t vl_ix_58315;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58315 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16941)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16941)), 1310720, "build\\compiler.vel", 16941), vl_nd[vl_ix_58315])));
+        int64_t vl_ix_58223;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58223 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16929)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16929)), 1310720, "build\\compiler.vel", 16929), vl_nd[vl_ix_58223])));
+        int64_t vl_ix_58243;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58243 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16930)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16930)), 1310720, "build\\compiler.vel", 16930), vl_nd[vl_ix_58243])));
         return;
     }
     if ((vl_k == 31LL)) {
-        int64_t vl_ix_58334;
-        if ((vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_58334 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16945)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16945)), 1310720, "build\\compiler.vel", 16945), vl_nd[vl_ix_58334])) == vl_K_STR())) {
-            int64_t vl_ix_58341;
-            if (((vela_bounds_check((vl_ix_58341 = vl_e), 132096, "build\\compiler.vel", 16949), vl_lit[vl_ix_58341]) == 0LL)) {
-                int64_t vl_ix_58346;
-                vela_bounds_check((vl_ix_58346 = vl_e), 132096, "build\\compiler.vel", 16950);
-                vl_lit[vl_ix_58346] = vl_ll_ck((*vl_lg), vela_str_lit("a slot for a character", 22), vshim_build_alloca(vl_lg->f_m, vl_lg->f_t_str, 8LL));
+        int64_t vl_ix_58262;
+        if ((vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_58262 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16934)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16934)), 1310720, "build\\compiler.vel", 16934), vl_nd[vl_ix_58262])) == vl_K_STR())) {
+            int64_t vl_ix_58269;
+            if (((vela_bounds_check((vl_ix_58269 = vl_e), 132096, "build\\compiler.vel", 16938), vl_lit[vl_ix_58269]) == 0LL)) {
+                int64_t vl_ix_58274;
+                vela_bounds_check((vl_ix_58274 = vl_e), 132096, "build\\compiler.vel", 16939);
+                vl_lit[vl_ix_58274] = vl_ll_ck((*vl_lg), vela_str_lit("a slot for a character", 22), vshim_build_alloca(vl_lg->f_m, vl_lg->f_t_str, 8LL));
             }
-            int64_t vl_ix_58377;
-            (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58377 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16957)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16957)), 1310720, "build\\compiler.vel", 16957), vl_nd[vl_ix_58377])));
-            int64_t vl_ix_58397;
-            (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58397 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16959)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16959)), 1310720, "build\\compiler.vel", 16959), vl_nd[vl_ix_58397])));
+            int64_t vl_ix_58305;
+            (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58305 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16946)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16946)), 1310720, "build\\compiler.vel", 16946), vl_nd[vl_ix_58305])));
+            int64_t vl_ix_58325;
+            (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58325 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16948)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16948)), 1310720, "build\\compiler.vel", 16948), vl_nd[vl_ix_58325])));
             return;
         }
-        int64_t vl_ix_58419;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58419 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16962)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16962)), 1310720, "build\\compiler.vel", 16962), vl_nd[vl_ix_58419])));
-        int64_t vl_ix_58439;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58439 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16963)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16963)), 1310720, "build\\compiler.vel", 16963), vl_nd[vl_ix_58439])));
+        int64_t vl_ix_58347;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58347 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16951)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16951)), 1310720, "build\\compiler.vel", 16951), vl_nd[vl_ix_58347])));
+        int64_t vl_ix_58367;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58367 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16952)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16952)), 1310720, "build\\compiler.vel", 16952), vl_nd[vl_ix_58367])));
         return;
     }
     if ((vl_k == 34LL)) {
-        int64_t vl_ix_58449;
-        if (((vela_bounds_check((vl_ix_58449 = vl_e), 132096, "build\\compiler.vel", 16969), vl_lit[vl_ix_58449]) == 0LL)) {
-            int64_t vl_ix_58454;
-            vela_bounds_check((vl_ix_58454 = vl_e), 132096, "build\\compiler.vel", 16970);
-            vl_lit[vl_ix_58454] = vl_ll_ck((*vl_lg), vela_str_lit("a slot for a slice", 18), vshim_build_alloca(vl_lg->f_m, vl_lg->f_t_str, 8LL));
+        int64_t vl_ix_58377;
+        if (((vela_bounds_check((vl_ix_58377 = vl_e), 132096, "build\\compiler.vel", 16958), vl_lit[vl_ix_58377]) == 0LL)) {
+            int64_t vl_ix_58382;
+            vela_bounds_check((vl_ix_58382 = vl_e), 132096, "build\\compiler.vel", 16959);
+            vl_lit[vl_ix_58382] = vl_ll_ck((*vl_lg), vela_str_lit("a slot for a slice", 18), vshim_build_alloca(vl_lg->f_m, vl_lg->f_t_str, 8LL));
         }
-        int64_t vl_ix_58485;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58485 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16975)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16975)), 1310720, "build\\compiler.vel", 16975), vl_nd[vl_ix_58485])));
-        int64_t vl_ix_58505;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58505 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16976)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16976)), 1310720, "build\\compiler.vel", 16976), vl_nd[vl_ix_58505])));
-        int64_t vl_ix_58525;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58525 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16977)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16977)), 1310720, "build\\compiler.vel", 16977), vl_nd[vl_ix_58525])));
+        int64_t vl_ix_58413;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58413 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16964)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16964)), 1310720, "build\\compiler.vel", 16964), vl_nd[vl_ix_58413])));
+        int64_t vl_ix_58433;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58433 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16965)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16965)), 1310720, "build\\compiler.vel", 16965), vl_nd[vl_ix_58433])));
+        int64_t vl_ix_58453;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58453 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16966)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16966)), 1310720, "build\\compiler.vel", 16966), vl_nd[vl_ix_58453])));
         return;
     }
     if ((vl_k == 32LL)) {
-        int64_t vl_ix_58550;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58550 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16982)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16982)), 1310720, "build\\compiler.vel", 16982), vl_nd[vl_ix_58550])));
+        int64_t vl_ix_58478;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58478 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16971)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16971)), 1310720, "build\\compiler.vel", 16971), vl_nd[vl_ix_58478])));
         return;
     }
     if ((vl_k == 33LL)) {
-        int64_t vl_ix_58564;
-        int64_t vl_a2 = (vela_bounds_check((vl_ix_58564 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16986)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16986)), 1310720, "build\\compiler.vel", 16986), vl_nd[vl_ix_58564]);
+        int64_t vl_ix_58492;
+        int64_t vl_a2 = (vela_bounds_check((vl_ix_58492 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16975)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 16975)), 1310720, "build\\compiler.vel", 16975), vl_nd[vl_ix_58492]);
         while ((vl_a2 > 0LL)) {
             (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, vl_a2));
             vl_a2 = vl_nd_nx(vl_nd, vl_a2);
@@ -17254,11 +17247,11 @@ static void vl_ll_reserve_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_
             int64_t vl_eid = vl_ll_enum_of_var(vl_mem, vl_vi);
             int64_t vl_sid = vl_ll_enum_sid(vl_mem, vl_eid);
             int64_t vl_et = vl_ll_enum_ty(vl_lg, vl_mem, vl_vm, vl_lit, vl_sid, vl_path, vl_nd_line(vl_nd, vl_e));
-            int64_t vl_ix_58641;
-            if (((vela_bounds_check((vl_ix_58641 = vl_e), 132096, "build\\compiler.vel", 17003), vl_lit[vl_ix_58641]) == 0LL)) {
-                int64_t vl_ix_58646;
-                vela_bounds_check((vl_ix_58646 = vl_e), 132096, "build\\compiler.vel", 17004);
-                vl_lit[vl_ix_58646] = vl_ll_ck((*vl_lg), vela_str_lit("a slot for a variant value", 26), vshim_build_alloca(vl_lg->f_m, vl_et, 8LL));
+            int64_t vl_ix_58569;
+            if (((vela_bounds_check((vl_ix_58569 = vl_e), 132096, "build\\compiler.vel", 16992), vl_lit[vl_ix_58569]) == 0LL)) {
+                int64_t vl_ix_58574;
+                vela_bounds_check((vl_ix_58574 = vl_e), 132096, "build\\compiler.vel", 16993);
+                vl_lit[vl_ix_58574] = vl_ll_ck((*vl_lg), vela_str_lit("a slot for a variant value", 26), vshim_build_alloca(vl_lg->f_m, vl_et, 8LL));
             }
         }
     }
@@ -17269,8 +17262,8 @@ static void vl_ll_reserve_pat(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_m
 {
     int64_t vl_k = vl_nd_kind(vl_nd, vl_p);
     if ((vl_k == 50LL)) {
-        int64_t vl_ix_58686;
-        int64_t vl_a = (vela_bounds_check((vl_ix_58686 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17021)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17021)), 1310720, "build\\compiler.vel", 17021), vl_nd[vl_ix_58686]);
+        int64_t vl_ix_58614;
+        int64_t vl_a = (vela_bounds_check((vl_ix_58614 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17010)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17010)), 1310720, "build\\compiler.vel", 17010), vl_nd[vl_ix_58614]);
         while ((vl_a > 0LL)) {
             (void)(vl_ll_reserve_pat(vl_lg, vl_nd, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_path, vl_a));
             vl_a = vl_nd_nx(vl_nd, vl_a);
@@ -17279,8 +17272,8 @@ static void vl_ll_reserve_pat(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_m
     }
     if ((vl_k == 49LL)) {
         if ((vl_nt_get(vl_mem, vl_p, vl_NT_SYM()) == vl_SYM_VARIANT())) {
-            int64_t vl_ix_58731;
-            int64_t vl_ch = (vela_bounds_check((vl_ix_58731 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17030)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17030)), 1310720, "build\\compiler.vel", 17030), vl_nd[vl_ix_58731]);
+            int64_t vl_ix_58659;
+            int64_t vl_ch = (vela_bounds_check((vl_ix_58659 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17019)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17019)), 1310720, "build\\compiler.vel", 17019), vl_nd[vl_ix_58659]);
             while ((vl_ch > 0LL)) {
                 (void)(vl_ll_reserve_pat(vl_lg, vl_nd, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_path, vl_ch));
                 vl_ch = vl_nd_nx(vl_nd, vl_ch);
@@ -17331,97 +17324,97 @@ static void vl_ll_reserve_stmt(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_
 {
     int64_t vl_k = vl_nd_kind(vl_nd, vl_s);
     if ((vl_k == 6LL)) {
-        int64_t vl_ix_59002;
-        if ((((vela_bounds_check((vl_ix_59002 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17108)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17108)), 1310720, "build\\compiler.vel", 17108), vl_nd[vl_ix_59002]) & 2LL) == 2LL)) {
+        int64_t vl_ix_58930;
+        if ((((vela_bounds_check((vl_ix_58930 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17097)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17097)), 1310720, "build\\compiler.vel", 17097), vl_nd[vl_ix_58930]) & 2LL) == 2LL)) {
             (void)(vl_ll_reserve_decl(vl_lg, vl_nd, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_path, vl_s));
         }
-        int64_t vl_ix_59037;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_59037 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17112)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17112)), 1310720, "build\\compiler.vel", 17112), vl_nd[vl_ix_59037])));
+        int64_t vl_ix_58965;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_58965 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17101)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17101)), 1310720, "build\\compiler.vel", 17101), vl_nd[vl_ix_58965])));
         return;
     }
     if ((vl_k == 46LL)) {
-        int64_t vl_ix_59051;
-        int64_t vl_t46 = (vela_bounds_check((vl_ix_59051 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17120)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17120)), 1310720, "build\\compiler.vel", 17120), vl_nd[vl_ix_59051]);
+        int64_t vl_ix_58979;
+        int64_t vl_t46 = (vela_bounds_check((vl_ix_58979 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17109)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17109)), 1310720, "build\\compiler.vel", 17109), vl_nd[vl_ix_58979]);
         while ((vl_t46 > 0LL)) {
-            int64_t vl_ix_59063;
-            if (((vela_bounds_check((vl_ix_59063 = vela_add_range((vela_mul_range((vl_t46), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17122)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17122)), 1310720, "build\\compiler.vel", 17122), vl_nd[vl_ix_59063]) != 0LL)) {
+            int64_t vl_ix_58991;
+            if (((vela_bounds_check((vl_ix_58991 = vela_add_range((vela_mul_range((vl_t46), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17111)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17111)), 1310720, "build\\compiler.vel", 17111), vl_nd[vl_ix_58991]) != 0LL)) {
                 (void)(vl_ll_reserve_decl(vl_lg, vl_nd, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_path, vl_t46));
             }
             vl_t46 = vl_nd_nx(vl_nd, vl_t46);
         }
-        int64_t vl_ix_59103;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_59103 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17128)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17128)), 1310720, "build\\compiler.vel", 17128), vl_nd[vl_ix_59103])));
+        int64_t vl_ix_59031;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_59031 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17117)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17117)), 1310720, "build\\compiler.vel", 17117), vl_nd[vl_ix_59031])));
         return;
     }
     if ((vl_k == 7LL)) {
-        int64_t vl_ix_59128;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_59128 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17133)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17133)), 1310720, "build\\compiler.vel", 17133), vl_nd[vl_ix_59128])));
+        int64_t vl_ix_59056;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_59056 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17122)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17122)), 1310720, "build\\compiler.vel", 17122), vl_nd[vl_ix_59056])));
         return;
     }
     if ((vl_k == 8LL)) {
-        int64_t vl_ix_59153;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_59153 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17138)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17138)), 1310720, "build\\compiler.vel", 17138), vl_nd[vl_ix_59153])));
+        int64_t vl_ix_59081;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_59081 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17127)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17127)), 1310720, "build\\compiler.vel", 17127), vl_nd[vl_ix_59081])));
         return;
     }
     if ((vl_k == 9LL)) {
-        int64_t vl_ix_59178;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_59178 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17143)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17143)), 1310720, "build\\compiler.vel", 17143), vl_nd[vl_ix_59178])));
+        int64_t vl_ix_59106;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_59106 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17132)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17132)), 1310720, "build\\compiler.vel", 17132), vl_nd[vl_ix_59106])));
         return;
     }
     if ((vl_k == 10LL)) {
-        int64_t vl_ix_59203;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_59203 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17148)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17148)), 1310720, "build\\compiler.vel", 17148), vl_nd[vl_ix_59203])));
-        int64_t vl_ix_59224;
-        (void)(vl_ll_reserve_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, (vela_bounds_check((vl_ix_59224 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17150)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17150)), 1310720, "build\\compiler.vel", 17150), vl_nd[vl_ix_59224])));
-        int64_t vl_ix_59245;
-        (void)(vl_ll_reserve_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, (vela_bounds_check((vl_ix_59245 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17156)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17156)), 1310720, "build\\compiler.vel", 17156), vl_nd[vl_ix_59245])));
+        int64_t vl_ix_59131;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_59131 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17137)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17137)), 1310720, "build\\compiler.vel", 17137), vl_nd[vl_ix_59131])));
+        int64_t vl_ix_59152;
+        (void)(vl_ll_reserve_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, (vela_bounds_check((vl_ix_59152 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17139)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17139)), 1310720, "build\\compiler.vel", 17139), vl_nd[vl_ix_59152])));
+        int64_t vl_ix_59173;
+        (void)(vl_ll_reserve_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, (vela_bounds_check((vl_ix_59173 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17145)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17145)), 1310720, "build\\compiler.vel", 17145), vl_nd[vl_ix_59173])));
         return;
     }
     if ((vl_k == 11LL)) {
-        int64_t vl_ix_59270;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_59270 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17161)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17161)), 1310720, "build\\compiler.vel", 17161), vl_nd[vl_ix_59270])));
-        int64_t vl_ix_59291;
-        (void)(vl_ll_reserve_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, (vela_bounds_check((vl_ix_59291 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17163)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17163)), 1310720, "build\\compiler.vel", 17163), vl_nd[vl_ix_59291])));
+        int64_t vl_ix_59198;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_59198 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17150)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17150)), 1310720, "build\\compiler.vel", 17150), vl_nd[vl_ix_59198])));
+        int64_t vl_ix_59219;
+        (void)(vl_ll_reserve_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, (vela_bounds_check((vl_ix_59219 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17152)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17152)), 1310720, "build\\compiler.vel", 17152), vl_nd[vl_ix_59219])));
         return;
     }
     if ((vl_k == 12LL)) {
-        int64_t vl_ix_59316;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_59316 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17168)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17168)), 1310720, "build\\compiler.vel", 17168), vl_nd[vl_ix_59316])));
-        int64_t vl_ix_59336;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_59336 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17170)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17170)), 1310720, "build\\compiler.vel", 17170), vl_nd[vl_ix_59336])));
-        int64_t vl_ix_59345;
-        if (((vela_bounds_check((vl_ix_59345 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17171)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17171)), 1310720, "build\\compiler.vel", 17171), vl_nd[vl_ix_59345]) > 0LL)) {
-            int64_t vl_ix_59365;
-            (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_59365 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17173)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17173)), 1310720, "build\\compiler.vel", 17173), vl_nd[vl_ix_59365])));
+        int64_t vl_ix_59244;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_59244 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17157)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17157)), 1310720, "build\\compiler.vel", 17157), vl_nd[vl_ix_59244])));
+        int64_t vl_ix_59264;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_59264 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17159)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17159)), 1310720, "build\\compiler.vel", 17159), vl_nd[vl_ix_59264])));
+        int64_t vl_ix_59273;
+        if (((vela_bounds_check((vl_ix_59273 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17160)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17160)), 1310720, "build\\compiler.vel", 17160), vl_nd[vl_ix_59273]) > 0LL)) {
+            int64_t vl_ix_59293;
+            (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_59293 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17162)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17162)), 1310720, "build\\compiler.vel", 17162), vl_nd[vl_ix_59293])));
         }
         int64_t vl_slot = vl_nt_get(vl_mem, vl_s, vl_NT_SLOT());
         (void)(vl_ll_note(vl_lg, vl_slots, vl_slotkind, vl_slot, vl_K_INT(), vl_ll_alloca(vl_lg, vl_K_INT(), vl_path, vl_nd_line(vl_nd, vl_s)), vl_path, vl_nd_line(vl_nd, vl_s)));
-        int64_t vl_ix_59419;
-        (void)(vl_ll_reserve_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, (vela_bounds_check((vl_ix_59419 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17183)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17183)), 1310720, "build\\compiler.vel", 17183), vl_nd[vl_ix_59419])));
+        int64_t vl_ix_59347;
+        (void)(vl_ll_reserve_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, (vela_bounds_check((vl_ix_59347 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17172)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17172)), 1310720, "build\\compiler.vel", 17172), vl_nd[vl_ix_59347])));
         return;
     }
     if ((vl_k == 37LL)) {
-        int64_t vl_ix_59444;
-        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_59444 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17194)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17194)), 1310720, "build\\compiler.vel", 17194), vl_nd[vl_ix_59444])));
-        int64_t vl_ix_59453;
-        int64_t vl_a37 = (vela_bounds_check((vl_ix_59453 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17195)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17195)), 1310720, "build\\compiler.vel", 17195), vl_nd[vl_ix_59453]);
+        int64_t vl_ix_59372;
+        (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, (vela_bounds_check((vl_ix_59372 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17183)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17183)), 1310720, "build\\compiler.vel", 17183), vl_nd[vl_ix_59372])));
+        int64_t vl_ix_59381;
+        int64_t vl_a37 = (vela_bounds_check((vl_ix_59381 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17184)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17184)), 1310720, "build\\compiler.vel", 17184), vl_nd[vl_ix_59381]);
         while ((vl_a37 > 0LL)) {
-            int64_t vl_ix_59474;
-            (void)(vl_ll_reserve_pat(vl_lg, vl_nd, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_path, (vela_bounds_check((vl_ix_59474 = vela_add_range((vela_mul_range((vl_a37), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17200)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17200)), 1310720, "build\\compiler.vel", 17200), vl_nd[vl_ix_59474])));
-            int64_t vl_ix_59483;
-            int64_t vl_g37 = (vela_bounds_check((vl_ix_59483 = vela_add_range((vela_mul_range((vl_a37), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17203)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17203)), 1310720, "build\\compiler.vel", 17203), vl_nd[vl_ix_59483]);
+            int64_t vl_ix_59402;
+            (void)(vl_ll_reserve_pat(vl_lg, vl_nd, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_path, (vela_bounds_check((vl_ix_59402 = vela_add_range((vela_mul_range((vl_a37), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17189)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17189)), 1310720, "build\\compiler.vel", 17189), vl_nd[vl_ix_59402])));
+            int64_t vl_ix_59411;
+            int64_t vl_g37 = (vela_bounds_check((vl_ix_59411 = vela_add_range((vela_mul_range((vl_a37), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17192)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17192)), 1310720, "build\\compiler.vel", 17192), vl_nd[vl_ix_59411]);
             if ((vl_g37 > 0LL)) {
                 (void)(vl_ll_reserve_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_lit, vl_g37));
             }
-            int64_t vl_ix_59522;
-            (void)(vl_ll_reserve_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, (vela_bounds_check((vl_ix_59522 = vela_add_range((vela_mul_range((vl_a37), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17209)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17209)), 1310720, "build\\compiler.vel", 17209), vl_nd[vl_ix_59522])));
+            int64_t vl_ix_59450;
+            (void)(vl_ll_reserve_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, (vela_bounds_check((vl_ix_59450 = vela_add_range((vela_mul_range((vl_a37), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17198)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17198)), 1310720, "build\\compiler.vel", 17198), vl_nd[vl_ix_59450])));
             vl_a37 = vl_nd_nx(vl_nd, vl_a37);
         }
         return;
     }
     if ((vl_k == 43LL)) {
-        int64_t vl_ix_59555;
-        (void)(vl_ll_reserve_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, (vela_bounds_check((vl_ix_59555 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17222)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17222)), 1310720, "build\\compiler.vel", 17222), vl_nd[vl_ix_59555])));
+        int64_t vl_ix_59483;
+        (void)(vl_ll_reserve_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, (vela_bounds_check((vl_ix_59483 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17211)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17211)), 1310720, "build\\compiler.vel", 17211), vl_nd[vl_ix_59483])));
         return;
     }
 }
@@ -17464,8 +17457,8 @@ static void vl_ll_bounds(struct vl_LG* vl_lg, int64_t vl_index, int64_t vl_len, 
 static int64_t vl_ll_addr_of(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, double* vl_flt, vela_str vl_src, vela_str vl_path, int64_t* vl_mem, struct vl_VM vl_vm, int64_t* vl_slots, int64_t* vl_slotkind, int64_t* vl_lit, int64_t* vl_fns, int64_t vl_e) {
 {
     int64_t vl_line = vl_nd_line(vl_nd, vl_e);
-    int64_t vl_ix_59728;
-    int64_t vl_base = (vela_bounds_check((vl_ix_59728 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17301)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17301)), 1310720, "build\\compiler.vel", 17301), vl_nd[vl_ix_59728]);
+    int64_t vl_ix_59656;
+    int64_t vl_base = (vela_bounds_check((vl_ix_59656 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17290)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17290)), 1310720, "build\\compiler.vel", 17290), vl_nd[vl_ix_59656]);
     if ((vl_base <= 0LL)) {
         (void)(vl_trap(vl_path, vl_line, vela_str_lit("addr needs an array and an index", 32)));
     }
@@ -17477,7 +17470,7 @@ static int64_t vl_ll_addr_of(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty
     if ((!vl_is_array(vl_bk))) {
         (void)(vl_trap(vl_path, vl_line, vela_str_lit("addr takes an array, and this value is not one: the interpreter has no addresses, and the two back ends can only name the address of an element of a local array", 160)));
     }
-    int64_t vl_sid_e = vela_neg_int(1LL, "build\\compiler.vel", 17318);
+    int64_t vl_sid_e = vela_neg_int(1LL, "build\\compiler.vel", 17307);
     if ((vl_nd_kind(vl_nd, vl_base) == 25LL)) {
         vl_sid_e = vl_nt_get(vl_mem, vl_base, vl_NT_ROW());
     }
@@ -17498,8 +17491,8 @@ static int64_t vl_ll_addr_of(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty
 
 static int64_t vl_ll_index_addr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, double* vl_flt, vela_str vl_src, vela_str vl_path, int64_t* vl_mem, struct vl_VM vl_vm, int64_t* vl_slots, int64_t* vl_slotkind, int64_t* vl_lit, int64_t* vl_fns, int64_t vl_e) {
 {
-    int64_t vl_ix_59900;
-    int64_t vl_base = (vela_bounds_check((vl_ix_59900 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17344)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17344)), 1310720, "build\\compiler.vel", 17344), vl_nd[vl_ix_59900]);
+    int64_t vl_ix_59828;
+    int64_t vl_base = (vela_bounds_check((vl_ix_59828 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17333)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17333)), 1310720, "build\\compiler.vel", 17333), vl_nd[vl_ix_59828]);
     int64_t vl_line = vl_nd_line(vl_nd, vl_e);
     int64_t vl_bk = vl_unpack_kind(vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, vl_base));
     if ((!vl_is_array(vl_bk))) {
@@ -17507,10 +17500,10 @@ static int64_t vl_ll_index_addr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl
     }
     int64_t vl_len = vl_unpack_len(vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, vl_base));
     int64_t vl_p = vl_ll_array_ptr(vl_lg, vl_nd, vl_mem, vl_slots, vl_slotkind, vl_path, vl_base);
-    int64_t vl_ix_59972;
-    int64_t vl_iv = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_59972 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17354)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17354)), 1310720, "build\\compiler.vel", 17354), vl_nd[vl_ix_59972]));
+    int64_t vl_ix_59900;
+    int64_t vl_iv = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_59900 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17343)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17343)), 1310720, "build\\compiler.vel", 17343), vl_nd[vl_ix_59900]));
     (void)(vl_ll_bounds(vl_lg, vl_iv, vl_len, vl_path, vl_line));
-    int64_t vl_sid_e = vela_neg_int(1LL, "build\\compiler.vel", 17360);
+    int64_t vl_sid_e = vela_neg_int(1LL, "build\\compiler.vel", 17349);
     if ((vl_nd_kind(vl_nd, vl_base) == 25LL)) {
         vl_sid_e = vl_nt_get(vl_mem, vl_base, vl_NT_ROW());
     }
@@ -17534,8 +17527,8 @@ static void vl_ll_array_decl(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty
     if ((vl_n <= 0LL)) {
         (void)(vl_trap(vl_path, vl_line, vela_str_lit("this array declaration has no declared length", 45)));
     }
-    int64_t vl_ix_60094;
-    int64_t vl_v = (vela_bounds_check((vl_ix_60094 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17400)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17400)), 1310720, "build\\compiler.vel", 17400), vl_nd[vl_ix_60094]);
+    int64_t vl_ix_60022;
+    int64_t vl_v = (vela_bounds_check((vl_ix_60022 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17389)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17389)), 1310720, "build\\compiler.vel", 17389), vl_nd[vl_ix_60022]);
     if ((vl_v > 0LL)) {
         if ((vl_nd_kind(vl_nd, vl_v) != 33LL)) {
             if ((vl_nd_kind(vl_nd, vl_v) == 25LL)) {
@@ -17549,8 +17542,8 @@ static void vl_ll_array_decl(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty
         }
     }
     int64_t vl_ek = vl_elem_kind_of(vl_unpack_kind(vl_kp));
-    int64_t vl_ix_60167;
-    int64_t vl_tl = (vela_bounds_check((vl_ix_60167 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17423)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17423)), 1310720, "build\\compiler.vel", 17423), vl_nd[vl_ix_60167]);
+    int64_t vl_ix_60095;
+    int64_t vl_tl = (vela_bounds_check((vl_ix_60095 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17412)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17412)), 1310720, "build\\compiler.vel", 17412), vl_nd[vl_ix_60095]);
     int64_t vl_et = 0LL;
     int64_t vl_ep1 = 0LL;
     if ((vl_tl > 0LL)) {
@@ -17564,7 +17557,7 @@ static void vl_ll_array_decl(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty
     } else {
         int64_t vl_esz = vl_ll_esize_of(vl_ek, vl_path, vl_line);
         vl_et = vl_ll_type_of((*vl_lg), vl_ek);
-        vl_p = vl_ll_call1((*vl_lg), vl_lg->f_f_alloc, vl_ll_ck((*vl_lg), vela_str_lit("an array's size", 15), vshim_const_i64(vl_lg->f_m, vela_mul_range((vl_n), (vl_esz), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17443))));
+        vl_p = vl_ll_call1((*vl_lg), vl_lg->f_f_alloc, vl_ll_ck((*vl_lg), vela_str_lit("an array's size", 15), vshim_const_i64(vl_lg->f_m, vela_mul_range((vl_n), (vl_esz), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17432))));
     }
     (void)(vl_ll_ckst((*vl_lg), vela_str_lit("storing an array's address", 26), vshim_build_store(vl_lg->f_m, vl_p, vl_h)));
     if ((vl_v <= 0LL)) {
@@ -17574,8 +17567,8 @@ static void vl_ll_array_decl(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty
         (void)(vl_trap(vl_path, vl_line, vela_str_lit("an array declaration needs an array literal", 43)));
     }
     int64_t vl_i = 0LL;
-    int64_t vl_ix_60334;
-    int64_t vl_a = (vela_bounds_check((vl_ix_60334 = vela_add_range((vela_mul_range((vl_v), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17453)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17453)), 1310720, "build\\compiler.vel", 17453), vl_nd[vl_ix_60334]);
+    int64_t vl_ix_60262;
+    int64_t vl_a = (vela_bounds_check((vl_ix_60262 = vela_add_range((vela_mul_range((vl_v), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17442)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17442)), 1310720, "build\\compiler.vel", 17442), vl_nd[vl_ix_60262]);
     while ((vl_a > 0LL)) {
         int64_t vl_ep = vl_ll_ck((*vl_lg), vela_str_lit("an element address", 18), vshim_build_gep(vl_lg->f_m, vl_et, vl_p, vl_ll_ck((*vl_lg), vela_str_lit("an element index", 16), vshim_const_i64(vl_lg->f_m, vl_i))));
         int64_t vl_epk_s = vl_pack_kind(vl_ek, 0LL);
@@ -17583,7 +17576,7 @@ static void vl_ll_array_decl(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty
             vl_epk_s = vl_ep1;
         }
         (void)(vl_ll_store_into(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_epk_s, vl_ep, vl_a));
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 17472);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 17461);
         vl_a = vl_nd_nx(vl_nd, vl_a);
     }
 }
@@ -17621,12 +17614,12 @@ static int64_t vl_ll_name(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, i
 
 static void vl_ll_lit_into(struct vl_LG* vl_lg, int64_t vl_dst, int64_t* vl_nd, vela_str vl_src, vela_str vl_path, int64_t vl_e) {
 {
-    int64_t vl_ix_60589;
-    int64_t vl_ix_60596;
-    int64_t vl_ix_60603;
-    vela_str vl_s = (vela_substr(vl_src, (vela_bounds_check((vl_ix_60589 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17532)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17532)), 1310720, "build\\compiler.vel", 17532), vl_nd[vl_ix_60589]), vela_add_range(((vela_bounds_check((vl_ix_60596 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17532)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17532)), 1310720, "build\\compiler.vel", 17532), vl_nd[vl_ix_60596])), ((vela_bounds_check((vl_ix_60603 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17532)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17532)), 1310720, "build\\compiler.vel", 17532), vl_nd[vl_ix_60603])), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17532)));
-    int64_t vl_ix_60614;
-    if ((((vela_bounds_check((vl_ix_60614 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17533)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17533)), 1310720, "build\\compiler.vel", 17533), vl_nd[vl_ix_60614]) & 1LL) == 1LL)) {
+    int64_t vl_ix_60517;
+    int64_t vl_ix_60524;
+    int64_t vl_ix_60531;
+    vela_str vl_s = (vela_substr(vl_src, (vela_bounds_check((vl_ix_60517 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17521)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17521)), 1310720, "build\\compiler.vel", 17521), vl_nd[vl_ix_60517]), vela_add_range(((vela_bounds_check((vl_ix_60524 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17521)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17521)), 1310720, "build\\compiler.vel", 17521), vl_nd[vl_ix_60524])), ((vela_bounds_check((vl_ix_60531 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17521)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17521)), 1310720, "build\\compiler.vel", 17521), vl_nd[vl_ix_60531])), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17521)));
+    int64_t vl_ix_60542;
+    if ((((vela_bounds_check((vl_ix_60542 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17522)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17522)), 1310720, "build\\compiler.vel", 17522), vl_nd[vl_ix_60542]) & 1LL) == 1LL)) {
         vl_s = (vela_unescape(vl_s));
     }
     if ((!vl_ll_buf(vl_s))) {
@@ -17815,7 +17808,9 @@ static void vl_ll_panic_emit(struct vl_LG* vl_lg, int64_t vl_msg, vela_str vl_pa
     (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_warn_str, vl_at));
     (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_warn_str, vl_loc));
     (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_warn_str, vl_colon));
-    (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_warn_int, vl_const_i64((*vl_lg), vl_line)));
+    int64_t vl_lno = vl_const_i64((*vl_lg), vl_line);
+    int64_t vl_lnt = vl_ll_int_text_value(vl_lg, vl_lno);
+    (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_warn_str, vl_lnt));
     (void)(vl_ll_call0((*vl_lg), vl_lg->f_f_warn_nl));
     (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_exit, vl_const_i32((*vl_lg), 2LL)));
 }
@@ -17940,7 +17935,7 @@ static void vl_ll_int_text_into(struct vl_LG* vl_lg, int64_t vl_dst, int64_t vl_
     int64_t vl_z = vl_ll_ck((*vl_lg), vela_str_lit("zero", 4), vshim_const_i64(vl_lg->f_m, 0LL));
     int64_t vl_one = vl_ll_ck((*vl_lg), vela_str_lit("one", 3), vshim_const_i64(vl_lg->f_m, 1LL));
     int64_t vl_ten = vl_ll_ck((*vl_lg), vela_str_lit("ten", 3), vshim_const_i64(vl_lg->f_m, 10LL));
-    int64_t vl_minv = vl_ll_ck((*vl_lg), vela_str_lit("the minimum integer", 19), vshim_const_i64(vl_lg->f_m, vela_sub_range((vela_sub_range((0LL), (9223372036854775807LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17962)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17962)));
+    int64_t vl_minv = vl_ll_ck((*vl_lg), vela_str_lit("the minimum integer", 19), vshim_const_i64(vl_lg->f_m, vela_sub_range((vela_sub_range((0LL), (9223372036854775807LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17953)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 17953)));
     int64_t vl_iszero = vl_ll_ck((*vl_lg), vela_str_lit("a zero integer test", 19), vshim_build_icmp(vl_lg->f_m, 0LL, vl_v, vl_z));
     int64_t vl_ismin = vl_ll_ck((*vl_lg), vela_str_lit("a minimum integer test", 22), vshim_build_icmp(vl_lg->f_m, 0LL, vl_v, vl_minv));
     int64_t vl_neg = vl_ll_ck((*vl_lg), vela_str_lit("a negative integer test", 23), vshim_build_icmp(vl_lg->f_m, 2LL, vl_v, vl_z));
@@ -18000,6 +17995,70 @@ static void vl_ll_int_text_into(struct vl_LG* vl_lg, int64_t vl_dst, int64_t vl_
 }
 }
 
+static void vl_ll_bool_text_into(struct vl_LG* vl_lg, int64_t vl_dst, int64_t vl_cond) {
+{
+    int64_t vl_here = vl_lg->f_cur;
+    int64_t vl_tb = vl_ll_new(vl_lg, vela_str_lit("bool-true", 9));
+    int64_t vl_fb = vl_ll_new(vl_lg, vela_str_lit("bool-false", 10));
+    int64_t vl_jb = vl_ll_new(vl_lg, vela_str_lit("bool-text-join", 14));
+    (void)(vl_ll_at(vl_lg, vl_here, vela_str_lit("positioning the builder at a boolean text test", 46)));
+    (void)(vl_ll_cbr(vl_lg, vl_cond, vl_tb, vl_fb));
+    (void)(vl_ll_at(vl_lg, vl_tb, vela_str_lit("positioning the builder in the True text block", 46)));
+    (void)(vl_ll_const_text_into(vl_lg, vl_dst, vela_str_lit("True", 4), 1LL));
+    (void)(vl_ll_br(vl_lg, vl_jb));
+    (void)(vl_ll_at(vl_lg, vl_fb, vela_str_lit("positioning the builder in the False text block", 47)));
+    (void)(vl_ll_const_text_into(vl_lg, vl_dst, vela_str_lit("False", 5), 2LL));
+    (void)(vl_ll_br(vl_lg, vl_jb));
+    (void)(vl_ll_at(vl_lg, vl_jb, vela_str_lit("positioning the builder after boolean text", 42)));
+}
+}
+
+static int64_t vl_ll_const_text_value(struct vl_LG* vl_lg, vela_str vl_text, int64_t vl_id, vela_str vl_what) {
+{
+    int64_t vl_s = vl_ll_ck((*vl_lg), vl_what, vshim_build_entry_alloca(vl_lg->f_m, vl_lg->f_t_str, 8LL));
+    (void)(vl_ll_const_text_into(vl_lg, vl_s, vl_text, vl_id));
+    return vl_s;
+}
+}
+
+static int64_t vl_ll_int_text_value(struct vl_LG* vl_lg, int64_t vl_v) {
+{
+    int64_t vl_s = vl_ll_ck((*vl_lg), vela_str_lit("an integer text result slot", 27), vshim_build_entry_alloca(vl_lg->f_m, vl_lg->f_t_str, 8LL));
+    (void)(vl_ll_call2((*vl_lg), vl_lg->f_f_inttext, vl_s, vl_v));
+    return vl_s;
+}
+}
+
+static void vl_ll_int_text_body(struct vl_LG* vl_lg) {
+{
+    int64_t vl_old_cur = vl_lg->f_cur;
+    int64_t vl_old_fnn = vl_lg->f_fnn;
+    int64_t vl_old_term = vl_lg->f_term;
+    int64_t vl_old_retk = vl_lg->f_retk;
+    int64_t vl_old_rslot = vl_lg->f_rslot;
+    int64_t vl_old_exitb = vl_lg->f_exitb;
+    int64_t vl_old_brkb = vl_lg->f_brkb;
+    int64_t vl_old_contb = vl_lg->f_contb;
+    vl_lg->f_fnn = vl_lg->f_f_inttext;
+    vl_lg->f_retk = vl_pack_kind(vl_K_NONE(), 0LL);
+    vl_lg->f_rslot = 0LL;
+    (void)(vl_ll_ckst((*vl_lg), vela_str_lit("making the generated integer text helper internal", 49), vshim_fn_set_internal(vl_lg->f_f_inttext)));
+    (void)(vl_ll_new(vl_lg, vela_str_lit("inttext-entry", 13)));
+    int64_t vl_dst = vl_ll_ck((*vl_lg), vela_str_lit("the generated integer text result pointer", 41), vshim_fn_param(vl_lg->f_f_inttext, 0LL));
+    int64_t vl_v = vl_ll_ck((*vl_lg), vela_str_lit("the generated integer text value", 32), vshim_fn_param(vl_lg->f_f_inttext, 1LL));
+    (void)(vl_ll_int_text_into(vl_lg, vl_dst, vl_v));
+    (void)(vl_ll_ret_void(vl_lg));
+    vl_lg->f_cur = vl_old_cur;
+    vl_lg->f_fnn = vl_old_fnn;
+    vl_lg->f_term = vl_old_term;
+    vl_lg->f_retk = vl_old_retk;
+    vl_lg->f_rslot = vl_old_rslot;
+    vl_lg->f_exitb = vl_old_exitb;
+    vl_lg->f_brkb = vl_old_brkb;
+    vl_lg->f_contb = vl_old_contb;
+}
+}
+
 static int64_t vl_ll_raw_byte_load(struct vl_LG* vl_lg, int64_t vl_data, int64_t vl_i) {
 {
     int64_t vl_p = vl_ll_ck((*vl_lg), vela_str_lit("a raw byte address", 18), vshim_build_gep(vl_lg->f_m, vl_lg->f_t_i8, vl_data, vl_i));
@@ -18018,7 +18077,7 @@ static void vl_ll_raw_byte_store(struct vl_LG* vl_lg, int64_t vl_data, int64_t v
 
 static int64_t vl_ll_unesc_hexval(struct vl_LG* vl_lg, int64_t vl_c) {
 {
-    int64_t vl_res = vl_ll_ck((*vl_lg), vela_str_lit("no hex digit", 12), vshim_const_i64(vl_lg->f_m, vela_sub_range((0LL), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18040)));
+    int64_t vl_res = vl_ll_ck((*vl_lg), vela_str_lit("no hex digit", 12), vshim_const_i64(vl_lg->f_m, vela_sub_range((0LL), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18097)));
     int64_t vl_lo0 = vl_ll_ck((*vl_lg), vela_str_lit("zero", 4), vshim_const_i64(vl_lg->f_m, 48LL));
     int64_t vl_hi0 = vl_ll_ck((*vl_lg), vela_str_lit("nine", 4), vshim_const_i64(vl_lg->f_m, 57LL));
     int64_t vl_lower0 = vl_ll_ck((*vl_lg), vela_str_lit("a lower bound", 13), vshim_build_icmp(vl_lg->f_m, 5LL, vl_c, vl_lo0));
@@ -18319,7 +18378,7 @@ static int64_t vl_ll_fit_check(struct vl_LG* vl_lg, int64_t vl_v, bool vl_is_i32
     int64_t vl_lo = 0LL;
     int64_t vl_hi = 255LL;
     if (vl_is_i32) {
-        vl_lo = vela_sub_range((0LL), (2147483648LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18372);
+        vl_lo = vela_sub_range((0LL), (2147483648LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18429);
         vl_hi = 2147483647LL;
     }
     int64_t vl_lc = vl_ll_ck((*vl_lg), vela_str_lit("the narrow lower bound", 22), vshim_const_i64(vl_lg->f_m, vl_lo));
@@ -18347,7 +18406,7 @@ static int64_t vl_ll_abs_int(struct vl_LG* vl_lg, int64_t vl_a, vela_str vl_path
     int64_t vl_neg = vl_ll_ck((*vl_lg), vela_str_lit("a negation", 10), vshim_build_sub(vl_lg->f_m, vl_zero, vl_a));
     int64_t vl_res = vl_ll_ck((*vl_lg), vela_str_lit("an absolute value", 17), vshim_build_select(vl_lg->f_m, vl_isneg, vl_neg, vl_a));
     int64_t vl_one = vl_ll_ck((*vl_lg), vela_str_lit("one", 3), vshim_const_i64(vl_lg->f_m, 1LL));
-    int64_t vl_minplus = vl_ll_ck((*vl_lg), vela_str_lit("the minimum plus one", 20), vshim_const_i64(vl_lg->f_m, vela_sub_range((0LL), (9223372036854775807LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18407)));
+    int64_t vl_minplus = vl_ll_ck((*vl_lg), vela_str_lit("the minimum plus one", 20), vshim_const_i64(vl_lg->f_m, vela_sub_range((0LL), (9223372036854775807LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18464)));
     int64_t vl_minv = vl_ll_ck((*vl_lg), vela_str_lit("the minimum integer", 19), vshim_build_sub(vl_lg->f_m, vl_minplus, vl_one));
     int64_t vl_bad = vl_ll_ck((*vl_lg), vela_str_lit("the minimum-integer test", 24), vshim_build_icmp(vl_lg->f_m, 0LL, vl_a, vl_minv));
     int64_t vl_here = vl_lg->f_cur;
@@ -18400,7 +18459,7 @@ static int64_t vl_ll_pow_int(struct vl_LG* vl_lg, int64_t vl_a, int64_t vl_b, ve
     int64_t vl_es = vl_ll_ck((*vl_lg), vela_str_lit("a power exponent slot", 21), vshim_build_entry_alloca(vl_lg->f_m, vl_lg->f_t_i64, 8LL));
     int64_t vl_z = vl_ll_ck((*vl_lg), vela_str_lit("zero", 4), vshim_const_i64(vl_lg->f_m, 0LL));
     int64_t vl_one = vl_ll_ck((*vl_lg), vela_str_lit("one", 3), vshim_const_i64(vl_lg->f_m, 1LL));
-    int64_t vl_lo = vl_ll_ck((*vl_lg), vela_str_lit("the lower bound", 15), vshim_const_i64(vl_lg->f_m, vela_sub_range((vela_sub_range((0LL), (9223372036854775807LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18475)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18475)));
+    int64_t vl_lo = vl_ll_ck((*vl_lg), vela_str_lit("the lower bound", 15), vshim_const_i64(vl_lg->f_m, vela_sub_range((vela_sub_range((0LL), (9223372036854775807LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18532)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18532)));
     int64_t vl_hi = vl_ll_ck((*vl_lg), vela_str_lit("the upper bound", 15), vshim_const_i64(vl_lg->f_m, 9223372036854775807LL));
     (void)(vl_ll_ckst((*vl_lg), vela_str_lit("initialising a power result", 27), vshim_build_store(vl_lg->f_m, vl_one, vl_rs)));
     (void)(vl_ll_ckst((*vl_lg), vela_str_lit("initialising a power base", 25), vshim_build_store(vl_lg->f_m, vl_a, vl_bs)));
@@ -18490,8 +18549,8 @@ static int64_t vl_ll_floor_int(struct vl_LG* vl_lg, int64_t vl_a, int64_t vl_b, 
 {
     int64_t vl_zero = vl_ll_ck((*vl_lg), vela_str_lit("zero", 4), vshim_const_i64(vl_lg->f_m, 0LL));
     int64_t vl_one = vl_ll_ck((*vl_lg), vela_str_lit("one", 3), vshim_const_i64(vl_lg->f_m, 1LL));
-    int64_t vl_minus_one = vl_ll_ck((*vl_lg), vela_str_lit("minus one", 9), vshim_const_i64(vl_lg->f_m, vela_sub_range((0LL), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18602)));
-    int64_t vl_minv = vl_ll_ck((*vl_lg), vela_str_lit("the minimum integer", 19), vshim_const_i64(vl_lg->f_m, vela_sub_range((vela_sub_range((0LL), (9223372036854775807LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18604)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18604)));
+    int64_t vl_minus_one = vl_ll_ck((*vl_lg), vela_str_lit("minus one", 9), vshim_const_i64(vl_lg->f_m, vela_sub_range((0LL), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18659)));
+    int64_t vl_minv = vl_ll_ck((*vl_lg), vela_str_lit("the minimum integer", 19), vshim_const_i64(vl_lg->f_m, vela_sub_range((vela_sub_range((0LL), (9223372036854775807LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18661)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18661)));
     int64_t vl_bzero = vl_ll_ck((*vl_lg), vela_str_lit("a zero-divisor test", 19), vshim_build_icmp(vl_lg->f_m, 0LL, vl_b, vl_zero));
     int64_t vl_atmin = vl_ll_ck((*vl_lg), vela_str_lit("a minimum-dividend test", 23), vshim_build_icmp(vl_lg->f_m, 0LL, vl_a, vl_minv));
     int64_t vl_bnegone = vl_ll_ck((*vl_lg), vela_str_lit("a minus-one divisor test", 24), vshim_build_icmp(vl_lg->f_m, 0LL, vl_b, vl_minus_one));
@@ -18591,8 +18650,8 @@ static int64_t vl_ll_range_mul(struct vl_LG* vl_lg, int64_t vl_a, int64_t vl_b, 
     int64_t vl_q = vl_ll_ck((*vl_lg), vela_str_lit("a checked product", 17), vshim_build_mul(vl_lg->f_m, vl_a, vl_b));
     int64_t vl_z = vl_ll_ck((*vl_lg), vela_str_lit("zero", 4), vshim_const_i64(vl_lg->f_m, 0LL));
     int64_t vl_one = vl_ll_ck((*vl_lg), vela_str_lit("one", 3), vshim_const_i64(vl_lg->f_m, 1LL));
-    int64_t vl_minus_one = vl_ll_ck((*vl_lg), vela_str_lit("minus one", 9), vshim_const_i64(vl_lg->f_m, vela_sub_range((0LL), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18723)));
-    int64_t vl_minv = vl_ll_ck((*vl_lg), vela_str_lit("the minimum integer", 19), vshim_const_i64(vl_lg->f_m, vela_sub_range((vela_sub_range((0LL), (9223372036854775807LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18725)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18725)));
+    int64_t vl_minus_one = vl_ll_ck((*vl_lg), vela_str_lit("minus one", 9), vshim_const_i64(vl_lg->f_m, vela_sub_range((0LL), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18780)));
+    int64_t vl_minv = vl_ll_ck((*vl_lg), vela_str_lit("the minimum integer", 19), vshim_const_i64(vl_lg->f_m, vela_sub_range((vela_sub_range((0LL), (9223372036854775807LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18782)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18782)));
     int64_t vl_azero = vl_ll_ck((*vl_lg), vela_str_lit("a zero-factor test", 18), vshim_build_icmp(vl_lg->f_m, 0LL, vl_a, vl_z));
     int64_t vl_d = vl_ll_ck((*vl_lg), vela_str_lit("a safe multiplication check divisor", 35), vshim_build_select(vl_lg->f_m, vl_azero, vl_one, vl_a));
     int64_t vl_qmin = vl_ll_ck((*vl_lg), vela_str_lit("a minimum-product test", 22), vshim_build_icmp(vl_lg->f_m, 0LL, vl_q, vl_minv));
@@ -18613,20 +18672,20 @@ static int64_t vl_ll_range_mul(struct vl_LG* vl_lg, int64_t vl_a, int64_t vl_b, 
 
 static int64_t vl_ll_binop(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, double* vl_flt, vela_str vl_src, vela_str vl_path, int64_t* vl_mem, struct vl_VM vl_vm, int64_t* vl_slots, int64_t* vl_slotkind, int64_t* vl_lit, int64_t* vl_fns, int64_t vl_e) {
 {
-    int64_t vl_ix_68058;
-    int64_t vl_op = (vela_bounds_check((vl_ix_68058 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18755)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18755)), 1310720, "build\\compiler.vel", 18755), vl_nd[vl_ix_68058]);
+    int64_t vl_ix_68258;
+    int64_t vl_op = (vela_bounds_check((vl_ix_68258 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18812)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18812)), 1310720, "build\\compiler.vel", 18812), vl_nd[vl_ix_68258]);
     int64_t vl_line = vl_nd_line(vl_nd, vl_e);
-    int64_t vl_ix_68078;
-    int64_t vl_lk = vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_68078 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18757)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18757)), 1310720, "build\\compiler.vel", 18757), vl_nd[vl_ix_68078]));
-    int64_t vl_ix_68104;
-    int64_t vl_a = vl_ll_wide((*vl_lg), vl_lk, vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_68104 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18765)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18765)), 1310720, "build\\compiler.vel", 18765), vl_nd[vl_ix_68104])));
-    int64_t vl_ix_68122;
-    int64_t vl_ix_68143;
-    int64_t vl_b = vl_ll_wide((*vl_lg), vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_68122 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18766)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18766)), 1310720, "build\\compiler.vel", 18766), vl_nd[vl_ix_68122])), vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_68143 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18768)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18768)), 1310720, "build\\compiler.vel", 18768), vl_nd[vl_ix_68143])));
+    int64_t vl_ix_68278;
+    int64_t vl_lk = vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_68278 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18814)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18814)), 1310720, "build\\compiler.vel", 18814), vl_nd[vl_ix_68278]));
+    int64_t vl_ix_68304;
+    int64_t vl_a = vl_ll_wide((*vl_lg), vl_lk, vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_68304 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18822)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18822)), 1310720, "build\\compiler.vel", 18822), vl_nd[vl_ix_68304])));
+    int64_t vl_ix_68322;
+    int64_t vl_ix_68343;
+    int64_t vl_b = vl_ll_wide((*vl_lg), vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_68322 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18823)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18823)), 1310720, "build\\compiler.vel", 18823), vl_nd[vl_ix_68322])), vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_68343 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18825)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18825)), 1310720, "build\\compiler.vel", 18825), vl_nd[vl_ix_68343])));
     if ((vl_lk == vl_K_STR())) {
         if ((vl_op == 1LL)) {
-            int64_t vl_ix_68157;
-            int64_t vl_dst = (vela_bounds_check((vl_ix_68157 = vl_e), 132096, "build\\compiler.vel", 18778), vl_lit[vl_ix_68157]);
+            int64_t vl_ix_68357;
+            int64_t vl_dst = (vela_bounds_check((vl_ix_68357 = vl_e), 132096, "build\\compiler.vel", 18835), vl_lit[vl_ix_68357]);
             if ((vl_dst == 0LL)) {
                 (void)(vl_trap(vl_path, vl_line, vela_str_lit("this concatenation's result was never given a slot in the entry block", 69)));
             }
@@ -18636,7 +18695,7 @@ static int64_t vl_ll_binop(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, 
         (void)(vl_trap(vl_path, vl_line, vela_str_lit("only `+` is compiled by the LLVM back end for two strings", 57)));
     }
     if (((vl_lk == vl_K_INT()) || vl_ll_iso_wide(vl_lk))) {
-        int64_t vl_lo = vl_ll_ck((*vl_lg), vela_str_lit("the lower bound", 15), vshim_const_i64(vl_lg->f_m, vela_sub_range((vela_sub_range((0LL), (9223372036854775807LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18797)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18797)));
+        int64_t vl_lo = vl_ll_ck((*vl_lg), vela_str_lit("the lower bound", 15), vshim_const_i64(vl_lg->f_m, vela_sub_range((vela_sub_range((0LL), (9223372036854775807LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18854)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18854)));
         int64_t vl_hi = vl_ll_ck((*vl_lg), vela_str_lit("the upper bound", 15), vshim_const_i64(vl_lg->f_m, 9223372036854775807LL));
         if ((vl_op == 1LL)) {
             return vl_ll_narrow((*vl_lg), vl_lk, vl_ll_range_add(vl_lg, vl_a, vl_b, vl_lo, vl_hi, vl_path, vl_line));
@@ -18708,39 +18767,39 @@ static int64_t vl_const_i64(struct vl_LG vl_lg, int64_t vl_v) {
 static int64_t vl_ll_call4(struct vl_LG vl_lg, int64_t vl_fn, int64_t vl_x0, int64_t vl_x1, int64_t vl_x2, int64_t vl_x3) {
 {
     int64_t* vl_a = (int64_t*)vela_arena_alloc((size_t)16 * sizeof(int64_t));
-    int64_t vl_ix_68539;
-    vela_bounds_check((vl_ix_68539 = 0LL), 16, "build\\compiler.vel", 18887);
-    vl_a[vl_ix_68539] = vl_x0;
-    int64_t vl_ix_68544;
-    vela_bounds_check((vl_ix_68544 = 1LL), 16, "build\\compiler.vel", 18888);
-    vl_a[vl_ix_68544] = vl_x1;
-    int64_t vl_ix_68549;
-    vela_bounds_check((vl_ix_68549 = 2LL), 16, "build\\compiler.vel", 18889);
-    vl_a[vl_ix_68549] = vl_x2;
-    int64_t vl_ix_68554;
-    vela_bounds_check((vl_ix_68554 = 3LL), 16, "build\\compiler.vel", 18890);
-    vl_a[vl_ix_68554] = vl_x3;
+    int64_t vl_ix_68739;
+    vela_bounds_check((vl_ix_68739 = 0LL), 16, "build\\compiler.vel", 18944);
+    vl_a[vl_ix_68739] = vl_x0;
+    int64_t vl_ix_68744;
+    vela_bounds_check((vl_ix_68744 = 1LL), 16, "build\\compiler.vel", 18945);
+    vl_a[vl_ix_68744] = vl_x1;
+    int64_t vl_ix_68749;
+    vela_bounds_check((vl_ix_68749 = 2LL), 16, "build\\compiler.vel", 18946);
+    vl_a[vl_ix_68749] = vl_x2;
+    int64_t vl_ix_68754;
+    vela_bounds_check((vl_ix_68754 = 3LL), 16, "build\\compiler.vel", 18947);
+    vl_a[vl_ix_68754] = vl_x3;
     return vl_ll_call_n(vl_lg, vl_fn, vl_a, 4LL);
 }
 }
 
 static int64_t vl_ll_cmp(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, double* vl_flt, vela_str vl_src, vela_str vl_path, int64_t* vl_mem, struct vl_VM vl_vm, int64_t* vl_slots, int64_t* vl_slotkind, int64_t* vl_lit, int64_t* vl_fns, int64_t vl_e) {
 {
-    int64_t vl_ix_68584;
-    int64_t vl_op = (vela_bounds_check((vl_ix_68584 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18899)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18899)), 1310720, "build\\compiler.vel", 18899), vl_nd[vl_ix_68584]);
+    int64_t vl_ix_68784;
+    int64_t vl_op = (vela_bounds_check((vl_ix_68784 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18956)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18956)), 1310720, "build\\compiler.vel", 18956), vl_nd[vl_ix_68784]);
     int64_t vl_line = vl_nd_line(vl_nd, vl_e);
-    int64_t vl_ix_68604;
-    int64_t vl_lk = vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_68604 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18901)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18901)), 1310720, "build\\compiler.vel", 18901), vl_nd[vl_ix_68604]));
+    int64_t vl_ix_68804;
+    int64_t vl_lk = vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_68804 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18958)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18958)), 1310720, "build\\compiler.vel", 18958), vl_nd[vl_ix_68804]));
     if ((vl_lk == vl_K_STR())) {
         if (((vl_op != 22LL) && (vl_op != 23LL))) {
             (void)(vl_trap(vl_path, vl_line, vela_str_lit("only `==` and `!=` compare two `str` values, and this operator is neither", 73)));
         }
-        int64_t vl_ix_68645;
-        int64_t vl_a = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_68645 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18913)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18913)), 1310720, "build\\compiler.vel", 18913), vl_nd[vl_ix_68645]));
-        int64_t vl_ix_68668;
-        int64_t vl_b = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_68668 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18915)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18915)), 1310720, "build\\compiler.vel", 18915), vl_nd[vl_ix_68668]));
-        int64_t vl_ix_68674;
-        int64_t vl_dst = (vela_bounds_check((vl_ix_68674 = vl_e), 132096, "build\\compiler.vel", 18916), vl_lit[vl_ix_68674]);
+        int64_t vl_ix_68845;
+        int64_t vl_a = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_68845 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18970)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18970)), 1310720, "build\\compiler.vel", 18970), vl_nd[vl_ix_68845]));
+        int64_t vl_ix_68868;
+        int64_t vl_b = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_68868 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18972)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18972)), 1310720, "build\\compiler.vel", 18972), vl_nd[vl_ix_68868]));
+        int64_t vl_ix_68874;
+        int64_t vl_dst = (vela_bounds_check((vl_ix_68874 = vl_e), 132096, "build\\compiler.vel", 18973), vl_lit[vl_ix_68874]);
         if ((vl_dst == 0LL)) {
             (void)(vl_trap(vl_path, vl_line, vela_str_lit("this string comparison was never given an entry-block result slot", 65)));
         }
@@ -18752,10 +18811,10 @@ static int64_t vl_ll_cmp(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, do
         return vl_ll_ck((*vl_lg), vela_str_lit("a negated string comparison", 27), vshim_build_icmp(vl_lg->f_m, 0LL, vl_eq, vl_f));
     }
     if ((vl_lk == vl_K_FLT())) {
-        int64_t vl_ix_68748;
-        int64_t vl_a2 = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_68748 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18936)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18936)), 1310720, "build\\compiler.vel", 18936), vl_nd[vl_ix_68748]));
-        int64_t vl_ix_68771;
-        int64_t vl_b2 = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_68771 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18938)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18938)), 1310720, "build\\compiler.vel", 18938), vl_nd[vl_ix_68771]));
+        int64_t vl_ix_68948;
+        int64_t vl_a2 = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_68948 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18993)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18993)), 1310720, "build\\compiler.vel", 18993), vl_nd[vl_ix_68948]));
+        int64_t vl_ix_68971;
+        int64_t vl_b2 = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_68971 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18995)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18995)), 1310720, "build\\compiler.vel", 18995), vl_nd[vl_ix_68971]));
         if ((vl_op == 22LL)) {
             return vl_ll_ck((*vl_lg), vela_str_lit("a float comparison", 18), vshim_build_fcmp(vl_lg->f_m, 0LL, vl_a2, vl_b2));
         }
@@ -18776,13 +18835,13 @@ static int64_t vl_ll_cmp(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, do
         }
         (void)(vl_trap(vl_path, vl_line, vela_str_lit("this comparison has no float predicate here", 43)));
     }
-    int64_t vl_ix_68897;
-    int64_t vl_a = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_68897 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18947)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18947)), 1310720, "build\\compiler.vel", 18947), vl_nd[vl_ix_68897]));
-    int64_t vl_ix_68920;
-    int64_t vl_b = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_68920 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18948)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18948)), 1310720, "build\\compiler.vel", 18948), vl_nd[vl_ix_68920]));
+    int64_t vl_ix_69097;
+    int64_t vl_a = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_69097 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19004)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19004)), 1310720, "build\\compiler.vel", 19004), vl_nd[vl_ix_69097]));
+    int64_t vl_ix_69120;
+    int64_t vl_b = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_69120 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19005)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19005)), 1310720, "build\\compiler.vel", 19005), vl_nd[vl_ix_69120]));
     int64_t vl_aw = vl_ll_wide((*vl_lg), vl_lk, vl_a);
-    int64_t vl_ix_68944;
-    int64_t vl_bw = vl_ll_wide((*vl_lg), vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_68944 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18957)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18957)), 1310720, "build\\compiler.vel", 18957), vl_nd[vl_ix_68944])), vl_b);
+    int64_t vl_ix_69144;
+    int64_t vl_bw = vl_ll_wide((*vl_lg), vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_69144 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19014)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19014)), 1310720, "build\\compiler.vel", 19014), vl_nd[vl_ix_69144])), vl_b);
     if ((vl_op == 22LL)) {
         return vl_ll_ck((*vl_lg), vela_str_lit("a comparison", 12), vshim_build_icmp(vl_lg->f_m, 0LL, vl_aw, vl_bw));
     }
@@ -18808,40 +18867,40 @@ static int64_t vl_ll_cmp(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, do
 
 static int64_t vl_ll_unary(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, double* vl_flt, vela_str vl_src, vela_str vl_path, int64_t* vl_mem, struct vl_VM vl_vm, int64_t* vl_slots, int64_t* vl_slotkind, int64_t* vl_lit, int64_t* vl_fns, int64_t vl_e) {
 {
-    int64_t vl_ix_69074;
-    int64_t vl_op = (vela_bounds_check((vl_ix_69074 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18979)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18979)), 1310720, "build\\compiler.vel", 18979), vl_nd[vl_ix_69074]);
+    int64_t vl_ix_69274;
+    int64_t vl_op = (vela_bounds_check((vl_ix_69274 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19036)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19036)), 1310720, "build\\compiler.vel", 19036), vl_nd[vl_ix_69274]);
     int64_t vl_line = vl_nd_line(vl_nd, vl_e);
-    int64_t vl_ix_69094;
-    int64_t vl_k = vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_69094 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18981)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18981)), 1310720, "build\\compiler.vel", 18981), vl_nd[vl_ix_69094]));
+    int64_t vl_ix_69294;
+    int64_t vl_k = vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_69294 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19038)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19038)), 1310720, "build\\compiler.vel", 19038), vl_nd[vl_ix_69294]));
     if ((vl_op == 1LL)) {
-        int64_t vl_ix_69121;
-        return vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_69121 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18984)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18984)), 1310720, "build\\compiler.vel", 18984), vl_nd[vl_ix_69121]));
+        int64_t vl_ix_69321;
+        return vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_69321 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19041)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19041)), 1310720, "build\\compiler.vel", 19041), vl_nd[vl_ix_69321]));
     }
     if ((vl_op == 2LL)) {
-        int64_t vl_ix_69146;
-        int64_t vl_v = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_69146 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18988)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 18988)), 1310720, "build\\compiler.vel", 18988), vl_nd[vl_ix_69146]));
+        int64_t vl_ix_69346;
+        int64_t vl_v = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_69346 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19045)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19045)), 1310720, "build\\compiler.vel", 19045), vl_nd[vl_ix_69346]));
         if ((vl_k == vl_K_FLT())) {
             int64_t vl_z = vl_ll_ck((*vl_lg), vela_str_lit("a float zero", 12), vshim_const_f64(vl_lg->f_m, (((double)0LL))));
             return vl_ll_ck((*vl_lg), vela_str_lit("a float negate", 14), vshim_build_fsub(vl_lg->f_m, vl_z, vl_v));
         }
         if ((vl_k == vl_K_INT())) {
             int64_t vl_z2 = vl_ll_ck((*vl_lg), vela_str_lit("a zero", 6), vshim_const_i64(vl_lg->f_m, 0LL));
-            int64_t vl_lo = vl_ll_ck((*vl_lg), vela_str_lit("the lower bound", 15), vshim_const_i64(vl_lg->f_m, vela_sub_range((vela_sub_range((0LL), (9223372036854775807LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19010)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19010)));
+            int64_t vl_lo = vl_ll_ck((*vl_lg), vela_str_lit("the lower bound", 15), vshim_const_i64(vl_lg->f_m, vela_sub_range((vela_sub_range((0LL), (9223372036854775807LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19067)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19067)));
             int64_t vl_hi = vl_ll_ck((*vl_lg), vela_str_lit("the upper bound", 15), vshim_const_i64(vl_lg->f_m, 9223372036854775807LL));
             return vl_ll_range_sub(vl_lg, vl_z2, vl_v, vl_lo, vl_hi, vl_path, vl_line);
         }
         (void)(vl_trap(vl_path, vl_line, vela_str_lit("negating this value kind is not compiled by the LLVM back end yet", 65)));
     }
     if ((vl_op == 15LL)) {
-        int64_t vl_ix_69260;
-        int64_t vl_v2 = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_69260 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19018)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19018)), 1310720, "build\\compiler.vel", 19018), vl_nd[vl_ix_69260]));
+        int64_t vl_ix_69460;
+        int64_t vl_v2 = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_69460 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19075)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19075)), 1310720, "build\\compiler.vel", 19075), vl_nd[vl_ix_69460]));
         int64_t vl_f = vl_ll_ck((*vl_lg), vela_str_lit("a false", 7), vshim_const_bool(vl_lg->f_m, false));
         return vl_ll_ck((*vl_lg), vela_str_lit("a boolean not", 13), vshim_build_icmp(vl_lg->f_m, 0LL, vl_v2, vl_f));
     }
     if ((vl_op == 32LL)) {
-        int64_t vl_ix_69313;
-        int64_t vl_v3 = vl_ll_wide((*vl_lg), vl_k, vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_69313 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19028)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19028)), 1310720, "build\\compiler.vel", 19028), vl_nd[vl_ix_69313])));
-        int64_t vl_ones = vl_ll_ck((*vl_lg), vela_str_lit("all ones", 8), vshim_const_i64(vl_lg->f_m, vela_sub_range((0LL), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19029)));
+        int64_t vl_ix_69513;
+        int64_t vl_v3 = vl_ll_wide((*vl_lg), vl_k, vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_69513 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19085)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19085)), 1310720, "build\\compiler.vel", 19085), vl_nd[vl_ix_69513])));
+        int64_t vl_ones = vl_ll_ck((*vl_lg), vela_str_lit("all ones", 8), vshim_const_i64(vl_lg->f_m, vela_sub_range((0LL), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19086)));
         return vl_ll_narrow((*vl_lg), vl_k, vl_ll_ck((*vl_lg), vela_str_lit("a bitwise not", 13), vshim_build_xor(vl_lg->f_m, vl_v3, vl_ones)));
     }
     (void)(vl_trap(vl_path, vl_line, vela_str_lit("this unary operator is not compiled by the LLVM back end yet: only `+`, `-`, `~` and `not` have a lowering here", 111)));
@@ -18851,16 +18910,16 @@ static int64_t vl_ll_unary(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, 
 
 static int64_t vl_ll_logic(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, double* vl_flt, vela_str vl_src, vela_str vl_path, int64_t* vl_mem, struct vl_VM vl_vm, int64_t* vl_slots, int64_t* vl_slotkind, int64_t* vl_lit, int64_t* vl_fns, int64_t vl_e) {
 {
-    int64_t vl_ix_69375;
-    int64_t vl_op = (vela_bounds_check((vl_ix_69375 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19044)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19044)), 1310720, "build\\compiler.vel", 19044), vl_nd[vl_ix_69375]);
+    int64_t vl_ix_69575;
+    int64_t vl_op = (vela_bounds_check((vl_ix_69575 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19101)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19101)), 1310720, "build\\compiler.vel", 19101), vl_nd[vl_ix_69575]);
     int64_t vl_line = vl_nd_line(vl_nd, vl_e);
-    int64_t vl_ix_69386;
-    int64_t vl_dst = (vela_bounds_check((vl_ix_69386 = vl_e), 132096, "build\\compiler.vel", 19046), vl_lit[vl_ix_69386]);
+    int64_t vl_ix_69586;
+    int64_t vl_dst = (vela_bounds_check((vl_ix_69586 = vl_e), 132096, "build\\compiler.vel", 19103), vl_lit[vl_ix_69586]);
     if ((vl_dst == 0LL)) {
         (void)(vl_trap(vl_path, vl_line, vela_str_lit("this short circuit was never given a result slot in the entry block", 67)));
     }
-    int64_t vl_ix_69418;
-    int64_t vl_l = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_69418 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19057)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19057)), 1310720, "build\\compiler.vel", 19057), vl_nd[vl_ix_69418]));
+    int64_t vl_ix_69618;
+    int64_t vl_l = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_69618 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19114)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19114)), 1310720, "build\\compiler.vel", 19114), vl_nd[vl_ix_69618]));
     (void)(vl_ll_open(vl_lg));
     (void)(vl_ll_ckst((*vl_lg), vela_str_lit("storing a short circuit's left operand", 38), vshim_build_store(vl_lg->f_m, vl_l, vl_dst)));
     int64_t vl_here = vl_lg->f_cur;
@@ -18873,8 +18932,8 @@ static int64_t vl_ll_logic(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, 
         (void)(vl_ll_cbr(vl_lg, vl_l, vl_join, vl_rhs));
     }
     (void)(vl_ll_at(vl_lg, vl_rhs, vela_str_lit("positioning the builder in a short circuit's right operand", 58)));
-    int64_t vl_ix_69502;
-    int64_t vl_r = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_69502 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19074)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19074)), 1310720, "build\\compiler.vel", 19074), vl_nd[vl_ix_69502]));
+    int64_t vl_ix_69702;
+    int64_t vl_r = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_69702 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19131)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19131)), 1310720, "build\\compiler.vel", 19131), vl_nd[vl_ix_69702]));
     if ((vl_lg->f_term == 1LL)) {
         (void)(vl_trap(vl_path, vl_line, vela_str_lit("the right side of this `and` / `or` ends in a `return` or a panic, so this back end cannot store its value; the slot-and-block form needs the right side to fall through", 168)));
     }
@@ -18998,60 +19057,60 @@ static vela_str vl_ll_builtin_name(int64_t vl_b) {
 
 static int64_t vl_ll_call_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, double* vl_flt, vela_str vl_src, vela_str vl_path, int64_t* vl_mem, struct vl_VM vl_vm, int64_t* vl_slots, int64_t* vl_slotkind, int64_t* vl_lit, int64_t* vl_fns, int64_t vl_e) {
 {
-    int64_t vl_ix_69820;
-    int64_t vl_callee = (vela_bounds_check((vl_ix_69820 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19140)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19140)), 1310720, "build\\compiler.vel", 19140), vl_nd[vl_ix_69820]);
+    int64_t vl_ix_70020;
+    int64_t vl_callee = (vela_bounds_check((vl_ix_70020 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19197)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19197)), 1310720, "build\\compiler.vel", 19197), vl_nd[vl_ix_70020]);
     if ((vl_nd_kind(vl_nd, vl_callee) == 32LL)) {
-        int64_t vl_ix_69835;
-        int64_t vl_recv = (vela_bounds_check((vl_ix_69835 = vela_add_range((vela_mul_range((vl_callee), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19156)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19156)), 1310720, "build\\compiler.vel", 19156), vl_nd[vl_ix_69835]);
+        int64_t vl_ix_70035;
+        int64_t vl_recv = (vela_bounds_check((vl_ix_70035 = vela_add_range((vela_mul_range((vl_callee), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19213)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19213)), 1310720, "build\\compiler.vel", 19213), vl_nd[vl_ix_70035]);
         int64_t vl_sid = vl_unpack_len(vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, vl_recv));
         if (((vl_sid < 0LL) || (vl_sid >= vl_vm.f_nstruct))) {
             (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("this receiver's struct has no id this back end knows", 52)));
         }
-        int64_t vl_ix_69876;
-        int64_t vl_mi = vl_find_method(vl_mem, vl_sid, (vela_bounds_check((vl_ix_69876 = vela_add_range((vela_mul_range((vl_callee), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19161)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19161)), 1310720, "build\\compiler.vel", 19161), vl_nd[vl_ix_69876]));
+        int64_t vl_ix_70076;
+        int64_t vl_mi = vl_find_method(vl_mem, vl_sid, (vela_bounds_check((vl_ix_70076 = vela_add_range((vela_mul_range((vl_callee), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19218)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19218)), 1310720, "build\\compiler.vel", 19218), vl_nd[vl_ix_70076]));
         if ((vl_mi < 0LL)) {
             (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("this struct has no method of that name", 38)));
         }
         int64_t vl_mf = vl_met_get(vl_mem, vl_mi, vl_MET_FN());
-        int64_t vl_ix_69903;
-        if (((vela_bounds_check((vl_ix_69903 = vl_mf), 8192, "build\\compiler.vel", 19166), vl_fns[vl_ix_69903]) == 0LL)) {
+        int64_t vl_ix_70103;
+        if (((vela_bounds_check((vl_ix_70103 = vl_mf), 8192, "build\\compiler.vel", 19223), vl_fns[vl_ix_70103]) == 0LL)) {
             (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("this method was never declared to the back end", 46)));
         }
         int64_t vl_msrf = vl_ll_sret_of(vl_lg, vl_nd, vl_ty, vl_mem, vl_vm, vl_lit, vl_path, vl_mf);
         int64_t* vl_ms = (int64_t*)vela_arena_alloc((size_t)16 * sizeof(int64_t));
         int64_t vl_mn = 0LL;
         if ((vl_msrf != 0LL)) {
-            int64_t vl_ix_69938;
-            int64_t vl_msdc = (vela_bounds_check((vl_ix_69938 = vl_e), 132096, "build\\compiler.vel", 19179), vl_lit[vl_ix_69938]);
+            int64_t vl_ix_70138;
+            int64_t vl_msdc = (vela_bounds_check((vl_ix_70138 = vl_e), 132096, "build\\compiler.vel", 19236), vl_lit[vl_ix_70138]);
             if ((vl_msdc == 0LL)) {
                 (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("this method call's result was never given a slot in the entry block", 67)));
             }
-            int64_t vl_ix_69956;
-            vela_bounds_check((vl_ix_69956 = 0LL), 16, "build\\compiler.vel", 19184);
-            vl_ms[vl_ix_69956] = vl_msdc;
+            int64_t vl_ix_70156;
+            vela_bounds_check((vl_ix_70156 = 0LL), 16, "build\\compiler.vel", 19241);
+            vl_ms[vl_ix_70156] = vl_msdc;
             vl_mn = 1LL;
         }
-        int64_t vl_ix_69965;
-        vela_bounds_check((vl_ix_69965 = vl_mn), 16, "build\\compiler.vel", 19187);
-        vl_ms[vl_ix_69965] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_recv);
-        vl_mn = vela_add_range(vl_mn, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 19189);
-        int64_t vl_ix_69991;
-        int64_t vl_ma = (vela_bounds_check((vl_ix_69991 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19190)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19190)), 1310720, "build\\compiler.vel", 19190), vl_nd[vl_ix_69991]);
+        int64_t vl_ix_70165;
+        vela_bounds_check((vl_ix_70165 = vl_mn), 16, "build\\compiler.vel", 19244);
+        vl_ms[vl_ix_70165] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_recv);
+        vl_mn = vela_add_range(vl_mn, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 19246);
+        int64_t vl_ix_70191;
+        int64_t vl_ma = (vela_bounds_check((vl_ix_70191 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19247)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19247)), 1310720, "build\\compiler.vel", 19247), vl_nd[vl_ix_70191]);
         while ((vl_ma > 0LL)) {
             if ((vl_mn >= 16LL)) {
                 (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("the LLVM back end's argument list holds sixteen arguments", 57)));
             }
-            int64_t vl_ix_70012;
-            vela_bounds_check((vl_ix_70012 = vl_mn), 16, "build\\compiler.vel", 19196);
-            vl_ms[vl_ix_70012] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_ma);
-            vl_mn = vela_add_range(vl_mn, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 19198);
+            int64_t vl_ix_70212;
+            vela_bounds_check((vl_ix_70212 = vl_mn), 16, "build\\compiler.vel", 19253);
+            vl_ms[vl_ix_70212] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_ma);
+            vl_mn = vela_add_range(vl_mn, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 19255);
             vl_ma = vl_nd_nx(vl_nd, vl_ma);
         }
-        int64_t vl_ix_70043;
-        int64_t vl_mcall = vl_ll_call_n((*vl_lg), (vela_bounds_check((vl_ix_70043 = vl_mf), 8192, "build\\compiler.vel", 19201), vl_fns[vl_ix_70043]), vl_ms, vl_mn);
+        int64_t vl_ix_70243;
+        int64_t vl_mcall = vl_ll_call_n((*vl_lg), (vela_bounds_check((vl_ix_70243 = vl_mf), 8192, "build\\compiler.vel", 19258), vl_fns[vl_ix_70243]), vl_ms, vl_mn);
         if ((vl_msrf != 0LL)) {
-            int64_t vl_ix_70055;
-            return (vela_bounds_check((vl_ix_70055 = 0LL), 16, "build\\compiler.vel", 19205), vl_ms[vl_ix_70055]);
+            int64_t vl_ix_70255;
+            return (vela_bounds_check((vl_ix_70255 = 0LL), 16, "build\\compiler.vel", 19262), vl_ms[vl_ix_70255]);
         }
         return vl_mcall;
     }
@@ -19059,24 +19118,24 @@ static int64_t vl_ll_call_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_
     if ((vl_sk == vl_SYM_BUILTIN())) {
         int64_t vl_b = vl_nt_get(vl_mem, vl_callee, vl_NT_VAL());
         if ((vl_b == vl_B_LEN())) {
-            int64_t vl_ix_70095;
-            int64_t vl_argpacked = vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_70095 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19215)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19215)), 1310720, "build\\compiler.vel", 19215), vl_nd[vl_ix_70095]));
+            int64_t vl_ix_70295;
+            int64_t vl_argpacked = vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_70295 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19272)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19272)), 1310720, "build\\compiler.vel", 19272), vl_nd[vl_ix_70295]));
             if (vl_is_array(vl_unpack_kind(vl_argpacked))) {
                 return vl_ll_ck((*vl_lg), vela_str_lit("a length", 8), vshim_const_i64(vl_lg->f_m, vl_unpack_len(vl_argpacked)));
             }
             if ((vl_unpack_kind(vl_argpacked) == vl_K_STR())) {
-                int64_t vl_ix_70142;
-                int64_t vl_p = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_70142 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19227)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19227)), 1310720, "build\\compiler.vel", 19227), vl_nd[vl_ix_70142]));
+                int64_t vl_ix_70342;
+                int64_t vl_p = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_70342 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19284)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19284)), 1310720, "build\\compiler.vel", 19284), vl_nd[vl_ix_70342]));
                 int64_t vl_fa = vl_ll_ck((*vl_lg), vela_str_lit("a string's length field", 23), vshim_build_gep_field(vl_lg->f_m, vl_lg->f_t_str, vl_p, 1LL));
                 return vl_ll_ck((*vl_lg), vela_str_lit("a string's length", 17), vshim_build_load(vl_lg->f_m, vl_lg->f_t_i64, vl_fa));
             }
             (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("`len` of this value kind is not compiled by the LLVM back end yet", 65)));
         }
         if ((vl_b == vl_B_TO_FLOAT())) {
-            int64_t vl_ix_70198;
-            int64_t vl_ak = vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_70198 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19241)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19241)), 1310720, "build\\compiler.vel", 19241), vl_nd[vl_ix_70198]));
-            int64_t vl_ix_70221;
-            int64_t vl_v = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_70221 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19243)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19243)), 1310720, "build\\compiler.vel", 19243), vl_nd[vl_ix_70221]));
+            int64_t vl_ix_70398;
+            int64_t vl_ak = vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_70398 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19298)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19298)), 1310720, "build\\compiler.vel", 19298), vl_nd[vl_ix_70398]));
+            int64_t vl_ix_70421;
+            int64_t vl_v = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_70421 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19300)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19300)), 1310720, "build\\compiler.vel", 19300), vl_nd[vl_ix_70421]));
             if ((vl_ak == vl_K_FLT())) {
                 return vl_v;
             }
@@ -19086,10 +19145,10 @@ static int64_t vl_ll_call_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_
             (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("`to_float` of this value kind is not compiled by the LLVM back end yet", 70)));
         }
         if ((vl_b == vl_B_TO_INT())) {
-            int64_t vl_ix_70282;
-            int64_t vl_ak = vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_70282 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19259)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19259)), 1310720, "build\\compiler.vel", 19259), vl_nd[vl_ix_70282]));
-            int64_t vl_ix_70305;
-            int64_t vl_v = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_70305 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19261)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19261)), 1310720, "build\\compiler.vel", 19261), vl_nd[vl_ix_70305]));
+            int64_t vl_ix_70482;
+            int64_t vl_ak = vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_70482 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19316)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19316)), 1310720, "build\\compiler.vel", 19316), vl_nd[vl_ix_70482]));
+            int64_t vl_ix_70505;
+            int64_t vl_v = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_70505 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19318)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19318)), 1310720, "build\\compiler.vel", 19318), vl_nd[vl_ix_70505]));
             if ((vl_ak == vl_K_INT())) {
                 return vl_v;
             }
@@ -19102,25 +19161,25 @@ static int64_t vl_ll_call_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_
             (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("`to_int` of this value kind is not compiled by the LLVM back end yet", 68)));
         }
         if ((vl_b == vl_B_SQRT())) {
-            int64_t vl_ix_70376;
-            int64_t vl_v = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_70376 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19277)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19277)), 1310720, "build\\compiler.vel", 19277), vl_nd[vl_ix_70376]));
+            int64_t vl_ix_70576;
+            int64_t vl_v = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_70576 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19334)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19334)), 1310720, "build\\compiler.vel", 19334), vl_nd[vl_ix_70576]));
             return vl_ll_call1((*vl_lg), vl_lg->f_f_sqrt, vl_v);
         }
         if ((vl_b == vl_B_FABS())) {
-            int64_t vl_ix_70411;
-            int64_t vl_v = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_70411 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19282)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19282)), 1310720, "build\\compiler.vel", 19282), vl_nd[vl_ix_70411]));
+            int64_t vl_ix_70611;
+            int64_t vl_v = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_70611 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19339)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19339)), 1310720, "build\\compiler.vel", 19339), vl_nd[vl_ix_70611]));
             return vl_ll_call1((*vl_lg), vl_lg->f_f_fabs, vl_v);
         }
         if ((vl_b == vl_B_ABS())) {
-            int64_t vl_ix_70438;
-            int64_t vl_ak = vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_70438 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19290)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19290)), 1310720, "build\\compiler.vel", 19290), vl_nd[vl_ix_70438]));
-            int64_t vl_ix_70461;
-            int64_t vl_av = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_70461 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19292)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19292)), 1310720, "build\\compiler.vel", 19292), vl_nd[vl_ix_70461]));
+            int64_t vl_ix_70638;
+            int64_t vl_ak = vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_70638 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19347)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19347)), 1310720, "build\\compiler.vel", 19347), vl_nd[vl_ix_70638]));
+            int64_t vl_ix_70661;
+            int64_t vl_av = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_70661 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19349)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19349)), 1310720, "build\\compiler.vel", 19349), vl_nd[vl_ix_70661]));
             return vl_ll_abs_int(vl_lg, vl_ll_wide((*vl_lg), vl_ak, vl_av), vl_path, vl_nd_line(vl_nd, vl_e));
         }
         if (((((vl_b == vl_B_MIN_INT()) || (vl_b == vl_B_MAX_INT())) || (vl_b == vl_B_MIN_FLT())) || (vl_b == vl_B_MAX_FLT()))) {
-            int64_t vl_ix_70505;
-            int64_t vl_a1 = (vela_bounds_check((vl_ix_70505 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19300)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19300)), 1310720, "build\\compiler.vel", 19300), vl_nd[vl_ix_70505]);
+            int64_t vl_ix_70705;
+            int64_t vl_a1 = (vela_bounds_check((vl_ix_70705 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19357)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19357)), 1310720, "build\\compiler.vel", 19357), vl_nd[vl_ix_70705]);
             int64_t vl_a2 = vl_nd_nx(vl_nd, vl_a1);
             int64_t vl_ak = vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, vl_a1);
             int64_t vl_x = vl_ll_wide((*vl_lg), vl_ak, vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_a1));
@@ -19148,47 +19207,47 @@ static int64_t vl_ll_call_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_
             return vl_ll_narrow((*vl_lg), vl_ak, vl_ll_ck((*vl_lg), vela_str_lit("a choice between two values", 27), vshim_build_select(vl_lg->f_m, vl_c, vl_x, vl_y)));
         }
         if ((((vl_b == vl_B_CONCAT()) || (vl_b == vl_B_SUBSTR())) || (vl_b == vl_B_READ_TEXT()))) {
-            int64_t vl_ix_70699;
-            int64_t vl_dst = (vela_bounds_check((vl_ix_70699 = vl_e), 132096, "build\\compiler.vel", 19340), vl_lit[vl_ix_70699]);
+            int64_t vl_ix_70899;
+            int64_t vl_dst = (vela_bounds_check((vl_ix_70899 = vl_e), 132096, "build\\compiler.vel", 19397), vl_lit[vl_ix_70899]);
             if ((vl_dst == 0LL)) {
                 (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("this call's string result was never given a slot in the entry block", 67)));
             }
             int64_t* vl_args = (int64_t*)vela_arena_alloc((size_t)16 * sizeof(int64_t));
-            int64_t vl_ix_70719;
-            vela_bounds_check((vl_ix_70719 = 0LL), 16, "build\\compiler.vel", 19346);
-            vl_args[vl_ix_70719] = vl_dst;
+            int64_t vl_ix_70919;
+            vela_bounds_check((vl_ix_70919 = 0LL), 16, "build\\compiler.vel", 19403);
+            vl_args[vl_ix_70919] = vl_dst;
             int64_t vl_n = 1LL;
-            int64_t vl_ix_70731;
-            int64_t vl_a = (vela_bounds_check((vl_ix_70731 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19348)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19348)), 1310720, "build\\compiler.vel", 19348), vl_nd[vl_ix_70731]);
+            int64_t vl_ix_70931;
+            int64_t vl_a = (vela_bounds_check((vl_ix_70931 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19405)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19405)), 1310720, "build\\compiler.vel", 19405), vl_nd[vl_ix_70931]);
             while ((vl_a > 0LL)) {
                 if ((vl_n >= 16LL)) {
                     (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("the LLVM back end's argument list holds sixteen arguments", 57)));
                 }
-                int64_t vl_ix_70752;
-                vela_bounds_check((vl_ix_70752 = vl_n), 16, "build\\compiler.vel", 19354);
-                vl_args[vl_ix_70752] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_a);
-                vl_n = vela_add_range(vl_n, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 19356);
+                int64_t vl_ix_70952;
+                vela_bounds_check((vl_ix_70952 = vl_n), 16, "build\\compiler.vel", 19411);
+                vl_args[vl_ix_70952] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_a);
+                vl_n = vela_add_range(vl_n, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 19413);
                 vl_a = vl_nd_nx(vl_nd, vl_a);
             }
             if ((vl_b == vl_B_CONCAT())) {
-                int64_t vl_ix_70787;
-                int64_t vl_ix_70790;
-                int64_t vl_ix_70793;
-                (void)(vl_ll_concat_into(vl_lg, (vela_bounds_check((vl_ix_70787 = 0LL), 16, "build\\compiler.vel", 19360), vl_args[vl_ix_70787]), (vela_bounds_check((vl_ix_70790 = 1LL), 16, "build\\compiler.vel", 19360), vl_args[vl_ix_70790]), (vela_bounds_check((vl_ix_70793 = 2LL), 16, "build\\compiler.vel", 19360), vl_args[vl_ix_70793])));
+                int64_t vl_ix_70987;
+                int64_t vl_ix_70990;
+                int64_t vl_ix_70993;
+                (void)(vl_ll_concat_into(vl_lg, (vela_bounds_check((vl_ix_70987 = 0LL), 16, "build\\compiler.vel", 19417), vl_args[vl_ix_70987]), (vela_bounds_check((vl_ix_70990 = 1LL), 16, "build\\compiler.vel", 19417), vl_args[vl_ix_70990]), (vela_bounds_check((vl_ix_70993 = 2LL), 16, "build\\compiler.vel", 19417), vl_args[vl_ix_70993])));
             } else if ((vl_b == vl_B_SUBSTR())) {
-                int64_t vl_ix_70804;
-                int64_t vl_ix_70807;
-                int64_t vl_ix_70810;
-                int64_t vl_ix_70813;
-                (void)(vl_ll_substr_into(vl_lg, (vela_bounds_check((vl_ix_70804 = 0LL), 16, "build\\compiler.vel", 19362), vl_args[vl_ix_70804]), (vela_bounds_check((vl_ix_70807 = 1LL), 16, "build\\compiler.vel", 19362), vl_args[vl_ix_70807]), (vela_bounds_check((vl_ix_70810 = 2LL), 16, "build\\compiler.vel", 19362), vl_args[vl_ix_70810]), (vela_bounds_check((vl_ix_70813 = 3LL), 16, "build\\compiler.vel", 19362), vl_args[vl_ix_70813])));
+                int64_t vl_ix_71004;
+                int64_t vl_ix_71007;
+                int64_t vl_ix_71010;
+                int64_t vl_ix_71013;
+                (void)(vl_ll_substr_into(vl_lg, (vela_bounds_check((vl_ix_71004 = 0LL), 16, "build\\compiler.vel", 19419), vl_args[vl_ix_71004]), (vela_bounds_check((vl_ix_71007 = 1LL), 16, "build\\compiler.vel", 19419), vl_args[vl_ix_71007]), (vela_bounds_check((vl_ix_71010 = 2LL), 16, "build\\compiler.vel", 19419), vl_args[vl_ix_71010]), (vela_bounds_check((vl_ix_71013 = 3LL), 16, "build\\compiler.vel", 19419), vl_args[vl_ix_71013])));
             } else {
                 (void)(vl_ll_call_n((*vl_lg), vl_lg->f_f_readtext, vl_args, vl_n));
             }
             return vl_dst;
         }
         if ((vl_b == vl_B_BYTES_AT())) {
-            int64_t vl_ix_70839;
-            int64_t vl_a1 = (vela_bounds_check((vl_ix_70839 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19373)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19373)), 1310720, "build\\compiler.vel", 19373), vl_nd[vl_ix_70839]);
+            int64_t vl_ix_71039;
+            int64_t vl_a1 = (vela_bounds_check((vl_ix_71039 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19430)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19430)), 1310720, "build\\compiler.vel", 19430), vl_nd[vl_ix_71039]);
             int64_t vl_s = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_a1);
             int64_t vl_i = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_nd_nx(vl_nd, vl_a1));
             return vl_ll_bytes_at(vl_lg, vl_s, vl_i, vl_path, vl_nd_line(vl_nd, vl_e));
@@ -19197,8 +19256,8 @@ static int64_t vl_ll_call_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_
             return vl_ll_addr_of(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_e);
         }
         if ((vl_b == vl_B_FUTURE_START())) {
-            int64_t vl_ix_70922;
-            int64_t vl_a1 = (vela_bounds_check((vl_ix_70922 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19386)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19386)), 1310720, "build\\compiler.vel", 19386), vl_nd[vl_ix_70922]);
+            int64_t vl_ix_71122;
+            int64_t vl_a1 = (vela_bounds_check((vl_ix_71122 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19443)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19443)), 1310720, "build\\compiler.vel", 19443), vl_nd[vl_ix_71122]);
             int64_t vl_fv = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_a1);
             int64_t vl_av = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_nd_nx(vl_nd, vl_a1));
             int64_t vl_faddr = vl_ll_adapt((*vl_lg), vl_K_INT(), vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, vl_a1), vl_fv);
@@ -19208,94 +19267,89 @@ static int64_t vl_ll_call_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_
             return vl_ll_call2((*vl_lg), vl_lg->f_f_future_start, vl_faddr, vl_av);
         }
         if ((vl_b == vl_B_FUTURE_WAIT())) {
-            int64_t vl_ix_71032;
-            int64_t vl_hv = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71032 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19404)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19404)), 1310720, "build\\compiler.vel", 19404), vl_nd[vl_ix_71032]));
+            int64_t vl_ix_71232;
+            int64_t vl_hv = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71232 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19461)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19461)), 1310720, "build\\compiler.vel", 19461), vl_nd[vl_ix_71232]));
             return vl_ll_call1((*vl_lg), vl_lg->f_f_future_wait, vl_hv);
         }
         if ((vl_b == vl_B_WRITE_TEXT())) {
-            int64_t vl_ix_71054;
-            int64_t vl_a1 = (vela_bounds_check((vl_ix_71054 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19408)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19408)), 1310720, "build\\compiler.vel", 19408), vl_nd[vl_ix_71054]);
+            int64_t vl_ix_71254;
+            int64_t vl_a1 = (vela_bounds_check((vl_ix_71254 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19465)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19465)), 1310720, "build\\compiler.vel", 19465), vl_nd[vl_ix_71254]);
             int64_t vl_p = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_a1);
             int64_t vl_q = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_nd_nx(vl_nd, vl_a1));
             return vl_ll_call2((*vl_lg), vl_lg->f_f_writetext, vl_p, vl_q);
         }
         if ((vl_b == vl_B_RUN_CMD())) {
-            int64_t vl_ix_71126;
-            int64_t vl_c = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71126 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19417)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19417)), 1310720, "build\\compiler.vel", 19417), vl_nd[vl_ix_71126]));
+            int64_t vl_ix_71326;
+            int64_t vl_c = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71326 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19474)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19474)), 1310720, "build\\compiler.vel", 19474), vl_nd[vl_ix_71326]));
             return vl_ll_call1((*vl_lg), vl_lg->f_f_runcmd, vl_c);
         }
         if ((vl_b == vl_B_TO_STR())) {
-            int64_t vl_ix_71153;
-            int64_t vl_ak2 = vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_71153 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19424)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19424)), 1310720, "build\\compiler.vel", 19424), vl_nd[vl_ix_71153]));
-            int64_t vl_ix_71176;
-            int64_t vl_v2 = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71176 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19426)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19426)), 1310720, "build\\compiler.vel", 19426), vl_nd[vl_ix_71176]));
+            int64_t vl_ix_71353;
+            int64_t vl_ak2 = vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_71353 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19481)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19481)), 1310720, "build\\compiler.vel", 19481), vl_nd[vl_ix_71353]));
+            int64_t vl_ix_71376;
+            int64_t vl_v2 = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71376 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19483)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19483)), 1310720, "build\\compiler.vel", 19483), vl_nd[vl_ix_71376]));
             if ((vl_ak2 == vl_K_STR())) {
                 return vl_v2;
             }
             if ((vl_ak2 == vl_K_FLT())) {
                 (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("`to_str` of a float has no spelling: Vela's one float formatting rule names the precision, so write `to_str_f(x, 2)`", 116)));
             }
-            int64_t vl_ix_71203;
-            int64_t vl_se = (vela_bounds_check((vl_ix_71203 = vl_e), 132096, "build\\compiler.vel", 19434), vl_lit[vl_ix_71203]);
+            int64_t vl_ix_71403;
+            int64_t vl_se = (vela_bounds_check((vl_ix_71403 = vl_e), 132096, "build\\compiler.vel", 19491), vl_lit[vl_ix_71403]);
             if ((vl_se == 0LL)) {
                 (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("this `to_str` result was never given a slot in the entry block", 62)));
             }
             if ((vl_ak2 == vl_K_INT())) {
-                (void)(vl_ll_int_text_into(vl_lg, vl_se, vl_v2));
+                (void)(vl_ll_call2((*vl_lg), vl_lg->f_f_inttext, vl_se, vl_v2));
                 return vl_se;
             }
             if ((vl_ak2 == vl_K_BOOL())) {
-                int64_t vl_here = vl_lg->f_cur;
-                int64_t vl_tb = vl_ll_new(vl_lg, vela_str_lit("bool-true", 9));
-                int64_t vl_fb = vl_ll_new(vl_lg, vela_str_lit("bool-false", 10));
-                int64_t vl_jb = vl_ll_new(vl_lg, vela_str_lit("bool-text-join", 14));
-                (void)(vl_ll_at(vl_lg, vl_here, vela_str_lit("positioning the builder at a boolean text test", 46)));
-                (void)(vl_ll_cbr(vl_lg, vl_v2, vl_tb, vl_fb));
-                (void)(vl_ll_at(vl_lg, vl_tb, vela_str_lit("positioning the builder in the True text block", 46)));
-                (void)(vl_ll_const_text_into(vl_lg, vl_se, vela_str_lit("True", 4), 1LL));
-                (void)(vl_ll_br(vl_lg, vl_jb));
-                (void)(vl_ll_at(vl_lg, vl_fb, vela_str_lit("positioning the builder in the False text block", 47)));
-                (void)(vl_ll_const_text_into(vl_lg, vl_se, vela_str_lit("False", 5), 2LL));
-                (void)(vl_ll_br(vl_lg, vl_jb));
-                (void)(vl_ll_at(vl_lg, vl_jb, vela_str_lit("positioning the builder after boolean text", 42)));
+                (void)(vl_ll_bool_text_into(vl_lg, vl_se, vl_v2));
                 return vl_se;
             }
             (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("`to_str` is defined for int, bool and str (and a float through `to_str_f`)", 74)));
         }
         if ((vl_b == vl_B_EMIT_STR())) {
-            int64_t vl_ix_71349;
-            int64_t vl_v = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71349 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19472)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19472)), 1310720, "build\\compiler.vel", 19472), vl_nd[vl_ix_71349]));
+            int64_t vl_ix_71480;
+            int64_t vl_v = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71480 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19514)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19514)), 1310720, "build\\compiler.vel", 19514), vl_nd[vl_ix_71480]));
             (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_emit_str, vl_v));
             return vl_v;
         }
         if ((vl_b == vl_B_EMIT_INT())) {
-            int64_t vl_ix_71386;
-            int64_t vl_v = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71386 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19478)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19478)), 1310720, "build\\compiler.vel", 19478), vl_nd[vl_ix_71386]));
-            int64_t vl_ix_71407;
-            (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_emit_int, vl_ll_wide((*vl_lg), vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_71407 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19480)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19480)), 1310720, "build\\compiler.vel", 19480), vl_nd[vl_ix_71407])), vl_v)));
+            int64_t vl_ix_71517;
+            int64_t vl_v = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71517 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19520)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19520)), 1310720, "build\\compiler.vel", 19520), vl_nd[vl_ix_71517]));
+            int64_t vl_ix_71532;
+            int64_t vl_wk = vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_71532 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19521)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19521)), 1310720, "build\\compiler.vel", 19521), vl_nd[vl_ix_71532]));
+            int64_t vl_wv = vl_ll_wide((*vl_lg), vl_wk, vl_v);
+            int64_t vl_ts = vl_ll_int_text_value(vl_lg, vl_wv);
+            (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_emit_str, vl_ts));
             return vl_v;
         }
         if ((vl_b == vl_B_EMIT_FLT())) {
-            int64_t vl_ix_71439;
-            int64_t vl_v = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71439 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19485)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19485)), 1310720, "build\\compiler.vel", 19485), vl_nd[vl_ix_71439]));
+            int64_t vl_ix_71582;
+            int64_t vl_v = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71582 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19529)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19529)), 1310720, "build\\compiler.vel", 19529), vl_nd[vl_ix_71582]));
             (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_emit_float, vl_v));
             return vl_v;
         }
         if ((vl_b == vl_B_EMIT_NL())) {
-            (void)(vl_ll_call0((*vl_lg), vl_lg->f_f_emit_nl));
+            int64_t vl_ts2 = vl_ll_const_text_value(vl_lg, vela_str_lit("\n", 1), 27LL, vela_str_lit("an emit newline text slot", 25));
+            (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_emit_str, vl_ts2));
             return vl_ll_ck((*vl_lg), vela_str_lit("a zero", 6), vshim_const_i64(vl_lg->f_m, 0LL));
         }
         if ((vl_b == vl_B_WARN_STR())) {
-            int64_t vl_ix_71497;
-            int64_t vl_v2 = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71497 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19495)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19495)), 1310720, "build\\compiler.vel", 19495), vl_nd[vl_ix_71497]));
+            int64_t vl_ix_71649;
+            int64_t vl_v2 = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71649 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19541)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19541)), 1310720, "build\\compiler.vel", 19541), vl_nd[vl_ix_71649]));
             (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_warn_str, vl_v2));
             return vl_v2;
         }
         if ((vl_b == vl_B_WARN_INT())) {
-            int64_t vl_ix_71534;
-            int64_t vl_v3 = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71534 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19501)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19501)), 1310720, "build\\compiler.vel", 19501), vl_nd[vl_ix_71534]));
-            int64_t vl_ix_71555;
-            (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_warn_int, vl_ll_wide((*vl_lg), vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_71555 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19503)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19503)), 1310720, "build\\compiler.vel", 19503), vl_nd[vl_ix_71555])), vl_v3)));
+            int64_t vl_ix_71686;
+            int64_t vl_v3 = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71686 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19547)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19547)), 1310720, "build\\compiler.vel", 19547), vl_nd[vl_ix_71686]));
+            int64_t vl_ix_71701;
+            int64_t vl_wk3 = vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_71701 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19548)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19548)), 1310720, "build\\compiler.vel", 19548), vl_nd[vl_ix_71701]));
+            int64_t vl_wv3 = vl_ll_wide((*vl_lg), vl_wk3, vl_v3);
+            int64_t vl_ts3 = vl_ll_int_text_value(vl_lg, vl_wv3);
+            (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_warn_str, vl_ts3));
             return vl_v3;
         }
         if ((vl_b == vl_B_WARN_NL())) {
@@ -19303,8 +19357,8 @@ static int64_t vl_ll_call_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_
             return vl_ll_ck((*vl_lg), vela_str_lit("a zero", 6), vshim_const_i64(vl_lg->f_m, 0LL));
         }
         if ((vl_b == vl_B_INTERN())) {
-            int64_t vl_ix_71613;
-            return vl_ll_call1((*vl_lg), vl_lg->f_f_intern, vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71613 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19513)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19513)), 1310720, "build\\compiler.vel", 19513), vl_nd[vl_ix_71613])));
+            int64_t vl_ix_71777;
+            return vl_ll_call1((*vl_lg), vl_lg->f_f_intern, vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71777 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19561)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19561)), 1310720, "build\\compiler.vel", 19561), vl_nd[vl_ix_71777])));
         }
         if ((vl_b == vl_B_NOW())) {
             return vl_ll_call0((*vl_lg), vl_lg->f_f_now);
@@ -19313,8 +19367,8 @@ static int64_t vl_ll_call_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_
             return vl_ll_call0((*vl_lg), vl_lg->f_f_argc);
         }
         if ((vl_b == vl_B_PANIC())) {
-            int64_t vl_ix_71662;
-            int64_t vl_msg = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71662 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19523)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19523)), 1310720, "build\\compiler.vel", 19523), vl_nd[vl_ix_71662]));
+            int64_t vl_ix_71826;
+            int64_t vl_msg = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71826 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19571)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19571)), 1310720, "build\\compiler.vel", 19571), vl_nd[vl_ix_71826]));
             int64_t vl_prefix = vl_ll_const_slot(vl_lg, vela_str_lit("\nvela: panic: ", 14), 20LL, vela_str_lit("the panic prefix", 16));
             (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_warn_str, vl_prefix));
             (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_warn_str, vl_msg));
@@ -19323,70 +19377,70 @@ static int64_t vl_ll_call_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_
             return vl_ll_ck((*vl_lg), vela_str_lit("a zero", 6), vshim_const_i64(vl_lg->f_m, 0LL));
         }
         if ((vl_b == vl_B_FLOOR())) {
-            int64_t vl_ix_71743;
-            return vl_ll_call1((*vl_lg), vl_lg->f_f_floor, vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71743 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19536)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19536)), 1310720, "build\\compiler.vel", 19536), vl_nd[vl_ix_71743])));
+            int64_t vl_ix_71907;
+            return vl_ll_call1((*vl_lg), vl_lg->f_f_floor, vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71907 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19584)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19584)), 1310720, "build\\compiler.vel", 19584), vl_nd[vl_ix_71907])));
         }
         if ((vl_b == vl_B_POW())) {
-            int64_t vl_ix_71757;
-            int64_t vl_a1p = (vela_bounds_check((vl_ix_71757 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19539)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19539)), 1310720, "build\\compiler.vel", 19539), vl_nd[vl_ix_71757]);
+            int64_t vl_ix_71921;
+            int64_t vl_a1p = (vela_bounds_check((vl_ix_71921 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19587)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19587)), 1310720, "build\\compiler.vel", 19587), vl_nd[vl_ix_71921]);
             int64_t vl_x = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_a1p);
             int64_t vl_y = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_nd_nx(vl_nd, vl_a1p));
             return vl_ll_call2((*vl_lg), vl_lg->f_f_powflt, vl_x, vl_y);
         }
         if (((((vl_b == vl_B_INTERNED()) || (vl_b == vl_B_ARG())) || (vl_b == vl_B_UNESCAPE())) || (vl_b == vl_B_ENV()))) {
-            int64_t vl_ix_71827;
-            int64_t vl_dst = (vela_bounds_check((vl_ix_71827 = vl_e), 132096, "build\\compiler.vel", 19551), vl_lit[vl_ix_71827]);
+            int64_t vl_ix_71991;
+            int64_t vl_dst = (vela_bounds_check((vl_ix_71991 = vl_e), 132096, "build\\compiler.vel", 19599), vl_lit[vl_ix_71991]);
             if ((vl_dst == 0LL)) {
                 (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("this builtin's string result was never given a slot in the entry block", 70)));
             }
             int64_t* vl_bs = (int64_t*)vela_arena_alloc((size_t)16 * sizeof(int64_t));
-            int64_t vl_ix_71847;
-            vela_bounds_check((vl_ix_71847 = 0LL), 16, "build\\compiler.vel", 19557);
-            vl_bs[vl_ix_71847] = vl_dst;
+            int64_t vl_ix_72011;
+            vela_bounds_check((vl_ix_72011 = 0LL), 16, "build\\compiler.vel", 19605);
+            vl_bs[vl_ix_72011] = vl_dst;
             int64_t vl_bn = 1LL;
-            int64_t vl_ix_71859;
-            int64_t vl_ba = (vela_bounds_check((vl_ix_71859 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19559)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19559)), 1310720, "build\\compiler.vel", 19559), vl_nd[vl_ix_71859]);
+            int64_t vl_ix_72023;
+            int64_t vl_ba = (vela_bounds_check((vl_ix_72023 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19607)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19607)), 1310720, "build\\compiler.vel", 19607), vl_nd[vl_ix_72023]);
             while ((vl_ba > 0LL)) {
                 if ((vl_bn >= 16LL)) {
                     (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("the LLVM back end's argument list holds sixteen arguments", 57)));
                 }
-                int64_t vl_ix_71880;
-                vela_bounds_check((vl_ix_71880 = vl_bn), 16, "build\\compiler.vel", 19565);
-                vl_bs[vl_ix_71880] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_ba);
-                vl_bn = vela_add_range(vl_bn, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 19567);
+                int64_t vl_ix_72044;
+                vela_bounds_check((vl_ix_72044 = vl_bn), 16, "build\\compiler.vel", 19613);
+                vl_bs[vl_ix_72044] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_ba);
+                vl_bn = vela_add_range(vl_bn, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 19615);
                 vl_ba = vl_nd_nx(vl_nd, vl_ba);
             }
             if ((vl_b == vl_B_ARG())) {
-                int64_t vl_ix_71913;
-                int64_t vl_ix_71933;
-                vela_bounds_check((vl_ix_71913 = 1LL), 16, "build\\compiler.vel", 19573);
-                vl_bs[vl_ix_71913] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_71933 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19574)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19574)), 1310720, "build\\compiler.vel", 19574), vl_nd[vl_ix_71933]));
-                int64_t vl_ix_71938;
-                vela_bounds_check((vl_ix_71938 = 2LL), 16, "build\\compiler.vel", 19575);
-                vl_bs[vl_ix_71938] = vl_ll_pfile(vl_lg, vl_path, vl_nd_line(vl_nd, vl_e));
-                int64_t vl_ix_71950;
-                vela_bounds_check((vl_ix_71950 = 3LL), 16, "build\\compiler.vel", 19576);
-                vl_bs[vl_ix_71950] = vl_const_i32((*vl_lg), vl_nd_line(vl_nd, vl_e));
+                int64_t vl_ix_72077;
+                int64_t vl_ix_72097;
+                vela_bounds_check((vl_ix_72077 = 1LL), 16, "build\\compiler.vel", 19621);
+                vl_bs[vl_ix_72077] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_72097 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19622)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19622)), 1310720, "build\\compiler.vel", 19622), vl_nd[vl_ix_72097]));
+                int64_t vl_ix_72102;
+                vela_bounds_check((vl_ix_72102 = 2LL), 16, "build\\compiler.vel", 19623);
+                vl_bs[vl_ix_72102] = vl_ll_pfile(vl_lg, vl_path, vl_nd_line(vl_nd, vl_e));
+                int64_t vl_ix_72114;
+                vela_bounds_check((vl_ix_72114 = 3LL), 16, "build\\compiler.vel", 19624);
+                vl_bs[vl_ix_72114] = vl_const_i32((*vl_lg), vl_nd_line(vl_nd, vl_e));
                 vl_bn = 4LL;
             }
             if ((vl_b == vl_B_INTERNED())) {
-                int64_t vl_ix_71969;
-                vela_bounds_check((vl_ix_71969 = 2LL), 16, "build\\compiler.vel", 19580);
-                vl_bs[vl_ix_71969] = vl_ll_pfile(vl_lg, vl_path, vl_nd_line(vl_nd, vl_e));
-                int64_t vl_ix_71981;
-                vela_bounds_check((vl_ix_71981 = 3LL), 16, "build\\compiler.vel", 19581);
-                vl_bs[vl_ix_71981] = vl_const_i32((*vl_lg), vl_nd_line(vl_nd, vl_e));
+                int64_t vl_ix_72133;
+                vela_bounds_check((vl_ix_72133 = 2LL), 16, "build\\compiler.vel", 19628);
+                vl_bs[vl_ix_72133] = vl_ll_pfile(vl_lg, vl_path, vl_nd_line(vl_nd, vl_e));
+                int64_t vl_ix_72145;
+                vela_bounds_check((vl_ix_72145 = 3LL), 16, "build\\compiler.vel", 19629);
+                vl_bs[vl_ix_72145] = vl_const_i32((*vl_lg), vl_nd_line(vl_nd, vl_e));
                 vl_bn = 4LL;
             }
             if ((vl_b == vl_B_UNESCAPE())) {
-                int64_t vl_ix_72002;
-                int64_t vl_ix_72005;
-                (void)(vl_ll_unescape_into(vl_lg, (vela_bounds_check((vl_ix_72002 = 0LL), 16, "build\\compiler.vel", 19585), vl_bs[vl_ix_72002]), (vela_bounds_check((vl_ix_72005 = 1LL), 16, "build\\compiler.vel", 19585), vl_bs[vl_ix_72005])));
+                int64_t vl_ix_72166;
+                int64_t vl_ix_72169;
+                (void)(vl_ll_unescape_into(vl_lg, (vela_bounds_check((vl_ix_72166 = 0LL), 16, "build\\compiler.vel", 19633), vl_bs[vl_ix_72166]), (vela_bounds_check((vl_ix_72169 = 1LL), 16, "build\\compiler.vel", 19633), vl_bs[vl_ix_72169])));
             } else if ((vl_b == vl_B_ENV())) {
                 (void)(vl_ll_call_n((*vl_lg), vl_lg->f_f_env, vl_bs, vl_bn));
             } else if ((vl_b == vl_B_INTERNED())) {
-                int64_t vl_ix_72029;
-                (void)(vl_ll_interned_into(vl_lg, vl_dst, (vela_bounds_check((vl_ix_72029 = 1LL), 16, "build\\compiler.vel", 19589), vl_bs[vl_ix_72029]), vl_path, vl_nd_line(vl_nd, vl_e)));
+                int64_t vl_ix_72193;
+                (void)(vl_ll_interned_into(vl_lg, vl_dst, (vela_bounds_check((vl_ix_72193 = 1LL), 16, "build\\compiler.vel", 19637), vl_bs[vl_ix_72193]), vl_path, vl_nd_line(vl_nd, vl_e)));
             } else {
                 (void)(vl_ll_call_n((*vl_lg), vl_lg->f_f_arg, vl_bs, vl_bn));
             }
@@ -19404,8 +19458,8 @@ static int64_t vl_ll_call_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_
         (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("this call is neither a function, a builtin, nor a struct constructor", 68)));
     }
     int64_t vl_f = vl_nt_get(vl_mem, vl_callee, vl_NT_VAL());
-    int64_t vl_ix_72142;
-    if (((vela_bounds_check((vl_ix_72142 = vl_f), 8192, "build\\compiler.vel", 19613), vl_fns[vl_ix_72142]) == 0LL)) {
+    int64_t vl_ix_72306;
+    if (((vela_bounds_check((vl_ix_72306 = vl_f), 8192, "build\\compiler.vel", 19661), vl_fns[vl_ix_72306]) == 0LL)) {
         (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("this function was never declared to the back end", 48)));
     }
     if (vl_is_async_fn(vl_nd, vl_mem, vl_f)) {
@@ -19415,17 +19469,17 @@ static int64_t vl_ll_call_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_
         }
         int64_t vl_rec = vl_ll_call1((*vl_lg), vl_lg->f_f_args_new, vshim_const_i64(vl_lg->f_m, vl_nargs));
         int64_t vl_k2 = 0LL;
-        int64_t vl_ix_72202;
-        int64_t vl_ap = (vela_bounds_check((vl_ix_72202 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19628)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19628)), 1310720, "build\\compiler.vel", 19628), vl_nd[vl_ix_72202]);
+        int64_t vl_ix_72366;
+        int64_t vl_ap = (vela_bounds_check((vl_ix_72366 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19676)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19676)), 1310720, "build\\compiler.vel", 19676), vl_nd[vl_ix_72366]);
         while ((vl_ap > 0LL)) {
             int64_t vl_av = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_ap);
             (void)(vl_ll_call3((*vl_lg), vl_lg->f_f_args_set, vl_rec, vshim_const_i64(vl_lg->f_m, vl_k2), vl_av));
-            vl_k2 = vela_add_range(vl_k2, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 19633);
+            vl_k2 = vela_add_range(vl_k2, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 19681);
             vl_ap = vl_nd_nx(vl_nd, vl_ap);
         }
-        int64_t vl_ix_72258;
-        int64_t vl_addr = vl_ll_ck((*vl_lg), vela_str_lit("the address of an async callee", 30), vshim_build_ptrtoint(vl_lg->f_m, vl_lg->f_t_i64, (vela_bounds_check((vl_ix_72258 = vl_f), 8192, "build\\compiler.vel", 19637), vl_fns[vl_ix_72258])));
-        (void)(vl_ll_call3((*vl_lg), vl_lg->f_f_args_set, vl_rec, vshim_const_i64(vl_lg->f_m, vela_neg_int(1LL, "build\\compiler.vel", 19638)), vl_addr));
+        int64_t vl_ix_72422;
+        int64_t vl_addr = vl_ll_ck((*vl_lg), vela_str_lit("the address of an async callee", 30), vshim_build_ptrtoint(vl_lg->f_m, vl_lg->f_t_i64, (vela_bounds_check((vl_ix_72422 = vl_f), 8192, "build\\compiler.vel", 19685), vl_fns[vl_ix_72422])));
+        (void)(vl_ll_call3((*vl_lg), vl_lg->f_f_args_set, vl_rec, vshim_const_i64(vl_lg->f_m, vela_neg_int(1LL, "build\\compiler.vel", 19686)), vl_addr));
         int64_t vl_disp = vl_lg->f_f_disp0;
         if ((vl_nargs == 1LL)) {
             vl_disp = vl_lg->f_f_disp1;
@@ -19446,19 +19500,19 @@ static int64_t vl_ll_call_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_
     int64_t* vl_ps = (int64_t*)vela_arena_alloc((size_t)16 * sizeof(int64_t));
     int64_t vl_n = 0LL;
     if ((vl_srf != 0LL)) {
-        int64_t vl_ix_72357;
-        int64_t vl_dstc = (vela_bounds_check((vl_ix_72357 = vl_e), 132096, "build\\compiler.vel", 19668), vl_lit[vl_ix_72357]);
+        int64_t vl_ix_72521;
+        int64_t vl_dstc = (vela_bounds_check((vl_ix_72521 = vl_e), 132096, "build\\compiler.vel", 19716), vl_lit[vl_ix_72521]);
         if ((vl_dstc == 0LL)) {
             (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("this call's string result was never given a slot in the entry block", 67)));
         }
-        int64_t vl_ix_72375;
-        vela_bounds_check((vl_ix_72375 = 0LL), 16, "build\\compiler.vel", 19673);
-        vl_ps[vl_ix_72375] = vl_dstc;
+        int64_t vl_ix_72539;
+        vela_bounds_check((vl_ix_72539 = 0LL), 16, "build\\compiler.vel", 19721);
+        vl_ps[vl_ix_72539] = vl_dstc;
         vl_n = 1LL;
     }
     int64_t vl_pnode = vl_ft_get(vl_mem, vl_f, vl_FT_PARAM());
-    int64_t vl_ix_72396;
-    int64_t vl_a = (vela_bounds_check((vl_ix_72396 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19677)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19677)), 1310720, "build\\compiler.vel", 19677), vl_nd[vl_ix_72396]);
+    int64_t vl_ix_72560;
+    int64_t vl_a = (vela_bounds_check((vl_ix_72560 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19725)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19725)), 1310720, "build\\compiler.vel", 19725), vl_nd[vl_ix_72560]);
     while ((vl_a > 0LL)) {
         if ((vl_n >= 16LL)) {
             (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("the LLVM back end's argument list holds sixteen arguments", 57)));
@@ -19469,9 +19523,9 @@ static int64_t vl_ll_call_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_
             vl_pnode = vl_nd_nx(vl_nd, vl_pnode);
         }
         if (vl_is_array(vl_unpack_kind(vl_ppk))) {
-            int64_t vl_ix_72444;
-            vela_bounds_check((vl_ix_72444 = vl_n), 16, "build\\compiler.vel", 19692);
-            vl_ps[vl_ix_72444] = vl_ll_array_ptr(vl_lg, vl_nd, vl_mem, vl_slots, vl_slotkind, vl_path, vl_a);
+            int64_t vl_ix_72608;
+            vela_bounds_check((vl_ix_72608 = vl_n), 16, "build\\compiler.vel", 19740);
+            vl_ps[vl_ix_72608] = vl_ll_array_ptr(vl_lg, vl_nd, vl_mem, vl_slots, vl_slotkind, vl_path, vl_a);
         } else {
             int64_t vl_av = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_a);
             int64_t vl_arg = vl_ll_adapt((*vl_lg), vl_unpack_kind(vl_ppk), vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, vl_a), vl_av);
@@ -19480,18 +19534,18 @@ static int64_t vl_ll_call_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_
                     vl_arg = vl_ll_cstr_copy(vl_lg, vl_arg);
                 }
             }
-            int64_t vl_ix_72512;
-            vela_bounds_check((vl_ix_72512 = vl_n), 16, "build\\compiler.vel", 19711);
-            vl_ps[vl_ix_72512] = vl_arg;
+            int64_t vl_ix_72676;
+            vela_bounds_check((vl_ix_72676 = vl_n), 16, "build\\compiler.vel", 19759);
+            vl_ps[vl_ix_72676] = vl_arg;
         }
-        vl_n = vela_add_range(vl_n, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 19713);
+        vl_n = vela_add_range(vl_n, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 19761);
         vl_a = vl_nd_nx(vl_nd, vl_a);
     }
-    int64_t vl_ix_72530;
-    int64_t vl_v = vl_ll_call_n((*vl_lg), (vela_bounds_check((vl_ix_72530 = vl_f), 8192, "build\\compiler.vel", 19716), vl_fns[vl_ix_72530]), vl_ps, vl_n);
+    int64_t vl_ix_72694;
+    int64_t vl_v = vl_ll_call_n((*vl_lg), (vela_bounds_check((vl_ix_72694 = vl_f), 8192, "build\\compiler.vel", 19764), vl_fns[vl_ix_72694]), vl_ps, vl_n);
     if ((vl_srf != 0LL)) {
-        int64_t vl_ix_72542;
-        return (vela_bounds_check((vl_ix_72542 = 0LL), 16, "build\\compiler.vel", 19718), vl_ps[vl_ix_72542]);
+        int64_t vl_ix_72706;
+        return (vela_bounds_check((vl_ix_72706 = 0LL), 16, "build\\compiler.vel", 19766), vl_ps[vl_ix_72706]);
     }
     return vl_v;
 }
@@ -19682,20 +19736,20 @@ static int64_t vl_ll_lambda_make(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* v
 {
     int64_t vl_line = vl_nd_line(vl_nd, vl_e);
     int64_t vl_fn = vl_nt_get(vl_mem, vl_e, vl_NT_VAL());
-    int64_t vl_ix_73502;
-    int64_t vl_fn_h = (vela_bounds_check((vl_ix_73502 = vl_fn), 8192, "build\\compiler.vel", 19959), vl_fns[vl_ix_73502]);
+    int64_t vl_ix_73666;
+    int64_t vl_fn_h = (vela_bounds_check((vl_ix_73666 = vl_fn), 8192, "build\\compiler.vel", 20007), vl_fns[vl_ix_73666]);
     if ((vl_fn_h == 0LL)) {
         (void)(vl_trap(vl_path, vl_line, vela_str_lit("this lambda was never given a function symbol", 45)));
     }
     int64_t vl_nc = 0LL;
     int64_t vl_c = vl_ft_get(vl_mem, vl_fn, vl_FT_CAP());
     while ((vl_c > 0LL)) {
-        vl_nc = vela_add_range(vl_nc, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 19966);
+        vl_nc = vela_add_range(vl_nc, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 20014);
         vl_c = vl_cap_get(vl_mem, vl_c, vl_CAP_NEXT());
     }
     int64_t vl_env_bits = vl_const_i64((*vl_lg), 0LL);
     if ((vl_nc > 0LL)) {
-        int64_t vl_envp = vl_ll_call1((*vl_lg), vl_lg->f_f_malloc, vl_const_i64((*vl_lg), vela_mul_range((vl_nc), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 19971)));
+        int64_t vl_envp = vl_ll_call1((*vl_lg), vl_lg->f_f_malloc, vl_const_i64((*vl_lg), vela_mul_range((vl_nc), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20019)));
         vl_c = vl_ft_get(vl_mem, vl_fn, vl_FT_CAP());
         int64_t vl_i = 0LL;
         while ((vl_c > 0LL)) {
@@ -19703,7 +19757,7 @@ static int64_t vl_ll_lambda_make(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* v
             int64_t vl_sv = vl_cap_get(vl_mem, vl_c, vl_CAP_SRC());
             int64_t vl_w = vl_ll_capture_env_word(vl_lg, vl_ty, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_path, vl_line, vl_sv, vl_sp);
             (void)(vl_ll_ckst((*vl_lg), vela_str_lit("storing a closure capture", 25), vshim_build_store(vl_lg->f_m, vl_w, vl_ll_word_addr(vl_lg, vl_envp, vl_i))));
-            vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 19981);
+            vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 20029);
             vl_c = vl_cap_get(vl_mem, vl_c, vl_CAP_NEXT());
         }
         vl_env_bits = vl_ll_ptr_bits(vl_lg, vl_envp);
@@ -19751,29 +19805,29 @@ static int64_t vl_ll_declare_thunk(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t*
 
 static void vl_ll_emit_thunk(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, int64_t* vl_mem, struct vl_VM vl_vm, int64_t* vl_lit, vela_str vl_path, int64_t* vl_fns, int64_t vl_f) {
 {
-    int64_t vl_ix_73842;
-    int64_t vl_th = (vela_bounds_check((vl_ix_73842 = vela_add_range((vl_LL_THUNK()), (vl_f), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20032)), 8192, "build\\compiler.vel", 20032), vl_fns[vl_ix_73842]);
+    int64_t vl_ix_74006;
+    int64_t vl_th = (vela_bounds_check((vl_ix_74006 = vela_add_range((vl_LL_THUNK()), (vl_f), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20080)), 8192, "build\\compiler.vel", 20080), vl_fns[vl_ix_74006]);
     vl_lg->f_fnn = vl_th;
     (void)(vl_ll_new(vl_lg, vela_str_lit("entry", 5)));
     int64_t vl_sr = vl_ll_sret_of(vl_lg, vl_nd, vl_ty, vl_mem, vl_vm, vl_lit, vl_path, vl_f);
     int64_t* vl_args = (int64_t*)vela_arena_alloc((size_t)16 * sizeof(int64_t));
     int64_t vl_pbase = 0LL;
     if ((vl_sr != 0LL)) {
-        int64_t vl_ix_73876;
-        vela_bounds_check((vl_ix_73876 = 0LL), 16, "build\\compiler.vel", 20039);
-        vl_args[vl_ix_73876] = vl_ll_ck((*vl_lg), vela_str_lit("a thunk's hidden result pointer", 31), vshim_fn_param(vl_th, 0LL));
+        int64_t vl_ix_74040;
+        vela_bounds_check((vl_ix_74040 = 0LL), 16, "build\\compiler.vel", 20087);
+        vl_args[vl_ix_74040] = vl_ll_ck((*vl_lg), vela_str_lit("a thunk's hidden result pointer", 31), vshim_fn_param(vl_th, 0LL));
         vl_pbase = 1LL;
     }
     int64_t vl_nparam = vl_ft_get(vl_mem, vl_f, vl_FT_NPARAM());
     int64_t vl_i = 0LL;
     while ((vl_i < vl_nparam)) {
-        int64_t vl_ix_73908;
-        vela_bounds_check((vl_ix_73908 = vela_add_range((vl_pbase), (vl_i), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20046)), 16, "build\\compiler.vel", 20046);
-        vl_args[vl_ix_73908] = vl_ll_ck((*vl_lg), vela_str_lit("a thunk's parameter", 19), vshim_fn_param(vl_th, vela_add_range((vl_pbase), (vl_i), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20047)));
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 20048);
+        int64_t vl_ix_74072;
+        vela_bounds_check((vl_ix_74072 = vela_add_range((vl_pbase), (vl_i), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20094)), 16, "build\\compiler.vel", 20094);
+        vl_args[vl_ix_74072] = vl_ll_ck((*vl_lg), vela_str_lit("a thunk's parameter", 19), vshim_fn_param(vl_th, vela_add_range((vl_pbase), (vl_i), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20095)));
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 20096);
     }
-    int64_t vl_ix_73928;
-    int64_t vl_res = vl_ll_call_n((*vl_lg), (vela_bounds_check((vl_ix_73928 = vl_f), 8192, "build\\compiler.vel", 20050), vl_fns[vl_ix_73928]), vl_args, vela_add_range((vl_pbase), (vl_nparam), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20050));
+    int64_t vl_ix_74092;
+    int64_t vl_res = vl_ll_call_n((*vl_lg), (vela_bounds_check((vl_ix_74092 = vl_f), 8192, "build\\compiler.vel", 20098), vl_fns[vl_ix_74092]), vl_args, vela_add_range((vl_pbase), (vl_nparam), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20098));
     int64_t vl_rk = vl_unpack_kind(vl_type_packed(vl_ty, vl_ft_get(vl_mem, vl_f, vl_FT_RETTY()), vl_mem, vl_vm));
     if (((vl_rk == vl_K_NONE()) || (vl_sr != 0LL))) {
         (void)(vl_ll_ret_void(vl_lg));
@@ -19873,7 +19927,7 @@ static int64_t vl_ll_call_value(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl
         if ((vshim_sig_param(vl_sig, vl_pir) != 0LL)) {
             (void)(vl_ll_fail((*vl_lg), vela_str_lit("a parameter type of a closure call", 34)));
         }
-        vl_j = vela_add_range(vl_j, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 20194);
+        vl_j = vela_add_range(vl_j, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 20242);
     }
     if ((vshim_sig_param(vl_sig, vl_lg->f_t_ptr) != 0LL)) {
         (void)(vl_ll_fail((*vl_lg), vela_str_lit("a closure call's environment pointer", 36)));
@@ -19897,8 +19951,8 @@ static int64_t vl_ll_call_value(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl
     }
     int64_t vl_outslot = 0LL;
     if ((vl_sret_ty != 0LL)) {
-        int64_t vl_ix_74661;
-        vl_outslot = (vela_bounds_check((vl_ix_74661 = vl_e), 132096, "build\\compiler.vel", 20226), vl_lit[vl_ix_74661]);
+        int64_t vl_ix_74825;
+        vl_outslot = (vela_bounds_check((vl_ix_74825 = vl_e), 132096, "build\\compiler.vel", 20274), vl_lit[vl_ix_74825]);
         if ((vl_outslot == 0LL)) {
             (void)(vl_trap(vl_path, vl_line, vela_str_lit("this function-value call's result was never given a slot in the entry block", 75)));
         }
@@ -19908,8 +19962,8 @@ static int64_t vl_ll_call_value(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl
         }
     }
     int64_t vl_n = 0LL;
-    int64_t vl_ix_74699;
-    int64_t vl_a = (vela_bounds_check((vl_ix_74699 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20237)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20237)), 1310720, "build\\compiler.vel", 20237), vl_nd[vl_ix_74699]);
+    int64_t vl_ix_74863;
+    int64_t vl_a = (vela_bounds_check((vl_ix_74863 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20285)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20285)), 1310720, "build\\compiler.vel", 20285), vl_nd[vl_ix_74863]);
     while ((vl_a > 0LL)) {
         if ((vl_n >= vl_npar)) {
             (void)(vshim_arglist_abandon(vl_l));
@@ -19930,7 +19984,7 @@ static int64_t vl_ll_call_value(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl
                 (void)(vl_ll_fail((*vl_lg), vela_str_lit("adding an argument to a closure call", 36)));
             }
         }
-        vl_n = vela_add_range(vl_n, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 20260);
+        vl_n = vela_add_range(vl_n, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 20308);
         vl_a = vl_nd_nx(vl_nd, vl_a);
     }
     if ((vl_n != vl_npar)) {
@@ -19953,25 +20007,25 @@ static int64_t vl_ll_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, d
 {
     int64_t vl_k = vl_nd_kind(vl_nd, vl_e);
     if ((vl_k == 44LL)) {
-        int64_t vl_ix_74910;
-        int64_t vl_hv = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_74910 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20290)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20290)), 1310720, "build\\compiler.vel", 20290), vl_nd[vl_ix_74910]));
+        int64_t vl_ix_75074;
+        int64_t vl_hv = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_75074 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20338)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20338)), 1310720, "build\\compiler.vel", 20338), vl_nd[vl_ix_75074]));
         return vl_ll_call1((*vl_lg), vl_lg->f_f_future_wait, vl_hv);
     }
     if ((vl_k == 48LL)) {
         return vl_ll_lambda_make(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_e);
     }
     if ((vl_k == 20LL)) {
-        int64_t vl_ix_74958;
-        return vl_ll_ck((*vl_lg), vela_str_lit("an integer constant", 19), vshim_const_i64(vl_lg->f_m, (vela_bounds_check((vl_ix_74958 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20300)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20300)), 1310720, "build\\compiler.vel", 20300), vl_nd[vl_ix_74958])));
+        int64_t vl_ix_75122;
+        return vl_ll_ck((*vl_lg), vela_str_lit("an integer constant", 19), vshim_const_i64(vl_lg->f_m, (vela_bounds_check((vl_ix_75122 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20348)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20348)), 1310720, "build\\compiler.vel", 20348), vl_nd[vl_ix_75122])));
     }
     if ((vl_k == 21LL)) {
-        int64_t vl_ix_74980;
-        int64_t vl_ix_74979;
-        return vl_ll_ck((*vl_lg), vela_str_lit("a float constant", 16), vshim_const_f64(vl_lg->f_m, (vela_bounds_check((vl_ix_74980 = (vela_bounds_check((vl_ix_74979 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20304)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20304)), 1310720, "build\\compiler.vel", 20304), vl_nd[vl_ix_74979])), 262144, "build\\compiler.vel", 20304), vl_flt[vl_ix_74980])));
+        int64_t vl_ix_75144;
+        int64_t vl_ix_75143;
+        return vl_ll_ck((*vl_lg), vela_str_lit("a float constant", 16), vshim_const_f64(vl_lg->f_m, (vela_bounds_check((vl_ix_75144 = (vela_bounds_check((vl_ix_75143 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20352)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20352)), 1310720, "build\\compiler.vel", 20352), vl_nd[vl_ix_75143])), 262144, "build\\compiler.vel", 20352), vl_flt[vl_ix_75144])));
     }
     if ((vl_k == 22LL)) {
-        int64_t vl_ix_74989;
-        int64_t vl_dst = (vela_bounds_check((vl_ix_74989 = vl_e), 132096, "build\\compiler.vel", 20307), vl_lit[vl_ix_74989]);
+        int64_t vl_ix_75153;
+        int64_t vl_dst = (vela_bounds_check((vl_ix_75153 = vl_e), 132096, "build\\compiler.vel", 20355), vl_lit[vl_ix_75153]);
         if ((vl_dst == 0LL)) {
             (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("this string literal was never given a slot in the entry block", 61)));
         }
@@ -19979,8 +20033,8 @@ static int64_t vl_ll_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, d
         return vl_dst;
     }
     if ((vl_k == 23LL)) {
-        int64_t vl_ix_75033;
-        return vl_ll_ck((*vl_lg), vela_str_lit("a boolean constant", 18), vshim_const_bool(vl_lg->f_m, ((vela_bounds_check((vl_ix_75033 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20317)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20317)), 1310720, "build\\compiler.vel", 20317), vl_nd[vl_ix_75033]) == 1LL)));
+        int64_t vl_ix_75197;
+        return vl_ll_ck((*vl_lg), vela_str_lit("a boolean constant", 18), vshim_const_bool(vl_lg->f_m, ((vela_bounds_check((vl_ix_75197 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20365)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20365)), 1310720, "build\\compiler.vel", 20365), vl_nd[vl_ix_75197]) == 1LL)));
     }
     if ((vl_k == 25LL)) {
         if ((vl_nt_get(vl_mem, vl_e, vl_NT_SYM()) == vl_SYM_VARIANT())) {
@@ -19988,20 +20042,20 @@ static int64_t vl_ll_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, d
         }
         if ((vl_nt_get(vl_mem, vl_e, vl_NT_SYM()) == vl_SYM_FUNC())) {
             int64_t vl_fnid = vl_nt_get(vl_mem, vl_e, vl_NT_VAL());
-            int64_t vl_ix_75084;
-            int64_t vl_th = (vela_bounds_check((vl_ix_75084 = vela_add_range((vl_LL_THUNK()), (vl_fnid), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20330)), 8192, "build\\compiler.vel", 20330), vl_fns[vl_ix_75084]);
+            int64_t vl_ix_75248;
+            int64_t vl_th = (vela_bounds_check((vl_ix_75248 = vela_add_range((vl_LL_THUNK()), (vl_fnid), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20378)), 8192, "build\\compiler.vel", 20378), vl_fns[vl_ix_75248]);
             if ((vl_th == 0LL)) {
                 (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("this function cannot be used as a value: only a `def` with a body and no `async` has a closure entry", 100)));
             }
-            int64_t vl_ix_75104;
-            int64_t vl_direct = vl_ll_ptr_bits(vl_lg, (vela_bounds_check((vl_ix_75104 = vl_fnid), 8192, "build\\compiler.vel", 20335), vl_fns[vl_ix_75104]));
+            int64_t vl_ix_75268;
+            int64_t vl_direct = vl_ll_ptr_bits(vl_lg, (vela_bounds_check((vl_ix_75268 = vl_fnid), 8192, "build\\compiler.vel", 20383), vl_fns[vl_ix_75268]));
             return vl_ll_closure_make(vl_lg, vl_direct, vl_ll_ptr_bits(vl_lg, vl_th), vl_const_i64((*vl_lg), 0LL));
         }
         return vl_ll_name(vl_lg, vl_nd, vl_ty, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_path, vl_e);
     }
     if ((vl_k == 26LL)) {
-        int64_t vl_ix_75144;
-        int64_t vl_callee = (vela_bounds_check((vl_ix_75144 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20342)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20342)), 1310720, "build\\compiler.vel", 20342), vl_nd[vl_ix_75144]);
+        int64_t vl_ix_75308;
+        int64_t vl_callee = (vela_bounds_check((vl_ix_75308 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20390)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20390)), 1310720, "build\\compiler.vel", 20390), vl_nd[vl_ix_75308]);
         if ((vl_nd_kind(vl_nd, vl_callee) == 25LL)) {
             if ((vl_nt_get(vl_mem, vl_callee, vl_NT_SYM()) == vl_SYM_VARIANT())) {
                 return vl_ll_variant_make(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_e);
@@ -20022,23 +20076,23 @@ static int64_t vl_ll_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, d
         return vl_ll_cmp(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_e);
     }
     if ((vl_k == 31LL)) {
-        int64_t vl_ix_75291;
-        if ((vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_75291 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20369)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20369)), 1310720, "build\\compiler.vel", 20369), vl_nd[vl_ix_75291])) == vl_K_STR())) {
-            int64_t vl_ix_75298;
-            int64_t vl_dst = (vela_bounds_check((vl_ix_75298 = vl_e), 132096, "build\\compiler.vel", 20374), vl_lit[vl_ix_75298]);
+        int64_t vl_ix_75455;
+        if ((vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_75455 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20417)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20417)), 1310720, "build\\compiler.vel", 20417), vl_nd[vl_ix_75455])) == vl_K_STR())) {
+            int64_t vl_ix_75462;
+            int64_t vl_dst = (vela_bounds_check((vl_ix_75462 = vl_e), 132096, "build\\compiler.vel", 20422), vl_lit[vl_ix_75462]);
             if ((vl_dst == 0LL)) {
                 (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("this character's result was never given a slot in the entry block", 65)));
             }
-            int64_t vl_ix_75333;
-            int64_t vl_cs = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_75333 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20380)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20380)), 1310720, "build\\compiler.vel", 20380), vl_nd[vl_ix_75333]));
-            int64_t vl_ix_75356;
-            int64_t vl_ci = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_75356 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20382)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20382)), 1310720, "build\\compiler.vel", 20382), vl_nd[vl_ix_75356]));
+            int64_t vl_ix_75497;
+            int64_t vl_cs = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_75497 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20428)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20428)), 1310720, "build\\compiler.vel", 20428), vl_nd[vl_ix_75497]));
+            int64_t vl_ix_75520;
+            int64_t vl_ci = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_75520 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20430)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20430)), 1310720, "build\\compiler.vel", 20430), vl_nd[vl_ix_75520]));
             (void)(vl_ll_char_at(vl_lg, vl_dst, vl_cs, vl_ci, vl_path, vl_nd_line(vl_nd, vl_e)));
             return vl_dst;
         }
         int64_t vl_ep = vl_ll_index_addr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_e);
-        int64_t vl_ix_75404;
-        int64_t vl_bk = vl_unpack_kind(vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_75404 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20388)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20388)), 1310720, "build\\compiler.vel", 20388), vl_nd[vl_ix_75404])));
+        int64_t vl_ix_75568;
+        int64_t vl_bk = vl_unpack_kind(vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_75568 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20436)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20436)), 1310720, "build\\compiler.vel", 20436), vl_nd[vl_ix_75568])));
         int64_t vl_ek = vl_elem_kind_of(vl_bk);
         if ((vl_ek == vl_K_STR())) {
             return vl_ep;
@@ -20054,52 +20108,52 @@ static int64_t vl_ll_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, d
         return vl_lv;
     }
     if ((vl_k == 34LL)) {
-        int64_t vl_ix_75472;
-        int64_t vl_dst = (vela_bounds_check((vl_ix_75472 = vl_e), 132096, "build\\compiler.vel", 20417), vl_lit[vl_ix_75472]);
+        int64_t vl_ix_75636;
+        int64_t vl_dst = (vela_bounds_check((vl_ix_75636 = vl_e), 132096, "build\\compiler.vel", 20465), vl_lit[vl_ix_75636]);
         if ((vl_dst == 0LL)) {
             (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("this slice's result was never given a slot in the entry block", 61)));
         }
         int64_t* vl_sargs = (int64_t*)vela_arena_alloc((size_t)16 * sizeof(int64_t));
-        int64_t vl_ix_75492;
-        vela_bounds_check((vl_ix_75492 = 0LL), 16, "build\\compiler.vel", 20423);
-        vl_sargs[vl_ix_75492] = vl_dst;
-        int64_t vl_ix_75497;
-        int64_t vl_ix_75517;
-        vela_bounds_check((vl_ix_75497 = 1LL), 16, "build\\compiler.vel", 20424);
-        vl_sargs[vl_ix_75497] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_75517 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20425)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20425)), 1310720, "build\\compiler.vel", 20425), vl_nd[vl_ix_75517]));
-        int64_t vl_ix_75526;
-        if (((vela_bounds_check((vl_ix_75526 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20426)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20426)), 1310720, "build\\compiler.vel", 20426), vl_nd[vl_ix_75526]) > 0LL)) {
-            int64_t vl_ix_75531;
-            int64_t vl_ix_75551;
-            vela_bounds_check((vl_ix_75531 = 2LL), 16, "build\\compiler.vel", 20427);
-            vl_sargs[vl_ix_75531] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_75551 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20428)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20428)), 1310720, "build\\compiler.vel", 20428), vl_nd[vl_ix_75551]));
+        int64_t vl_ix_75656;
+        vela_bounds_check((vl_ix_75656 = 0LL), 16, "build\\compiler.vel", 20471);
+        vl_sargs[vl_ix_75656] = vl_dst;
+        int64_t vl_ix_75661;
+        int64_t vl_ix_75681;
+        vela_bounds_check((vl_ix_75661 = 1LL), 16, "build\\compiler.vel", 20472);
+        vl_sargs[vl_ix_75661] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_75681 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20473)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20473)), 1310720, "build\\compiler.vel", 20473), vl_nd[vl_ix_75681]));
+        int64_t vl_ix_75690;
+        if (((vela_bounds_check((vl_ix_75690 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20474)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20474)), 1310720, "build\\compiler.vel", 20474), vl_nd[vl_ix_75690]) > 0LL)) {
+            int64_t vl_ix_75695;
+            int64_t vl_ix_75715;
+            vela_bounds_check((vl_ix_75695 = 2LL), 16, "build\\compiler.vel", 20475);
+            vl_sargs[vl_ix_75695] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_75715 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20476)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20476)), 1310720, "build\\compiler.vel", 20476), vl_nd[vl_ix_75715]));
         } else {
-            int64_t vl_ix_75556;
-            vela_bounds_check((vl_ix_75556 = 2LL), 16, "build\\compiler.vel", 20430);
-            vl_sargs[vl_ix_75556] = vl_const_i64((*vl_lg), 0LL);
+            int64_t vl_ix_75720;
+            vela_bounds_check((vl_ix_75720 = 2LL), 16, "build\\compiler.vel", 20478);
+            vl_sargs[vl_ix_75720] = vl_const_i64((*vl_lg), 0LL);
         }
-        int64_t vl_ix_75569;
-        if (((vela_bounds_check((vl_ix_75569 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20432)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20432)), 1310720, "build\\compiler.vel", 20432), vl_nd[vl_ix_75569]) > 0LL)) {
-            int64_t vl_ix_75574;
-            int64_t vl_ix_75594;
-            vela_bounds_check((vl_ix_75574 = 3LL), 16, "build\\compiler.vel", 20433);
-            vl_sargs[vl_ix_75574] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_75594 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20434)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20434)), 1310720, "build\\compiler.vel", 20434), vl_nd[vl_ix_75594]));
+        int64_t vl_ix_75733;
+        if (((vela_bounds_check((vl_ix_75733 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20480)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20480)), 1310720, "build\\compiler.vel", 20480), vl_nd[vl_ix_75733]) > 0LL)) {
+            int64_t vl_ix_75738;
+            int64_t vl_ix_75758;
+            vela_bounds_check((vl_ix_75738 = 3LL), 16, "build\\compiler.vel", 20481);
+            vl_sargs[vl_ix_75738] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_75758 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20482)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20482)), 1310720, "build\\compiler.vel", 20482), vl_nd[vl_ix_75758]));
         } else {
-            int64_t vl_ix_75599;
-            vela_bounds_check((vl_ix_75599 = 3LL), 16, "build\\compiler.vel", 20439);
-            vl_sargs[vl_ix_75599] = vl_const_i64((*vl_lg), 9223372036854775807LL);
+            int64_t vl_ix_75763;
+            vela_bounds_check((vl_ix_75763 = 3LL), 16, "build\\compiler.vel", 20487);
+            vl_sargs[vl_ix_75763] = vl_const_i64((*vl_lg), 9223372036854775807LL);
         }
-        int64_t vl_ix_75610;
-        int64_t vl_ix_75613;
-        int64_t vl_ix_75616;
-        int64_t vl_ix_75619;
-        (void)(vl_ll_substr_into(vl_lg, (vela_bounds_check((vl_ix_75610 = 0LL), 16, "build\\compiler.vel", 20441), vl_sargs[vl_ix_75610]), (vela_bounds_check((vl_ix_75613 = 1LL), 16, "build\\compiler.vel", 20441), vl_sargs[vl_ix_75613]), (vela_bounds_check((vl_ix_75616 = 2LL), 16, "build\\compiler.vel", 20441), vl_sargs[vl_ix_75616]), (vela_bounds_check((vl_ix_75619 = 3LL), 16, "build\\compiler.vel", 20441), vl_sargs[vl_ix_75619])));
+        int64_t vl_ix_75774;
+        int64_t vl_ix_75777;
+        int64_t vl_ix_75780;
+        int64_t vl_ix_75783;
+        (void)(vl_ll_substr_into(vl_lg, (vela_bounds_check((vl_ix_75774 = 0LL), 16, "build\\compiler.vel", 20489), vl_sargs[vl_ix_75774]), (vela_bounds_check((vl_ix_75777 = 1LL), 16, "build\\compiler.vel", 20489), vl_sargs[vl_ix_75777]), (vela_bounds_check((vl_ix_75780 = 2LL), 16, "build\\compiler.vel", 20489), vl_sargs[vl_ix_75780]), (vela_bounds_check((vl_ix_75783 = 3LL), 16, "build\\compiler.vel", 20489), vl_sargs[vl_ix_75783])));
         return vl_dst;
     }
     if ((vl_k == 32LL)) {
-        int64_t vl_ix_75642;
-        int64_t vl_ix_75651;
-        int64_t vl_fk = vl_ll_field_kind(vl_mem, vl_unpack_len(vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_75642 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20452)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20452)), 1310720, "build\\compiler.vel", 20452), vl_nd[vl_ix_75642]))), (vela_bounds_check((vl_ix_75651 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20453)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20453)), 1310720, "build\\compiler.vel", 20453), vl_nd[vl_ix_75651]));
+        int64_t vl_ix_75806;
+        int64_t vl_ix_75815;
+        int64_t vl_fk = vl_ll_field_kind(vl_mem, vl_unpack_len(vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_75806 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20500)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20500)), 1310720, "build\\compiler.vel", 20500), vl_nd[vl_ix_75806]))), (vela_bounds_check((vl_ix_75815 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20501)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20501)), 1310720, "build\\compiler.vel", 20501), vl_nd[vl_ix_75815]));
         if ((vl_unpack_kind(vl_fk) == vl_K_BAD())) {
             (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_e), vela_str_lit("this struct has no field of that name", 37)));
         }
@@ -20127,12 +20181,14 @@ static int64_t vl_ll_expr(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, d
 
 static void vl_ll_print(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, double* vl_flt, vela_str vl_src, vela_str vl_path, int64_t* vl_mem, struct vl_VM vl_vm, int64_t* vl_slots, int64_t* vl_slotkind, int64_t* vl_lit, int64_t* vl_fns, int64_t vl_e) {
 {
-    int64_t vl_ix_75809;
-    int64_t vl_a = (vela_bounds_check((vl_ix_75809 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20487)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20487)), 1310720, "build\\compiler.vel", 20487), vl_nd[vl_ix_75809]);
+    int64_t vl_space = vl_ll_const_text_value(vl_lg, vela_str_lit(" ", 1), 26LL, vela_str_lit("a print separator text slot", 27));
+    int64_t vl_newline = vl_ll_const_text_value(vl_lg, vela_str_lit("\n", 1), 27LL, vela_str_lit("a print newline text slot", 25));
+    int64_t vl_ix_75989;
+    int64_t vl_a = (vela_bounds_check((vl_ix_75989 = vela_add_range((vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20537)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20537)), 1310720, "build\\compiler.vel", 20537), vl_nd[vl_ix_75989]);
     int64_t vl_n = 0LL;
     while ((vl_a > 0LL)) {
         if ((vl_n > 0LL)) {
-            (void)(vl_ll_call0((*vl_lg), vl_lg->f_f_sep));
+            (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_pstr, vl_space));
         }
         int64_t vl_k = vl_expr_kind(vl_nd, vl_ty, vl_mem, vl_vm, vl_a);
         if ((vl_k == vl_K_ENUM())) {
@@ -20147,31 +20203,35 @@ static void vl_ll_print(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, dou
         } else if ((vl_k == vl_K_FLT())) {
             (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_pf64, vl_v));
         } else if ((vl_k == vl_K_BOOL())) {
-            (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_pbool, vl_v));
+            int64_t vl_btxt = vl_ll_ck((*vl_lg), vela_str_lit("a boolean print text slot", 25), vshim_build_entry_alloca(vl_lg->f_m, vl_lg->f_t_str, 8LL));
+            (void)(vl_ll_bool_text_into(vl_lg, vl_btxt, vl_v));
+            (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_pstr, vl_btxt));
         } else {
-            (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_pi64, vl_ll_wide((*vl_lg), vl_k, vl_v)));
+            int64_t vl_wv = vl_ll_wide((*vl_lg), vl_k, vl_v);
+            int64_t vl_itxt = vl_ll_int_text_value(vl_lg, vl_wv);
+            (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_pstr, vl_itxt));
         }
         vl_a = vl_nd_nx(vl_nd, vl_a);
-        vl_n = vela_add_range(vl_n, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 20526);
+        vl_n = vela_add_range(vl_n, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 20578);
     }
-    (void)(vl_ll_call0((*vl_lg), vl_lg->f_f_nl));
+    (void)(vl_ll_call1((*vl_lg), vl_lg->f_f_pstr, vl_newline));
 }
 }
 
 static void vl_ll_assign(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, double* vl_flt, vela_str vl_src, vela_str vl_path, int64_t* vl_mem, struct vl_VM vl_vm, int64_t* vl_slots, int64_t* vl_slotkind, int64_t* vl_lit, int64_t* vl_fns, int64_t vl_s) {
 {
-    int64_t vl_ix_75965;
-    int64_t vl_tgt = (vela_bounds_check((vl_ix_75965 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20538)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20538)), 1310720, "build\\compiler.vel", 20538), vl_nd[vl_ix_75965]);
-    int64_t vl_ix_75974;
-    int64_t vl_v = (vela_bounds_check((vl_ix_75974 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20539)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20539)), 1310720, "build\\compiler.vel", 20539), vl_nd[vl_ix_75974]);
+    int64_t vl_ix_76175;
+    int64_t vl_tgt = (vela_bounds_check((vl_ix_76175 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20590)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20590)), 1310720, "build\\compiler.vel", 20590), vl_nd[vl_ix_76175]);
+    int64_t vl_ix_76184;
+    int64_t vl_v = (vela_bounds_check((vl_ix_76184 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20591)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20591)), 1310720, "build\\compiler.vel", 20591), vl_nd[vl_ix_76184]);
     int64_t vl_line = vl_nd_line(vl_nd, vl_s);
-    int64_t vl_ix_75989;
-    bool vl_decl = (((vela_bounds_check((vl_ix_75989 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20541)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20541)), 1310720, "build\\compiler.vel", 20541), vl_nd[vl_ix_75989]) & 2LL) == 2LL);
+    int64_t vl_ix_76199;
+    bool vl_decl = (((vela_bounds_check((vl_ix_76199 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20593)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20593)), 1310720, "build\\compiler.vel", 20593), vl_nd[vl_ix_76199]) & 2LL) == 2LL);
     if ((vl_nd_kind(vl_nd, vl_tgt) != 25LL)) {
         if ((vl_nd_kind(vl_nd, vl_tgt) == 31LL)) {
             int64_t vl_ep = vl_ll_index_addr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_tgt);
-            int64_t vl_ix_76037;
-            int64_t vl_bk = vl_unpack_kind(vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_76037 = vela_add_range((vela_mul_range((vl_tgt), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20554)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20554)), 1310720, "build\\compiler.vel", 20554), vl_nd[vl_ix_76037])));
+            int64_t vl_ix_76247;
+            int64_t vl_bk = vl_unpack_kind(vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_76247 = vela_add_range((vela_mul_range((vl_tgt), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20606)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20606)), 1310720, "build\\compiler.vel", 20606), vl_nd[vl_ix_76247])));
             int64_t vl_epk_s = vl_pack_kind(vl_elem_kind_of(vl_bk), 0LL);
             int64_t vl_pk_i = vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, vl_tgt);
             if (((vl_unpack_kind(vl_pk_i) == vl_K_ST()) || (vl_unpack_kind(vl_pk_i) == vl_K_ENUM()))) {
@@ -20181,9 +20241,9 @@ static void vl_ll_assign(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, do
             return;
         }
         if ((vl_nd_kind(vl_nd, vl_tgt) == 32LL)) {
-            int64_t vl_ix_76116;
-            int64_t vl_ix_76125;
-            int64_t vl_fk = vl_ll_field_kind(vl_mem, vl_unpack_len(vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_76116 = vela_add_range((vela_mul_range((vl_tgt), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20573)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20573)), 1310720, "build\\compiler.vel", 20573), vl_nd[vl_ix_76116]))), (vela_bounds_check((vl_ix_76125 = vela_add_range((vela_mul_range((vl_tgt), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20574)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20574)), 1310720, "build\\compiler.vel", 20574), vl_nd[vl_ix_76125]));
+            int64_t vl_ix_76326;
+            int64_t vl_ix_76335;
+            int64_t vl_fk = vl_ll_field_kind(vl_mem, vl_unpack_len(vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_76326 = vela_add_range((vela_mul_range((vl_tgt), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20625)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20625)), 1310720, "build\\compiler.vel", 20625), vl_nd[vl_ix_76326]))), (vela_bounds_check((vl_ix_76335 = vela_add_range((vela_mul_range((vl_tgt), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20626)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20626)), 1310720, "build\\compiler.vel", 20626), vl_nd[vl_ix_76335]));
             int64_t vl_fa = vl_ll_field_addr(vl_lg, vl_nd, vl_ty, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_path, vl_tgt, vl_flt, vl_src, vl_fns);
             (void)(vl_ll_store_into(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_fk, vl_fa, vl_v));
             return;
@@ -20255,14 +20315,14 @@ static void vl_ll_unpack(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, do
         (void)(vl_trap(vl_path, vl_line, vela_str_lit("this unpacking has no struct row", 32)));
     }
     int64_t vl_st = vl_ll_sty_of(vl_lg, vl_mem, vl_vm, vl_lit, vl_sid, vl_path, vl_line);
-    int64_t vl_ix_76597;
-    int64_t vl_base = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_76597 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20705)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20705)), 1310720, "build\\compiler.vel", 20705), vl_nd[vl_ix_76597]));
-    int64_t vl_ix_76607;
-    int64_t vl_t = (vela_bounds_check((vl_ix_76607 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20706)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20706)), 1310720, "build\\compiler.vel", 20706), vl_nd[vl_ix_76607]);
+    int64_t vl_ix_76807;
+    int64_t vl_base = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_76807 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20757)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20757)), 1310720, "build\\compiler.vel", 20757), vl_nd[vl_ix_76807]));
+    int64_t vl_ix_76817;
+    int64_t vl_t = (vela_bounds_check((vl_ix_76817 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20758)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20758)), 1310720, "build\\compiler.vel", 20758), vl_nd[vl_ix_76817]);
     int64_t vl_i = 0LL;
     while ((vl_t > 0LL)) {
-        int64_t vl_ix_76622;
-        if (((vela_bounds_check((vl_ix_76622 = vela_add_range((vela_mul_range((vl_t), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20709)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20709)), 1310720, "build\\compiler.vel", 20709), vl_nd[vl_ix_76622]) != 0LL)) {
+        int64_t vl_ix_76832;
+        if (((vela_bounds_check((vl_ix_76832 = vela_add_range((vela_mul_range((vl_t), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20761)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20761)), 1310720, "build\\compiler.vel", 20761), vl_nd[vl_ix_76832]) != 0LL)) {
             int64_t vl_pk = vl_nt_get(vl_mem, vl_t, vl_NT_LIT());
             int64_t vl_k = vl_unpack_kind(vl_pk);
             int64_t vl_h = vl_ll_slot_for((*vl_lg), vl_slots, vl_slotkind, vl_nt_get(vl_mem, vl_t, vl_NT_SLOT()), vl_k, vl_path, vl_line);
@@ -20285,19 +20345,19 @@ static void vl_ll_unpack(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, do
             }
         }
         vl_t = vl_nd_nx(vl_nd, vl_t);
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 20741);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 20793);
     }
 }
 }
 
 static void vl_ll_aug(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, double* vl_flt, vela_str vl_src, vela_str vl_path, int64_t* vl_mem, struct vl_VM vl_vm, int64_t* vl_slots, int64_t* vl_slotkind, int64_t* vl_lit, int64_t* vl_fns, int64_t vl_s) {
 {
-    int64_t vl_ix_76807;
-    int64_t vl_tgt = (vela_bounds_check((vl_ix_76807 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20750)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20750)), 1310720, "build\\compiler.vel", 20750), vl_nd[vl_ix_76807]);
-    int64_t vl_ix_76816;
-    int64_t vl_v = (vela_bounds_check((vl_ix_76816 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20751)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20751)), 1310720, "build\\compiler.vel", 20751), vl_nd[vl_ix_76816]);
-    int64_t vl_ix_76825;
-    int64_t vl_op = (vela_bounds_check((vl_ix_76825 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20752)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20752)), 1310720, "build\\compiler.vel", 20752), vl_nd[vl_ix_76825]);
+    int64_t vl_ix_77017;
+    int64_t vl_tgt = (vela_bounds_check((vl_ix_77017 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20802)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20802)), 1310720, "build\\compiler.vel", 20802), vl_nd[vl_ix_77017]);
+    int64_t vl_ix_77026;
+    int64_t vl_v = (vela_bounds_check((vl_ix_77026 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20803)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20803)), 1310720, "build\\compiler.vel", 20803), vl_nd[vl_ix_77026]);
+    int64_t vl_ix_77035;
+    int64_t vl_op = (vela_bounds_check((vl_ix_77035 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20804)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20804)), 1310720, "build\\compiler.vel", 20804), vl_nd[vl_ix_77035]);
     int64_t vl_line = vl_nd_line(vl_nd, vl_s);
     int64_t vl_k = 0LL;
     int64_t vl_h = 0LL;
@@ -20305,16 +20365,16 @@ static void vl_ll_aug(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, doubl
         vl_k = vl_unpack_kind(vl_nt_get(vl_mem, vl_tgt, vl_NT_LIT()));
         vl_h = vl_ll_slot_for((*vl_lg), vl_slots, vl_slotkind, vl_nt_get(vl_mem, vl_tgt, vl_NT_VAL()), vl_k, vl_path, vl_line);
     } else if ((vl_nd_kind(vl_nd, vl_tgt) == 31LL)) {
-        int64_t vl_ix_76892;
-        vl_k = vl_elem_kind_of(vl_unpack_kind(vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_76892 = vela_add_range((vela_mul_range((vl_tgt), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20767)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20767)), 1310720, "build\\compiler.vel", 20767), vl_nd[vl_ix_76892]))));
+        int64_t vl_ix_77102;
+        vl_k = vl_elem_kind_of(vl_unpack_kind(vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_77102 = vela_add_range((vela_mul_range((vl_tgt), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20819)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20819)), 1310720, "build\\compiler.vel", 20819), vl_nd[vl_ix_77102]))));
         if ((vl_k == vl_K_BAD())) {
             (void)(vl_trap(vl_path, vl_line, vela_str_lit("this augmented assignment's destination is not an array element", 63)));
         }
         vl_h = vl_ll_index_addr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_tgt);
     } else if ((vl_nd_kind(vl_nd, vl_tgt) == 32LL)) {
-        int64_t vl_ix_76945;
-        int64_t vl_ix_76954;
-        int64_t vl_fkp = vl_ll_field_kind(vl_mem, vl_unpack_len(vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_76945 = vela_add_range((vela_mul_range((vl_tgt), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20780)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20780)), 1310720, "build\\compiler.vel", 20780), vl_nd[vl_ix_76945]))), (vela_bounds_check((vl_ix_76954 = vela_add_range((vela_mul_range((vl_tgt), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20781)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20781)), 1310720, "build\\compiler.vel", 20781), vl_nd[vl_ix_76954]));
+        int64_t vl_ix_77155;
+        int64_t vl_ix_77164;
+        int64_t vl_fkp = vl_ll_field_kind(vl_mem, vl_unpack_len(vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, (vela_bounds_check((vl_ix_77155 = vela_add_range((vela_mul_range((vl_tgt), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20832)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20832)), 1310720, "build\\compiler.vel", 20832), vl_nd[vl_ix_77155]))), (vela_bounds_check((vl_ix_77164 = vela_add_range((vela_mul_range((vl_tgt), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20833)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20833)), 1310720, "build\\compiler.vel", 20833), vl_nd[vl_ix_77164]));
         vl_k = vl_unpack_kind(vl_fkp);
         if ((vl_k == vl_K_BAD())) {
             (void)(vl_trap(vl_path, vl_line, vela_str_lit("this augmented assignment's destination is not a struct field", 61)));
@@ -20340,7 +20400,7 @@ static void vl_ll_aug(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, doubl
     int64_t vl_val = vl_ll_wide((*vl_lg), vl_vk, vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_v));
     int64_t vl_r = 0LL;
     if (((vl_k == vl_K_INT()) || vl_ll_iso_wide(vl_k))) {
-        int64_t vl_lo = vl_ll_ck((*vl_lg), vela_str_lit("the lower bound", 15), vshim_const_i64(vl_lg->f_m, vela_sub_range((vela_sub_range((0LL), (9223372036854775807LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20819)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20819)));
+        int64_t vl_lo = vl_ll_ck((*vl_lg), vela_str_lit("the lower bound", 15), vshim_const_i64(vl_lg->f_m, vela_sub_range((vela_sub_range((0LL), (9223372036854775807LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20871)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20871)));
         int64_t vl_hi = vl_ll_ck((*vl_lg), vela_str_lit("the upper bound", 15), vshim_const_i64(vl_lg->f_m, 9223372036854775807LL));
         if ((vl_op == 1LL)) {
             vl_r = vl_ll_range_add(vl_lg, vl_cur, vl_val, vl_lo, vl_hi, vl_path, vl_line);
@@ -20385,13 +20445,13 @@ static void vl_ll_ret_branch(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty
 
 static void vl_ll_return_stmt(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, double* vl_flt, vela_str vl_src, vela_str vl_path, int64_t* vl_mem, struct vl_VM vl_vm, int64_t* vl_slots, int64_t* vl_slotkind, int64_t* vl_lit, int64_t* vl_fns, int64_t vl_s) {
 {
-    int64_t vl_ix_77379;
-    int64_t vl_v = (vela_bounds_check((vl_ix_77379 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20876)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20876)), 1310720, "build\\compiler.vel", 20876), vl_nd[vl_ix_77379]);
+    int64_t vl_ix_77589;
+    int64_t vl_v = (vela_bounds_check((vl_ix_77589 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20928)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20928)), 1310720, "build\\compiler.vel", 20928), vl_nd[vl_ix_77589]);
     int64_t vl_rk = vl_unpack_kind(vl_lg->f_retk);
-    int64_t vl_ix_77394;
-    int64_t vl_cl = (vela_bounds_check((vl_ix_77394 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20878)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20878)), 1310720, "build\\compiler.vel", 20878), vl_nd[vl_ix_77394]);
-    int64_t vl_ix_77403;
-    int64_t vl_ec = (vela_bounds_check((vl_ix_77403 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20879)), (9LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20879)), 1310720, "build\\compiler.vel", 20879), vl_nd[vl_ix_77403]);
+    int64_t vl_ix_77604;
+    int64_t vl_cl = (vela_bounds_check((vl_ix_77604 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20930)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20930)), 1310720, "build\\compiler.vel", 20930), vl_nd[vl_ix_77604]);
+    int64_t vl_ix_77613;
+    int64_t vl_ec = (vela_bounds_check((vl_ix_77613 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20931)), (9LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20931)), 1310720, "build\\compiler.vel", 20931), vl_nd[vl_ix_77613]);
     if ((vl_ec > 0LL)) {
         if ((vl_rk != vl_K_ENUM())) {
             (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_s), vela_str_lit("`errdefer` is here but this function does not return an enum, so there is no tag to read", 88)));
@@ -20440,7 +20500,7 @@ static void vl_ll_return_stmt(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_t
             int64_t vl_after = vl_ll_new(vl_lg, vela_str_lit("after-errdefer", 14));
             (void)(vl_ll_at(vl_lg, vl_here2, vela_str_lit("positioning the builder at the errdefer test", 44)));
             int64_t vl_tg = vl_ll_ck((*vl_lg), vela_str_lit("loading the returned tag", 24), vshim_build_load(vl_lg->f_m, vl_lg->f_t_i64, vl_ll_cell_addr(vl_lg, vl_et, vl_dst3, 0LL, vl_path, vl_line)));
-            int64_t vl_cond2 = vl_ll_ck((*vl_lg), vela_str_lit("comparing the returned tag with Err", 35), vshim_build_icmp(vl_lg->f_m, 0LL, vl_tg, vl_const_i64((*vl_lg), vela_add_range((vl_evi), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 20975))));
+            int64_t vl_cond2 = vl_ll_ck((*vl_lg), vela_str_lit("comparing the returned tag with Err", 35), vshim_build_icmp(vl_lg->f_m, 0LL, vl_tg, vl_const_i64((*vl_lg), vela_add_range((vl_evi), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21027))));
             (void)(vl_ll_cbr(vl_lg, vl_cond2, vl_errb, vl_after));
             (void)(vl_ll_at(vl_lg, vl_errb, vela_str_lit("positioning the builder in the errdefer group", 45)));
             (void)(vl_ll_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_ec));
@@ -20465,18 +20525,18 @@ static void vl_ll_if(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, double
     int64_t vl_elseb = vl_ll_new(vl_lg, vela_str_lit("else", 4));
     int64_t vl_join = vl_ll_new(vl_lg, vela_str_lit("join", 4));
     (void)(vl_ll_at(vl_lg, vl_here, vela_str_lit("positioning the builder back at the branch point", 48)));
-    int64_t vl_ix_77975;
-    int64_t vl_cond = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_77975 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21013)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21013)), 1310720, "build\\compiler.vel", 21013), vl_nd[vl_ix_77975]));
+    int64_t vl_ix_78185;
+    int64_t vl_cond = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_78185 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21065)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21065)), 1310720, "build\\compiler.vel", 21065), vl_nd[vl_ix_78185]));
     (void)(vl_ll_cbr(vl_lg, vl_cond, vl_thenb, vl_elseb));
     (void)(vl_ll_at(vl_lg, vl_thenb, vela_str_lit("positioning the builder in the `then` block", 43)));
-    int64_t vl_ix_78011;
-    (void)(vl_ll_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_78011 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21017)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21017)), 1310720, "build\\compiler.vel", 21017), vl_nd[vl_ix_78011])));
+    int64_t vl_ix_78221;
+    (void)(vl_ll_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_78221 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21069)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21069)), 1310720, "build\\compiler.vel", 21069), vl_nd[vl_ix_78221])));
     if ((vl_lg->f_term == 0LL)) {
         (void)(vl_ll_br(vl_lg, vl_join));
     }
     (void)(vl_ll_at(vl_lg, vl_elseb, vela_str_lit("positioning the builder in the `else` block", 43)));
-    int64_t vl_ix_78036;
-    int64_t vl_e = (vela_bounds_check((vl_ix_78036 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21022)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21022)), 1310720, "build\\compiler.vel", 21022), vl_nd[vl_ix_78036]);
+    int64_t vl_ix_78246;
+    int64_t vl_e = (vela_bounds_check((vl_ix_78246 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21074)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21074)), 1310720, "build\\compiler.vel", 21074), vl_nd[vl_ix_78246]);
     if ((vl_e > 0LL)) {
         (void)(vl_ll_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_e));
     }
@@ -20496,16 +20556,16 @@ static void vl_ll_while(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, dou
     (void)(vl_ll_at(vl_lg, vl_here, vela_str_lit("positioning the builder back at the loop head", 45)));
     (void)(vl_ll_br(vl_lg, vl_condb));
     (void)(vl_ll_at(vl_lg, vl_condb, vela_str_lit("positioning the builder in the loop condition", 45)));
-    int64_t vl_ix_78147;
-    int64_t vl_cond = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_78147 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21052)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21052)), 1310720, "build\\compiler.vel", 21052), vl_nd[vl_ix_78147]));
+    int64_t vl_ix_78357;
+    int64_t vl_cond = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_78357 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21104)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21104)), 1310720, "build\\compiler.vel", 21104), vl_nd[vl_ix_78357]));
     (void)(vl_ll_cbr(vl_lg, vl_cond, vl_bodyb, vl_exitb));
     (void)(vl_ll_at(vl_lg, vl_bodyb, vela_str_lit("positioning the builder in the loop body", 40)));
     int64_t vl_oldbrk = vl_lg->f_brkb;
     int64_t vl_oldcont = vl_lg->f_contb;
     vl_lg->f_brkb = vl_exitb;
     vl_lg->f_contb = vl_condb;
-    int64_t vl_ix_78199;
-    (void)(vl_ll_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_78199 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21060)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21060)), 1310720, "build\\compiler.vel", 21060), vl_nd[vl_ix_78199])));
+    int64_t vl_ix_78409;
+    (void)(vl_ll_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_78409 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21112)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21112)), 1310720, "build\\compiler.vel", 21112), vl_nd[vl_ix_78409])));
     if ((vl_lg->f_term == 0LL)) {
         (void)(vl_ll_br(vl_lg, vl_condb));
     }
@@ -20520,28 +20580,28 @@ static void vl_ll_for(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, doubl
     int64_t vl_line = vl_nd_line(vl_nd, vl_s);
     int64_t vl_hs = vl_ll_slot_for((*vl_lg), vl_slots, vl_slotkind, vl_nt_get(vl_mem, vl_s, vl_NT_SLOT()), vl_K_INT(), vl_path, vl_line);
     int64_t* vl_a = (int64_t*)vela_arena_alloc((size_t)16 * sizeof(int64_t));
-    int64_t vl_ix_78267;
-    int64_t vl_ix_78287;
-    vela_bounds_check((vl_ix_78267 = 0LL), 16, "build\\compiler.vel", 21091);
-    vl_a[vl_ix_78267] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_78287 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21092)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21092)), 1310720, "build\\compiler.vel", 21092), vl_nd[vl_ix_78287]));
-    int64_t vl_ix_78292;
-    int64_t vl_ix_78312;
-    vela_bounds_check((vl_ix_78292 = 1LL), 16, "build\\compiler.vel", 21093);
-    vl_a[vl_ix_78292] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_78312 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21094)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21094)), 1310720, "build\\compiler.vel", 21094), vl_nd[vl_ix_78312]));
-    int64_t vl_ix_78321;
-    if (((vela_bounds_check((vl_ix_78321 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21095)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21095)), 1310720, "build\\compiler.vel", 21095), vl_nd[vl_ix_78321]) > 0LL)) {
-        int64_t vl_ix_78326;
-        int64_t vl_ix_78346;
-        vela_bounds_check((vl_ix_78326 = 2LL), 16, "build\\compiler.vel", 21096);
-        vl_a[vl_ix_78326] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_78346 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21097)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21097)), 1310720, "build\\compiler.vel", 21097), vl_nd[vl_ix_78346]));
+    int64_t vl_ix_78477;
+    int64_t vl_ix_78497;
+    vela_bounds_check((vl_ix_78477 = 0LL), 16, "build\\compiler.vel", 21143);
+    vl_a[vl_ix_78477] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_78497 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21144)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21144)), 1310720, "build\\compiler.vel", 21144), vl_nd[vl_ix_78497]));
+    int64_t vl_ix_78502;
+    int64_t vl_ix_78522;
+    vela_bounds_check((vl_ix_78502 = 1LL), 16, "build\\compiler.vel", 21145);
+    vl_a[vl_ix_78502] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_78522 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21146)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21146)), 1310720, "build\\compiler.vel", 21146), vl_nd[vl_ix_78522]));
+    int64_t vl_ix_78531;
+    if (((vela_bounds_check((vl_ix_78531 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21147)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21147)), 1310720, "build\\compiler.vel", 21147), vl_nd[vl_ix_78531]) > 0LL)) {
+        int64_t vl_ix_78536;
+        int64_t vl_ix_78556;
+        vela_bounds_check((vl_ix_78536 = 2LL), 16, "build\\compiler.vel", 21148);
+        vl_a[vl_ix_78536] = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_78556 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21149)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21149)), 1310720, "build\\compiler.vel", 21149), vl_nd[vl_ix_78556]));
     } else {
-        int64_t vl_ix_78351;
-        vela_bounds_check((vl_ix_78351 = 2LL), 16, "build\\compiler.vel", 21099);
-        vl_a[vl_ix_78351] = vl_ll_ck((*vl_lg), vela_str_lit("a step of one", 13), vshim_const_i64(vl_lg->f_m, 1LL));
+        int64_t vl_ix_78561;
+        vela_bounds_check((vl_ix_78561 = 2LL), 16, "build\\compiler.vel", 21151);
+        vl_a[vl_ix_78561] = vl_ll_ck((*vl_lg), vela_str_lit("a step of one", 13), vshim_const_i64(vl_lg->f_m, 1LL));
     }
     int64_t vl_here = vl_lg->f_cur;
-    int64_t vl_ix_78375;
-    (void)(vl_ll_ckst((*vl_lg), vela_str_lit("storing the induction variable", 30), vshim_build_store(vl_lg->f_m, (vela_bounds_check((vl_ix_78375 = 0LL), 16, "build\\compiler.vel", 21106), vl_a[vl_ix_78375]), vl_hs)));
+    int64_t vl_ix_78585;
+    (void)(vl_ll_ckst((*vl_lg), vela_str_lit("storing the induction variable", 30), vshim_build_store(vl_lg->f_m, (vela_bounds_check((vl_ix_78585 = 0LL), 16, "build\\compiler.vel", 21158), vl_a[vl_ix_78585]), vl_hs)));
     int64_t vl_condb = vl_ll_new(vl_lg, vela_str_lit("test", 4));
     int64_t vl_postb = vl_ll_new(vl_lg, vela_str_lit("test_up", 7));
     int64_t vl_negb = vl_ll_new(vl_lg, vela_str_lit("test_down", 9));
@@ -20551,33 +20611,33 @@ static void vl_ll_for(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, doubl
     (void)(vl_ll_at(vl_lg, vl_here, vela_str_lit("positioning the builder back at the loop head", 45)));
     (void)(vl_ll_br(vl_lg, vl_condb));
     (void)(vl_ll_at(vl_lg, vl_condb, vela_str_lit("positioning the builder at the loop test", 40)));
-    int64_t vl_ix_78442;
-    int64_t vl_pos = vl_ll_ck((*vl_lg), vela_str_lit("a step test", 11), vshim_build_icmp(vl_lg->f_m, 4LL, (vela_bounds_check((vl_ix_78442 = 2LL), 16, "build\\compiler.vel", 21117), vl_a[vl_ix_78442]), vl_ll_ck((*vl_lg), vela_str_lit("a zero", 6), vshim_const_i64(vl_lg->f_m, 0LL))));
+    int64_t vl_ix_78652;
+    int64_t vl_pos = vl_ll_ck((*vl_lg), vela_str_lit("a step test", 11), vshim_build_icmp(vl_lg->f_m, 4LL, (vela_bounds_check((vl_ix_78652 = 2LL), 16, "build\\compiler.vel", 21169), vl_a[vl_ix_78652]), vl_ll_ck((*vl_lg), vela_str_lit("a zero", 6), vshim_const_i64(vl_lg->f_m, 0LL))));
     (void)(vl_ll_cbr(vl_lg, vl_pos, vl_postb, vl_negb));
     (void)(vl_ll_at(vl_lg, vl_postb, vela_str_lit("positioning the builder at the rising test", 42)));
     int64_t vl_cur = vl_ll_ck((*vl_lg), vela_str_lit("loading the induction variable", 30), vshim_build_load(vl_lg->f_m, vl_lg->f_t_i64, vl_hs));
-    int64_t vl_ix_78494;
-    (void)(vl_ll_cbr(vl_lg, vl_ll_ck((*vl_lg), vela_str_lit("a rising comparison", 19), vshim_build_icmp(vl_lg->f_m, 2LL, vl_cur, (vela_bounds_check((vl_ix_78494 = 1LL), 16, "build\\compiler.vel", 21124), vl_a[vl_ix_78494]))), vl_bodyb, vl_exitb));
+    int64_t vl_ix_78704;
+    (void)(vl_ll_cbr(vl_lg, vl_ll_ck((*vl_lg), vela_str_lit("a rising comparison", 19), vshim_build_icmp(vl_lg->f_m, 2LL, vl_cur, (vela_bounds_check((vl_ix_78704 = 1LL), 16, "build\\compiler.vel", 21176), vl_a[vl_ix_78704]))), vl_bodyb, vl_exitb));
     (void)(vl_ll_at(vl_lg, vl_negb, vela_str_lit("positioning the builder at the falling test", 43)));
     int64_t vl_cur2 = vl_ll_ck((*vl_lg), vela_str_lit("loading the induction variable", 30), vshim_build_load(vl_lg->f_m, vl_lg->f_t_i64, vl_hs));
-    int64_t vl_ix_78532;
-    (void)(vl_ll_cbr(vl_lg, vl_ll_ck((*vl_lg), vela_str_lit("a falling comparison", 20), vshim_build_icmp(vl_lg->f_m, 4LL, vl_cur2, (vela_bounds_check((vl_ix_78532 = 1LL), 16, "build\\compiler.vel", 21129), vl_a[vl_ix_78532]))), vl_bodyb, vl_exitb));
+    int64_t vl_ix_78742;
+    (void)(vl_ll_cbr(vl_lg, vl_ll_ck((*vl_lg), vela_str_lit("a falling comparison", 20), vshim_build_icmp(vl_lg->f_m, 4LL, vl_cur2, (vela_bounds_check((vl_ix_78742 = 1LL), 16, "build\\compiler.vel", 21181), vl_a[vl_ix_78742]))), vl_bodyb, vl_exitb));
     (void)(vl_ll_at(vl_lg, vl_bodyb, vela_str_lit("positioning the builder in the loop body", 40)));
     int64_t vl_oldbrk = vl_lg->f_brkb;
     int64_t vl_oldcont = vl_lg->f_contb;
     vl_lg->f_brkb = vl_exitb;
     vl_lg->f_contb = vl_incb;
-    int64_t vl_ix_78580;
-    (void)(vl_ll_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_78580 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21136)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21136)), 1310720, "build\\compiler.vel", 21136), vl_nd[vl_ix_78580])));
+    int64_t vl_ix_78790;
+    (void)(vl_ll_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_78790 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21188)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21188)), 1310720, "build\\compiler.vel", 21188), vl_nd[vl_ix_78790])));
     if ((vl_lg->f_term == 0LL)) {
         (void)(vl_ll_br(vl_lg, vl_incb));
     }
     (void)(vl_ll_at(vl_lg, vl_incb, vela_str_lit("positioning the builder at the increment", 40)));
     int64_t vl_cur3 = vl_ll_ck((*vl_lg), vela_str_lit("loading the induction variable", 30), vshim_build_load(vl_lg->f_m, vl_lg->f_t_i64, vl_hs));
-    int64_t vl_lo = vl_ll_ck((*vl_lg), vela_str_lit("the lower bound", 15), vshim_const_i64(vl_lg->f_m, vela_sub_range((vela_sub_range((0LL), (9223372036854775807LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21143)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21143)));
+    int64_t vl_lo = vl_ll_ck((*vl_lg), vela_str_lit("the lower bound", 15), vshim_const_i64(vl_lg->f_m, vela_sub_range((vela_sub_range((0LL), (9223372036854775807LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21195)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21195)));
     int64_t vl_hi = vl_ll_ck((*vl_lg), vela_str_lit("the upper bound", 15), vshim_const_i64(vl_lg->f_m, 9223372036854775807LL));
-    int64_t vl_ix_78643;
-    int64_t vl_nv = vl_ll_range_add(vl_lg, vl_cur3, (vela_bounds_check((vl_ix_78643 = 2LL), 16, "build\\compiler.vel", 21145), vl_a[vl_ix_78643]), vl_lo, vl_hi, vl_path, vl_line);
+    int64_t vl_ix_78853;
+    int64_t vl_nv = vl_ll_range_add(vl_lg, vl_cur3, (vela_bounds_check((vl_ix_78853 = 2LL), 16, "build\\compiler.vel", 21197), vl_a[vl_ix_78853]), vl_lo, vl_hi, vl_path, vl_line);
     (void)(vl_ll_ckst((*vl_lg), vela_str_lit("storing the induction variable", 30), vshim_build_store(vl_lg->f_m, vl_nv, vl_hs)));
     (void)(vl_ll_br(vl_lg, vl_condb));
     vl_lg->f_brkb = vl_oldbrk;
@@ -20592,7 +20652,7 @@ static void vl_ll_pat_fields(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_me
         (void)(vl_ll_br(vl_lg, vl_succ));
         return;
     }
-    int64_t vl_coff = vela_add_range((vela_add_range((vl_off), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21183)), (vl_ll_payload_cell_of(vl_mem, vl_vm, vl_vi, vl_j, vl_path, vl_nd_line(vl_nd, vl_b))), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21183);
+    int64_t vl_coff = vela_add_range((vela_add_range((vl_off), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21235)), (vl_ll_payload_cell_of(vl_mem, vl_vm, vl_vi, vl_j, vl_path, vl_nd_line(vl_nd, vl_b))), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21235);
     int64_t vl_nxt = vl_nd_nx(vl_nd, vl_b);
     if ((vl_nxt <= 0LL)) {
         (void)(vl_ll_pat_test(vl_lg, vl_nd, vl_mem, vl_vm, vl_lit, vl_slots, vl_slotkind, vl_path, vl_et, vl_base, vl_coff, vl_b, vl_succ, vl_fail));
@@ -20603,7 +20663,7 @@ static void vl_ll_pat_fields(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_me
     (void)(vl_ll_at(vl_lg, vl_here, vela_str_lit("positioning the builder at a subpattern", 39)));
     (void)(vl_ll_pat_test(vl_lg, vl_nd, vl_mem, vl_vm, vl_lit, vl_slots, vl_slotkind, vl_path, vl_et, vl_base, vl_coff, vl_b, vl_mid, vl_fail));
     (void)(vl_ll_at(vl_lg, vl_mid, vela_str_lit("positioning the builder at the next subpattern", 46)));
-    (void)(vl_ll_pat_fields(vl_lg, vl_nd, vl_mem, vl_vm, vl_lit, vl_slots, vl_slotkind, vl_path, vl_et, vl_base, vl_off, vl_vi, vela_add_range((vl_j), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21199), vl_nxt, vl_succ, vl_fail));
+    (void)(vl_ll_pat_fields(vl_lg, vl_nd, vl_mem, vl_vm, vl_lit, vl_slots, vl_slotkind, vl_path, vl_et, vl_base, vl_off, vl_vi, vela_add_range((vl_j), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21251), vl_nxt, vl_succ, vl_fail));
 }
 }
 
@@ -20615,8 +20675,8 @@ static void vl_ll_pat_test(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_mem,
         return;
     }
     if ((vl_k == 50LL)) {
-        int64_t vl_ix_78853;
-        int64_t vl_a = (vela_bounds_check((vl_ix_78853 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21212)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21212)), 1310720, "build\\compiler.vel", 21212), vl_nd[vl_ix_78853]);
+        int64_t vl_ix_79063;
+        int64_t vl_a = (vela_bounds_check((vl_ix_79063 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21264)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21264)), 1310720, "build\\compiler.vel", 21264), vl_nd[vl_ix_79063]);
         while ((vl_a > 0LL)) {
             int64_t vl_nxt = vl_nd_nx(vl_nd, vl_a);
             if ((vl_nxt > 0LL)) {
@@ -20647,11 +20707,11 @@ static void vl_ll_pat_test(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_mem,
         int64_t vl_okb = vl_ll_new(vl_lg, vela_str_lit("pat_ok", 6));
         (void)(vl_ll_at(vl_lg, vl_here, vela_str_lit("positioning the builder at a variant pattern's test", 51)));
         int64_t vl_tag = vl_ll_ck((*vl_lg), vela_str_lit("loading an enum's tag", 21), vshim_build_load(vl_lg->f_m, vl_lg->f_t_i64, vl_ll_cell_addr(vl_lg, vl_et, vl_base, vl_off, vl_path, vl_nd_line(vl_nd, vl_p))));
-        int64_t vl_cond = vl_ll_ck((*vl_lg), vela_str_lit("a variant pattern's tag comparison", 34), vshim_build_icmp(vl_lg->f_m, 0LL, vl_tag, vl_const_i64((*vl_lg), vela_add_range((vl_vi), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21250))));
+        int64_t vl_cond = vl_ll_ck((*vl_lg), vela_str_lit("a variant pattern's tag comparison", 34), vshim_build_icmp(vl_lg->f_m, 0LL, vl_tag, vl_const_i64((*vl_lg), vela_add_range((vl_vi), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21302))));
         (void)(vl_ll_cbr(vl_lg, vl_cond, vl_okb, vl_fail));
         (void)(vl_ll_at(vl_lg, vl_okb, vela_str_lit("positioning the builder inside a matched variant pattern", 56)));
-        int64_t vl_ix_79100;
-        (void)(vl_ll_pat_fields(vl_lg, vl_nd, vl_mem, vl_vm, vl_lit, vl_slots, vl_slotkind, vl_path, vl_et, vl_base, vl_off, vl_vi, 0LL, (vela_bounds_check((vl_ix_79100 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21254)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21254)), 1310720, "build\\compiler.vel", 21254), vl_nd[vl_ix_79100]), vl_succ, vl_fail));
+        int64_t vl_ix_79310;
+        (void)(vl_ll_pat_fields(vl_lg, vl_nd, vl_mem, vl_vm, vl_lit, vl_slots, vl_slotkind, vl_path, vl_et, vl_base, vl_off, vl_vi, 0LL, (vela_bounds_check((vl_ix_79310 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21306)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21306)), 1310720, "build\\compiler.vel", 21306), vl_nd[vl_ix_79310]), vl_succ, vl_fail));
         return;
     }
     (void)(vl_trap(vl_path, vl_nd_line(vl_nd, vl_p), vela_str_lit("the LLVM back end cannot lower this pattern kind", 48)));
@@ -20661,8 +20721,8 @@ static void vl_ll_pat_test(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_mem,
 static void vl_ll_match(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, double* vl_flt, vela_str vl_src, vela_str vl_path, int64_t* vl_mem, struct vl_VM vl_vm, int64_t* vl_slots, int64_t* vl_slotkind, int64_t* vl_lit, int64_t* vl_fns, int64_t vl_s) {
 {
     int64_t vl_line = vl_nd_line(vl_nd, vl_s);
-    int64_t vl_ix_79142;
-    int64_t vl_subj = (vela_bounds_check((vl_ix_79142 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21266)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21266)), 1310720, "build\\compiler.vel", 21266), vl_nd[vl_ix_79142]);
+    int64_t vl_ix_79352;
+    int64_t vl_subj = (vela_bounds_check((vl_ix_79352 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21318)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21318)), 1310720, "build\\compiler.vel", 21318), vl_nd[vl_ix_79352]);
     int64_t vl_sp = vl_expr_packed(vl_nd, vl_ty, vl_mem, vl_vm, vl_subj);
     if ((vl_unpack_kind(vl_sp) != vl_K_ENUM())) {
         (void)(vl_trap(vl_path, vl_line, vela_str_lit("the subject of a match must be an enum value, and this back end cannot name its type", 84)));
@@ -20675,70 +20735,70 @@ static void vl_ll_match(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, dou
     int64_t* vl_rb = (int64_t*)vela_arena_alloc((size_t)64 * sizeof(int64_t));
     int64_t* vl_bb = (int64_t*)vela_arena_alloc((size_t)64 * sizeof(int64_t));
     int64_t vl_n = 0LL;
-    int64_t vl_ix_79218;
-    int64_t vl_a = (vela_bounds_check((vl_ix_79218 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21283)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21283)), 1310720, "build\\compiler.vel", 21283), vl_nd[vl_ix_79218]);
+    int64_t vl_ix_79428;
+    int64_t vl_a = (vela_bounds_check((vl_ix_79428 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21335)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21335)), 1310720, "build\\compiler.vel", 21335), vl_nd[vl_ix_79428]);
     while ((vl_a > 0LL)) {
         if ((vl_n >= 64LL)) {
             (void)(vl_trap(vl_path, vl_line, vela_str_lit("the LLVM back end's match holds sixty-four arms", 47)));
         }
-        int64_t vl_ix_79236;
-        vela_bounds_check((vl_ix_79236 = vl_n), 64, "build\\compiler.vel", 21288);
-        vl_aa[vl_ix_79236] = vl_a;
-        int64_t vl_ix_79241;
-        vela_bounds_check((vl_ix_79241 = vl_n), 64, "build\\compiler.vel", 21289);
-        vl_tb[vl_ix_79241] = vl_ll_new(vl_lg, vela_str_lit("arm_test", 8));
-        int64_t vl_ix_79249;
-        vela_bounds_check((vl_ix_79249 = vl_n), 64, "build\\compiler.vel", 21290);
-        vl_rb[vl_ix_79249] = vl_ll_new(vl_lg, vela_str_lit("arm_ready", 9));
-        int64_t vl_ix_79257;
-        vela_bounds_check((vl_ix_79257 = vl_n), 64, "build\\compiler.vel", 21291);
-        vl_bb[vl_ix_79257] = vl_ll_new(vl_lg, vela_str_lit("arm_body", 8));
-        vl_n = vela_add_range(vl_n, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21292);
+        int64_t vl_ix_79446;
+        vela_bounds_check((vl_ix_79446 = vl_n), 64, "build\\compiler.vel", 21340);
+        vl_aa[vl_ix_79446] = vl_a;
+        int64_t vl_ix_79451;
+        vela_bounds_check((vl_ix_79451 = vl_n), 64, "build\\compiler.vel", 21341);
+        vl_tb[vl_ix_79451] = vl_ll_new(vl_lg, vela_str_lit("arm_test", 8));
+        int64_t vl_ix_79459;
+        vela_bounds_check((vl_ix_79459 = vl_n), 64, "build\\compiler.vel", 21342);
+        vl_rb[vl_ix_79459] = vl_ll_new(vl_lg, vela_str_lit("arm_ready", 9));
+        int64_t vl_ix_79467;
+        vela_bounds_check((vl_ix_79467 = vl_n), 64, "build\\compiler.vel", 21343);
+        vl_bb[vl_ix_79467] = vl_ll_new(vl_lg, vela_str_lit("arm_body", 8));
+        vl_n = vela_add_range(vl_n, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21344);
         vl_a = vl_nd_nx(vl_nd, vl_a);
     }
     int64_t vl_join = vl_ll_new(vl_lg, vela_str_lit("match", 5));
     (void)(vl_ll_at(vl_lg, vl_here, vela_str_lit("positioning the builder at the match dispatch", 45)));
     if ((vl_n > 0LL)) {
-        int64_t vl_ix_79292;
-        (void)(vl_ll_br(vl_lg, (vela_bounds_check((vl_ix_79292 = 0LL), 64, "build\\compiler.vel", 21298), vl_tb[vl_ix_79292])));
+        int64_t vl_ix_79502;
+        (void)(vl_ll_br(vl_lg, (vela_bounds_check((vl_ix_79502 = 0LL), 64, "build\\compiler.vel", 21350), vl_tb[vl_ix_79502])));
     } else {
         (void)(vl_ll_br(vl_lg, vl_join));
     }
     int64_t vl_i = 0LL;
     while ((vl_i < vl_n)) {
         int64_t vl_nextb = vl_join;
-        if ((vela_add_range((vl_i), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21305) < vl_n)) {
-            int64_t vl_ix_79320;
-            vl_nextb = (vela_bounds_check((vl_ix_79320 = vela_add_range((vl_i), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21306)), 64, "build\\compiler.vel", 21306), vl_tb[vl_ix_79320]);
+        if ((vela_add_range((vl_i), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21357) < vl_n)) {
+            int64_t vl_ix_79530;
+            vl_nextb = (vela_bounds_check((vl_ix_79530 = vela_add_range((vl_i), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21358)), 64, "build\\compiler.vel", 21358), vl_tb[vl_ix_79530]);
         }
-        int64_t vl_ix_79327;
-        (void)(vl_ll_at(vl_lg, (vela_bounds_check((vl_ix_79327 = vl_i), 64, "build\\compiler.vel", 21308), vl_tb[vl_ix_79327]), vela_str_lit("positioning the builder at a match arm test", 43)));
-        int64_t vl_ix_79351;
-        int64_t vl_ix_79346;
-        int64_t vl_ix_79354;
-        (void)(vl_ll_pat_test(vl_lg, vl_nd, vl_mem, vl_vm, vl_lit, vl_slots, vl_slotkind, vl_path, vl_et, vl_addr, 0LL, (vela_bounds_check((vl_ix_79351 = vela_add_range((vela_mul_range(((vela_bounds_check((vl_ix_79346 = vl_i), 64, "build\\compiler.vel", 21310), vl_aa[vl_ix_79346])), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21310)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21310)), 1310720, "build\\compiler.vel", 21310), vl_nd[vl_ix_79351]), (vela_bounds_check((vl_ix_79354 = vl_i), 64, "build\\compiler.vel", 21310), vl_rb[vl_ix_79354]), vl_nextb));
-        int64_t vl_ix_79362;
-        (void)(vl_ll_at(vl_lg, (vela_bounds_check((vl_ix_79362 = vl_i), 64, "build\\compiler.vel", 21311), vl_rb[vl_ix_79362]), vela_str_lit("positioning the builder after a match arm's pattern tests", 57)));
-        int64_t vl_ix_79374;
-        int64_t vl_ix_79369;
-        int64_t vl_g = (vela_bounds_check((vl_ix_79374 = vela_add_range((vela_mul_range(((vela_bounds_check((vl_ix_79369 = vl_i), 64, "build\\compiler.vel", 21312), vl_aa[vl_ix_79369])), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21312)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21312)), 1310720, "build\\compiler.vel", 21312), vl_nd[vl_ix_79374]);
+        int64_t vl_ix_79537;
+        (void)(vl_ll_at(vl_lg, (vela_bounds_check((vl_ix_79537 = vl_i), 64, "build\\compiler.vel", 21360), vl_tb[vl_ix_79537]), vela_str_lit("positioning the builder at a match arm test", 43)));
+        int64_t vl_ix_79561;
+        int64_t vl_ix_79556;
+        int64_t vl_ix_79564;
+        (void)(vl_ll_pat_test(vl_lg, vl_nd, vl_mem, vl_vm, vl_lit, vl_slots, vl_slotkind, vl_path, vl_et, vl_addr, 0LL, (vela_bounds_check((vl_ix_79561 = vela_add_range((vela_mul_range(((vela_bounds_check((vl_ix_79556 = vl_i), 64, "build\\compiler.vel", 21362), vl_aa[vl_ix_79556])), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21362)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21362)), 1310720, "build\\compiler.vel", 21362), vl_nd[vl_ix_79561]), (vela_bounds_check((vl_ix_79564 = vl_i), 64, "build\\compiler.vel", 21362), vl_rb[vl_ix_79564]), vl_nextb));
+        int64_t vl_ix_79572;
+        (void)(vl_ll_at(vl_lg, (vela_bounds_check((vl_ix_79572 = vl_i), 64, "build\\compiler.vel", 21363), vl_rb[vl_ix_79572]), vela_str_lit("positioning the builder after a match arm's pattern tests", 57)));
+        int64_t vl_ix_79584;
+        int64_t vl_ix_79579;
+        int64_t vl_g = (vela_bounds_check((vl_ix_79584 = vela_add_range((vela_mul_range(((vela_bounds_check((vl_ix_79579 = vl_i), 64, "build\\compiler.vel", 21364), vl_aa[vl_ix_79579])), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21364)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21364)), 1310720, "build\\compiler.vel", 21364), vl_nd[vl_ix_79584]);
         if ((vl_g > 0LL)) {
             int64_t vl_cond = vl_ll_expr(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, vl_g);
-            int64_t vl_ix_79402;
-            (void)(vl_ll_cbr(vl_lg, vl_cond, (vela_bounds_check((vl_ix_79402 = vl_i), 64, "build\\compiler.vel", 21316), vl_bb[vl_ix_79402]), vl_nextb));
+            int64_t vl_ix_79612;
+            (void)(vl_ll_cbr(vl_lg, vl_cond, (vela_bounds_check((vl_ix_79612 = vl_i), 64, "build\\compiler.vel", 21368), vl_bb[vl_ix_79612]), vl_nextb));
         } else {
-            int64_t vl_ix_79410;
-            (void)(vl_ll_br(vl_lg, (vela_bounds_check((vl_ix_79410 = vl_i), 64, "build\\compiler.vel", 21318), vl_bb[vl_ix_79410])));
+            int64_t vl_ix_79620;
+            (void)(vl_ll_br(vl_lg, (vela_bounds_check((vl_ix_79620 = vl_i), 64, "build\\compiler.vel", 21370), vl_bb[vl_ix_79620])));
         }
-        int64_t vl_ix_79418;
-        (void)(vl_ll_at(vl_lg, (vela_bounds_check((vl_ix_79418 = vl_i), 64, "build\\compiler.vel", 21320), vl_bb[vl_ix_79418]), vela_str_lit("positioning the builder in a match arm body", 43)));
-        int64_t vl_ix_79443;
-        int64_t vl_ix_79438;
-        (void)(vl_ll_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_79443 = vela_add_range((vela_mul_range(((vela_bounds_check((vl_ix_79438 = vl_i), 64, "build\\compiler.vel", 21322), vl_aa[vl_ix_79438])), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21322)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21322)), 1310720, "build\\compiler.vel", 21322), vl_nd[vl_ix_79443])));
+        int64_t vl_ix_79628;
+        (void)(vl_ll_at(vl_lg, (vela_bounds_check((vl_ix_79628 = vl_i), 64, "build\\compiler.vel", 21372), vl_bb[vl_ix_79628]), vela_str_lit("positioning the builder in a match arm body", 43)));
+        int64_t vl_ix_79653;
+        int64_t vl_ix_79648;
+        (void)(vl_ll_body(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, vl_vm, vl_slots, vl_slotkind, vl_lit, vl_fns, (vela_bounds_check((vl_ix_79653 = vela_add_range((vela_mul_range(((vela_bounds_check((vl_ix_79648 = vl_i), 64, "build\\compiler.vel", 21374), vl_aa[vl_ix_79648])), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21374)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21374)), 1310720, "build\\compiler.vel", 21374), vl_nd[vl_ix_79653])));
         if ((vl_lg->f_term == 0LL)) {
             (void)(vl_ll_br(vl_lg, vl_join));
         }
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21326);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21378);
     }
     (void)(vl_ll_at(vl_lg, vl_join, vela_str_lit("positioning the builder after the match", 39)));
 }
@@ -20761,11 +20821,11 @@ static void vl_ll_stmt(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, doub
         return;
     }
     if ((vl_k == 8LL)) {
-        int64_t vl_ix_79562;
-        int64_t vl_v = (vela_bounds_check((vl_ix_79562 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21352)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21352)), 1310720, "build\\compiler.vel", 21352), vl_nd[vl_ix_79562]);
+        int64_t vl_ix_79772;
+        int64_t vl_v = (vela_bounds_check((vl_ix_79772 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21404)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21404)), 1310720, "build\\compiler.vel", 21404), vl_nd[vl_ix_79772]);
         if ((vl_nd_kind(vl_nd, vl_v) == 26LL)) {
-            int64_t vl_ix_79577;
-            int64_t vl_callee = (vela_bounds_check((vl_ix_79577 = vela_add_range((vela_mul_range((vl_v), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21354)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21354)), 1310720, "build\\compiler.vel", 21354), vl_nd[vl_ix_79577]);
+            int64_t vl_ix_79787;
+            int64_t vl_callee = (vela_bounds_check((vl_ix_79787 = vela_add_range((vela_mul_range((vl_v), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21406)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21406)), 1310720, "build\\compiler.vel", 21406), vl_nd[vl_ix_79787]);
             if ((vl_nd_kind(vl_nd, vl_callee) == 25LL)) {
                 if ((vl_nt_get(vl_mem, vl_callee, vl_NT_SYM()) == vl_SYM_BUILTIN())) {
                     if ((vl_nt_get(vl_mem, vl_callee, vl_NT_VAL()) == vl_B_PRINT())) {
@@ -20834,32 +20894,32 @@ static void vl_ll_body(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, doub
 
 static void vl_ll_function(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, double* vl_flt, vela_str vl_src, vela_str vl_path, int64_t* vl_mem, struct vl_VM vl_vm, int64_t* vl_slots, int64_t* vl_slotkind, int64_t* vl_lit, int64_t* vl_fns, int64_t vl_f) {
 {
-    int64_t vl_ix_79878;
-    vl_lg->f_fnn = (vela_bounds_check((vl_ix_79878 = vl_f), 8192, "build\\compiler.vel", 21436), vl_fns[vl_ix_79878]);
+    int64_t vl_ix_80088;
+    vl_lg->f_fnn = (vela_bounds_check((vl_ix_80088 = vl_f), 8192, "build\\compiler.vel", 21488), vl_fns[vl_ix_80088]);
     vl_lg->f_brkb = 0LL;
     vl_lg->f_contb = 0LL;
     vl_lg->f_retk = vl_type_packed(vl_ty, vl_ft_get(vl_mem, vl_f, vl_FT_RETTY()), vl_mem, vl_vm);
     int64_t vl_rk = vl_unpack_kind(vl_lg->f_retk);
     int64_t vl_i = 0LL;
     while ((vl_i < vl_LL_SLOTS())) {
-        int64_t vl_ix_79917;
-        vela_bounds_check((vl_ix_79917 = vl_i), 4096, "build\\compiler.vel", 21446);
-        vl_slots[vl_ix_79917] = 0LL;
-        int64_t vl_ix_79922;
-        vela_bounds_check((vl_ix_79922 = vl_i), 4096, "build\\compiler.vel", 21447);
-        vl_slotkind[vl_ix_79922] = vl_K_BAD();
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21448);
+        int64_t vl_ix_80127;
+        vela_bounds_check((vl_ix_80127 = vl_i), 4096, "build\\compiler.vel", 21498);
+        vl_slots[vl_ix_80127] = 0LL;
+        int64_t vl_ix_80132;
+        vela_bounds_check((vl_ix_80132 = vl_i), 4096, "build\\compiler.vel", 21499);
+        vl_slotkind[vl_ix_80132] = vl_K_BAD();
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21500);
     }
-    int64_t vl_ix_79934;
-    vl_lg->f_fnn = (vela_bounds_check((vl_ix_79934 = vl_f), 8192, "build\\compiler.vel", 21450), vl_fns[vl_ix_79934]);
+    int64_t vl_ix_80144;
+    vl_lg->f_fnn = (vela_bounds_check((vl_ix_80144 = vl_f), 8192, "build\\compiler.vel", 21502), vl_fns[vl_ix_80144]);
     int64_t vl_entry = vl_ll_new(vl_lg, vela_str_lit("entry", 5));
     vl_lg->f_rslot = 0LL;
     int64_t vl_sr = vl_ll_sret_of(vl_lg, vl_nd, vl_ty, vl_mem, vl_vm, vl_lit, vl_path, vl_f);
     int64_t vl_pbase = 0LL;
     if ((vl_sr != 0LL)) {
         vl_lg->f_rslot = vl_ll_alloca_ptr(vl_lg, vela_str_lit("the hidden return pointer", 25));
-        int64_t vl_ix_79974;
-        int64_t vl_hp = vshim_fn_param((vela_bounds_check((vl_ix_79974 = vl_f), 8192, "build\\compiler.vel", 21462), vl_fns[vl_ix_79974]), 0LL);
+        int64_t vl_ix_80184;
+        int64_t vl_hp = vshim_fn_param((vela_bounds_check((vl_ix_80184 = vl_f), 8192, "build\\compiler.vel", 21514), vl_fns[vl_ix_80184]), 0LL);
         if ((vl_hp == 0LL)) {
             (void)(vl_ll_fail((*vl_lg), vela_str_lit("the hidden return pointer", 25)));
         }
@@ -20900,8 +20960,8 @@ static void vl_ll_function(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, 
         } else {
             vl_h = vl_ll_alloca(vl_lg, vl_kk, vl_path, vl_nd_line(vl_nd, vl_p));
         }
-        int64_t vl_ix_80223;
-        int64_t vl_pv = vshim_fn_param((vela_bounds_check((vl_ix_80223 = vl_f), 8192, "build\\compiler.vel", 21529), vl_fns[vl_ix_80223]), vl_pi);
+        int64_t vl_ix_80433;
+        int64_t vl_pv = vshim_fn_param((vela_bounds_check((vl_ix_80433 = vl_f), 8192, "build\\compiler.vel", 21581), vl_fns[vl_ix_80433]), vl_pi);
         if ((vl_pv == 0LL)) {
             (void)(vl_ll_fail((*vl_lg), vela_str_lit("a parameter of the function", 27)));
         }
@@ -20917,14 +20977,14 @@ static void vl_ll_function(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, 
         } else {
             (void)(vl_ll_ckst((*vl_lg), vela_str_lit("storing a parameter", 19), vshim_build_store(vl_lg->f_m, vl_pv, vl_h)));
         }
-        (void)(vl_ll_note(vl_lg, vl_slots, vl_slotkind, vela_sub_range((vl_pi), (vl_pbase), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21551), vl_kk, vl_h, vl_path, vl_nd_line(vl_nd, vl_p)));
+        (void)(vl_ll_note(vl_lg, vl_slots, vl_slotkind, vela_sub_range((vl_pi), (vl_pbase), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21603), vl_kk, vl_h, vl_path, vl_nd_line(vl_nd, vl_p)));
         vl_p = vl_nd_nx(vl_nd, vl_p);
-        vl_pi = vela_add_range(vl_pi, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21553);
+        vl_pi = vela_add_range(vl_pi, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21605);
     }
-    if ((vl_ft_get(vl_mem, vl_f, vl_FT_OWNER()) == vela_neg_int(2LL, "build\\compiler.vel", 21561))) {
+    if ((vl_ft_get(vl_mem, vl_f, vl_FT_OWNER()) == vela_neg_int(2LL, "build\\compiler.vel", 21613))) {
         int64_t vl_nline = vl_nd_line(vl_nd, vl_ft_get(vl_mem, vl_f, vl_FT_DEF()));
-        int64_t vl_ix_80390;
-        int64_t vl_envp = vl_ll_ck((*vl_lg), vela_str_lit("a lambda's environment parameter", 32), vshim_fn_param((vela_bounds_check((vl_ix_80390 = vl_f), 8192, "build\\compiler.vel", 21564), vl_fns[vl_ix_80390]), vl_pi));
+        int64_t vl_ix_80600;
+        int64_t vl_envp = vl_ll_ck((*vl_lg), vela_str_lit("a lambda's environment parameter", 32), vshim_fn_param((vela_bounds_check((vl_ix_80600 = vl_f), 8192, "build\\compiler.vel", 21616), vl_fns[vl_ix_80600]), vl_pi));
         int64_t vl_lcap = vl_ft_get(vl_mem, vl_f, vl_FT_CAP());
         int64_t vl_ci = 0LL;
         while ((vl_lcap > 0LL)) {
@@ -20935,7 +20995,7 @@ static void vl_ll_function(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, 
             (void)(vl_ll_note(vl_lg, vl_slots, vl_slotkind, vl_ds, vl_kk3, vl_hs, vl_path, vl_nline));
             int64_t vl_ew = vl_ll_ck((*vl_lg), vela_str_lit("loading a closure environment word", 34), vshim_build_load(vl_lg->f_m, vl_lg->f_t_i64, vl_ll_word_addr(vl_lg, vl_envp, vl_ci)));
             (void)(vl_ll_capture_store_slot(vl_lg, vl_ty, vl_mem, vl_vm, vl_lit, vl_path, vl_nline, vl_dp2, vl_hs, vl_ew));
-            vl_ci = vela_add_range(vl_ci, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21579);
+            vl_ci = vela_add_range(vl_ci, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21631);
             vl_lcap = vl_cap_get(vl_mem, vl_lcap, vl_CAP_NEXT());
         }
     }
@@ -20974,12 +21034,12 @@ static void vl_ll_function(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, 
 static void vl_ll_entry(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, int64_t* vl_mem, struct vl_VM vl_vm, int64_t* vl_fns, int64_t vl_midx) {
 {
     int64_t* vl_ps = (int64_t*)vela_arena_alloc((size_t)16 * sizeof(int64_t));
-    int64_t vl_ix_80691;
-    vela_bounds_check((vl_ix_80691 = 0LL), 16, "build\\compiler.vel", 21632);
-    vl_ps[vl_ix_80691] = vl_lg->f_t_i32;
-    int64_t vl_ix_80697;
-    vela_bounds_check((vl_ix_80697 = 1LL), 16, "build\\compiler.vel", 21633);
-    vl_ps[vl_ix_80697] = vl_lg->f_t_ptr;
+    int64_t vl_ix_80901;
+    vela_bounds_check((vl_ix_80901 = 0LL), 16, "build\\compiler.vel", 21684);
+    vl_ps[vl_ix_80901] = vl_lg->f_t_i32;
+    int64_t vl_ix_80907;
+    vela_bounds_check((vl_ix_80907 = 1LL), 16, "build\\compiler.vel", 21685);
+    vl_ps[vl_ix_80907] = vl_lg->f_t_ptr;
     int64_t vl_t = vl_ll_sig_of((*vl_lg), vl_lg->f_t_i32, vl_ps, 2LL, vela_str_lit("the signature of main", 21));
     if ((!vl_ll_buf(vela_str_lit("main", 4)))) {
         (void)(vl_ll_fail((*vl_lg), vela_str_lit("naming main", 11)));
@@ -20990,8 +21050,8 @@ static void vl_ll_entry(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, int
     (void)(vl_ll_new(vl_lg, vela_str_lit("entry", 5)));
     (void)(vl_ll_call2((*vl_lg), vl_lg->f_f_setargs, vshim_fn_param(vl_fn, 0LL), vshim_fn_param(vl_fn, 1LL)));
     (void)(vl_ll_call0((*vl_lg), vl_lg->f_f_init));
-    int64_t vl_ix_80773;
-    (void)(vl_ll_call0((*vl_lg), (vela_bounds_check((vl_ix_80773 = vl_midx), 8192, "build\\compiler.vel", 21644), vl_fns[vl_ix_80773])));
+    int64_t vl_ix_80983;
+    (void)(vl_ll_call0((*vl_lg), (vela_bounds_check((vl_ix_80983 = vl_midx), 8192, "build\\compiler.vel", 21696), vl_fns[vl_ix_80983])));
     (void)(vl_ll_ret(vl_lg, vl_const_i32((*vl_lg), 0LL)));
 }
 }
@@ -21004,36 +21064,37 @@ static void vl_ll_program(struct vl_LG* vl_lg, int64_t* vl_nd, int64_t* vl_ty, d
     (void)(vl_ll_intern_globals(vl_lg));
     int64_t vl_f = 0LL;
     while ((vl_f < vl_vm->f_nfn)) {
-        int64_t vl_ix_80824;
-        vela_bounds_check((vl_ix_80824 = vl_f), 8192, "build\\compiler.vel", 21668);
-        vl_fns[vl_ix_80824] = vl_ll_declare_fn((*vl_lg), vl_nd, vl_ty, vl_mem, (*vl_vm), vl_lit, vl_path, vl_f);
-        vl_f = vela_add_range(vl_f, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21669);
+        int64_t vl_ix_81034;
+        vela_bounds_check((vl_ix_81034 = vl_f), 8192, "build\\compiler.vel", 21720);
+        vl_fns[vl_ix_81034] = vl_ll_declare_fn((*vl_lg), vl_nd, vl_ty, vl_mem, (*vl_vm), vl_lit, vl_path, vl_f);
+        vl_f = vela_add_range(vl_f, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21721);
     }
     int64_t vl_tf = 0LL;
     while ((vl_tf < vl_vm->f_nfn)) {
-        if ((((vl_ft_get(vl_mem, vl_tf, vl_FT_OWNER()) == vela_neg_int(1LL, "build\\compiler.vel", 21677)) && (vl_ft_get(vl_mem, vl_tf, vl_FT_BODY()) >= 0LL)) && (!vl_is_async_fn(vl_nd, vl_mem, vl_tf)))) {
-            int64_t vl_ix_80877;
-            vela_bounds_check((vl_ix_80877 = vela_add_range((vl_LL_THUNK()), (vl_tf), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21678)), 8192, "build\\compiler.vel", 21678);
-            vl_fns[vl_ix_80877] = vl_ll_declare_thunk(vl_lg, vl_nd, vl_ty, vl_mem, (*vl_vm), vl_lit, vl_path, vl_tf);
+        if ((((vl_ft_get(vl_mem, vl_tf, vl_FT_OWNER()) == vela_neg_int(1LL, "build\\compiler.vel", 21729)) && (vl_ft_get(vl_mem, vl_tf, vl_FT_BODY()) >= 0LL)) && (!vl_is_async_fn(vl_nd, vl_mem, vl_tf)))) {
+            int64_t vl_ix_81087;
+            vela_bounds_check((vl_ix_81087 = vela_add_range((vl_LL_THUNK()), (vl_tf), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21730)), 8192, "build\\compiler.vel", 21730);
+            vl_fns[vl_ix_81087] = vl_ll_declare_thunk(vl_lg, vl_nd, vl_ty, vl_mem, (*vl_vm), vl_lit, vl_path, vl_tf);
         }
-        vl_tf = vela_add_range(vl_tf, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21681);
+        vl_tf = vela_add_range(vl_tf, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21733);
     }
     int64_t vl_te = 0LL;
     while ((vl_te < vl_vm->f_nfn)) {
-        int64_t vl_ix_80906;
-        if (((vela_bounds_check((vl_ix_80906 = vela_add_range((vl_LL_THUNK()), (vl_te), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21685)), 8192, "build\\compiler.vel", 21685), vl_fns[vl_ix_80906]) != 0LL)) {
+        int64_t vl_ix_81116;
+        if (((vela_bounds_check((vl_ix_81116 = vela_add_range((vl_LL_THUNK()), (vl_te), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21737)), 8192, "build\\compiler.vel", 21737), vl_fns[vl_ix_81116]) != 0LL)) {
             (void)(vl_ll_emit_thunk(vl_lg, vl_nd, vl_ty, vl_mem, (*vl_vm), vl_lit, vl_path, vl_fns, vl_te));
         }
-        vl_te = vela_add_range(vl_te, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21688);
+        vl_te = vela_add_range(vl_te, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21740);
     }
     int64_t vl_g = 0LL;
     while ((vl_g < vl_vm->f_nfn)) {
         if ((vl_ft_get(vl_mem, vl_g, vl_FT_BODY()) >= 0LL)) {
             (void)(vl_ll_function(vl_lg, vl_nd, vl_ty, vl_flt, vl_src, vl_path, vl_mem, (*vl_vm), vl_slots, vl_slotkind, vl_lit, vl_fns, vl_g));
         }
-        vl_g = vela_add_range(vl_g, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21696);
+        vl_g = vela_add_range(vl_g, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21748);
     }
     (void)(vl_ll_intern_body(vl_lg));
+    (void)(vl_ll_int_text_body(vl_lg));
     int64_t vl_midx = vl_find_main(vl_mem, vl_vm, vl_nd);
     if ((vl_midx < 0LL)) {
         (void)(vl_fail(vl_path, 1LL, vela_str_lit("this program has no `def main() -> None` to compile", 51)));
@@ -21070,7 +21131,7 @@ static void vl_ll_emit_ir(int64_t* vl_nd, int64_t* vl_ty, double* vl_flt, vela_s
             break;
         }
         (void)(vl_ll_out_byte(vl_lg, vl_b));
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21738);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21791);
     }
 }
 }
@@ -21090,7 +21151,7 @@ static void vl_d_indent(int64_t vl_depth) {
     int64_t vl_i = 0LL;
     while ((vl_i < vl_depth)) {
         (void)((vela_emit_str(vela_str_lit("  ", 2))));
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21779);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21832);
     }
 }
 }
@@ -21160,8 +21221,8 @@ static vela_str vl_op_name(int64_t vl_op) {
 
 static void vl_d_flag(int64_t* vl_nd, int64_t vl_n, int64_t vl_bit) {
 {
-    int64_t vl_ix_81287;
-    if ((((vela_bounds_check((vl_ix_81287 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21850)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21850)), 1310720, "build\\compiler.vel", 21850), vl_nd[vl_ix_81287]) & vl_bit) != 0LL)) {
+    int64_t vl_ix_81501;
+    if ((((vela_bounds_check((vl_ix_81501 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21903)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21903)), 1310720, "build\\compiler.vel", 21903), vl_nd[vl_ix_81501]) & vl_bit) != 0LL)) {
         (void)((vela_emit_int(1LL)));
     } else {
         (void)((vela_emit_int(0LL)));
@@ -21175,12 +21236,12 @@ static void vl_d_type(int64_t* vl_ty, int64_t vl_t) {
         (void)((vela_emit_str(vela_str_lit("-", 1))));
         return;
     }
-    int64_t vl_ix_81319;
-    int64_t vl_elem = (vela_bounds_check((vl_ix_81319 = vela_add_range((vela_mul_range((vl_t), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21862)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21862)), 262144, "build\\compiler.vel", 21862), vl_ty[vl_ix_81319]);
-    int64_t vl_ix_81328;
-    int64_t vl_size = (vela_bounds_check((vl_ix_81328 = vela_add_range((vela_mul_range((vl_t), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21863)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21863)), 262144, "build\\compiler.vel", 21863), vl_ty[vl_ix_81328]);
-    int64_t vl_ix_81339;
-    (void)((vela_emit_str((vela_interned((vela_bounds_check((vl_ix_81339 = vela_add_range((vela_mul_range((vl_t), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21864)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21864)), 262144, "build\\compiler.vel", 21864), vl_ty[vl_ix_81339]), "build\\compiler.vel", 21864)))));
+    int64_t vl_ix_81533;
+    int64_t vl_elem = (vela_bounds_check((vl_ix_81533 = vela_add_range((vela_mul_range((vl_t), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21915)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21915)), 262144, "build\\compiler.vel", 21915), vl_ty[vl_ix_81533]);
+    int64_t vl_ix_81542;
+    int64_t vl_size = (vela_bounds_check((vl_ix_81542 = vela_add_range((vela_mul_range((vl_t), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21916)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21916)), 262144, "build\\compiler.vel", 21916), vl_ty[vl_ix_81542]);
+    int64_t vl_ix_81553;
+    (void)((vela_emit_str((vela_interned((vela_bounds_check((vl_ix_81553 = vela_add_range((vela_mul_range((vl_t), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21917)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21917)), 262144, "build\\compiler.vel", 21917), vl_ty[vl_ix_81553]), "build\\compiler.vel", 21917)))));
     if ((vl_elem < 0LL)) {
         return;
     }
@@ -21196,20 +21257,20 @@ static void vl_d_type(int64_t* vl_ty, int64_t vl_t) {
 
 static void vl_d_raw(vela_str vl_src, int64_t vl_off, int64_t vl_ln) {
 {
-    (void)((vela_emit_str((vela_substr(vl_src, vl_off, vela_add_range((vl_off), (vl_ln), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21880))))));
+    (void)((vela_emit_str((vela_substr(vl_src, vl_off, vela_add_range((vl_off), (vl_ln), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21933))))));
 }
 }
 
 static void vl_d_str(vela_str vl_src, int64_t vl_off, int64_t vl_ln, int64_t vl_flag) {
 {
-    vela_str vl_s = (vela_substr(vl_src, vl_off, vela_add_range((vl_off), (vl_ln), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21887)));
+    vela_str vl_s = (vela_substr(vl_src, vl_off, vela_add_range((vl_off), (vl_ln), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21940)));
     if ((vl_flag == 1LL)) {
         vl_s = (vela_unescape(vl_s));
     }
     int64_t vl_i = 0LL;
     int64_t vl_n = (((int64_t)vl_s.len));
     while ((vl_i < vl_n)) {
-        int64_t vl_c = (vela_bytes_at(vl_s, vl_i, "build\\compiler.vel", 21894));
+        int64_t vl_c = (vela_bytes_at(vl_s, vl_i, "build\\compiler.vel", 21947));
         if ((vl_c == 34LL)) {
             (void)((vela_emit_str(vela_str_lit("\\\"", 2))));
         } else if ((vl_c == 92LL)) {
@@ -21221,21 +21282,21 @@ static void vl_d_str(vela_str vl_src, int64_t vl_off, int64_t vl_ln, int64_t vl_
         } else if ((vl_c == 13LL)) {
             (void)((vela_emit_str(vela_str_lit("\\r", 2))));
         } else if (((vl_c >= 32LL) && (vl_c < 127LL))) {
-            (void)((vela_emit_str((vela_substr(vl_s, vl_i, vela_add_range((vl_i), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21906))))));
+            (void)((vela_emit_str((vela_substr(vl_s, vl_i, vela_add_range((vl_i), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21959))))));
         } else {
             (void)((vela_emit_str(vela_str_lit("\\x", 2))));
-            (void)((vela_emit_str((vela_substr(vela_str_lit("0123456789abcdef", 16), vela_floor_div((vl_c), (16LL), "build\\compiler.vel", 21909), vela_add_range((vela_floor_div((vl_c), (16LL), "build\\compiler.vel", 21909)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21909))))));
-            (void)((vela_emit_str((vela_substr(vela_str_lit("0123456789abcdef", 16), vela_floor_mod((vl_c), (16LL), "build\\compiler.vel", 21910), vela_add_range((vela_floor_mod((vl_c), (16LL), "build\\compiler.vel", 21910)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21910))))));
+            (void)((vela_emit_str((vela_substr(vela_str_lit("0123456789abcdef", 16), vela_floor_div((vl_c), (16LL), "build\\compiler.vel", 21962), vela_add_range((vela_floor_div((vl_c), (16LL), "build\\compiler.vel", 21962)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21962))))));
+            (void)((vela_emit_str((vela_substr(vela_str_lit("0123456789abcdef", 16), vela_floor_mod((vl_c), (16LL), "build\\compiler.vel", 21963), vela_add_range((vela_floor_mod((vl_c), (16LL), "build\\compiler.vel", 21963)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21963))))));
         }
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21912);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 21965);
     }
 }
 }
 
 static void vl_d_name(int64_t* vl_nd, int64_t vl_n) {
 {
-    int64_t vl_ix_81532;
-    (void)((vela_emit_str((vela_interned((vela_bounds_check((vl_ix_81532 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21917)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21917)), 1310720, "build\\compiler.vel", 21917), vl_nd[vl_ix_81532]), "build\\compiler.vel", 21917)))));
+    int64_t vl_ix_81746;
+    (void)((vela_emit_str((vela_interned((vela_bounds_check((vl_ix_81746 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21970)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21970)), 1310720, "build\\compiler.vel", 21970), vl_nd[vl_ix_81746]), "build\\compiler.vel", 21970)))));
 }
 }
 
@@ -21246,9 +21307,9 @@ static void vl_d_body(vela_str vl_src, int64_t* vl_nd, int64_t* vl_ty, double* v
     (void)((vela_emit_nl()));
     int64_t vl_c = vl_first;
     while ((vl_c >= 0LL)) {
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_c, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21932)));
-        int64_t vl_ix_81578;
-        vl_c = (vela_bounds_check((vl_ix_81578 = vela_add_range((vela_mul_range((vl_c), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21933)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21933)), 1310720, "build\\compiler.vel", 21933), vl_nd[vl_ix_81578]);
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_c, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21985)));
+        int64_t vl_ix_81792;
+        vl_c = (vela_bounds_check((vl_ix_81792 = vela_add_range((vela_mul_range((vl_c), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21986)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21986)), 1310720, "build\\compiler.vel", 21986), vl_nd[vl_ix_81792]);
     }
 }
 }
@@ -21258,8 +21319,8 @@ static void vl_d_chain(vela_str vl_src, int64_t* vl_nd, int64_t* vl_ty, double* 
     int64_t vl_c = vl_first;
     while ((vl_c >= 0LL)) {
         (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_c, vl_depth));
-        int64_t vl_ix_81610;
-        vl_c = (vela_bounds_check((vl_ix_81610 = vela_add_range((vela_mul_range((vl_c), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21942)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21942)), 1310720, "build\\compiler.vel", 21942), vl_nd[vl_ix_81610]);
+        int64_t vl_ix_81824;
+        vl_c = (vela_bounds_check((vl_ix_81824 = vela_add_range((vela_mul_range((vl_c), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21995)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21995)), 1310720, "build\\compiler.vel", 21995), vl_nd[vl_ix_81824]);
     }
 }
 }
@@ -21268,11 +21329,11 @@ static void vl_d_field(int64_t* vl_nd, int64_t* vl_ty, int64_t vl_n, int64_t vl_
 {
     (void)(vl_d_indent(vl_depth));
     (void)((vela_emit_str(vela_str_lit("field name=", 11))));
-    int64_t vl_ix_81634;
-    (void)(vl_d_name(vl_nd, (vela_bounds_check((vl_ix_81634 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21952)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21952)), 1310720, "build\\compiler.vel", 21952), vl_nd[vl_ix_81634])));
+    int64_t vl_ix_81848;
+    (void)(vl_d_name(vl_nd, (vela_bounds_check((vl_ix_81848 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22005)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22005)), 1310720, "build\\compiler.vel", 22005), vl_nd[vl_ix_81848])));
     (void)((vela_emit_str(vela_str_lit(" type=", 6))));
-    int64_t vl_ix_81649;
-    (void)(vl_d_type(vl_ty, (vela_bounds_check((vl_ix_81649 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21954)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21954)), 1310720, "build\\compiler.vel", 21954), vl_nd[vl_ix_81649])));
+    int64_t vl_ix_81863;
+    (void)(vl_d_type(vl_ty, (vela_bounds_check((vl_ix_81863 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22007)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22007)), 1310720, "build\\compiler.vel", 22007), vl_nd[vl_ix_81863])));
     (void)((vela_emit_nl()));
 }
 }
@@ -21285,12 +21346,12 @@ static void vl_d_pattern(vela_str vl_src, int64_t* vl_nd, int64_t vl_p, int64_t 
         (void)((vela_emit_nl()));
         return;
     }
-    int64_t vl_ix_81680;
-    int64_t vl_k = (vela_bounds_check((vl_ix_81680 = vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21971)), 1310720, "build\\compiler.vel", 21971), vl_nd[vl_ix_81680]);
+    int64_t vl_ix_81894;
+    int64_t vl_k = (vela_bounds_check((vl_ix_81894 = vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22024)), 1310720, "build\\compiler.vel", 22024), vl_nd[vl_ix_81894]);
     if ((vl_k == 47LL)) {
         (void)(vl_d_indent(vl_depth));
-        int64_t vl_ix_81696;
-        if ((((vela_bounds_check((vl_ix_81696 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21974)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21974)), 1310720, "build\\compiler.vel", 21974), vl_nd[vl_ix_81696]) & 1LL) != 0LL)) {
+        int64_t vl_ix_81910;
+        if ((((vela_bounds_check((vl_ix_81910 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22027)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22027)), 1310720, "build\\compiler.vel", 22027), vl_nd[vl_ix_81910]) & 1LL) != 0LL)) {
             (void)((vela_emit_str(vela_str_lit("wildcard else", 13))));
         } else {
             (void)((vela_emit_str(vela_str_lit("wildcard", 8))));
@@ -21301,41 +21362,41 @@ static void vl_d_pattern(vela_str vl_src, int64_t* vl_nd, int64_t vl_p, int64_t 
     if ((vl_k == 49LL)) {
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("pattern name=", 13))));
-        int64_t vl_ix_81734;
-        (void)((vela_emit_str((vela_interned((vela_bounds_check((vl_ix_81734 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21985)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21985)), 1310720, "build\\compiler.vel", 21985), vl_nd[vl_ix_81734]), "build\\compiler.vel", 21985)))));
+        int64_t vl_ix_81948;
+        (void)((vela_emit_str((vela_interned((vela_bounds_check((vl_ix_81948 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22038)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22038)), 1310720, "build\\compiler.vel", 22038), vl_nd[vl_ix_81948]), "build\\compiler.vel", 22038)))));
         (void)((vela_emit_str(vela_str_lit(" args=", 6))));
-        int64_t vl_ix_81749;
-        (void)((vela_emit_int((vela_bounds_check((vl_ix_81749 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21987)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21987)), 1310720, "build\\compiler.vel", 21987), vl_nd[vl_ix_81749]))));
-        int64_t vl_ix_81758;
-        if ((((vela_bounds_check((vl_ix_81758 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21988)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21988)), 1310720, "build\\compiler.vel", 21988), vl_nd[vl_ix_81758]) & 1LL) != 0LL)) {
+        int64_t vl_ix_81963;
+        (void)((vela_emit_int((vela_bounds_check((vl_ix_81963 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22040)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22040)), 1310720, "build\\compiler.vel", 22040), vl_nd[vl_ix_81963]))));
+        int64_t vl_ix_81972;
+        if ((((vela_bounds_check((vl_ix_81972 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22041)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22041)), 1310720, "build\\compiler.vel", 22041), vl_nd[vl_ix_81972]) & 1LL) != 0LL)) {
             (void)((vela_emit_str(vela_str_lit(" bare", 5))));
         }
         (void)((vela_emit_nl()));
-        int64_t vl_ix_81777;
-        int64_t vl_ch = (vela_bounds_check((vl_ix_81777 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21992)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21992)), 1310720, "build\\compiler.vel", 21992), vl_nd[vl_ix_81777]);
+        int64_t vl_ix_81991;
+        int64_t vl_ch = (vela_bounds_check((vl_ix_81991 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22045)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22045)), 1310720, "build\\compiler.vel", 22045), vl_nd[vl_ix_81991]);
         while ((vl_ch >= 0LL)) {
             if ((vl_ch > 0LL)) {
-                (void)(vl_d_pattern(vl_src, vl_nd, vl_ch, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21995)));
+                (void)(vl_d_pattern(vl_src, vl_nd, vl_ch, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22048)));
             }
-            int64_t vl_ix_81803;
-            vl_ch = (vela_bounds_check((vl_ix_81803 = vela_add_range((vela_mul_range((vl_ch), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21997)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 21997)), 1310720, "build\\compiler.vel", 21997), vl_nd[vl_ix_81803]);
+            int64_t vl_ix_82017;
+            vl_ch = (vela_bounds_check((vl_ix_82017 = vela_add_range((vela_mul_range((vl_ch), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22050)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22050)), 1310720, "build\\compiler.vel", 22050), vl_nd[vl_ix_82017]);
         }
         return;
     }
     if ((vl_k == 50LL)) {
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("or patterns=", 12))));
-        int64_t vl_ix_81826;
-        (void)((vela_emit_int((vela_bounds_check((vl_ix_81826 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22004)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22004)), 1310720, "build\\compiler.vel", 22004), vl_nd[vl_ix_81826]))));
+        int64_t vl_ix_82040;
+        (void)((vela_emit_int((vela_bounds_check((vl_ix_82040 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22057)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22057)), 1310720, "build\\compiler.vel", 22057), vl_nd[vl_ix_82040]))));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_81838;
-        int64_t vl_a = (vela_bounds_check((vl_ix_81838 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22006)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22006)), 1310720, "build\\compiler.vel", 22006), vl_nd[vl_ix_81838]);
+        int64_t vl_ix_82052;
+        int64_t vl_a = (vela_bounds_check((vl_ix_82052 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22059)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22059)), 1310720, "build\\compiler.vel", 22059), vl_nd[vl_ix_82052]);
         while ((vl_a >= 0LL)) {
             if ((vl_a > 0LL)) {
-                (void)(vl_d_pattern(vl_src, vl_nd, vl_a, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22009)));
+                (void)(vl_d_pattern(vl_src, vl_nd, vl_a, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22062)));
             }
-            int64_t vl_ix_81864;
-            vl_a = (vela_bounds_check((vl_ix_81864 = vela_add_range((vela_mul_range((vl_a), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22011)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22011)), 1310720, "build\\compiler.vel", 22011), vl_nd[vl_ix_81864]);
+            int64_t vl_ix_82078;
+            vl_a = (vela_bounds_check((vl_ix_82078 = vela_add_range((vela_mul_range((vl_a), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22064)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22064)), 1310720, "build\\compiler.vel", 22064), vl_nd[vl_ix_82078]);
         }
         return;
     }
@@ -21348,53 +21409,53 @@ static void vl_d_pattern(vela_str vl_src, int64_t* vl_nd, int64_t vl_p, int64_t 
 
 static void vl_d_node(vela_str vl_src, int64_t* vl_nd, int64_t* vl_ty, double* vl_flt, int64_t vl_n, int64_t vl_depth) {
 {
-    int64_t vl_ix_81895;
-    int64_t vl_k = (vela_bounds_check((vl_ix_81895 = vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22023)), 1310720, "build\\compiler.vel", 22023), vl_nd[vl_ix_81895]);
+    int64_t vl_ix_82109;
+    int64_t vl_k = (vela_bounds_check((vl_ix_82109 = vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22076)), 1310720, "build\\compiler.vel", 22076), vl_nd[vl_ix_82109]);
     if ((vl_k == 1LL)) {
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("module", 6))));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_81923;
-        (void)(vl_d_body(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_81923 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22028)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22028)), 1310720, "build\\compiler.vel", 22028), vl_nd[vl_ix_81923]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22028)));
+        int64_t vl_ix_82137;
+        (void)(vl_d_body(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_82137 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22081)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22081)), 1310720, "build\\compiler.vel", 22081), vl_nd[vl_ix_82137]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22081)));
         return;
     }
     if ((vl_k == 44LL)) {
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("await", 5))));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_81956;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_81956 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22037)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22037)), 1310720, "build\\compiler.vel", 22037), vl_nd[vl_ix_81956]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22037)));
+        int64_t vl_ix_82170;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_82170 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22090)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22090)), 1310720, "build\\compiler.vel", 22090), vl_nd[vl_ix_82170]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22090)));
         return;
     }
     if ((vl_k == 2LL)) {
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("def name=", 9))));
         (void)(vl_d_name(vl_nd, vl_n));
-        int64_t vl_ix_81986;
-        if ((((vela_bounds_check((vl_ix_81986 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22046)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22046)), 1310720, "build\\compiler.vel", 22046), vl_nd[vl_ix_81986]) & 16LL) == 16LL)) {
+        int64_t vl_ix_82200;
+        if ((((vela_bounds_check((vl_ix_82200 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22099)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22099)), 1310720, "build\\compiler.vel", 22099), vl_nd[vl_ix_82200]) & 16LL) == 16LL)) {
             (void)((vela_emit_str(vela_str_lit(" async=1", 8))));
         }
         (void)((vela_emit_str(vela_str_lit(" ret=", 5))));
-        int64_t vl_ix_82008;
-        (void)(vl_d_type(vl_ty, (vela_bounds_check((vl_ix_82008 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22050)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22050)), 1310720, "build\\compiler.vel", 22050), vl_nd[vl_ix_82008])));
+        int64_t vl_ix_82222;
+        (void)(vl_d_type(vl_ty, (vela_bounds_check((vl_ix_82222 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22103)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22103)), 1310720, "build\\compiler.vel", 22103), vl_nd[vl_ix_82222])));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_82020;
-        int64_t vl_p = (vela_bounds_check((vl_ix_82020 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22052)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22052)), 1310720, "build\\compiler.vel", 22052), vl_nd[vl_ix_82020]);
+        int64_t vl_ix_82234;
+        int64_t vl_p = (vela_bounds_check((vl_ix_82234 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22105)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22105)), 1310720, "build\\compiler.vel", 22105), vl_nd[vl_ix_82234]);
         while ((vl_p >= 0LL)) {
-            (void)(vl_d_indent(vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22054)));
+            (void)(vl_d_indent(vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22107)));
             (void)((vela_emit_str(vela_str_lit("param name=", 11))));
             (void)(vl_d_name(vl_nd, vl_p));
             (void)((vela_emit_str(vela_str_lit(" mut=", 5))));
             (void)(vl_d_flag(vl_nd, vl_p, 1LL));
             (void)((vela_emit_str(vela_str_lit(" type=", 6))));
-            int64_t vl_ix_82063;
-            (void)(vl_d_type(vl_ty, (vela_bounds_check((vl_ix_82063 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22060)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22060)), 1310720, "build\\compiler.vel", 22060), vl_nd[vl_ix_82063])));
+            int64_t vl_ix_82277;
+            (void)(vl_d_type(vl_ty, (vela_bounds_check((vl_ix_82277 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22113)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22113)), 1310720, "build\\compiler.vel", 22113), vl_nd[vl_ix_82277])));
             (void)((vela_emit_nl()));
-            int64_t vl_ix_82076;
-            vl_p = (vela_bounds_check((vl_ix_82076 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22062)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22062)), 1310720, "build\\compiler.vel", 22062), vl_nd[vl_ix_82076]);
+            int64_t vl_ix_82290;
+            vl_p = (vela_bounds_check((vl_ix_82290 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22115)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22115)), 1310720, "build\\compiler.vel", 22115), vl_nd[vl_ix_82290]);
         }
-        int64_t vl_ix_82090;
-        (void)(vl_d_body(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_82090 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22064)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22064)), 1310720, "build\\compiler.vel", 22064), vl_nd[vl_ix_82090]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22064)));
+        int64_t vl_ix_82304;
+        (void)(vl_d_body(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_82304 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22117)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22117)), 1310720, "build\\compiler.vel", 22117), vl_nd[vl_ix_82304]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22117)));
         return;
     }
     if ((vl_k == 3LL)) {
@@ -21404,8 +21465,8 @@ static void vl_d_node(vela_str vl_src, int64_t* vl_nd, int64_t* vl_ty, double* v
         (void)((vela_emit_str(vela_str_lit(" mut=", 5))));
         (void)(vl_d_flag(vl_nd, vl_n, 1LL));
         (void)((vela_emit_str(vela_str_lit(" type=", 6))));
-        int64_t vl_ix_82136;
-        (void)(vl_d_type(vl_ty, (vela_bounds_check((vl_ix_82136 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22074)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22074)), 1310720, "build\\compiler.vel", 22074), vl_nd[vl_ix_82136])));
+        int64_t vl_ix_82350;
+        (void)(vl_d_type(vl_ty, (vela_bounds_check((vl_ix_82350 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22127)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22127)), 1310720, "build\\compiler.vel", 22127), vl_nd[vl_ix_82350])));
         (void)((vela_emit_nl()));
         return;
     }
@@ -21414,25 +21475,25 @@ static void vl_d_node(vela_str vl_src, int64_t* vl_nd, int64_t* vl_ty, double* v
         (void)((vela_emit_str(vela_str_lit("struct name=", 12))));
         (void)(vl_d_name(vl_nd, vl_n));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_82169;
-        int64_t vl_c = (vela_bounds_check((vl_ix_82169 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22084)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22084)), 1310720, "build\\compiler.vel", 22084), vl_nd[vl_ix_82169]);
+        int64_t vl_ix_82383;
+        int64_t vl_c = (vela_bounds_check((vl_ix_82383 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22137)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22137)), 1310720, "build\\compiler.vel", 22137), vl_nd[vl_ix_82383]);
         while ((vl_c >= 0LL)) {
-            int64_t vl_ix_82179;
-            if (((vela_bounds_check((vl_ix_82179 = vela_mul_range((vl_c), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22086)), 1310720, "build\\compiler.vel", 22086), vl_nd[vl_ix_82179]) == 6LL)) {
-                (void)(vl_d_field(vl_nd, vl_ty, vl_c, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22087)));
+            int64_t vl_ix_82393;
+            if (((vela_bounds_check((vl_ix_82393 = vela_mul_range((vl_c), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22139)), 1310720, "build\\compiler.vel", 22139), vl_nd[vl_ix_82393]) == 6LL)) {
+                (void)(vl_d_field(vl_nd, vl_ty, vl_c, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22140)));
             }
-            int64_t vl_ix_82199;
-            vl_c = (vela_bounds_check((vl_ix_82199 = vela_add_range((vela_mul_range((vl_c), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22089)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22089)), 1310720, "build\\compiler.vel", 22089), vl_nd[vl_ix_82199]);
+            int64_t vl_ix_82413;
+            vl_c = (vela_bounds_check((vl_ix_82413 = vela_add_range((vela_mul_range((vl_c), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22142)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22142)), 1310720, "build\\compiler.vel", 22142), vl_nd[vl_ix_82413]);
         }
-        int64_t vl_ix_82208;
-        int64_t vl_m = (vela_bounds_check((vl_ix_82208 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22091)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22091)), 1310720, "build\\compiler.vel", 22091), vl_nd[vl_ix_82208]);
+        int64_t vl_ix_82422;
+        int64_t vl_m = (vela_bounds_check((vl_ix_82422 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22144)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22144)), 1310720, "build\\compiler.vel", 22144), vl_nd[vl_ix_82422]);
         while ((vl_m >= 0LL)) {
-            int64_t vl_ix_82218;
-            if (((vela_bounds_check((vl_ix_82218 = vela_mul_range((vl_m), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22093)), 1310720, "build\\compiler.vel", 22093), vl_nd[vl_ix_82218]) == 2LL)) {
-                (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_m, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22094)));
+            int64_t vl_ix_82432;
+            if (((vela_bounds_check((vl_ix_82432 = vela_mul_range((vl_m), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22146)), 1310720, "build\\compiler.vel", 22146), vl_nd[vl_ix_82432]) == 2LL)) {
+                (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_m, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22147)));
             }
-            int64_t vl_ix_82240;
-            vl_m = (vela_bounds_check((vl_ix_82240 = vela_add_range((vela_mul_range((vl_m), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22096)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22096)), 1310720, "build\\compiler.vel", 22096), vl_nd[vl_ix_82240]);
+            int64_t vl_ix_82454;
+            vl_m = (vela_bounds_check((vl_ix_82454 = vela_add_range((vela_mul_range((vl_m), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22149)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22149)), 1310720, "build\\compiler.vel", 22149), vl_nd[vl_ix_82454]);
         }
         return;
     }
@@ -21445,12 +21506,12 @@ static void vl_d_node(vela_str vl_src, int64_t* vl_nd, int64_t* vl_ty, double* v
         (void)((vela_emit_str(vela_str_lit("enum name=", 10))));
         (void)(vl_d_name(vl_nd, vl_n));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_82282;
-        int64_t vl_v = (vela_bounds_check((vl_ix_82282 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22115)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22115)), 1310720, "build\\compiler.vel", 22115), vl_nd[vl_ix_82282]);
+        int64_t vl_ix_82496;
+        int64_t vl_v = (vela_bounds_check((vl_ix_82496 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22168)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22168)), 1310720, "build\\compiler.vel", 22168), vl_nd[vl_ix_82496]);
         while ((vl_v >= 0LL)) {
-            (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_v, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22117)));
-            int64_t vl_ix_82306;
-            vl_v = (vela_bounds_check((vl_ix_82306 = vela_add_range((vela_mul_range((vl_v), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22118)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22118)), 1310720, "build\\compiler.vel", 22118), vl_nd[vl_ix_82306]);
+            (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_v, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22170)));
+            int64_t vl_ix_82520;
+            vl_v = (vela_bounds_check((vl_ix_82520 = vela_add_range((vela_mul_range((vl_v), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22171)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22171)), 1310720, "build\\compiler.vel", 22171), vl_nd[vl_ix_82520]);
         }
         return;
     }
@@ -21459,21 +21520,21 @@ static void vl_d_node(vela_str vl_src, int64_t* vl_nd, int64_t* vl_ty, double* v
         (void)((vela_emit_str(vela_str_lit("variant name=", 13))));
         (void)(vl_d_name(vl_nd, vl_n));
         (void)((vela_emit_str(vela_str_lit(" fields=", 8))));
-        int64_t vl_ix_82338;
-        (void)((vela_emit_int((vela_bounds_check((vl_ix_82338 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22127)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22127)), 1310720, "build\\compiler.vel", 22127), vl_nd[vl_ix_82338]))));
+        int64_t vl_ix_82552;
+        (void)((vela_emit_int((vela_bounds_check((vl_ix_82552 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22180)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22180)), 1310720, "build\\compiler.vel", 22180), vl_nd[vl_ix_82552]))));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_82350;
-        int64_t vl_f = (vela_bounds_check((vl_ix_82350 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22129)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22129)), 1310720, "build\\compiler.vel", 22129), vl_nd[vl_ix_82350]);
+        int64_t vl_ix_82564;
+        int64_t vl_f = (vela_bounds_check((vl_ix_82564 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22182)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22182)), 1310720, "build\\compiler.vel", 22182), vl_nd[vl_ix_82564]);
         while ((vl_f >= 0LL)) {
-            (void)(vl_d_indent(vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22131)));
+            (void)(vl_d_indent(vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22184)));
             (void)((vela_emit_str(vela_str_lit("field name=", 11))));
             (void)(vl_d_name(vl_nd, vl_f));
             (void)((vela_emit_str(vela_str_lit(" type=", 6))));
-            int64_t vl_ix_82383;
-            (void)(vl_d_type(vl_ty, (vela_bounds_check((vl_ix_82383 = vela_add_range((vela_mul_range((vl_f), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22135)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22135)), 1310720, "build\\compiler.vel", 22135), vl_nd[vl_ix_82383])));
+            int64_t vl_ix_82597;
+            (void)(vl_d_type(vl_ty, (vela_bounds_check((vl_ix_82597 = vela_add_range((vela_mul_range((vl_f), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22188)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22188)), 1310720, "build\\compiler.vel", 22188), vl_nd[vl_ix_82597])));
             (void)((vela_emit_nl()));
-            int64_t vl_ix_82396;
-            vl_f = (vela_bounds_check((vl_ix_82396 = vela_add_range((vela_mul_range((vl_f), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22137)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22137)), 1310720, "build\\compiler.vel", 22137), vl_nd[vl_ix_82396]);
+            int64_t vl_ix_82610;
+            vl_f = (vela_bounds_check((vl_ix_82610 = vela_add_range((vela_mul_range((vl_f), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22190)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22190)), 1310720, "build\\compiler.vel", 22190), vl_nd[vl_ix_82610]);
         }
         return;
     }
@@ -21481,59 +21542,59 @@ static void vl_d_node(vela_str vl_src, int64_t* vl_nd, int64_t* vl_ty, double* v
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("match", 5))));
         (void)((vela_emit_nl()));
-        (void)(vl_d_indent(vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22145)));
+        (void)(vl_d_indent(vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22198)));
         (void)((vela_emit_str(vela_str_lit("subject", 7))));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_82439;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_82439 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22148)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22148)), 1310720, "build\\compiler.vel", 22148), vl_nd[vl_ix_82439]), vela_add_range((vl_depth), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22148)));
-        int64_t vl_ix_82451;
-        int64_t vl_a = (vela_bounds_check((vl_ix_82451 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22149)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22149)), 1310720, "build\\compiler.vel", 22149), vl_nd[vl_ix_82451]);
+        int64_t vl_ix_82653;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_82653 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22201)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22201)), 1310720, "build\\compiler.vel", 22201), vl_nd[vl_ix_82653]), vela_add_range((vl_depth), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22201)));
+        int64_t vl_ix_82665;
+        int64_t vl_a = (vela_bounds_check((vl_ix_82665 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22202)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22202)), 1310720, "build\\compiler.vel", 22202), vl_nd[vl_ix_82665]);
         while ((vl_a >= 0LL)) {
-            (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_a, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22151)));
-            int64_t vl_ix_82475;
-            vl_a = (vela_bounds_check((vl_ix_82475 = vela_add_range((vela_mul_range((vl_a), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22152)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22152)), 1310720, "build\\compiler.vel", 22152), vl_nd[vl_ix_82475]);
+            (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_a, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22204)));
+            int64_t vl_ix_82689;
+            vl_a = (vela_bounds_check((vl_ix_82689 = vela_add_range((vela_mul_range((vl_a), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22205)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22205)), 1310720, "build\\compiler.vel", 22205), vl_nd[vl_ix_82689]);
         }
         return;
     }
     if ((vl_k == 38LL)) {
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("arm guard=", 10))));
-        int64_t vl_ix_82497;
-        if (((vela_bounds_check((vl_ix_82497 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22159)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22159)), 1310720, "build\\compiler.vel", 22159), vl_nd[vl_ix_82497]) >= 0LL)) {
+        int64_t vl_ix_82711;
+        if (((vela_bounds_check((vl_ix_82711 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22212)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22212)), 1310720, "build\\compiler.vel", 22212), vl_nd[vl_ix_82711]) >= 0LL)) {
             (void)((vela_emit_str(vela_str_lit("yes", 3))));
         } else {
             (void)((vela_emit_str(vela_str_lit("no", 2))));
         }
         (void)((vela_emit_nl()));
-        (void)(vl_d_indent(vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22165)));
+        (void)(vl_d_indent(vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22218)));
         (void)((vela_emit_str(vela_str_lit("pattern", 7))));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_82534;
-        (void)(vl_d_pattern(vl_src, vl_nd, (vela_bounds_check((vl_ix_82534 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22168)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22168)), 1310720, "build\\compiler.vel", 22168), vl_nd[vl_ix_82534]), vela_add_range((vl_depth), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22168)));
-        int64_t vl_ix_82546;
-        if (((vela_bounds_check((vl_ix_82546 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22169)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22169)), 1310720, "build\\compiler.vel", 22169), vl_nd[vl_ix_82546]) >= 0LL)) {
-            (void)(vl_d_indent(vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22170)));
+        int64_t vl_ix_82748;
+        (void)(vl_d_pattern(vl_src, vl_nd, (vela_bounds_check((vl_ix_82748 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22221)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22221)), 1310720, "build\\compiler.vel", 22221), vl_nd[vl_ix_82748]), vela_add_range((vl_depth), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22221)));
+        int64_t vl_ix_82760;
+        if (((vela_bounds_check((vl_ix_82760 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22222)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22222)), 1310720, "build\\compiler.vel", 22222), vl_nd[vl_ix_82760]) >= 0LL)) {
+            (void)(vl_d_indent(vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22223)));
             (void)((vela_emit_str(vela_str_lit("guard", 5))));
             (void)((vela_emit_nl()));
-            int64_t vl_ix_82573;
-            (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_82573 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22173)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22173)), 1310720, "build\\compiler.vel", 22173), vl_nd[vl_ix_82573]), vela_add_range((vl_depth), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22173)));
+            int64_t vl_ix_82787;
+            (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_82787 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22226)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22226)), 1310720, "build\\compiler.vel", 22226), vl_nd[vl_ix_82787]), vela_add_range((vl_depth), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22226)));
         }
-        int64_t vl_ix_82591;
-        (void)(vl_d_body(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_82591 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22175)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22175)), 1310720, "build\\compiler.vel", 22175), vl_nd[vl_ix_82591]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22175)));
+        int64_t vl_ix_82805;
+        (void)(vl_d_body(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_82805 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22228)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22228)), 1310720, "build\\compiler.vel", 22228), vl_nd[vl_ix_82805]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22228)));
         return;
     }
     if ((vl_k == 40LL)) {
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("import ", 7))));
-        int64_t vl_ix_82618;
-        int64_t vl_ix_82625;
-        (void)(vl_d_raw(vl_src, (vela_bounds_check((vl_ix_82618 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22185)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22185)), 1310720, "build\\compiler.vel", 22185), vl_nd[vl_ix_82618]), (vela_bounds_check((vl_ix_82625 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22185)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22185)), 1310720, "build\\compiler.vel", 22185), vl_nd[vl_ix_82625])));
-        int64_t vl_ix_82634;
-        if (((vela_bounds_check((vl_ix_82634 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22186)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22186)), 1310720, "build\\compiler.vel", 22186), vl_nd[vl_ix_82634]) > 0LL)) {
+        int64_t vl_ix_82832;
+        int64_t vl_ix_82839;
+        (void)(vl_d_raw(vl_src, (vela_bounds_check((vl_ix_82832 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22238)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22238)), 1310720, "build\\compiler.vel", 22238), vl_nd[vl_ix_82832]), (vela_bounds_check((vl_ix_82839 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22238)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22238)), 1310720, "build\\compiler.vel", 22238), vl_nd[vl_ix_82839])));
+        int64_t vl_ix_82848;
+        if (((vela_bounds_check((vl_ix_82848 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22239)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22239)), 1310720, "build\\compiler.vel", 22239), vl_nd[vl_ix_82848]) > 0LL)) {
             (void)((vela_emit_str(vela_str_lit(" as ", 4))));
-            int64_t vl_ix_82649;
-            int64_t vl_ix_82656;
-            (void)(vl_d_raw(vl_src, (vela_bounds_check((vl_ix_82649 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22188)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22188)), 1310720, "build\\compiler.vel", 22188), vl_nd[vl_ix_82649]), (vela_bounds_check((vl_ix_82656 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22188)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22188)), 1310720, "build\\compiler.vel", 22188), vl_nd[vl_ix_82656])));
+            int64_t vl_ix_82863;
+            int64_t vl_ix_82870;
+            (void)(vl_d_raw(vl_src, (vela_bounds_check((vl_ix_82863 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22241)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22241)), 1310720, "build\\compiler.vel", 22241), vl_nd[vl_ix_82863]), (vela_bounds_check((vl_ix_82870 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22241)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22241)), 1310720, "build\\compiler.vel", 22241), vl_nd[vl_ix_82870])));
         }
         (void)((vela_emit_nl()));
         return;
@@ -21541,84 +21602,84 @@ static void vl_d_node(vela_str vl_src, int64_t* vl_nd, int64_t* vl_ty, double* v
     if ((vl_k == 46LL)) {
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("unpack names=", 13))));
-        int64_t vl_ix_82683;
-        (void)((vela_emit_int((vela_bounds_check((vl_ix_82683 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22199)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22199)), 1310720, "build\\compiler.vel", 22199), vl_nd[vl_ix_82683]))));
+        int64_t vl_ix_82897;
+        (void)((vela_emit_int((vela_bounds_check((vl_ix_82897 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22252)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22252)), 1310720, "build\\compiler.vel", 22252), vl_nd[vl_ix_82897]))));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_82695;
-        int64_t vl_t46 = (vela_bounds_check((vl_ix_82695 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22201)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22201)), 1310720, "build\\compiler.vel", 22201), vl_nd[vl_ix_82695]);
+        int64_t vl_ix_82909;
+        int64_t vl_t46 = (vela_bounds_check((vl_ix_82909 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22254)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22254)), 1310720, "build\\compiler.vel", 22254), vl_nd[vl_ix_82909]);
         while ((vl_t46 > 0LL)) {
-            (void)(vl_d_indent(vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22203)));
+            (void)(vl_d_indent(vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22256)));
             (void)((vela_emit_str(vela_str_lit("target ", 7))));
-            int64_t vl_ix_82717;
-            if (((vela_bounds_check((vl_ix_82717 = vela_add_range((vela_mul_range((vl_t46), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22205)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22205)), 1310720, "build\\compiler.vel", 22205), vl_nd[vl_ix_82717]) == 0LL)) {
+            int64_t vl_ix_82931;
+            if (((vela_bounds_check((vl_ix_82931 = vela_add_range((vela_mul_range((vl_t46), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22258)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22258)), 1310720, "build\\compiler.vel", 22258), vl_nd[vl_ix_82931]) == 0LL)) {
                 (void)((vela_emit_str(vela_str_lit("_", 1))));
             } else {
-                int64_t vl_ix_82732;
-                (void)((vela_emit_str((vela_interned((vela_bounds_check((vl_ix_82732 = vela_add_range((vela_mul_range((vl_t46), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22208)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22208)), 1310720, "build\\compiler.vel", 22208), vl_nd[vl_ix_82732]), "build\\compiler.vel", 22208)))));
+                int64_t vl_ix_82946;
+                (void)((vela_emit_str((vela_interned((vela_bounds_check((vl_ix_82946 = vela_add_range((vela_mul_range((vl_t46), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22261)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22261)), 1310720, "build\\compiler.vel", 22261), vl_nd[vl_ix_82946]), "build\\compiler.vel", 22261)))));
             }
             (void)((vela_emit_nl()));
-            int64_t vl_ix_82747;
-            vl_t46 = (vela_bounds_check((vl_ix_82747 = vela_add_range((vela_mul_range((vl_t46), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22211)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22211)), 1310720, "build\\compiler.vel", 22211), vl_nd[vl_ix_82747]);
+            int64_t vl_ix_82961;
+            vl_t46 = (vela_bounds_check((vl_ix_82961 = vela_add_range((vela_mul_range((vl_t46), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22264)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22264)), 1310720, "build\\compiler.vel", 22264), vl_nd[vl_ix_82961]);
         }
-        int64_t vl_ix_82761;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_82761 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22213)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22213)), 1310720, "build\\compiler.vel", 22213), vl_nd[vl_ix_82761]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22213)));
+        int64_t vl_ix_82975;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_82975 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22266)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22266)), 1310720, "build\\compiler.vel", 22266), vl_nd[vl_ix_82975]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22266)));
         return;
     }
     if ((vl_k == 6LL)) {
-        int64_t vl_ix_82778;
-        if ((((vela_bounds_check((vl_ix_82778 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22217)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22217)), 1310720, "build\\compiler.vel", 22217), vl_nd[vl_ix_82778]) & 2LL) != 0LL)) {
+        int64_t vl_ix_82992;
+        if ((((vela_bounds_check((vl_ix_82992 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22270)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22270)), 1310720, "build\\compiler.vel", 22270), vl_nd[vl_ix_82992]) & 2LL) != 0LL)) {
             (void)(vl_d_indent(vl_depth));
             (void)((vela_emit_str(vela_str_lit("decl name=", 10))));
-            int64_t vl_ix_82799;
-            (void)(vl_d_name(vl_nd, (vela_bounds_check((vl_ix_82799 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22220)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22220)), 1310720, "build\\compiler.vel", 22220), vl_nd[vl_ix_82799])));
+            int64_t vl_ix_83013;
+            (void)(vl_d_name(vl_nd, (vela_bounds_check((vl_ix_83013 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22273)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22273)), 1310720, "build\\compiler.vel", 22273), vl_nd[vl_ix_83013])));
             (void)((vela_emit_str(vela_str_lit(" mut=", 5))));
             (void)(vl_d_flag(vl_nd, vl_n, 1LL));
             (void)((vela_emit_str(vela_str_lit(" type=", 6))));
-            int64_t vl_ix_82824;
-            (void)(vl_d_type(vl_ty, (vela_bounds_check((vl_ix_82824 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22224)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22224)), 1310720, "build\\compiler.vel", 22224), vl_nd[vl_ix_82824])));
+            int64_t vl_ix_83038;
+            (void)(vl_d_type(vl_ty, (vela_bounds_check((vl_ix_83038 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22277)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22277)), 1310720, "build\\compiler.vel", 22277), vl_nd[vl_ix_83038])));
             (void)((vela_emit_nl()));
-            int64_t vl_ix_82836;
-            int64_t vl_v = (vela_bounds_check((vl_ix_82836 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22226)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22226)), 1310720, "build\\compiler.vel", 22226), vl_nd[vl_ix_82836]);
+            int64_t vl_ix_83050;
+            int64_t vl_v = (vela_bounds_check((vl_ix_83050 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22279)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22279)), 1310720, "build\\compiler.vel", 22279), vl_nd[vl_ix_83050]);
             if ((vl_v >= 0LL)) {
-                (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_v, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22228)));
+                (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_v, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22281)));
             }
             return;
         }
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("assign", 6))));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_82878;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_82878 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22235)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22235)), 1310720, "build\\compiler.vel", 22235), vl_nd[vl_ix_82878]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22235)));
-        int64_t vl_ix_82890;
-        int64_t vl_v2 = (vela_bounds_check((vl_ix_82890 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22236)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22236)), 1310720, "build\\compiler.vel", 22236), vl_nd[vl_ix_82890]);
+        int64_t vl_ix_83092;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83092 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22288)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22288)), 1310720, "build\\compiler.vel", 22288), vl_nd[vl_ix_83092]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22288)));
+        int64_t vl_ix_83104;
+        int64_t vl_v2 = (vela_bounds_check((vl_ix_83104 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22289)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22289)), 1310720, "build\\compiler.vel", 22289), vl_nd[vl_ix_83104]);
         if ((vl_v2 >= 0LL)) {
-            (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_v2, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22238)));
+            (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_v2, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22291)));
         }
         return;
     }
     if ((vl_k == 7LL)) {
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("augassign op=", 13))));
-        int64_t vl_ix_82929;
-        (void)((vela_emit_str(vl_op_name((vela_bounds_check((vl_ix_82929 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22245)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22245)), 1310720, "build\\compiler.vel", 22245), vl_nd[vl_ix_82929])))));
+        int64_t vl_ix_83143;
+        (void)((vela_emit_str(vl_op_name((vela_bounds_check((vl_ix_83143 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22298)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22298)), 1310720, "build\\compiler.vel", 22298), vl_nd[vl_ix_83143])))));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_82947;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_82947 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22247)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22247)), 1310720, "build\\compiler.vel", 22247), vl_nd[vl_ix_82947]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22247)));
-        int64_t vl_ix_82964;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_82964 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22248)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22248)), 1310720, "build\\compiler.vel", 22248), vl_nd[vl_ix_82964]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22248)));
+        int64_t vl_ix_83161;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83161 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22300)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22300)), 1310720, "build\\compiler.vel", 22300), vl_nd[vl_ix_83161]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22300)));
+        int64_t vl_ix_83178;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83178 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22301)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22301)), 1310720, "build\\compiler.vel", 22301), vl_nd[vl_ix_83178]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22301)));
         return;
     }
     if ((vl_k == 8LL)) {
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("expr", 4))));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_82997;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_82997 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22255)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22255)), 1310720, "build\\compiler.vel", 22255), vl_nd[vl_ix_82997]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22255)));
+        int64_t vl_ix_83211;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83211 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22308)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22308)), 1310720, "build\\compiler.vel", 22308), vl_nd[vl_ix_83211]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22308)));
         return;
     }
     if ((vl_k == 9LL)) {
-        int64_t vl_ix_83014;
-        int64_t vl_v = (vela_bounds_check((vl_ix_83014 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22259)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22259)), 1310720, "build\\compiler.vel", 22259), vl_nd[vl_ix_83014]);
+        int64_t vl_ix_83228;
+        int64_t vl_v = (vela_bounds_check((vl_ix_83228 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22312)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22312)), 1310720, "build\\compiler.vel", 22312), vl_nd[vl_ix_83228]);
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("return has_value=", 17))));
         if ((vl_v >= 0LL)) {
@@ -21628,7 +21689,7 @@ static void vl_d_node(vela_str vl_src, int64_t* vl_nd, int64_t* vl_ty, double* v
         }
         (void)((vela_emit_nl()));
         if ((vl_v >= 0LL)) {
-            (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_v, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22269)));
+            (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_v, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22322)));
         }
         return;
     }
@@ -21636,22 +21697,22 @@ static void vl_d_node(vela_str vl_src, int64_t* vl_nd, int64_t* vl_ty, double* v
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("if", 2))));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_83082;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83082 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22277)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22277)), 1310720, "build\\compiler.vel", 22277), vl_nd[vl_ix_83082]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22277)));
-        int64_t vl_ix_83099;
-        (void)(vl_d_body(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83099 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22278)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22278)), 1310720, "build\\compiler.vel", 22278), vl_nd[vl_ix_83099]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22278)));
-        int64_t vl_ix_83111;
-        if (((vela_bounds_check((vl_ix_83111 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22279)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22279)), 1310720, "build\\compiler.vel", 22279), vl_nd[vl_ix_83111]) > 0LL)) {
-            (void)(vl_d_indent(vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22280)));
+        int64_t vl_ix_83296;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83296 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22330)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22330)), 1310720, "build\\compiler.vel", 22330), vl_nd[vl_ix_83296]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22330)));
+        int64_t vl_ix_83313;
+        (void)(vl_d_body(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83313 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22331)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22331)), 1310720, "build\\compiler.vel", 22331), vl_nd[vl_ix_83313]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22331)));
+        int64_t vl_ix_83325;
+        if (((vela_bounds_check((vl_ix_83325 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22332)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22332)), 1310720, "build\\compiler.vel", 22332), vl_nd[vl_ix_83325]) > 0LL)) {
+            (void)(vl_d_indent(vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22333)));
             (void)((vela_emit_str(vela_str_lit("else", 4))));
             (void)((vela_emit_nl()));
-            int64_t vl_ix_83133;
-            int64_t vl_e = (vela_bounds_check((vl_ix_83133 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22283)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22283)), 1310720, "build\\compiler.vel", 22283), vl_nd[vl_ix_83133]);
-            int64_t vl_ix_83140;
-            if (((vela_bounds_check((vl_ix_83140 = vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22284)), 1310720, "build\\compiler.vel", 22284), vl_nd[vl_ix_83140]) == 10LL)) {
-                (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_e, vela_add_range((vl_depth), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22285)));
+            int64_t vl_ix_83347;
+            int64_t vl_e = (vela_bounds_check((vl_ix_83347 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22336)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22336)), 1310720, "build\\compiler.vel", 22336), vl_nd[vl_ix_83347]);
+            int64_t vl_ix_83354;
+            if (((vela_bounds_check((vl_ix_83354 = vela_mul_range((vl_e), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22337)), 1310720, "build\\compiler.vel", 22337), vl_nd[vl_ix_83354]) == 10LL)) {
+                (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_e, vela_add_range((vl_depth), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22338)));
             } else {
-                (void)(vl_d_body(vl_src, vl_nd, vl_ty, vl_flt, vl_e, vela_add_range((vl_depth), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22287)));
+                (void)(vl_d_body(vl_src, vl_nd, vl_ty, vl_flt, vl_e, vela_add_range((vl_depth), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22340)));
             }
         }
         return;
@@ -21660,10 +21721,10 @@ static void vl_d_node(vela_str vl_src, int64_t* vl_nd, int64_t* vl_ty, double* v
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("while", 5))));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_83194;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83194 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22296)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22296)), 1310720, "build\\compiler.vel", 22296), vl_nd[vl_ix_83194]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22296)));
-        int64_t vl_ix_83211;
-        (void)(vl_d_body(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83211 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22297)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22297)), 1310720, "build\\compiler.vel", 22297), vl_nd[vl_ix_83211]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22297)));
+        int64_t vl_ix_83408;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83408 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22349)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22349)), 1310720, "build\\compiler.vel", 22349), vl_nd[vl_ix_83408]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22349)));
+        int64_t vl_ix_83425;
+        (void)(vl_d_body(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83425 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22350)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22350)), 1310720, "build\\compiler.vel", 22350), vl_nd[vl_ix_83425]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22350)));
         return;
     }
     if ((vl_k == 12LL)) {
@@ -21671,24 +21732,24 @@ static void vl_d_node(vela_str vl_src, int64_t* vl_nd, int64_t* vl_ty, double* v
         (void)((vela_emit_str(vela_str_lit("for var=", 8))));
         (void)(vl_d_name(vl_nd, vl_n));
         (void)((vela_emit_str(vela_str_lit(" has_step=", 10))));
-        int64_t vl_ix_83245;
-        if (((vela_bounds_check((vl_ix_83245 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22305)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22305)), 1310720, "build\\compiler.vel", 22305), vl_nd[vl_ix_83245]) >= 0LL)) {
+        int64_t vl_ix_83459;
+        if (((vela_bounds_check((vl_ix_83459 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22358)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22358)), 1310720, "build\\compiler.vel", 22358), vl_nd[vl_ix_83459]) >= 0LL)) {
             (void)((vela_emit_int(1LL)));
         } else {
             (void)((vela_emit_int(0LL)));
         }
         (void)((vela_emit_nl()));
-        int64_t vl_ix_83271;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83271 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22311)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22311)), 1310720, "build\\compiler.vel", 22311), vl_nd[vl_ix_83271]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22311)));
-        int64_t vl_ix_83288;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83288 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22312)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22312)), 1310720, "build\\compiler.vel", 22312), vl_nd[vl_ix_83288]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22312)));
-        int64_t vl_ix_83300;
-        int64_t vl_st = (vela_bounds_check((vl_ix_83300 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22313)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22313)), 1310720, "build\\compiler.vel", 22313), vl_nd[vl_ix_83300]);
+        int64_t vl_ix_83485;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83485 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22364)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22364)), 1310720, "build\\compiler.vel", 22364), vl_nd[vl_ix_83485]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22364)));
+        int64_t vl_ix_83502;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83502 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22365)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22365)), 1310720, "build\\compiler.vel", 22365), vl_nd[vl_ix_83502]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22365)));
+        int64_t vl_ix_83514;
+        int64_t vl_st = (vela_bounds_check((vl_ix_83514 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22366)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22366)), 1310720, "build\\compiler.vel", 22366), vl_nd[vl_ix_83514]);
         if ((vl_st >= 0LL)) {
-            (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_st, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22315)));
+            (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_st, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22368)));
         }
-        int64_t vl_ix_83329;
-        (void)(vl_d_body(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83329 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22317)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22317)), 1310720, "build\\compiler.vel", 22317), vl_nd[vl_ix_83329]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22317)));
+        int64_t vl_ix_83543;
+        (void)(vl_d_body(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83543 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22370)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22370)), 1310720, "build\\compiler.vel", 22370), vl_nd[vl_ix_83543]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22370)));
         return;
     }
     if ((vl_k == 13LL)) {
@@ -21712,24 +21773,24 @@ static void vl_d_node(vela_str vl_src, int64_t* vl_nd, int64_t* vl_ty, double* v
     if ((vl_k == 20LL)) {
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("int ", 4))));
-        int64_t vl_ix_83403;
-        (void)((vela_emit_int((vela_bounds_check((vl_ix_83403 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22341)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22341)), 1310720, "build\\compiler.vel", 22341), vl_nd[vl_ix_83403]))));
+        int64_t vl_ix_83617;
+        (void)((vela_emit_int((vela_bounds_check((vl_ix_83617 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22394)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22394)), 1310720, "build\\compiler.vel", 22394), vl_nd[vl_ix_83617]))));
         (void)((vela_emit_nl()));
         return;
     }
     if ((vl_k == 21LL)) {
-        int64_t vl_ix_83420;
-        int64_t vl_off = (vela_bounds_check((vl_ix_83420 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22346)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22346)), 1310720, "build\\compiler.vel", 22346), vl_nd[vl_ix_83420]);
-        int64_t vl_ix_83429;
-        int64_t vl_ln = (vela_bounds_check((vl_ix_83429 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22347)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22347)), 1310720, "build\\compiler.vel", 22347), vl_nd[vl_ix_83429]);
+        int64_t vl_ix_83634;
+        int64_t vl_off = (vela_bounds_check((vl_ix_83634 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22399)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22399)), 1310720, "build\\compiler.vel", 22399), vl_nd[vl_ix_83634]);
+        int64_t vl_ix_83643;
+        int64_t vl_ln = (vela_bounds_check((vl_ix_83643 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22400)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22400)), 1310720, "build\\compiler.vel", 22400), vl_nd[vl_ix_83643]);
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("float ", 6))));
         if ((vl_ln > 0LL)) {
-            (void)((vela_emit_str((vela_substr(vl_src, vl_off, vela_add_range((vl_off), (vl_ln), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22353))))));
+            (void)((vela_emit_str((vela_substr(vl_src, vl_off, vela_add_range((vl_off), (vl_ln), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22406))))));
         } else {
-            int64_t vl_ix_83462;
-            int64_t vl_ix_83461;
-            (void)((vela_emit_float((vela_bounds_check((vl_ix_83462 = (vela_bounds_check((vl_ix_83461 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22355)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22355)), 1310720, "build\\compiler.vel", 22355), vl_nd[vl_ix_83461])), 262144, "build\\compiler.vel", 22355), vl_flt[vl_ix_83462]))));
+            int64_t vl_ix_83676;
+            int64_t vl_ix_83675;
+            (void)((vela_emit_float((vela_bounds_check((vl_ix_83676 = (vela_bounds_check((vl_ix_83675 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22408)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22408)), 1310720, "build\\compiler.vel", 22408), vl_nd[vl_ix_83675])), 262144, "build\\compiler.vel", 22408), vl_flt[vl_ix_83676]))));
         }
         (void)((vela_emit_nl()));
         return;
@@ -21737,10 +21798,10 @@ static void vl_d_node(vela_str vl_src, int64_t* vl_nd, int64_t* vl_ty, double* v
     if ((vl_k == 22LL)) {
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("str \"", 5))));
-        int64_t vl_ix_83490;
-        int64_t vl_ix_83497;
-        int64_t vl_ix_83504;
-        (void)(vl_d_str(vl_src, (vela_bounds_check((vl_ix_83490 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22363)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22363)), 1310720, "build\\compiler.vel", 22363), vl_nd[vl_ix_83490]), (vela_bounds_check((vl_ix_83497 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22363)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22363)), 1310720, "build\\compiler.vel", 22363), vl_nd[vl_ix_83497]), (vela_bounds_check((vl_ix_83504 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22363)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22363)), 1310720, "build\\compiler.vel", 22363), vl_nd[vl_ix_83504])));
+        int64_t vl_ix_83704;
+        int64_t vl_ix_83711;
+        int64_t vl_ix_83718;
+        (void)(vl_d_str(vl_src, (vela_bounds_check((vl_ix_83704 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22416)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22416)), 1310720, "build\\compiler.vel", 22416), vl_nd[vl_ix_83704]), (vela_bounds_check((vl_ix_83711 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22416)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22416)), 1310720, "build\\compiler.vel", 22416), vl_nd[vl_ix_83711]), (vela_bounds_check((vl_ix_83718 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22416)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22416)), 1310720, "build\\compiler.vel", 22416), vl_nd[vl_ix_83718])));
         (void)((vela_emit_str(vela_str_lit("\"", 1))));
         (void)((vela_emit_nl()));
         return;
@@ -21748,8 +21809,8 @@ static void vl_d_node(vela_str vl_src, int64_t* vl_nd, int64_t* vl_ty, double* v
     if ((vl_k == 23LL)) {
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("bool ", 5))));
-        int64_t vl_ix_83534;
-        (void)((vela_emit_int((vela_bounds_check((vl_ix_83534 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22371)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22371)), 1310720, "build\\compiler.vel", 22371), vl_nd[vl_ix_83534]))));
+        int64_t vl_ix_83748;
+        (void)((vela_emit_int((vela_bounds_check((vl_ix_83748 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22424)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22424)), 1310720, "build\\compiler.vel", 22424), vl_nd[vl_ix_83748]))));
         (void)((vela_emit_nl()));
         return;
     }
@@ -21770,95 +21831,95 @@ static void vl_d_node(vela_str vl_src, int64_t* vl_nd, int64_t* vl_ty, double* v
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("call", 4))));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_83604;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83604 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22392)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22392)), 1310720, "build\\compiler.vel", 22392), vl_nd[vl_ix_83604]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22392)));
-        int64_t vl_ix_83621;
-        (void)(vl_d_chain(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83621 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22393)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22393)), 1310720, "build\\compiler.vel", 22393), vl_nd[vl_ix_83621]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22393)));
+        int64_t vl_ix_83818;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83818 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22445)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22445)), 1310720, "build\\compiler.vel", 22445), vl_nd[vl_ix_83818]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22445)));
+        int64_t vl_ix_83835;
+        (void)(vl_d_chain(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83835 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22446)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22446)), 1310720, "build\\compiler.vel", 22446), vl_nd[vl_ix_83835]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22446)));
         return;
     }
     if ((vl_k == 27LL)) {
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("binop op=", 9))));
-        int64_t vl_ix_83648;
-        (void)((vela_emit_str(vl_op_name((vela_bounds_check((vl_ix_83648 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22399)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22399)), 1310720, "build\\compiler.vel", 22399), vl_nd[vl_ix_83648])))));
+        int64_t vl_ix_83862;
+        (void)((vela_emit_str(vl_op_name((vela_bounds_check((vl_ix_83862 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22452)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22452)), 1310720, "build\\compiler.vel", 22452), vl_nd[vl_ix_83862])))));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_83666;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83666 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22401)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22401)), 1310720, "build\\compiler.vel", 22401), vl_nd[vl_ix_83666]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22401)));
-        int64_t vl_ix_83683;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83683 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22402)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22402)), 1310720, "build\\compiler.vel", 22402), vl_nd[vl_ix_83683]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22402)));
+        int64_t vl_ix_83880;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83880 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22454)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22454)), 1310720, "build\\compiler.vel", 22454), vl_nd[vl_ix_83880]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22454)));
+        int64_t vl_ix_83897;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83897 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22455)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22455)), 1310720, "build\\compiler.vel", 22455), vl_nd[vl_ix_83897]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22455)));
         return;
     }
     if ((vl_k == 28LL)) {
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("unary op=", 9))));
-        int64_t vl_ix_83710;
-        (void)((vela_emit_str(vl_op_name((vela_bounds_check((vl_ix_83710 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22408)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22408)), 1310720, "build\\compiler.vel", 22408), vl_nd[vl_ix_83710])))));
+        int64_t vl_ix_83924;
+        (void)((vela_emit_str(vl_op_name((vela_bounds_check((vl_ix_83924 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22461)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22461)), 1310720, "build\\compiler.vel", 22461), vl_nd[vl_ix_83924])))));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_83728;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83728 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22410)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22410)), 1310720, "build\\compiler.vel", 22410), vl_nd[vl_ix_83728]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22410)));
+        int64_t vl_ix_83942;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83942 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22463)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22463)), 1310720, "build\\compiler.vel", 22463), vl_nd[vl_ix_83942]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22463)));
         return;
     }
     if ((vl_k == 29LL)) {
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("boolop op=", 10))));
-        int64_t vl_ix_83753;
-        if (((vela_bounds_check((vl_ix_83753 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22416)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22416)), 1310720, "build\\compiler.vel", 22416), vl_nd[vl_ix_83753]) == 13LL)) {
+        int64_t vl_ix_83967;
+        if (((vela_bounds_check((vl_ix_83967 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22469)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22469)), 1310720, "build\\compiler.vel", 22469), vl_nd[vl_ix_83967]) == 13LL)) {
             (void)((vela_emit_str(vela_str_lit("and", 3))));
         } else {
             (void)((vela_emit_str(vela_str_lit("or", 2))));
         }
         (void)((vela_emit_nl()));
-        int64_t vl_ix_83779;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83779 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22422)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22422)), 1310720, "build\\compiler.vel", 22422), vl_nd[vl_ix_83779]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22422)));
-        int64_t vl_ix_83796;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83796 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22423)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22423)), 1310720, "build\\compiler.vel", 22423), vl_nd[vl_ix_83796]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22423)));
+        int64_t vl_ix_83993;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83993 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22475)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22475)), 1310720, "build\\compiler.vel", 22475), vl_nd[vl_ix_83993]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22475)));
+        int64_t vl_ix_84010;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_84010 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22476)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22476)), 1310720, "build\\compiler.vel", 22476), vl_nd[vl_ix_84010]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22476)));
         return;
     }
     if ((vl_k == 30LL)) {
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("cmp op=", 7))));
-        int64_t vl_ix_83823;
-        (void)((vela_emit_str(vl_op_name((vela_bounds_check((vl_ix_83823 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22429)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22429)), 1310720, "build\\compiler.vel", 22429), vl_nd[vl_ix_83823])))));
+        int64_t vl_ix_84037;
+        (void)((vela_emit_str(vl_op_name((vela_bounds_check((vl_ix_84037 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22482)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22482)), 1310720, "build\\compiler.vel", 22482), vl_nd[vl_ix_84037])))));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_83841;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83841 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22431)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22431)), 1310720, "build\\compiler.vel", 22431), vl_nd[vl_ix_83841]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22431)));
-        int64_t vl_ix_83858;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83858 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22432)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22432)), 1310720, "build\\compiler.vel", 22432), vl_nd[vl_ix_83858]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22432)));
+        int64_t vl_ix_84055;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_84055 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22484)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22484)), 1310720, "build\\compiler.vel", 22484), vl_nd[vl_ix_84055]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22484)));
+        int64_t vl_ix_84072;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_84072 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22485)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22485)), 1310720, "build\\compiler.vel", 22485), vl_nd[vl_ix_84072]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22485)));
         return;
     }
     if ((vl_k == 31LL)) {
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("index", 5))));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_83891;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83891 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22439)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22439)), 1310720, "build\\compiler.vel", 22439), vl_nd[vl_ix_83891]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22439)));
-        int64_t vl_ix_83908;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83908 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22440)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22440)), 1310720, "build\\compiler.vel", 22440), vl_nd[vl_ix_83908]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22440)));
+        int64_t vl_ix_84105;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_84105 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22492)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22492)), 1310720, "build\\compiler.vel", 22492), vl_nd[vl_ix_84105]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22492)));
+        int64_t vl_ix_84122;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_84122 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22493)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22493)), 1310720, "build\\compiler.vel", 22493), vl_nd[vl_ix_84122]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22493)));
         return;
     }
     if ((vl_k == 32LL)) {
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("attr name=", 10))));
-        int64_t vl_ix_83935;
-        (void)((vela_emit_str((vela_interned((vela_bounds_check((vl_ix_83935 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22446)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22446)), 1310720, "build\\compiler.vel", 22446), vl_nd[vl_ix_83935]), "build\\compiler.vel", 22446)))));
+        int64_t vl_ix_84149;
+        (void)((vela_emit_str((vela_interned((vela_bounds_check((vl_ix_84149 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22499)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22499)), 1310720, "build\\compiler.vel", 22499), vl_nd[vl_ix_84149]), "build\\compiler.vel", 22499)))));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_83953;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83953 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22448)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22448)), 1310720, "build\\compiler.vel", 22448), vl_nd[vl_ix_83953]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22448)));
+        int64_t vl_ix_84167;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_84167 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22501)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22501)), 1310720, "build\\compiler.vel", 22501), vl_nd[vl_ix_84167]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22501)));
         return;
     }
     if ((vl_k == 33LL)) {
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("list", 4))));
         (void)((vela_emit_nl()));
-        int64_t vl_ix_83986;
-        (void)(vl_d_chain(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_83986 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22455)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22455)), 1310720, "build\\compiler.vel", 22455), vl_nd[vl_ix_83986]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22455)));
+        int64_t vl_ix_84200;
+        (void)(vl_d_chain(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_84200 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22508)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22508)), 1310720, "build\\compiler.vel", 22508), vl_nd[vl_ix_84200]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22508)));
         return;
     }
     if ((vl_k == 34LL)) {
-        int64_t vl_ix_84003;
-        int64_t vl_lo = (vela_bounds_check((vl_ix_84003 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22459)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22459)), 1310720, "build\\compiler.vel", 22459), vl_nd[vl_ix_84003]);
-        int64_t vl_ix_84012;
-        int64_t vl_hi = (vela_bounds_check((vl_ix_84012 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22460)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22460)), 1310720, "build\\compiler.vel", 22460), vl_nd[vl_ix_84012]);
+        int64_t vl_ix_84217;
+        int64_t vl_lo = (vela_bounds_check((vl_ix_84217 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22512)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22512)), 1310720, "build\\compiler.vel", 22512), vl_nd[vl_ix_84217]);
+        int64_t vl_ix_84226;
+        int64_t vl_hi = (vela_bounds_check((vl_ix_84226 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22513)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22513)), 1310720, "build\\compiler.vel", 22513), vl_nd[vl_ix_84226]);
         (void)(vl_d_indent(vl_depth));
         (void)((vela_emit_str(vela_str_lit("slice has_lower=", 16))));
         if ((vl_lo >= 0LL)) {
@@ -21873,13 +21934,13 @@ static void vl_d_node(vela_str vl_src, int64_t* vl_nd, int64_t* vl_ty, double* v
             (void)((vela_emit_int(0LL)));
         }
         (void)((vela_emit_nl()));
-        int64_t vl_ix_84065;
-        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_84065 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22475)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22475)), 1310720, "build\\compiler.vel", 22475), vl_nd[vl_ix_84065]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22475)));
+        int64_t vl_ix_84279;
+        (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_84279 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22528)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22528)), 1310720, "build\\compiler.vel", 22528), vl_nd[vl_ix_84279]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22528)));
         if ((vl_lo >= 0LL)) {
-            (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_lo, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22477)));
+            (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_lo, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22530)));
         }
         if ((vl_hi >= 0LL)) {
-            (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_hi, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22480)));
+            (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, vl_hi, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22533)));
         }
         return;
     }
@@ -21892,21 +21953,21 @@ static void vl_d_node(vela_str vl_src, int64_t* vl_nd, int64_t* vl_ty, double* v
             (void)((vela_emit_str(vela_str_lit(" block", 6))));
         }
         (void)((vela_emit_nl()));
-        int64_t vl_ix_84136;
-        int64_t vl_pp = (vela_bounds_check((vl_ix_84136 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22493)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22493)), 1310720, "build\\compiler.vel", 22493), vl_nd[vl_ix_84136]);
+        int64_t vl_ix_84350;
+        int64_t vl_pp = (vela_bounds_check((vl_ix_84350 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22546)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22546)), 1310720, "build\\compiler.vel", 22546), vl_nd[vl_ix_84350]);
         while ((vl_pp > 0LL)) {
-            (void)(vl_d_indent(vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22495)));
+            (void)(vl_d_indent(vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22548)));
             (void)((vela_emit_str(vela_str_lit("param ", 6))));
             (void)(vl_d_name(vl_nd, vl_pp));
             (void)((vela_emit_nl()));
             vl_pp = vl_nd_nx(vl_nd, vl_pp);
         }
         if (vl_lam_is_expr(vl_nd, vl_n)) {
-            int64_t vl_ix_84182;
-            (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_84182 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22502)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22502)), 1310720, "build\\compiler.vel", 22502), vl_nd[vl_ix_84182]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22502)));
+            int64_t vl_ix_84396;
+            (void)(vl_d_node(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_84396 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22555)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22555)), 1310720, "build\\compiler.vel", 22555), vl_nd[vl_ix_84396]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22555)));
         } else {
-            int64_t vl_ix_84199;
-            (void)(vl_d_chain(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_84199 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22504)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22504)), 1310720, "build\\compiler.vel", 22504), vl_nd[vl_ix_84199]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22504)));
+            int64_t vl_ix_84413;
+            (void)(vl_d_chain(vl_src, vl_nd, vl_ty, vl_flt, (vela_bounds_check((vl_ix_84413 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22557)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22557)), 1310720, "build\\compiler.vel", 22557), vl_nd[vl_ix_84413]), vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22557)));
         }
         return;
     }
@@ -21943,7 +22004,7 @@ static void vl_dump_tokens(int64_t* vl_tk, struct vl_Ctx vl_cx) {
         (void)((vela_emit_str(vela_str_lit(" ", 1))));
         (void)((vela_emit_int(vl_tk_len(vl_tk, vl_i))));
         (void)((vela_emit_nl()));
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 22560);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 22613);
     }
 }
 }
@@ -21981,12 +22042,12 @@ static void vl_dump_nodes(int64_t* vl_nd, int64_t vl_n) {
         int64_t vl_k = 0LL;
         while ((vl_k < 10LL)) {
             (void)((vela_emit_str(vela_str_lit(" ", 1))));
-            int64_t vl_ix_84422;
-            (void)((vela_emit_int((vela_bounds_check((vl_ix_84422 = vela_add_range((vela_mul_range((vl_i), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22597)), (vl_k), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22597)), 1310720, "build\\compiler.vel", 22597), vl_nd[vl_ix_84422]))));
-            vl_k = vela_add_range(vl_k, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 22598);
+            int64_t vl_ix_84636;
+            (void)((vela_emit_int((vela_bounds_check((vl_ix_84636 = vela_add_range((vela_mul_range((vl_i), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22650)), (vl_k), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22650)), 1310720, "build\\compiler.vel", 22650), vl_nd[vl_ix_84636]))));
+            vl_k = vela_add_range(vl_k, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 22651);
         }
         (void)((vela_emit_nl()));
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 22601);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 22654);
     }
 }
 }
@@ -22004,13 +22065,13 @@ static int64_t vl_find_in(vela_str vl_s, vela_str vl_needle) {
         return 0LL;
     }
     int64_t vl_i = 0LL;
-    while ((vela_add_range((vl_i), (vl_n), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22632) <= (((int64_t)vl_s.len)))) {
-        if ((vela_str_eq((vela_substr(vl_s, vl_i, vela_add_range((vl_i), (vl_n), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22633))), vl_needle))) {
+    while ((vela_add_range((vl_i), (vl_n), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22685) <= (((int64_t)vl_s.len)))) {
+        if ((vela_str_eq((vela_substr(vl_s, vl_i, vela_add_range((vl_i), (vl_n), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22686))), vl_needle))) {
             return vl_i;
         }
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 22636);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 22689);
     }
-    return vela_sub_range((0LL), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22638);
+    return vela_sub_range((0LL), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22691);
 }
 }
 
@@ -22018,8 +22079,8 @@ static vela_str vl_strip_vel(vela_str vl_path) {
 {
     int64_t vl_n = (((int64_t)vl_path.len));
     if ((vl_n > 4LL)) {
-        if ((vela_str_eq((vela_substr(vl_path, vela_sub_range((vl_n), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22647), vl_n)), vela_str_lit(".vel", 4)))) {
-            return (vela_substr(vl_path, 0LL, vela_sub_range((vl_n), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22648)));
+        if ((vela_str_eq((vela_substr(vl_path, vela_sub_range((vl_n), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22700), vl_n)), vela_str_lit(".vel", 4)))) {
+            return (vela_substr(vl_path, 0LL, vela_sub_range((vl_n), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22701)));
         }
     }
     return vl_path;
@@ -22039,16 +22100,16 @@ static int64_t vl_last_sep(vela_str vl_s) {
 {
     int64_t vl_n = (((int64_t)vl_s.len));
     while ((vl_n > 0LL)) {
-        int64_t vl_c = (vela_bytes_at(vl_s, vela_sub_range((vl_n), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22684), "build\\compiler.vel", 22684));
+        int64_t vl_c = (vela_bytes_at(vl_s, vela_sub_range((vl_n), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22737), "build\\compiler.vel", 22737));
         if ((vl_c == 47LL)) {
-            return vela_sub_range((vl_n), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22685);
+            return vela_sub_range((vl_n), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22738);
         }
         if ((vl_c == 92LL)) {
-            return vela_sub_range((vl_n), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22686);
+            return vela_sub_range((vl_n), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22739);
         }
-        vl_n = vela_sub_range(vl_n, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 22687);
+        vl_n = vela_sub_range(vl_n, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 22740);
     }
-    return vela_sub_range((0LL), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22689);
+    return vela_sub_range((0LL), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22742);
 }
 }
 
@@ -22068,12 +22129,12 @@ static vela_str vl_rstrip_sep(vela_str vl_s) {
     if ((vl_n == 0LL)) {
         return vl_s;
     }
-    int64_t vl_c = (vela_bytes_at(vl_s, vela_sub_range((vl_n), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22708), "build\\compiler.vel", 22708));
+    int64_t vl_c = (vela_bytes_at(vl_s, vela_sub_range((vl_n), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22761), "build\\compiler.vel", 22761));
     if ((vl_c == 47LL)) {
-        return (vela_substr(vl_s, 0LL, vela_sub_range((vl_n), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22710)));
+        return (vela_substr(vl_s, 0LL, vela_sub_range((vl_n), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22763)));
     }
     if ((vl_c == 92LL)) {
-        return (vela_substr(vl_s, 0LL, vela_sub_range((vl_n), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22713)));
+        return (vela_substr(vl_s, 0LL, vela_sub_range((vl_n), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22766)));
     }
     return vl_s;
 }
@@ -22089,14 +22150,14 @@ static vela_str vl_sep_of(vela_str vl_s) {
 {
     int64_t vl_n = (((int64_t)vl_s.len));
     while ((vl_n > 0LL)) {
-        int64_t vl_c = (vela_bytes_at(vl_s, vela_sub_range((vl_n), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22728), "build\\compiler.vel", 22728));
+        int64_t vl_c = (vela_bytes_at(vl_s, vela_sub_range((vl_n), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22781), "build\\compiler.vel", 22781));
         if ((vl_c == 47LL)) {
             return vela_str_lit("/", 1);
         }
         if ((vl_c == 92LL)) {
             return vela_str_lit("\\", 1);
         }
-        vl_n = vela_sub_range(vl_n, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 22731);
+        vl_n = vela_sub_range(vl_n, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 22784);
     }
     return vela_str_lit("/", 1);
 }
@@ -22110,7 +22171,7 @@ static vela_str vl_parent_of(vela_str vl_dir) {
         return vela_str_lit(".", 1);
     }
     if ((vl_n == 1LL)) {
-        if (((vela_bytes_at(vl_d, 0LL, "build\\compiler.vel", 22749)) == 47LL)) {
+        if (((vela_bytes_at(vl_d, 0LL, "build\\compiler.vel", 22802)) == 47LL)) {
             return vela_str_lit("/", 1);
         }
         return vl_d;
@@ -22126,7 +22187,7 @@ static vela_str vl_parent_of(vela_str vl_dir) {
         return (vela_substr(vl_d, 0LL, 1LL));
     }
     if ((vl_at == 2LL)) {
-        if (((vela_bytes_at(vl_d, 1LL, "build\\compiler.vel", 22765)) == 58LL)) {
+        if (((vela_bytes_at(vl_d, 1LL, "build\\compiler.vel", 22818)) == 58LL)) {
             if ((vela_str_eq((vela_substr(vl_d, 1LL, 2LL)), vela_str_lit(":\\", 2)))) {
                 return (vela_substr(vl_d, 0LL, 3LL));
             }
@@ -22147,7 +22208,7 @@ static vela_str vl_join_with(vela_str vl_a, vela_str vl_b) {
 
 static vela_str vl_exe_dir(void) {
 {
-    vela_str vl_me = (vela_arg(0LL, "build\\compiler.vel", 22789));
+    vela_str vl_me = (vela_arg(0LL, "build\\compiler.vel", 22842));
     if (((((int64_t)vl_me.len)) == 0LL)) {
         return vela_str_lit(".", 1);
     }
@@ -22179,15 +22240,15 @@ static int64_t vl_find_function(int64_t* vl_nd, int64_t* vl_mem, struct vl_VM vl
     int64_t vl_f = 0LL;
     while ((vl_f < vl_vm.f_nfn)) {
         int64_t vl_d = vl_ft_get(vl_mem, vl_f, vl_FT_DEF());
-        int64_t vl_ix_84917;
-        if (((vela_bounds_check((vl_ix_84917 = vela_add_range((vela_mul_range((vl_d), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22825)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22825)), 1310720, "build\\compiler.vel", 22825), vl_nd[vl_ix_84917]) == vl_h)) {
+        int64_t vl_ix_85131;
+        if (((vela_bounds_check((vl_ix_85131 = vela_add_range((vela_mul_range((vl_d), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22878)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22878)), 1310720, "build\\compiler.vel", 22878), vl_nd[vl_ix_85131]) == vl_h)) {
             if ((vl_ft_get(vl_mem, vl_f, vl_FT_OWNER()) < 0LL)) {
                 return vl_f;
             }
         }
-        vl_f = vela_add_range(vl_f, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 22830);
+        vl_f = vela_add_range(vl_f, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 22883);
     }
-    return vela_neg_int(1LL, "build\\compiler.vel", 22832);
+    return vela_neg_int(1LL, "build\\compiler.vel", 22885);
 }
 }
 
@@ -22230,13 +22291,13 @@ static vela_str vl_flat_name(vela_str vl_path) {
     vela_str vl_out = vela_str_lit("", 0);
     int64_t vl_i = 0LL;
     while ((vl_i < (((int64_t)vl_path.len)))) {
-        int64_t vl_c = (vela_bytes_at(vl_path, vl_i, "build\\compiler.vel", 22889));
+        int64_t vl_c = (vela_bytes_at(vl_path, vl_i, "build\\compiler.vel", 22942));
         if ((((vl_c == 92LL) || (vl_c == 47LL)) || (vl_c == 58LL))) {
             vl_out = (vela_concat((vl_out), (vela_str_lit("_", 1))));
         } else {
-            vl_out = (vela_concat((vl_out), ((vela_substr(vl_path, vl_i, vela_add_range((vl_i), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22893))))));
+            vl_out = (vela_concat((vl_out), ((vela_substr(vl_path, vl_i, vela_add_range((vl_i), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 22946))))));
         }
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 22895);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 22948);
     }
     return vl_out;
 }
@@ -22298,7 +22359,7 @@ static vela_str vl_find_lld(void) {
             return vl_c3;
         }
         vl_base = vl_join(vl_base, vela_str_lit("..", 2));
-        vl_up = vela_add_range(vl_up, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 22971);
+        vl_up = vela_add_range(vl_up, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23024);
     }
     return vela_str_lit("", 0);
 }
@@ -22358,7 +22419,7 @@ static vela_str vl_find_llvm_rt(vela_str vl_rt) {
             }
         }
         vl_base = vl_join(vl_base, vela_str_lit("..", 2));
-        vl_up = vela_add_range(vl_up, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23034);
+        vl_up = vela_add_range(vl_up, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23087);
     }
     return vela_str_lit("", 0);
 }
@@ -22474,72 +22535,72 @@ static void vl_load_fail(vela_str vl_path, int64_t vl_line, vela_str vl_msg) {
 
 static int64_t vl_src_count(int64_t* vl_mem) {
 {
-    int64_t vl_ix_85995;
-    return (vela_bounds_check((vl_ix_85995 = vl_MEM_SRCS()), 3741696, "build\\compiler.vel", 23220), vl_mem[vl_ix_85995]);
+    int64_t vl_ix_86209;
+    return (vela_bounds_check((vl_ix_86209 = vl_MEM_SRCS()), 3741696, "build\\compiler.vel", 23273), vl_mem[vl_ix_86209]);
 }
 }
 
 static vela_str vl_src_path(int64_t* vl_mem, int64_t vl_i) {
 {
-    int64_t vl_ix_86010;
-    return (vela_interned((vela_bounds_check((vl_ix_86010 = vela_add_range((vela_add_range((vl_MEM_SRCS()), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23224)), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23224)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23224)), 3741696, "build\\compiler.vel", 23224), vl_mem[vl_ix_86010]), "build\\compiler.vel", 23224));
+    int64_t vl_ix_86224;
+    return (vela_interned((vela_bounds_check((vl_ix_86224 = vela_add_range((vela_add_range((vl_MEM_SRCS()), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23277)), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23277)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23277)), 3741696, "build\\compiler.vel", 23277), vl_mem[vl_ix_86224]), "build\\compiler.vel", 23277));
 }
 }
 
 static int64_t vl_loaded_before(int64_t* vl_mem, int64_t vl_name) {
 {
     int64_t vl_i = 0LL;
-    int64_t vl_ix_86021;
-    int64_t vl_n = (vela_bounds_check((vl_ix_86021 = vl_MEM_SRCS()), 3741696, "build\\compiler.vel", 23234), vl_mem[vl_ix_86021]);
+    int64_t vl_ix_86235;
+    int64_t vl_n = (vela_bounds_check((vl_ix_86235 = vl_MEM_SRCS()), 3741696, "build\\compiler.vel", 23287), vl_mem[vl_ix_86235]);
     while ((vl_i < vl_n)) {
-        int64_t vl_ix_86036;
-        if (((vela_bounds_check((vl_ix_86036 = vela_add_range((vela_add_range((vl_MEM_SRCS()), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23236)), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23236)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23236)), 3741696, "build\\compiler.vel", 23236), vl_mem[vl_ix_86036]) == vl_name)) {
+        int64_t vl_ix_86250;
+        if (((vela_bounds_check((vl_ix_86250 = vela_add_range((vela_add_range((vl_MEM_SRCS()), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23289)), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23289)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23289)), 3741696, "build\\compiler.vel", 23289), vl_mem[vl_ix_86250]) == vl_name)) {
             return vl_i;
         }
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23239);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23292);
     }
-    return vela_neg_int(1LL, "build\\compiler.vel", 23241);
+    return vela_neg_int(1LL, "build\\compiler.vel", 23294);
 }
 }
 
 static int64_t vl_stack_at(int64_t* vl_mem, int64_t vl_name) {
 {
     int64_t vl_i = 0LL;
-    int64_t vl_ix_86058;
-    int64_t vl_n = (vela_bounds_check((vl_ix_86058 = vl_MEM_LSTK()), 3741696, "build\\compiler.vel", 23246), vl_mem[vl_ix_86058]);
+    int64_t vl_ix_86272;
+    int64_t vl_n = (vela_bounds_check((vl_ix_86272 = vl_MEM_LSTK()), 3741696, "build\\compiler.vel", 23299), vl_mem[vl_ix_86272]);
     while ((vl_i < vl_n)) {
-        int64_t vl_ix_86071;
-        if (((vela_bounds_check((vl_ix_86071 = vela_add_range((vela_add_range((vl_MEM_LSTK()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23248)), (vl_i), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23248)), 3741696, "build\\compiler.vel", 23248), vl_mem[vl_ix_86071]) == vl_name)) {
+        int64_t vl_ix_86285;
+        if (((vela_bounds_check((vl_ix_86285 = vela_add_range((vela_add_range((vl_MEM_LSTK()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23301)), (vl_i), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23301)), 3741696, "build\\compiler.vel", 23301), vl_mem[vl_ix_86285]) == vl_name)) {
             return vl_i;
         }
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23251);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23304);
     }
-    return vela_neg_int(1LL, "build\\compiler.vel", 23253);
+    return vela_neg_int(1LL, "build\\compiler.vel", 23306);
 }
 }
 
 static void vl_stack_push(int64_t* vl_mem, int64_t vl_name) {
 {
-    int64_t vl_ix_86090;
-    int64_t vl_n = (vela_bounds_check((vl_ix_86090 = vl_MEM_LSTK()), 3741696, "build\\compiler.vel", 23257), vl_mem[vl_ix_86090]);
+    int64_t vl_ix_86304;
+    int64_t vl_n = (vela_bounds_check((vl_ix_86304 = vl_MEM_LSTK()), 3741696, "build\\compiler.vel", 23310), vl_mem[vl_ix_86304]);
     if ((vl_n >= vl_LSTK_MAX())) {
         (void)((vela_panic_str(vela_str_lit("vela: compiler: the import chain is too deep", 44))));
     }
-    int64_t vl_ix_86109;
-    vela_bounds_check((vl_ix_86109 = vela_add_range((vela_add_range((vl_MEM_LSTK()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23261)), (vl_n), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23261)), 3741696, "build\\compiler.vel", 23261);
-    vl_mem[vl_ix_86109] = vl_name;
-    int64_t vl_ix_86115;
-    vela_bounds_check((vl_ix_86115 = vl_MEM_LSTK()), 3741696, "build\\compiler.vel", 23262);
-    vl_mem[vl_ix_86115] = vela_add_range((vl_n), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23262);
+    int64_t vl_ix_86323;
+    vela_bounds_check((vl_ix_86323 = vela_add_range((vela_add_range((vl_MEM_LSTK()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23314)), (vl_n), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23314)), 3741696, "build\\compiler.vel", 23314);
+    vl_mem[vl_ix_86323] = vl_name;
+    int64_t vl_ix_86329;
+    vela_bounds_check((vl_ix_86329 = vl_MEM_LSTK()), 3741696, "build\\compiler.vel", 23315);
+    vl_mem[vl_ix_86329] = vela_add_range((vl_n), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23315);
 }
 }
 
 static void vl_stack_pop(int64_t* vl_mem) {
 {
-    int64_t vl_ix_86125;
-    int64_t vl_ix_86129;
-    vela_bounds_check((vl_ix_86125 = vl_MEM_LSTK()), 3741696, "build\\compiler.vel", 23266);
-    vl_mem[vl_ix_86125] = vela_sub_range(((vela_bounds_check((vl_ix_86129 = vl_MEM_LSTK()), 3741696, "build\\compiler.vel", 23266), vl_mem[vl_ix_86129])), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23266);
+    int64_t vl_ix_86339;
+    int64_t vl_ix_86343;
+    vela_bounds_check((vl_ix_86339 = vl_MEM_LSTK()), 3741696, "build\\compiler.vel", 23319);
+    vl_mem[vl_ix_86339] = vela_sub_range(((vela_bounds_check((vl_ix_86343 = vl_MEM_LSTK()), 3741696, "build\\compiler.vel", 23319), vl_mem[vl_ix_86343])), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23319);
 }
 }
 
@@ -22547,34 +22608,34 @@ static vela_str vl_cycle_text(int64_t* vl_mem, int64_t vl_from, int64_t vl_name)
 {
     vela_str vl_s = vela_str_lit("", 0);
     int64_t vl_i = vl_from;
-    int64_t vl_ix_86146;
-    int64_t vl_n = (vela_bounds_check((vl_ix_86146 = vl_MEM_LSTK()), 3741696, "build\\compiler.vel", 23273), vl_mem[vl_ix_86146]);
+    int64_t vl_ix_86360;
+    int64_t vl_n = (vela_bounds_check((vl_ix_86360 = vl_MEM_LSTK()), 3741696, "build\\compiler.vel", 23326), vl_mem[vl_ix_86360]);
     while ((vl_i < vl_n)) {
         if ((vl_i > vl_from)) {
             vl_s = (vela_concat((vl_s), (vela_str_lit(" -> ", 4))));
         }
-        int64_t vl_ix_86178;
-        vl_s = (vela_concat((vl_s), ((vela_interned((vela_bounds_check((vl_ix_86178 = vela_add_range((vela_add_range((vl_MEM_LSTK()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23278)), (vl_i), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23278)), 3741696, "build\\compiler.vel", 23278), vl_mem[vl_ix_86178]), "build\\compiler.vel", 23278)))));
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23279);
+        int64_t vl_ix_86392;
+        vl_s = (vela_concat((vl_s), ((vela_interned((vela_bounds_check((vl_ix_86392 = vela_add_range((vela_add_range((vl_MEM_LSTK()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23331)), (vl_i), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23331)), 3741696, "build\\compiler.vel", 23331), vl_mem[vl_ix_86392]), "build\\compiler.vel", 23331)))));
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23332);
     }
-    return (vela_concat((vela_concat((vl_s), (vela_str_lit(" -> ", 4)))), ((vela_interned(vl_name, "build\\compiler.vel", 23281)))));
+    return (vela_concat((vela_concat((vl_s), (vela_str_lit(" -> ", 4)))), ((vela_interned(vl_name, "build\\compiler.vel", 23334)))));
 }
 }
 
 static int64_t vl_decl_owner(int64_t* vl_mem, int64_t vl_name) {
 {
     int64_t vl_i = 0LL;
-    int64_t vl_ix_86214;
-    int64_t vl_n = (vela_bounds_check((vl_ix_86214 = vl_MEM_LDECL()), 3741696, "build\\compiler.vel", 23286), vl_mem[vl_ix_86214]);
+    int64_t vl_ix_86428;
+    int64_t vl_n = (vela_bounds_check((vl_ix_86428 = vl_MEM_LDECL()), 3741696, "build\\compiler.vel", 23339), vl_mem[vl_ix_86428]);
     while ((vl_i < vl_n)) {
-        int64_t vl_ix_86229;
-        if (((vela_bounds_check((vl_ix_86229 = vela_add_range((vela_add_range((vl_MEM_LDECL()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23288)), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23288)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23288)), 3741696, "build\\compiler.vel", 23288), vl_mem[vl_ix_86229]) == vl_name)) {
-            int64_t vl_ix_86242;
-            return (vela_bounds_check((vl_ix_86242 = vela_add_range((vela_add_range((vl_MEM_LDECL()), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23289)), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23289)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23289)), 3741696, "build\\compiler.vel", 23289), vl_mem[vl_ix_86242]);
+        int64_t vl_ix_86443;
+        if (((vela_bounds_check((vl_ix_86443 = vela_add_range((vela_add_range((vl_MEM_LDECL()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23341)), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23341)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23341)), 3741696, "build\\compiler.vel", 23341), vl_mem[vl_ix_86443]) == vl_name)) {
+            int64_t vl_ix_86456;
+            return (vela_bounds_check((vl_ix_86456 = vela_add_range((vela_add_range((vl_MEM_LDECL()), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23342)), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23342)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23342)), 3741696, "build\\compiler.vel", 23342), vl_mem[vl_ix_86456]);
         }
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23291);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23344);
     }
-    return vela_neg_int(1LL, "build\\compiler.vel", 23293);
+    return vela_neg_int(1LL, "build\\compiler.vel", 23346);
 }
 }
 
@@ -22583,14 +22644,14 @@ static void vl_rename_refs(int64_t* vl_nd, int64_t vl_first, int64_t vl_last, in
     int64_t vl_i = vl_first;
     while ((vl_i < vl_last)) {
         if ((vl_nd_kind(vl_nd, vl_i) == 25LL)) {
-            int64_t vl_ix_86275;
-            if (((vela_bounds_check((vl_ix_86275 = vela_add_range((vela_mul_range((vl_i), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23310)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23310)), 1310720, "build\\compiler.vel", 23310), vl_nd[vl_ix_86275]) == vl_old)) {
-                int64_t vl_ix_86284;
-                vela_bounds_check((vl_ix_86284 = vela_add_range((vela_mul_range((vl_i), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23311)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23311)), 1310720, "build\\compiler.vel", 23311);
-                vl_nd[vl_ix_86284] = vl_fresh;
+            int64_t vl_ix_86489;
+            if (((vela_bounds_check((vl_ix_86489 = vela_add_range((vela_mul_range((vl_i), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23363)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23363)), 1310720, "build\\compiler.vel", 23363), vl_nd[vl_ix_86489]) == vl_old)) {
+                int64_t vl_ix_86498;
+                vela_bounds_check((vl_ix_86498 = vela_add_range((vela_mul_range((vl_i), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23364)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23364)), 1310720, "build\\compiler.vel", 23364);
+                vl_nd[vl_ix_86498] = vl_fresh;
             }
         }
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23314);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23367);
     }
 }
 }
@@ -22600,20 +22661,20 @@ static void vl_rename_params(int64_t* vl_nd, int64_t vl_first, int64_t vl_last, 
     int64_t vl_i = vl_first;
     while ((vl_i < vl_last)) {
         if ((vl_nd_kind(vl_nd, vl_i) == 2LL)) {
-            int64_t vl_ix_86317;
-            int64_t vl_p = (vela_bounds_check((vl_ix_86317 = vela_add_range((vela_mul_range((vl_i), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23323)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23323)), 1310720, "build\\compiler.vel", 23323), vl_nd[vl_ix_86317]);
+            int64_t vl_ix_86531;
+            int64_t vl_p = (vela_bounds_check((vl_ix_86531 = vela_add_range((vela_mul_range((vl_i), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23376)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23376)), 1310720, "build\\compiler.vel", 23376), vl_nd[vl_ix_86531]);
             while ((vl_p > 0LL)) {
-                int64_t vl_ix_86329;
-                if (((vela_bounds_check((vl_ix_86329 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23325)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23325)), 1310720, "build\\compiler.vel", 23325), vl_nd[vl_ix_86329]) == vl_old)) {
-                    int64_t vl_ix_86338;
-                    vela_bounds_check((vl_ix_86338 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23326)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23326)), 1310720, "build\\compiler.vel", 23326);
-                    vl_nd[vl_ix_86338] = vl_fresh;
+                int64_t vl_ix_86543;
+                if (((vela_bounds_check((vl_ix_86543 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23378)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23378)), 1310720, "build\\compiler.vel", 23378), vl_nd[vl_ix_86543]) == vl_old)) {
+                    int64_t vl_ix_86552;
+                    vela_bounds_check((vl_ix_86552 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23379)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23379)), 1310720, "build\\compiler.vel", 23379);
+                    vl_nd[vl_ix_86552] = vl_fresh;
                 }
-                int64_t vl_ix_86349;
-                vl_p = (vela_bounds_check((vl_ix_86349 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23328)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23328)), 1310720, "build\\compiler.vel", 23328), vl_nd[vl_ix_86349]);
+                int64_t vl_ix_86563;
+                vl_p = (vela_bounds_check((vl_ix_86563 = vela_add_range((vela_mul_range((vl_p), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23381)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23381)), 1310720, "build\\compiler.vel", 23381), vl_nd[vl_ix_86563]);
             }
         }
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23331);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23384);
     }
 }
 }
@@ -22623,14 +22684,14 @@ static void vl_rename_arm_refs(int64_t* vl_nd, int64_t vl_first, int64_t vl_last
     int64_t vl_i = vl_first;
     while ((vl_i < vl_last)) {
         if ((vl_nd_kind(vl_nd, vl_i) == 49LL)) {
-            int64_t vl_ix_86381;
-            if (((vela_bounds_check((vl_ix_86381 = vela_add_range((vela_mul_range((vl_i), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23344)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23344)), 1310720, "build\\compiler.vel", 23344), vl_nd[vl_ix_86381]) == vl_old)) {
-                int64_t vl_ix_86390;
-                vela_bounds_check((vl_ix_86390 = vela_add_range((vela_mul_range((vl_i), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23345)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23345)), 1310720, "build\\compiler.vel", 23345);
-                vl_nd[vl_ix_86390] = vl_fresh;
+            int64_t vl_ix_86595;
+            if (((vela_bounds_check((vl_ix_86595 = vela_add_range((vela_mul_range((vl_i), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23397)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23397)), 1310720, "build\\compiler.vel", 23397), vl_nd[vl_ix_86595]) == vl_old)) {
+                int64_t vl_ix_86604;
+                vela_bounds_check((vl_ix_86604 = vela_add_range((vela_mul_range((vl_i), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23398)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23398)), 1310720, "build\\compiler.vel", 23398);
+                vl_nd[vl_ix_86604] = vl_fresh;
             }
         }
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23348);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23401);
     }
 }
 }
@@ -22639,57 +22700,57 @@ static void vl_rename_ty(int64_t* vl_ty, int64_t vl_first, int64_t vl_last, int6
 {
     int64_t vl_i = vl_first;
     while ((vl_i < vl_last)) {
-        int64_t vl_ix_86418;
-        if ((vela_str_eq((vela_interned((vela_bounds_check((vl_ix_86418 = vela_add_range((vela_mul_range((vl_i), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23356)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23356)), 262144, "build\\compiler.vel", 23356), vl_ty[vl_ix_86418]), "build\\compiler.vel", 23356)), vela_str_lit("fn", 2)))) {
-            int64_t vl_ix_86432;
-            vl_i = vela_add_range((vela_add_range((vl_i), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23357)), ((vela_bounds_check((vl_ix_86432 = vela_add_range((vela_mul_range((vl_i), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23357)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23357)), 262144, "build\\compiler.vel", 23357), vl_ty[vl_ix_86432])), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23357);
+        int64_t vl_ix_86632;
+        if ((vela_str_eq((vela_interned((vela_bounds_check((vl_ix_86632 = vela_add_range((vela_mul_range((vl_i), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23409)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23409)), 262144, "build\\compiler.vel", 23409), vl_ty[vl_ix_86632]), "build\\compiler.vel", 23409)), vela_str_lit("fn", 2)))) {
+            int64_t vl_ix_86646;
+            vl_i = vela_add_range((vela_add_range((vl_i), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23410)), ((vela_bounds_check((vl_ix_86646 = vela_add_range((vela_mul_range((vl_i), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23410)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23410)), 262144, "build\\compiler.vel", 23410), vl_ty[vl_ix_86646])), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23410);
             continue;
         }
-        int64_t vl_ix_86443;
-        if (((vela_bounds_check((vl_ix_86443 = vela_add_range((vela_mul_range((vl_i), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23360)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23360)), 262144, "build\\compiler.vel", 23360), vl_ty[vl_ix_86443]) == vl_old)) {
-            int64_t vl_ix_86452;
-            vela_bounds_check((vl_ix_86452 = vela_add_range((vela_mul_range((vl_i), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23361)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23361)), 262144, "build\\compiler.vel", 23361);
-            vl_ty[vl_ix_86452] = vl_fresh;
+        int64_t vl_ix_86657;
+        if (((vela_bounds_check((vl_ix_86657 = vela_add_range((vela_mul_range((vl_i), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23413)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23413)), 262144, "build\\compiler.vel", 23413), vl_ty[vl_ix_86657]) == vl_old)) {
+            int64_t vl_ix_86666;
+            vela_bounds_check((vl_ix_86666 = vela_add_range((vela_mul_range((vl_i), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23414)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23414)), 262144, "build\\compiler.vel", 23414);
+            vl_ty[vl_ix_86666] = vl_fresh;
         }
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23363);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23416);
     }
 }
 }
 
 static void vl_decl_record(int64_t* vl_mem, int64_t vl_name, int64_t vl_file, int64_t vl_kind, int64_t vl_exported) {
 {
-    int64_t vl_ix_86469;
-    int64_t vl_i = (vela_bounds_check((vl_ix_86469 = vl_MEM_LDECL()), 3741696, "build\\compiler.vel", 23369), vl_mem[vl_ix_86469]);
+    int64_t vl_ix_86683;
+    int64_t vl_i = (vela_bounds_check((vl_ix_86683 = vl_MEM_LDECL()), 3741696, "build\\compiler.vel", 23422), vl_mem[vl_ix_86683]);
     if ((vl_i >= vl_LDECL_MAX())) {
         (void)((vela_panic_str(vela_str_lit("vela: compiler: too many top-level names to check", 49))));
     }
-    int64_t vl_ix_86490;
-    vela_bounds_check((vl_ix_86490 = vela_add_range((vela_add_range((vl_MEM_LDECL()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23373)), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23373)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23373)), 3741696, "build\\compiler.vel", 23373);
-    vl_mem[vl_ix_86490] = vl_name;
-    int64_t vl_ix_86502;
-    vela_bounds_check((vl_ix_86502 = vela_add_range((vela_add_range((vl_MEM_LDECL()), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23374)), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23374)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23374)), 3741696, "build\\compiler.vel", 23374);
-    vl_mem[vl_ix_86502] = vl_file;
-    int64_t vl_ix_86512;
-    vela_bounds_check((vl_ix_86512 = vela_add_range((vela_add_range((vl_MEM_LPUB()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23375)), (vl_i), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23375)), 3741696, "build\\compiler.vel", 23375);
-    vl_mem[vl_ix_86512] = vela_add_range((vela_mul_range((vl_kind), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23375)), (vl_exported), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23375);
-    int64_t vl_ix_86522;
-    vela_bounds_check((vl_ix_86522 = vl_MEM_LDECL()), 3741696, "build\\compiler.vel", 23376);
-    vl_mem[vl_ix_86522] = vela_add_range((vl_i), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23376);
+    int64_t vl_ix_86704;
+    vela_bounds_check((vl_ix_86704 = vela_add_range((vela_add_range((vl_MEM_LDECL()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23426)), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23426)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23426)), 3741696, "build\\compiler.vel", 23426);
+    vl_mem[vl_ix_86704] = vl_name;
+    int64_t vl_ix_86716;
+    vela_bounds_check((vl_ix_86716 = vela_add_range((vela_add_range((vl_MEM_LDECL()), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23427)), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23427)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23427)), 3741696, "build\\compiler.vel", 23427);
+    vl_mem[vl_ix_86716] = vl_file;
+    int64_t vl_ix_86726;
+    vela_bounds_check((vl_ix_86726 = vela_add_range((vela_add_range((vl_MEM_LPUB()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23428)), (vl_i), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23428)), 3741696, "build\\compiler.vel", 23428);
+    vl_mem[vl_ix_86726] = vela_add_range((vela_mul_range((vl_kind), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23428)), (vl_exported), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23428);
+    int64_t vl_ix_86736;
+    vela_bounds_check((vl_ix_86736 = vl_MEM_LDECL()), 3741696, "build\\compiler.vel", 23429);
+    vl_mem[vl_ix_86736] = vela_add_range((vl_i), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23429);
 }
 }
 
 static bool vl_decl_pub(int64_t* vl_mem, int64_t vl_name) {
 {
     int64_t vl_i = 0LL;
-    int64_t vl_ix_86536;
-    int64_t vl_n = (vela_bounds_check((vl_ix_86536 = vl_MEM_LDECL()), 3741696, "build\\compiler.vel", 23381), vl_mem[vl_ix_86536]);
+    int64_t vl_ix_86750;
+    int64_t vl_n = (vela_bounds_check((vl_ix_86750 = vl_MEM_LDECL()), 3741696, "build\\compiler.vel", 23434), vl_mem[vl_ix_86750]);
     while ((vl_i < vl_n)) {
-        int64_t vl_ix_86551;
-        if (((vela_bounds_check((vl_ix_86551 = vela_add_range((vela_add_range((vl_MEM_LDECL()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23383)), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23383)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23383)), 3741696, "build\\compiler.vel", 23383), vl_mem[vl_ix_86551]) == vl_name)) {
-            int64_t vl_ix_86562;
-            return (((vela_bounds_check((vl_ix_86562 = vela_add_range((vela_add_range((vl_MEM_LPUB()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23384)), (vl_i), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23384)), 3741696, "build\\compiler.vel", 23384), vl_mem[vl_ix_86562]) & 1LL) != 0LL);
+        int64_t vl_ix_86765;
+        if (((vela_bounds_check((vl_ix_86765 = vela_add_range((vela_add_range((vl_MEM_LDECL()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23436)), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23436)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23436)), 3741696, "build\\compiler.vel", 23436), vl_mem[vl_ix_86765]) == vl_name)) {
+            int64_t vl_ix_86776;
+            return (((vela_bounds_check((vl_ix_86776 = vela_add_range((vela_add_range((vl_MEM_LPUB()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23437)), (vl_i), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23437)), 3741696, "build\\compiler.vel", 23437), vl_mem[vl_ix_86776]) & 1LL) != 0LL);
         }
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23386);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23439);
     }
     return false;
 }
@@ -22698,15 +22759,15 @@ static bool vl_decl_pub(int64_t* vl_mem, int64_t vl_name) {
 static int64_t vl_decl_kind(int64_t* vl_mem, int64_t vl_name) {
 {
     int64_t vl_i = 0LL;
-    int64_t vl_ix_86583;
-    int64_t vl_n = (vela_bounds_check((vl_ix_86583 = vl_MEM_LDECL()), 3741696, "build\\compiler.vel", 23393), vl_mem[vl_ix_86583]);
+    int64_t vl_ix_86797;
+    int64_t vl_n = (vela_bounds_check((vl_ix_86797 = vl_MEM_LDECL()), 3741696, "build\\compiler.vel", 23446), vl_mem[vl_ix_86797]);
     while ((vl_i < vl_n)) {
-        int64_t vl_ix_86598;
-        if (((vela_bounds_check((vl_ix_86598 = vela_add_range((vela_add_range((vl_MEM_LDECL()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23395)), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23395)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23395)), 3741696, "build\\compiler.vel", 23395), vl_mem[vl_ix_86598]) == vl_name)) {
-            int64_t vl_ix_86609;
-            return vela_shr_int(((vela_bounds_check((vl_ix_86609 = vela_add_range((vela_add_range((vl_MEM_LPUB()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23396)), (vl_i), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23396)), 3741696, "build\\compiler.vel", 23396), vl_mem[vl_ix_86609])), (1LL), "build\\compiler.vel", 23396);
+        int64_t vl_ix_86812;
+        if (((vela_bounds_check((vl_ix_86812 = vela_add_range((vela_add_range((vl_MEM_LDECL()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23448)), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23448)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23448)), 3741696, "build\\compiler.vel", 23448), vl_mem[vl_ix_86812]) == vl_name)) {
+            int64_t vl_ix_86823;
+            return vela_shr_int(((vela_bounds_check((vl_ix_86823 = vela_add_range((vela_add_range((vl_MEM_LPUB()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23449)), (vl_i), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23449)), 3741696, "build\\compiler.vel", 23449), vl_mem[vl_ix_86823])), (1LL), "build\\compiler.vel", 23449);
         }
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23398);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23451);
     }
     return 0LL;
 }
@@ -22727,12 +22788,12 @@ static vela_str vl_decl_kind_name(int64_t* vl_mem, int64_t vl_name) {
 
 static void vl_note_decl(int64_t* vl_nd, int64_t* vl_mem, vela_str vl_path, int64_t vl_s, int64_t vl_file) {
 {
-    int64_t vl_ix_86658;
-    int64_t vl_name = (vela_bounds_check((vl_ix_86658 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23427)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23427)), 1310720, "build\\compiler.vel", 23427), vl_nd[vl_ix_86658]);
+    int64_t vl_ix_86872;
+    int64_t vl_name = (vela_bounds_check((vl_ix_86872 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23480)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23480)), 1310720, "build\\compiler.vel", 23480), vl_nd[vl_ix_86872]);
     int64_t vl_owner = vl_decl_owner(vl_mem, vl_name);
     if ((vl_owner >= 0LL)) {
         if ((vl_owner != vl_file)) {
-            vela_str vl_msg = (vela_concat((vela_str_lit("duplicate definition of '", 25)), ((vela_interned(vl_name, "build\\compiler.vel", 23431)))));
+            vela_str vl_msg = (vela_concat((vela_str_lit("duplicate definition of '", 25)), ((vela_interned(vl_name, "build\\compiler.vel", 23484)))));
             vl_msg = (vela_concat((vl_msg), (vela_str_lit("' -- also declared in '", 23))));
             vl_msg = (vela_concat((vl_msg), (vl_src_path(vl_mem, vl_owner))));
             vl_msg = (vela_concat((vl_msg), (vela_str_lit("'", 1))));
@@ -22741,8 +22802,8 @@ static void vl_note_decl(int64_t* vl_nd, int64_t* vl_mem, vela_str vl_path, int6
         return;
     }
     int64_t vl_exported = 0LL;
-    int64_t vl_ix_86739;
-    if ((((vela_bounds_check((vl_ix_86739 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23440)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23440)), 1310720, "build\\compiler.vel", 23440), vl_nd[vl_ix_86739]) & 32LL) != 0LL)) {
+    int64_t vl_ix_86953;
+    if ((((vela_bounds_check((vl_ix_86953 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23493)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23493)), 1310720, "build\\compiler.vel", 23493), vl_nd[vl_ix_86953]) & 32LL) != 0LL)) {
         vl_exported = 1LL;
     }
     (void)(vl_decl_record(vl_mem, vl_name, vl_file, vl_nd_kind(vl_nd, vl_s), vl_exported));
@@ -22754,7 +22815,7 @@ static bool vl_is_abs_path(vela_str vl_p) {
     if (((((int64_t)vl_p.len)) == 0LL)) {
         return false;
     }
-    int64_t vl_c = (vela_bytes_at(vl_p, 0LL, "build\\compiler.vel", 23450));
+    int64_t vl_c = (vela_bytes_at(vl_p, 0LL, "build\\compiler.vel", 23503));
     if ((vl_c == 47LL)) {
         return true;
     }
@@ -22762,7 +22823,7 @@ static bool vl_is_abs_path(vela_str vl_p) {
         return true;
     }
     if (((((int64_t)vl_p.len)) >= 2LL)) {
-        if (((vela_bytes_at(vl_p, 1LL, "build\\compiler.vel", 23458)) == 58LL)) {
+        if (((vela_bytes_at(vl_p, 1LL, "build\\compiler.vel", 23511)) == 58LL)) {
             return true;
         }
     }
@@ -22806,14 +22867,14 @@ static vela_str vl_module_rel(vela_str vl_name) {
     vela_str vl_comp = vela_str_lit("", 0);
     int64_t vl_i = 0LL;
     while ((vl_i < (((int64_t)vl_name.len)))) {
-        vela_str vl_c = (vela_substr(vl_name, vl_i, vela_add_range((vl_i), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23514)));
+        vela_str vl_c = (vela_substr(vl_name, vl_i, vela_add_range((vl_i), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23567)));
         if ((vela_str_eq(vl_c, vela_str_lit(".", 1)))) {
             vl_rel = vl_join_with(vl_rel, vl_comp);
             vl_comp = vela_str_lit("", 0);
         } else {
             vl_comp = (vela_concat((vl_comp), (vl_c)));
         }
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23521);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23574);
     }
     return vl_join_with(vl_rel, vl_comp);
 }
@@ -22841,8 +22902,8 @@ static vela_str vl_module_path(int64_t* vl_mem, vela_str vl_importer, vela_str v
             return vl_found;
         }
     }
-    int64_t vl_ix_87026;
-    if (((vela_bounds_check((vl_ix_87026 = vl_MEM_SRCS()), 3741696, "build\\compiler.vel", 23552), vl_mem[vl_ix_87026]) > 0LL)) {
+    int64_t vl_ix_87240;
+    if (((vela_bounds_check((vl_ix_87240 = vl_MEM_SRCS()), 3741696, "build\\compiler.vel", 23605), vl_mem[vl_ix_87240]) > 0LL)) {
         vela_str vl_root = vl_src_path(vl_mem, 0LL);
         vela_str vl_rd = vl_dir_of(vl_root);
         int64_t vl_depth = 0LL;
@@ -22856,7 +22917,7 @@ static vela_str vl_module_path(int64_t* vl_mem, vela_str vl_importer, vela_str v
                 break;
             }
             vl_rd = vl_up;
-            vl_depth = vela_add_range(vl_depth, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23566);
+            vl_depth = vela_add_range(vl_depth, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23619);
         }
     }
     return vela_str_lit("", 0);
@@ -22871,12 +22932,12 @@ static vela_str vl_alias_name(vela_str vl_name, vela_str vl_alias) {
     vela_str vl_first = vela_str_lit("", 0);
     int64_t vl_i = 0LL;
     while ((vl_i < (((int64_t)vl_name.len)))) {
-        vela_str vl_c = (vela_substr(vl_name, vl_i, vela_add_range((vl_i), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23582)));
+        vela_str vl_c = (vela_substr(vl_name, vl_i, vela_add_range((vl_i), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23635)));
         if ((vela_str_eq(vl_c, vela_str_lit(".", 1)))) {
             return vl_first;
         }
         vl_first = (vela_concat((vl_first), (vl_c)));
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23587);
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23640);
     }
     return vl_first;
 }
@@ -22884,71 +22945,71 @@ static vela_str vl_alias_name(vela_str vl_name, vela_str vl_alias) {
 
 static void vl_bind_alias(int64_t* vl_nd, int64_t* vl_mem, vela_str vl_path, int64_t vl_alias, int64_t vl_from, int64_t vl_to, int64_t vl_target) {
 {
-    int64_t vl_n = vela_sub_range((vl_to), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23607);
+    int64_t vl_n = vela_sub_range((vl_to), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23660);
     while ((vl_n >= vl_from)) {
-        int64_t vl_ix_87162;
-        if (((vela_bounds_check((vl_ix_87162 = vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23609)), 1310720, "build\\compiler.vel", 23609), vl_nd[vl_ix_87162]) == 32LL)) {
-            int64_t vl_ix_87171;
-            int64_t vl_b = (vela_bounds_check((vl_ix_87171 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23610)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23610)), 1310720, "build\\compiler.vel", 23610), vl_nd[vl_ix_87171]);
+        int64_t vl_ix_87376;
+        if (((vela_bounds_check((vl_ix_87376 = vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23662)), 1310720, "build\\compiler.vel", 23662), vl_nd[vl_ix_87376]) == 32LL)) {
+            int64_t vl_ix_87385;
+            int64_t vl_b = (vela_bounds_check((vl_ix_87385 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23663)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23663)), 1310720, "build\\compiler.vel", 23663), vl_nd[vl_ix_87385]);
             int64_t vl_guard = 0LL;
             int64_t vl_root_ok = 0LL;
             while ((vl_b >= 0LL)) {
-                int64_t vl_ix_87187;
-                int64_t vl_ix_87211;
-                if (((vela_bounds_check((vl_ix_87187 = vela_mul_range((vl_b), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23614)), 1310720, "build\\compiler.vel", 23614), vl_nd[vl_ix_87187]) == 25LL)) {
-                    int64_t vl_ix_87196;
-                    if (((vela_bounds_check((vl_ix_87196 = vela_add_range((vela_mul_range((vl_b), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23615)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23615)), 1310720, "build\\compiler.vel", 23615), vl_nd[vl_ix_87196]) == vl_alias)) {
+                int64_t vl_ix_87401;
+                int64_t vl_ix_87425;
+                if (((vela_bounds_check((vl_ix_87401 = vela_mul_range((vl_b), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23667)), 1310720, "build\\compiler.vel", 23667), vl_nd[vl_ix_87401]) == 25LL)) {
+                    int64_t vl_ix_87410;
+                    if (((vela_bounds_check((vl_ix_87410 = vela_add_range((vela_mul_range((vl_b), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23668)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23668)), 1310720, "build\\compiler.vel", 23668), vl_nd[vl_ix_87410]) == vl_alias)) {
                         vl_root_ok = 1LL;
                     }
-                    vl_b = vela_neg_int(1LL, "build\\compiler.vel", 23618);
-                } else if (((vela_bounds_check((vl_ix_87211 = vela_mul_range((vl_b), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23619)), 1310720, "build\\compiler.vel", 23619), vl_nd[vl_ix_87211]) == 32LL)) {
-                    int64_t vl_ix_87221;
-                    vl_b = (vela_bounds_check((vl_ix_87221 = vela_add_range((vela_mul_range((vl_b), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23620)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23620)), 1310720, "build\\compiler.vel", 23620), vl_nd[vl_ix_87221]);
+                    vl_b = vela_neg_int(1LL, "build\\compiler.vel", 23671);
+                } else if (((vela_bounds_check((vl_ix_87425 = vela_mul_range((vl_b), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23672)), 1310720, "build\\compiler.vel", 23672), vl_nd[vl_ix_87425]) == 32LL)) {
+                    int64_t vl_ix_87435;
+                    vl_b = (vela_bounds_check((vl_ix_87435 = vela_add_range((vela_mul_range((vl_b), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23673)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23673)), 1310720, "build\\compiler.vel", 23673), vl_nd[vl_ix_87435]);
                 } else {
-                    vl_b = vela_neg_int(1LL, "build\\compiler.vel", 23622);
+                    vl_b = vela_neg_int(1LL, "build\\compiler.vel", 23675);
                 }
-                vl_guard = vela_add_range(vl_guard, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23624);
+                vl_guard = vela_add_range(vl_guard, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23677);
                 if ((vl_guard > 64LL)) {
-                    vl_b = vela_neg_int(1LL, "build\\compiler.vel", 23626);
+                    vl_b = vela_neg_int(1LL, "build\\compiler.vel", 23679);
                 }
             }
             if ((vl_root_ok == 1LL)) {
-                int64_t vl_ix_87250;
-                int64_t vl_mn = (vela_bounds_check((vl_ix_87250 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23630)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23630)), 1310720, "build\\compiler.vel", 23630), vl_nd[vl_ix_87250]);
-                int64_t vl_cand = (vela_intern((vela_concat((vela_concat(((vela_interned(vl_mn, "build\\compiler.vel", 23631))), vela_str_lit("$", 1))), (vela_int_text(vl_target))))));
+                int64_t vl_ix_87464;
+                int64_t vl_mn = (vela_bounds_check((vl_ix_87464 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23683)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23683)), 1310720, "build\\compiler.vel", 23683), vl_nd[vl_ix_87464]);
+                int64_t vl_cand = (vela_intern((vela_concat((vela_concat(((vela_interned(vl_mn, "build\\compiler.vel", 23684))), vela_str_lit("$", 1))), (vela_int_text(vl_target))))));
                 if ((vl_decl_owner(vl_mem, vl_cand) >= 0LL)) {
                     if ((!vl_decl_pub(vl_mem, vl_cand))) {
                         vela_str vl_what = vl_decl_kind_name(vl_mem, vl_cand);
-                        (void)(vl_load_fail(vl_path, vl_nd_line(vl_nd, vl_n), (vela_concat((vela_concat((vela_concat((vela_concat(vela_str_lit("cannot access private ", 22), (vl_what))), vela_str_lit(" '", 2))), ((vela_interned(vl_mn, "build\\compiler.vel", 23636))))), vela_str_lit("': it is not exported by the imported module", 44)))));
+                        (void)(vl_load_fail(vl_path, vl_nd_line(vl_nd, vl_n), (vela_concat((vela_concat((vela_concat((vela_concat(vela_str_lit("cannot access private ", 22), (vl_what))), vela_str_lit(" '", 2))), ((vela_interned(vl_mn, "build\\compiler.vel", 23689))))), vela_str_lit("': it is not exported by the imported module", 44)))));
                     }
-                    int64_t vl_ix_87321;
-                    vela_bounds_check((vl_ix_87321 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23638)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23638)), 1310720, "build\\compiler.vel", 23638);
-                    vl_nd[vl_ix_87321] = vl_cand;
+                    int64_t vl_ix_87535;
+                    vela_bounds_check((vl_ix_87535 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23691)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23691)), 1310720, "build\\compiler.vel", 23691);
+                    vl_nd[vl_ix_87535] = vl_cand;
                 } else {
-                    int64_t vl_ix_87330;
-                    vela_bounds_check((vl_ix_87330 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23642)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23642)), 1310720, "build\\compiler.vel", 23642);
-                    vl_nd[vl_ix_87330] = vl_mn;
+                    int64_t vl_ix_87544;
+                    vela_bounds_check((vl_ix_87544 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23695)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23695)), 1310720, "build\\compiler.vel", 23695);
+                    vl_nd[vl_ix_87544] = vl_mn;
                 }
-                int64_t vl_ix_87338;
-                vela_bounds_check((vl_ix_87338 = vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23644)), 1310720, "build\\compiler.vel", 23644);
-                vl_nd[vl_ix_87338] = 25LL;
-                int64_t vl_ix_87347;
-                vela_bounds_check((vl_ix_87347 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23645)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23645)), 1310720, "build\\compiler.vel", 23645);
-                vl_nd[vl_ix_87347] = 0LL;
-                int64_t vl_ix_87356;
-                vela_bounds_check((vl_ix_87356 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23646)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23646)), 1310720, "build\\compiler.vel", 23646);
-                vl_nd[vl_ix_87356] = 0LL;
+                int64_t vl_ix_87552;
+                vela_bounds_check((vl_ix_87552 = vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23697)), 1310720, "build\\compiler.vel", 23697);
+                vl_nd[vl_ix_87552] = 25LL;
+                int64_t vl_ix_87561;
+                vela_bounds_check((vl_ix_87561 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23698)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23698)), 1310720, "build\\compiler.vel", 23698);
+                vl_nd[vl_ix_87561] = 0LL;
+                int64_t vl_ix_87570;
+                vela_bounds_check((vl_ix_87570 = vela_add_range((vela_mul_range((vl_n), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23699)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23699)), 1310720, "build\\compiler.vel", 23699);
+                vl_nd[vl_ix_87570] = 0LL;
             }
         }
-        vl_n = vela_sub_range(vl_n, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23649);
+        vl_n = vela_sub_range(vl_n, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23702);
     }
 }
 }
 
 static void vl_refuse_multifile(int64_t* vl_mem, vela_str vl_path, vela_str vl_mode) {
 {
-    int64_t vl_ix_87372;
-    if (((vela_bounds_check((vl_ix_87372 = vl_MEM_SRCS()), 3741696, "build\\compiler.vel", 23658), vl_mem[vl_ix_87372]) <= 1LL)) {
+    int64_t vl_ix_87586;
+    if (((vela_bounds_check((vl_ix_87586 = vl_MEM_SRCS()), 3741696, "build\\compiler.vel", 23711), vl_mem[vl_ix_87586]) <= 1LL)) {
         return;
     }
     vela_str vl_msg = (vela_concat((vela_str_lit("`", 1)), (vl_mode)));
@@ -22965,18 +23026,18 @@ static vela_str vl_encode_sources(int64_t* vl_mem) {
 {
     vela_str vl_s = vela_str_lit("", 0);
     int64_t vl_i = 0LL;
-    int64_t vl_ix_87457;
-    int64_t vl_n = (vela_bounds_check((vl_ix_87457 = vl_MEM_SRCS()), 3741696, "build\\compiler.vel", 23678), vl_mem[vl_ix_87457]);
+    int64_t vl_ix_87671;
+    int64_t vl_n = (vela_bounds_check((vl_ix_87671 = vl_MEM_SRCS()), 3741696, "build\\compiler.vel", 23731), vl_mem[vl_ix_87671]);
     while ((vl_i < vl_n)) {
         if ((vl_i > 0LL)) {
             vl_s = (vela_concat((vl_s), (vela_str_lit("\n", 1))));
         }
-        int64_t vl_ix_87491;
-        vl_s = (vela_concat((vl_s), (vl_ck_int_text((vela_bounds_check((vl_ix_87491 = vela_add_range((vela_add_range((vl_MEM_SRCS()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23683)), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23683)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23683)), 3741696, "build\\compiler.vel", 23683), vl_mem[vl_ix_87491])))));
+        int64_t vl_ix_87705;
+        vl_s = (vela_concat((vl_s), (vl_ck_int_text((vela_bounds_check((vl_ix_87705 = vela_add_range((vela_add_range((vl_MEM_SRCS()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23736)), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23736)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23736)), 3741696, "build\\compiler.vel", 23736), vl_mem[vl_ix_87705])))));
         vl_s = (vela_concat((vl_s), (vela_str_lit("\t", 1))));
-        int64_t vl_ix_87522;
-        vl_s = (vela_concat((vl_s), ((vela_interned((vela_bounds_check((vl_ix_87522 = vela_add_range((vela_add_range((vl_MEM_SRCS()), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23685)), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23685)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23685)), 3741696, "build\\compiler.vel", 23685), vl_mem[vl_ix_87522]), "build\\compiler.vel", 23685)))));
-        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23686);
+        int64_t vl_ix_87736;
+        vl_s = (vela_concat((vl_s), ((vela_interned((vela_bounds_check((vl_ix_87736 = vela_add_range((vela_add_range((vl_MEM_SRCS()), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23738)), (vela_mul_range((vl_i), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23738)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23738)), 3741696, "build\\compiler.vel", 23738), vl_mem[vl_ix_87736]), "build\\compiler.vel", 23738)))));
+        vl_i = vela_add_range(vl_i, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23739);
     }
     return vl_s;
 }
@@ -22984,20 +23045,20 @@ static vela_str vl_encode_sources(int64_t* vl_mem) {
 
 static void vl_load_file(vela_str vl_path, vela_str vl_src, int64_t vl_base, int64_t vl_depth, int64_t vl_file, int64_t* vl_tk, double* vl_tkf, int64_t* vl_nd, int64_t* vl_ty, double* vl_flt, struct vl_Ctx* vl_cx, int64_t* vl_mem, struct vl_Load* vl_ld) {
 {
-    int64_t vl_ix_87552;
-    int64_t vl_ns = (vela_bounds_check((vl_ix_87552 = vl_MEM_SRCS()), 3741696, "build\\compiler.vel", 23699), vl_mem[vl_ix_87552]);
+    int64_t vl_ix_87766;
+    int64_t vl_ns = (vela_bounds_check((vl_ix_87766 = vl_MEM_SRCS()), 3741696, "build\\compiler.vel", 23752), vl_mem[vl_ix_87766]);
     if ((vl_ns >= vl_SRC_MAX())) {
         (void)((vela_panic_str(vela_str_lit("vela: compiler: too many source files", 37))));
     }
-    int64_t vl_ix_87573;
-    vela_bounds_check((vl_ix_87573 = vela_add_range((vela_add_range((vl_MEM_SRCS()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23703)), (vela_mul_range((vl_ns), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23703)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23703)), 3741696, "build\\compiler.vel", 23703);
-    vl_mem[vl_ix_87573] = vl_base;
-    int64_t vl_ix_87585;
-    vela_bounds_check((vl_ix_87585 = vela_add_range((vela_add_range((vl_MEM_SRCS()), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23704)), (vela_mul_range((vl_ns), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23704)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23704)), 3741696, "build\\compiler.vel", 23704);
-    vl_mem[vl_ix_87585] = (vela_intern(vl_path));
-    int64_t vl_ix_87593;
-    vela_bounds_check((vl_ix_87593 = vl_MEM_SRCS()), 3741696, "build\\compiler.vel", 23705);
-    vl_mem[vl_ix_87593] = vela_add_range((vl_ns), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23705);
+    int64_t vl_ix_87787;
+    vela_bounds_check((vl_ix_87787 = vela_add_range((vela_add_range((vl_MEM_SRCS()), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23756)), (vela_mul_range((vl_ns), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23756)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23756)), 3741696, "build\\compiler.vel", 23756);
+    vl_mem[vl_ix_87787] = vl_base;
+    int64_t vl_ix_87799;
+    vela_bounds_check((vl_ix_87799 = vela_add_range((vela_add_range((vl_MEM_SRCS()), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23757)), (vela_mul_range((vl_ns), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23757)), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23757)), 3741696, "build\\compiler.vel", 23757);
+    vl_mem[vl_ix_87799] = (vela_intern(vl_path));
+    int64_t vl_ix_87807;
+    vela_bounds_check((vl_ix_87807 = vl_MEM_SRCS()), 3741696, "build\\compiler.vel", 23758);
+    vl_mem[vl_ix_87807] = vela_add_range((vl_ns), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23758);
     int64_t vl_start = vl_cx->f_ntok;
     int64_t vl_ni0 = vl_cx->f_ni;
     vl_cx->f_pos = 0LL;
@@ -23008,8 +23069,8 @@ static void vl_load_file(vela_str vl_path, vela_str vl_src, int64_t vl_base, int
     if ((vl_cx->f_err == 1LL)) {
         (void)((vela_panic_str(vela_str_lit("the front end stopped after an error", 36))));
     }
-    if ((vl_ld->f_next < vela_add_range((vl_cx->f_line), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23728))) {
-        vl_ld->f_next = vela_add_range((vl_cx->f_line), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23729);
+    if ((vl_ld->f_next < vela_add_range((vl_cx->f_line), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23781))) {
+        vl_ld->f_next = vela_add_range((vl_cx->f_line), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23782);
     }
     vl_cx->f_ti = vl_start;
     int64_t vl_ty0 = vl_cx->f_sp;
@@ -23022,28 +23083,28 @@ static void vl_load_file(vela_str vl_path, vela_str vl_src, int64_t vl_base, int
     if ((vl_at > 0LL)) {
         int64_t vl_n0 = vl_ni0;
         while ((vl_n0 < vl_ni1)) {
-            int64_t vl_ix_87712;
-            int64_t vl_k0 = (vela_bounds_check((vl_ix_87712 = vela_mul_range((vl_n0), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23758)), 1310720, "build\\compiler.vel", 23758), vl_nd[vl_ix_87712]);
+            int64_t vl_ix_87926;
+            int64_t vl_k0 = (vela_bounds_check((vl_ix_87926 = vela_mul_range((vl_n0), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23811)), 1310720, "build\\compiler.vel", 23811), vl_nd[vl_ix_87926]);
             if ((vl_k0 == 22LL)) {
-                int64_t vl_ix_87724;
-                int64_t vl_ix_87731;
-                vela_bounds_check((vl_ix_87724 = vela_add_range((vela_mul_range((vl_n0), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23760)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23760)), 1310720, "build\\compiler.vel", 23760);
-                vl_nd[vl_ix_87724] = vela_add_range(((vela_bounds_check((vl_ix_87731 = vela_add_range((vela_mul_range((vl_n0), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23760)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23760)), 1310720, "build\\compiler.vel", 23760), vl_nd[vl_ix_87731])), (vl_at), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23760);
+                int64_t vl_ix_87938;
+                int64_t vl_ix_87945;
+                vela_bounds_check((vl_ix_87938 = vela_add_range((vela_mul_range((vl_n0), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23813)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23813)), 1310720, "build\\compiler.vel", 23813);
+                vl_nd[vl_ix_87938] = vela_add_range(((vela_bounds_check((vl_ix_87945 = vela_add_range((vela_mul_range((vl_n0), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23813)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23813)), 1310720, "build\\compiler.vel", 23813), vl_nd[vl_ix_87945])), (vl_at), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23813);
             } else if ((vl_k0 == 21LL)) {
-                int64_t vl_ix_87744;
-                int64_t vl_ix_87751;
-                vela_bounds_check((vl_ix_87744 = vela_add_range((vela_mul_range((vl_n0), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23762)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23762)), 1310720, "build\\compiler.vel", 23762);
-                vl_nd[vl_ix_87744] = vela_add_range(((vela_bounds_check((vl_ix_87751 = vela_add_range((vela_mul_range((vl_n0), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23762)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23762)), 1310720, "build\\compiler.vel", 23762), vl_nd[vl_ix_87751])), (vl_at), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23762);
+                int64_t vl_ix_87958;
+                int64_t vl_ix_87965;
+                vela_bounds_check((vl_ix_87958 = vela_add_range((vela_mul_range((vl_n0), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23815)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23815)), 1310720, "build\\compiler.vel", 23815);
+                vl_nd[vl_ix_87958] = vela_add_range(((vela_bounds_check((vl_ix_87965 = vela_add_range((vela_mul_range((vl_n0), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23815)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23815)), 1310720, "build\\compiler.vel", 23815), vl_nd[vl_ix_87965])), (vl_at), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23815);
             }
-            vl_n0 = vela_add_range(vl_n0, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23764);
+            vl_n0 = vela_add_range(vl_n0, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23817);
         }
     }
-    int64_t vl_ix_87768;
-    int64_t vl_s = (vela_bounds_check((vl_ix_87768 = vela_add_range((vela_mul_range((vl_m), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23770)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23770)), 1310720, "build\\compiler.vel", 23770), vl_nd[vl_ix_87768]);
+    int64_t vl_ix_87982;
+    int64_t vl_s = (vela_bounds_check((vl_ix_87982 = vela_add_range((vela_mul_range((vl_m), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23823)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23823)), 1310720, "build\\compiler.vel", 23823), vl_nd[vl_ix_87982]);
     while ((vl_s >= 0LL)) {
         if ((vl_nd_kind(vl_nd, vl_s) == 2LL)) {
-            int64_t vl_ix_87786;
-            if (((vela_bounds_check((vl_ix_87786 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23773)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23773)), 1310720, "build\\compiler.vel", 23773), vl_nd[vl_ix_87786]) == (vela_intern(vela_str_lit("main", 4))))) {
+            int64_t vl_ix_88000;
+            if (((vela_bounds_check((vl_ix_88000 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23826)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23826)), 1310720, "build\\compiler.vel", 23826), vl_nd[vl_ix_88000]) == (vela_intern(vela_str_lit("main", 4))))) {
                 if ((vl_depth > 0LL)) {
                     vela_str vl_msg = (vela_concat((vela_str_lit("a second `main` in '", 20)), (vl_path)));
                     vl_msg = (vela_concat((vl_msg), (vela_str_lit("': the program's `main` belongs to '", 36))));
@@ -23053,25 +23114,25 @@ static void vl_load_file(vela_str vl_path, vela_str vl_src, int64_t vl_base, int
                 }
             }
         }
-        int64_t vl_ix_87856;
-        vl_s = (vela_bounds_check((vl_ix_87856 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23783)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23783)), 1310720, "build\\compiler.vel", 23783), vl_nd[vl_ix_87856]);
+        int64_t vl_ix_88070;
+        vl_s = (vela_bounds_check((vl_ix_88070 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23836)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23836)), 1310720, "build\\compiler.vel", 23836), vl_nd[vl_ix_88070]);
     }
     int64_t vl_mine_end = vl_cx->f_ni;
-    int64_t vl_ix_87870;
-    vl_s = (vela_bounds_check((vl_ix_87870 = vela_add_range((vela_mul_range((vl_m), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23790)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23790)), 1310720, "build\\compiler.vel", 23790), vl_nd[vl_ix_87870]);
+    int64_t vl_ix_88084;
+    vl_s = (vela_bounds_check((vl_ix_88084 = vela_add_range((vela_mul_range((vl_m), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23843)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23843)), 1310720, "build\\compiler.vel", 23843), vl_nd[vl_ix_88084]);
     while ((vl_s >= 0LL)) {
         if ((vl_nd_kind(vl_nd, vl_s) == 40LL)) {
-            int64_t vl_ix_87889;
-            int64_t vl_ix_87896;
-            int64_t vl_ix_87903;
-            vela_str vl_lit = (vela_substr(vl_src, (vela_bounds_check((vl_ix_87889 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23794)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23794)), 1310720, "build\\compiler.vel", 23794), vl_nd[vl_ix_87889]), vela_add_range(((vela_bounds_check((vl_ix_87896 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23795)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23795)), 1310720, "build\\compiler.vel", 23795), vl_nd[vl_ix_87896])), ((vela_bounds_check((vl_ix_87903 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23795)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23795)), 1310720, "build\\compiler.vel", 23795), vl_nd[vl_ix_87903])), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23795)));
+            int64_t vl_ix_88103;
+            int64_t vl_ix_88110;
+            int64_t vl_ix_88117;
+            vela_str vl_lit = (vela_substr(vl_src, (vela_bounds_check((vl_ix_88103 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23847)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23847)), 1310720, "build\\compiler.vel", 23847), vl_nd[vl_ix_88103]), vela_add_range(((vela_bounds_check((vl_ix_88110 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23848)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23848)), 1310720, "build\\compiler.vel", 23848), vl_nd[vl_ix_88110])), ((vela_bounds_check((vl_ix_88117 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23848)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23848)), 1310720, "build\\compiler.vel", 23848), vl_nd[vl_ix_88117])), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23848)));
             vela_str vl_alias = vela_str_lit("", 0);
-            int64_t vl_ix_87917;
-            if (((vela_bounds_check((vl_ix_87917 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23797)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23797)), 1310720, "build\\compiler.vel", 23797), vl_nd[vl_ix_87917]) > 0LL)) {
-                int64_t vl_ix_87929;
-                int64_t vl_ix_87936;
-                int64_t vl_ix_87943;
-                vl_alias = (vela_substr(vl_src, (vela_bounds_check((vl_ix_87929 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23798)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23798)), 1310720, "build\\compiler.vel", 23798), vl_nd[vl_ix_87929]), vela_add_range(((vela_bounds_check((vl_ix_87936 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23799)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23799)), 1310720, "build\\compiler.vel", 23799), vl_nd[vl_ix_87936])), ((vela_bounds_check((vl_ix_87943 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23799)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23799)), 1310720, "build\\compiler.vel", 23799), vl_nd[vl_ix_87943])), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23799)));
+            int64_t vl_ix_88131;
+            if (((vela_bounds_check((vl_ix_88131 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23850)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23850)), 1310720, "build\\compiler.vel", 23850), vl_nd[vl_ix_88131]) > 0LL)) {
+                int64_t vl_ix_88143;
+                int64_t vl_ix_88150;
+                int64_t vl_ix_88157;
+                vl_alias = (vela_substr(vl_src, (vela_bounds_check((vl_ix_88143 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23851)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23851)), 1310720, "build\\compiler.vel", 23851), vl_nd[vl_ix_88143]), vela_add_range(((vela_bounds_check((vl_ix_88150 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23852)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23852)), 1310720, "build\\compiler.vel", 23852), vl_nd[vl_ix_88150])), ((vela_bounds_check((vl_ix_88157 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23852)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23852)), 1310720, "build\\compiler.vel", 23852), vl_nd[vl_ix_88157])), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23852)));
             }
             vela_str vl_target = vl_module_path(vl_mem, vl_path, vl_lit);
             if (((((int64_t)vl_target.len)) == 0LL)) {
@@ -23097,153 +23158,153 @@ static void vl_load_file(vela_str vl_path, vela_str vl_src, int64_t vl_base, int
                     (void)(vl_load_fail(vl_path, vl_nd_line(vl_nd, vl_s), vl_msg));
                 }
                 (void)(vl_stack_push(vl_mem, vl_tname));
-                (void)(vl_load_file(vl_target, vl_text, vl_ld->f_next, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23826), vl_src_count(vl_mem), vl_tk, vl_tkf, vl_nd, vl_ty, vl_flt, vl_cx, vl_mem, vl_ld));
+                (void)(vl_load_file(vl_target, vl_text, vl_ld->f_next, vela_add_range((vl_depth), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23879), vl_src_count(vl_mem), vl_tk, vl_tkf, vl_nd, vl_ty, vl_flt, vl_cx, vl_mem, vl_ld));
                 (void)(vl_stack_pop(vl_mem));
             }
             int64_t vl_fi = vl_loaded_before(vl_mem, vl_tname);
-            int64_t vl_ix_88166;
-            vela_bounds_check((vl_ix_88166 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23831)), (9LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23831)), 1310720, "build\\compiler.vel", 23831);
-            vl_nd[vl_ix_88166] = vl_fi;
-            int64_t vl_ix_88175;
-            if (((vela_bounds_check((vl_ix_88175 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23834)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23834)), 1310720, "build\\compiler.vel", 23834), vl_nd[vl_ix_88175]) <= 0LL)) {
+            int64_t vl_ix_88380;
+            vela_bounds_check((vl_ix_88380 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23884)), (9LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23884)), 1310720, "build\\compiler.vel", 23884);
+            vl_nd[vl_ix_88380] = vl_fi;
+            int64_t vl_ix_88389;
+            if (((vela_bounds_check((vl_ix_88389 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23887)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23887)), 1310720, "build\\compiler.vel", 23887), vl_nd[vl_ix_88389]) <= 0LL)) {
                 (void)(vl_bind_alias(vl_nd, vl_mem, vl_path, (vela_intern(vl_alias_name(vl_lit, vl_alias))), vl_ni0, vl_mine_end, vl_fi));
             }
         }
-        int64_t vl_ix_88202;
-        vl_s = (vela_bounds_check((vl_ix_88202 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23839)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23839)), 1310720, "build\\compiler.vel", 23839), vl_nd[vl_ix_88202]);
+        int64_t vl_ix_88416;
+        vl_s = (vela_bounds_check((vl_ix_88416 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23892)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23892)), 1310720, "build\\compiler.vel", 23892), vl_nd[vl_ix_88416]);
     }
     int64_t vl_qt = vl_ty0;
     while ((vl_qt < vl_ty1)) {
-        int64_t vl_ix_88217;
-        int64_t vl_tn = (vela_bounds_check((vl_ix_88217 = vela_add_range((vela_mul_range((vl_qt), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23848)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23848)), 262144, "build\\compiler.vel", 23848), vl_ty[vl_ix_88217]);
-        vela_str vl_ts = (vela_interned(vl_tn, "build\\compiler.vel", 23849));
+        int64_t vl_ix_88431;
+        int64_t vl_tn = (vela_bounds_check((vl_ix_88431 = vela_add_range((vela_mul_range((vl_qt), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23901)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23901)), 262144, "build\\compiler.vel", 23901), vl_ty[vl_ix_88431]);
+        vela_str vl_ts = (vela_interned(vl_tn, "build\\compiler.vel", 23902));
         if ((vela_str_eq(vl_ts, vela_str_lit("fn", 2)))) {
-            int64_t vl_ix_88238;
-            vl_qt = vela_add_range((vela_add_range((vl_qt), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23851)), ((vela_bounds_check((vl_ix_88238 = vela_add_range((vela_mul_range((vl_qt), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23851)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23851)), 262144, "build\\compiler.vel", 23851), vl_ty[vl_ix_88238])), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23851);
+            int64_t vl_ix_88452;
+            vl_qt = vela_add_range((vela_add_range((vl_qt), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23904)), ((vela_bounds_check((vl_ix_88452 = vela_add_range((vela_mul_range((vl_qt), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23904)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23904)), 262144, "build\\compiler.vel", 23904), vl_ty[vl_ix_88452])), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23904);
             continue;
         }
         int64_t vl_dot = vl_find_in(vl_ts, vela_str_lit(".", 1));
         if ((vl_dot > 0LL)) {
             vela_str vl_alias_s = (vela_substr(vl_ts, 0LL, vl_dot));
-            vela_str vl_member = (vela_substr(vl_ts, vela_add_range((vl_dot), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23857), (((int64_t)vl_ts.len))));
-            int64_t vl_imp = vela_add_range((vela_mul_range((vl_m), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23858)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23858);
+            vela_str vl_member = (vela_substr(vl_ts, vela_add_range((vl_dot), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23910), (((int64_t)vl_ts.len))));
+            int64_t vl_imp = vela_add_range((vela_mul_range((vl_m), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23911)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23911);
             while ((vl_imp >= 0LL)) {
-                int64_t vl_ix_88292;
-                if (((vl_nd_kind(vl_nd, vl_imp) == 40LL) && ((vela_bounds_check((vl_ix_88292 = vela_add_range((vela_mul_range((vl_imp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23860)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23860)), 1310720, "build\\compiler.vel", 23860), vl_nd[vl_ix_88292]) == 0LL))) {
-                    int64_t vl_ix_88304;
-                    int64_t vl_ix_88311;
-                    int64_t vl_ix_88318;
-                    vela_str vl_lit = (vela_substr(vl_src, (vela_bounds_check((vl_ix_88304 = vela_add_range((vela_mul_range((vl_imp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23861)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23861)), 1310720, "build\\compiler.vel", 23861), vl_nd[vl_ix_88304]), vela_add_range(((vela_bounds_check((vl_ix_88311 = vela_add_range((vela_mul_range((vl_imp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23862)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23862)), 1310720, "build\\compiler.vel", 23862), vl_nd[vl_ix_88311])), ((vela_bounds_check((vl_ix_88318 = vela_add_range((vela_mul_range((vl_imp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23862)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23862)), 1310720, "build\\compiler.vel", 23862), vl_nd[vl_ix_88318])), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23862)));
+                int64_t vl_ix_88506;
+                if (((vl_nd_kind(vl_nd, vl_imp) == 40LL) && ((vela_bounds_check((vl_ix_88506 = vela_add_range((vela_mul_range((vl_imp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23913)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23913)), 1310720, "build\\compiler.vel", 23913), vl_nd[vl_ix_88506]) == 0LL))) {
+                    int64_t vl_ix_88518;
+                    int64_t vl_ix_88525;
+                    int64_t vl_ix_88532;
+                    vela_str vl_lit = (vela_substr(vl_src, (vela_bounds_check((vl_ix_88518 = vela_add_range((vela_mul_range((vl_imp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23914)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23914)), 1310720, "build\\compiler.vel", 23914), vl_nd[vl_ix_88518]), vela_add_range(((vela_bounds_check((vl_ix_88525 = vela_add_range((vela_mul_range((vl_imp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23915)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23915)), 1310720, "build\\compiler.vel", 23915), vl_nd[vl_ix_88525])), ((vela_bounds_check((vl_ix_88532 = vela_add_range((vela_mul_range((vl_imp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23915)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23915)), 1310720, "build\\compiler.vel", 23915), vl_nd[vl_ix_88532])), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23915)));
                     vela_str vl_alias2 = vela_str_lit("", 0);
-                    int64_t vl_ix_88332;
-                    if (((vela_bounds_check((vl_ix_88332 = vela_add_range((vela_mul_range((vl_imp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23864)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23864)), 1310720, "build\\compiler.vel", 23864), vl_nd[vl_ix_88332]) > 0LL)) {
-                        int64_t vl_ix_88344;
-                        int64_t vl_ix_88351;
-                        int64_t vl_ix_88358;
-                        vl_alias2 = (vela_substr(vl_src, (vela_bounds_check((vl_ix_88344 = vela_add_range((vela_mul_range((vl_imp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23865)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23865)), 1310720, "build\\compiler.vel", 23865), vl_nd[vl_ix_88344]), vela_add_range(((vela_bounds_check((vl_ix_88351 = vela_add_range((vela_mul_range((vl_imp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23866)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23866)), 1310720, "build\\compiler.vel", 23866), vl_nd[vl_ix_88351])), ((vela_bounds_check((vl_ix_88358 = vela_add_range((vela_mul_range((vl_imp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23866)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23866)), 1310720, "build\\compiler.vel", 23866), vl_nd[vl_ix_88358])), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23866)));
+                    int64_t vl_ix_88546;
+                    if (((vela_bounds_check((vl_ix_88546 = vela_add_range((vela_mul_range((vl_imp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23917)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23917)), 1310720, "build\\compiler.vel", 23917), vl_nd[vl_ix_88546]) > 0LL)) {
+                        int64_t vl_ix_88558;
+                        int64_t vl_ix_88565;
+                        int64_t vl_ix_88572;
+                        vl_alias2 = (vela_substr(vl_src, (vela_bounds_check((vl_ix_88558 = vela_add_range((vela_mul_range((vl_imp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23918)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23918)), 1310720, "build\\compiler.vel", 23918), vl_nd[vl_ix_88558]), vela_add_range(((vela_bounds_check((vl_ix_88565 = vela_add_range((vela_mul_range((vl_imp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23919)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23919)), 1310720, "build\\compiler.vel", 23919), vl_nd[vl_ix_88565])), ((vela_bounds_check((vl_ix_88572 = vela_add_range((vela_mul_range((vl_imp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23919)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23919)), 1310720, "build\\compiler.vel", 23919), vl_nd[vl_ix_88572])), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23919)));
                     }
                     if ((vela_str_eq(vl_alias_name(vl_lit, vl_alias2), vl_alias_s))) {
-                        int64_t vl_ix_88375;
-                        int64_t vl_fi2 = (vela_bounds_check((vl_ix_88375 = vela_add_range((vela_mul_range((vl_imp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23869)), (9LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23869)), 1310720, "build\\compiler.vel", 23869), vl_nd[vl_ix_88375]);
+                        int64_t vl_ix_88589;
+                        int64_t vl_fi2 = (vela_bounds_check((vl_ix_88589 = vela_add_range((vela_mul_range((vl_imp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23922)), (9LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23922)), 1310720, "build\\compiler.vel", 23922), vl_nd[vl_ix_88589]);
                         int64_t vl_candt = (vela_intern((vela_concat((vela_concat((vl_member), vela_str_lit("$", 1))), (vela_int_text(vl_fi2))))));
                         if ((vl_decl_owner(vl_mem, vl_candt) >= 0LL)) {
                             if ((!vl_decl_pub(vl_mem, vl_candt))) {
                                 (void)(vl_load_fail(vl_path, vl_nd_line(vl_nd, vl_imp), (vela_concat((vela_concat(vela_str_lit("cannot access private type '", 28), (vl_member))), vela_str_lit("': it is not exported by the imported module", 44)))));
                             }
-                            int64_t vl_ix_88428;
-                            vela_bounds_check((vl_ix_88428 = vela_add_range((vela_mul_range((vl_qt), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23876)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23876)), 262144, "build\\compiler.vel", 23876);
-                            vl_ty[vl_ix_88428] = vl_candt;
+                            int64_t vl_ix_88642;
+                            vela_bounds_check((vl_ix_88642 = vela_add_range((vela_mul_range((vl_qt), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23929)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23929)), 262144, "build\\compiler.vel", 23929);
+                            vl_ty[vl_ix_88642] = vl_candt;
                         }
-                        vl_imp = vela_neg_int(1LL, "build\\compiler.vel", 23878);
+                        vl_imp = vela_neg_int(1LL, "build\\compiler.vel", 23931);
                     }
                 }
                 if ((vl_imp >= 0LL)) {
-                    int64_t vl_ix_88448;
-                    vl_imp = (vela_bounds_check((vl_ix_88448 = vela_add_range((vela_mul_range((vl_imp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23882)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23882)), 1310720, "build\\compiler.vel", 23882), vl_nd[vl_ix_88448]);
+                    int64_t vl_ix_88662;
+                    vl_imp = (vela_bounds_check((vl_ix_88662 = vela_add_range((vela_mul_range((vl_imp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23935)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23935)), 1310720, "build\\compiler.vel", 23935), vl_nd[vl_ix_88662]);
                 }
             }
         }
-        vl_qt = vela_add_range(vl_qt, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23886);
+        vl_qt = vela_add_range(vl_qt, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23939);
     }
     int64_t vl_varm = vl_ni0;
     while ((vl_varm < vl_ni1)) {
         if ((vl_nd_kind(vl_nd, vl_varm) == 49LL)) {
-            int64_t vl_ix_88475;
-            int64_t vl_vpat = (vela_bounds_check((vl_ix_88475 = vela_add_range((vela_mul_range((vl_varm), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23898)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23898)), 1310720, "build\\compiler.vel", 23898), vl_nd[vl_ix_88475]);
+            int64_t vl_ix_88689;
+            int64_t vl_vpat = (vela_bounds_check((vl_ix_88689 = vela_add_range((vela_mul_range((vl_varm), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23951)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23951)), 1310720, "build\\compiler.vel", 23951), vl_nd[vl_ix_88689]);
             if ((vl_vpat >= 0LL)) {
-                vela_str vl_vpts = (vela_interned(vl_vpat, "build\\compiler.vel", 23900));
+                vela_str vl_vpts = (vela_interned(vl_vpat, "build\\compiler.vel", 23953));
                 int64_t vl_vdot = vl_find_in(vl_vpts, vela_str_lit(".", 1));
                 if ((vl_vdot > 0LL)) {
                     vela_str vl_vas = (vela_substr(vl_vpts, 0LL, vl_vdot));
-                    vela_str vl_vmem = (vela_substr(vl_vpts, vela_add_range((vl_vdot), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23904), (((int64_t)vl_vpts.len))));
-                    int64_t vl_vimp = vela_add_range((vela_mul_range((vl_m), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23905)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23905);
+                    vela_str vl_vmem = (vela_substr(vl_vpts, vela_add_range((vl_vdot), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23957), (((int64_t)vl_vpts.len))));
+                    int64_t vl_vimp = vela_add_range((vela_mul_range((vl_m), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23958)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23958);
                     while ((vl_vimp >= 0LL)) {
-                        int64_t vl_ix_88535;
-                        if (((vl_nd_kind(vl_nd, vl_vimp) == 40LL) && ((vela_bounds_check((vl_ix_88535 = vela_add_range((vela_mul_range((vl_vimp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23907)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23907)), 1310720, "build\\compiler.vel", 23907), vl_nd[vl_ix_88535]) == 0LL))) {
-                            int64_t vl_ix_88547;
-                            int64_t vl_ix_88554;
-                            int64_t vl_ix_88561;
-                            vela_str vl_vlit = (vela_substr(vl_src, (vela_bounds_check((vl_ix_88547 = vela_add_range((vela_mul_range((vl_vimp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23908)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23908)), 1310720, "build\\compiler.vel", 23908), vl_nd[vl_ix_88547]), vela_add_range(((vela_bounds_check((vl_ix_88554 = vela_add_range((vela_mul_range((vl_vimp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23909)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23909)), 1310720, "build\\compiler.vel", 23909), vl_nd[vl_ix_88554])), ((vela_bounds_check((vl_ix_88561 = vela_add_range((vela_mul_range((vl_vimp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23909)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23909)), 1310720, "build\\compiler.vel", 23909), vl_nd[vl_ix_88561])), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23909)));
+                        int64_t vl_ix_88749;
+                        if (((vl_nd_kind(vl_nd, vl_vimp) == 40LL) && ((vela_bounds_check((vl_ix_88749 = vela_add_range((vela_mul_range((vl_vimp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23960)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23960)), 1310720, "build\\compiler.vel", 23960), vl_nd[vl_ix_88749]) == 0LL))) {
+                            int64_t vl_ix_88761;
+                            int64_t vl_ix_88768;
+                            int64_t vl_ix_88775;
+                            vela_str vl_vlit = (vela_substr(vl_src, (vela_bounds_check((vl_ix_88761 = vela_add_range((vela_mul_range((vl_vimp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23961)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23961)), 1310720, "build\\compiler.vel", 23961), vl_nd[vl_ix_88761]), vela_add_range(((vela_bounds_check((vl_ix_88768 = vela_add_range((vela_mul_range((vl_vimp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23962)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23962)), 1310720, "build\\compiler.vel", 23962), vl_nd[vl_ix_88768])), ((vela_bounds_check((vl_ix_88775 = vela_add_range((vela_mul_range((vl_vimp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23962)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23962)), 1310720, "build\\compiler.vel", 23962), vl_nd[vl_ix_88775])), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23962)));
                             vela_str vl_valias = vela_str_lit("", 0);
-                            int64_t vl_ix_88575;
-                            if (((vela_bounds_check((vl_ix_88575 = vela_add_range((vela_mul_range((vl_vimp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23911)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23911)), 1310720, "build\\compiler.vel", 23911), vl_nd[vl_ix_88575]) > 0LL)) {
-                                int64_t vl_ix_88587;
-                                int64_t vl_ix_88594;
-                                int64_t vl_ix_88601;
-                                vl_valias = (vela_substr(vl_src, (vela_bounds_check((vl_ix_88587 = vela_add_range((vela_mul_range((vl_vimp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23912)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23912)), 1310720, "build\\compiler.vel", 23912), vl_nd[vl_ix_88587]), vela_add_range(((vela_bounds_check((vl_ix_88594 = vela_add_range((vela_mul_range((vl_vimp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23913)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23913)), 1310720, "build\\compiler.vel", 23913), vl_nd[vl_ix_88594])), ((vela_bounds_check((vl_ix_88601 = vela_add_range((vela_mul_range((vl_vimp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23913)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23913)), 1310720, "build\\compiler.vel", 23913), vl_nd[vl_ix_88601])), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23913)));
+                            int64_t vl_ix_88789;
+                            if (((vela_bounds_check((vl_ix_88789 = vela_add_range((vela_mul_range((vl_vimp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23964)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23964)), 1310720, "build\\compiler.vel", 23964), vl_nd[vl_ix_88789]) > 0LL)) {
+                                int64_t vl_ix_88801;
+                                int64_t vl_ix_88808;
+                                int64_t vl_ix_88815;
+                                vl_valias = (vela_substr(vl_src, (vela_bounds_check((vl_ix_88801 = vela_add_range((vela_mul_range((vl_vimp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23965)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23965)), 1310720, "build\\compiler.vel", 23965), vl_nd[vl_ix_88801]), vela_add_range(((vela_bounds_check((vl_ix_88808 = vela_add_range((vela_mul_range((vl_vimp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23966)), (3LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23966)), 1310720, "build\\compiler.vel", 23966), vl_nd[vl_ix_88808])), ((vela_bounds_check((vl_ix_88815 = vela_add_range((vela_mul_range((vl_vimp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23966)), (4LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23966)), 1310720, "build\\compiler.vel", 23966), vl_nd[vl_ix_88815])), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23966)));
                             }
                             if ((vela_str_eq(vl_alias_name(vl_vlit, vl_valias), vl_vas))) {
-                                int64_t vl_ix_88618;
-                                int64_t vl_vfi = (vela_bounds_check((vl_ix_88618 = vela_add_range((vela_mul_range((vl_vimp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23916)), (9LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23916)), 1310720, "build\\compiler.vel", 23916), vl_nd[vl_ix_88618]);
+                                int64_t vl_ix_88832;
+                                int64_t vl_vfi = (vela_bounds_check((vl_ix_88832 = vela_add_range((vela_mul_range((vl_vimp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23969)), (9LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23969)), 1310720, "build\\compiler.vel", 23969), vl_nd[vl_ix_88832]);
                                 int64_t vl_vcand = (vela_intern((vela_concat((vela_concat((vl_vmem), vela_str_lit("$", 1))), (vela_int_text(vl_vfi))))));
                                 if ((vl_decl_owner(vl_mem, vl_vcand) >= 0LL)) {
                                     if ((!vl_decl_pub(vl_mem, vl_vcand))) {
                                         (void)(vl_load_fail(vl_path, vl_nd_line(vl_nd, vl_varm), (vela_concat((vela_concat((vela_concat((vela_concat(vela_str_lit("cannot access private ", 22), (vl_decl_kind_name(vl_mem, vl_vcand)))), vela_str_lit(" '", 2))), (vl_vmem))), vela_str_lit("': it is not exported by the imported module", 44)))));
                                     }
-                                    int64_t vl_ix_88682;
-                                    vela_bounds_check((vl_ix_88682 = vela_add_range((vela_mul_range((vl_varm), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23923)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23923)), 1310720, "build\\compiler.vel", 23923);
-                                    vl_nd[vl_ix_88682] = vl_vcand;
+                                    int64_t vl_ix_88896;
+                                    vela_bounds_check((vl_ix_88896 = vela_add_range((vela_mul_range((vl_varm), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23976)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23976)), 1310720, "build\\compiler.vel", 23976);
+                                    vl_nd[vl_ix_88896] = vl_vcand;
                                 }
-                                vl_vimp = vela_neg_int(1LL, "build\\compiler.vel", 23925);
+                                vl_vimp = vela_neg_int(1LL, "build\\compiler.vel", 23978);
                             }
                         }
                         if ((vl_vimp >= 0LL)) {
-                            int64_t vl_ix_88702;
-                            vl_vimp = (vela_bounds_check((vl_ix_88702 = vela_add_range((vela_mul_range((vl_vimp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23929)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23929)), 1310720, "build\\compiler.vel", 23929), vl_nd[vl_ix_88702]);
+                            int64_t vl_ix_88916;
+                            vl_vimp = (vela_bounds_check((vl_ix_88916 = vela_add_range((vela_mul_range((vl_vimp), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23982)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23982)), 1310720, "build\\compiler.vel", 23982), vl_nd[vl_ix_88916]);
                         }
                     }
                 }
             }
         }
-        vl_varm = vela_add_range(vl_varm, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23935);
+        vl_varm = vela_add_range(vl_varm, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23988);
     }
     if ((vl_at > 0LL)) {
         int64_t vl_n0 = vl_ni0;
         while ((vl_n0 < vl_ni1)) {
-            int64_t vl_ix_88726;
-            if (((vela_bounds_check((vl_ix_88726 = vela_mul_range((vl_n0), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23945)), 1310720, "build\\compiler.vel", 23945), vl_nd[vl_ix_88726]) == 40LL)) {
-                int64_t vl_ix_88735;
-                int64_t vl_ix_88742;
-                vela_bounds_check((vl_ix_88735 = vela_add_range((vela_mul_range((vl_n0), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23946)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23946)), 1310720, "build\\compiler.vel", 23946);
-                vl_nd[vl_ix_88735] = vela_add_range(((vela_bounds_check((vl_ix_88742 = vela_add_range((vela_mul_range((vl_n0), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23946)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23946)), 1310720, "build\\compiler.vel", 23946), vl_nd[vl_ix_88742])), (vl_at), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23946);
+            int64_t vl_ix_88940;
+            if (((vela_bounds_check((vl_ix_88940 = vela_mul_range((vl_n0), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23998)), 1310720, "build\\compiler.vel", 23998), vl_nd[vl_ix_88940]) == 40LL)) {
+                int64_t vl_ix_88949;
+                int64_t vl_ix_88956;
+                vela_bounds_check((vl_ix_88949 = vela_add_range((vela_mul_range((vl_n0), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23999)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23999)), 1310720, "build\\compiler.vel", 23999);
+                vl_nd[vl_ix_88949] = vela_add_range(((vela_bounds_check((vl_ix_88956 = vela_add_range((vela_mul_range((vl_n0), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23999)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23999)), 1310720, "build\\compiler.vel", 23999), vl_nd[vl_ix_88956])), (vl_at), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23999);
             }
-            vl_n0 = vela_add_range(vl_n0, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 23948);
+            vl_n0 = vela_add_range(vl_n0, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 24001);
         }
     }
-    int64_t vl_ix_88759;
-    vl_s = (vela_bounds_check((vl_ix_88759 = vela_add_range((vela_mul_range((vl_m), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23958)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23958)), 1310720, "build\\compiler.vel", 23958), vl_nd[vl_ix_88759]);
+    int64_t vl_ix_88973;
+    vl_s = (vela_bounds_check((vl_ix_88973 = vela_add_range((vela_mul_range((vl_m), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24011)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24011)), 1310720, "build\\compiler.vel", 24011), vl_nd[vl_ix_88973]);
     while ((vl_s >= 0LL)) {
         int64_t vl_kd = vl_nd_kind(vl_nd, vl_s);
         if ((((vl_kd == 2LL) || (vl_kd == 4LL)) || (vl_kd == 35LL))) {
-            int64_t vl_ix_88790;
-            if (((vl_kd != 2LL) || ((vela_bounds_check((vl_ix_88790 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23962)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23962)), 1310720, "build\\compiler.vel", 23962), vl_nd[vl_ix_88790]) >= 0LL))) {
-                int64_t vl_ix_88800;
-                int64_t vl_old = (vela_bounds_check((vl_ix_88800 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23963)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23963)), 1310720, "build\\compiler.vel", 23963), vl_nd[vl_ix_88800]);
-                if (((!vela_str_eq((vela_interned(vl_old, "build\\compiler.vel", 23964)), vela_str_lit("main", 4))) && ((vl_file > 0LL) || (vl_src_count(vl_mem) > 1LL)))) {
-                    int64_t vl_fresh = (vela_intern((vela_concat((vela_concat(((vela_interned(vl_old, "build\\compiler.vel", 23965))), vela_str_lit("$", 1))), (vela_int_text(vl_file))))));
-                    int64_t vl_ix_88841;
-                    vela_bounds_check((vl_ix_88841 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23966)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23966)), 1310720, "build\\compiler.vel", 23966);
-                    vl_nd[vl_ix_88841] = vl_fresh;
+            int64_t vl_ix_89004;
+            if (((vl_kd != 2LL) || ((vela_bounds_check((vl_ix_89004 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24015)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24015)), 1310720, "build\\compiler.vel", 24015), vl_nd[vl_ix_89004]) >= 0LL))) {
+                int64_t vl_ix_89014;
+                int64_t vl_old = (vela_bounds_check((vl_ix_89014 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24016)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24016)), 1310720, "build\\compiler.vel", 24016), vl_nd[vl_ix_89014]);
+                if (((!vela_str_eq((vela_interned(vl_old, "build\\compiler.vel", 24017)), vela_str_lit("main", 4))) && ((vl_file > 0LL) || (vl_src_count(vl_mem) > 1LL)))) {
+                    int64_t vl_fresh = (vela_intern((vela_concat((vela_concat(((vela_interned(vl_old, "build\\compiler.vel", 24018))), vela_str_lit("$", 1))), (vela_int_text(vl_file))))));
+                    int64_t vl_ix_89055;
+                    vela_bounds_check((vl_ix_89055 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24019)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24019)), 1310720, "build\\compiler.vel", 24019);
+                    vl_nd[vl_ix_89055] = vl_fresh;
                     (void)(vl_rename_refs(vl_nd, vl_ni0, vl_ni1, vl_old, vl_fresh));
                     (void)(vl_rename_params(vl_nd, vl_ni0, vl_ni1, vl_old, vl_fresh));
                     if (((vl_kd == 4LL) || (vl_kd == 35LL))) {
@@ -23252,62 +23313,62 @@ static void vl_load_file(vela_str vl_path, vela_str vl_src, int64_t vl_base, int
                 }
             }
         }
-        int64_t vl_ix_88886;
-        vl_s = (vela_bounds_check((vl_ix_88886 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23975)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23975)), 1310720, "build\\compiler.vel", 23975), vl_nd[vl_ix_88886]);
+        int64_t vl_ix_89100;
+        vl_s = (vela_bounds_check((vl_ix_89100 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24028)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24028)), 1310720, "build\\compiler.vel", 24028), vl_nd[vl_ix_89100]);
     }
     if (((vl_file > 0LL) || (vl_src_count(vl_mem) > 1LL))) {
-        int64_t vl_ix_88905;
-        vl_s = (vela_bounds_check((vl_ix_88905 = vela_add_range((vela_mul_range((vl_m), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23987)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23987)), 1310720, "build\\compiler.vel", 23987), vl_nd[vl_ix_88905]);
+        int64_t vl_ix_89119;
+        vl_s = (vela_bounds_check((vl_ix_89119 = vela_add_range((vela_mul_range((vl_m), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24040)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24040)), 1310720, "build\\compiler.vel", 24040), vl_nd[vl_ix_89119]);
         while ((vl_s >= 0LL)) {
             if ((vl_nd_kind(vl_nd, vl_s) == 35LL)) {
                 int64_t vl_enumpub = 0LL;
-                int64_t vl_ix_88925;
-                if ((((vela_bounds_check((vl_ix_88925 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23991)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23991)), 1310720, "build\\compiler.vel", 23991), vl_nd[vl_ix_88925]) & 32LL) != 0LL)) {
+                int64_t vl_ix_89139;
+                if ((((vela_bounds_check((vl_ix_89139 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24044)), (6LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24044)), 1310720, "build\\compiler.vel", 24044), vl_nd[vl_ix_89139]) & 32LL) != 0LL)) {
                     vl_enumpub = 1LL;
                 }
-                int64_t vl_ix_88940;
-                int64_t vl_v = (vela_bounds_check((vl_ix_88940 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23994)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23994)), 1310720, "build\\compiler.vel", 23994), vl_nd[vl_ix_88940]);
+                int64_t vl_ix_89154;
+                int64_t vl_v = (vela_bounds_check((vl_ix_89154 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24047)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24047)), 1310720, "build\\compiler.vel", 24047), vl_nd[vl_ix_89154]);
                 while ((vl_v > 0LL)) {
-                    int64_t vl_ix_88952;
-                    int64_t vl_vo = (vela_bounds_check((vl_ix_88952 = vela_add_range((vela_mul_range((vl_v), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23996)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23996)), 1310720, "build\\compiler.vel", 23996), vl_nd[vl_ix_88952]);
-                    int64_t vl_vf = (vela_intern((vela_concat((vela_concat(((vela_interned(vl_vo, "build\\compiler.vel", 23997))), vela_str_lit("$", 1))), (vela_int_text(vl_file))))));
-                    int64_t vl_ix_88978;
-                    vela_bounds_check((vl_ix_88978 = vela_add_range((vela_mul_range((vl_v), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23998)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 23998)), 1310720, "build\\compiler.vel", 23998);
-                    vl_nd[vl_ix_88978] = vl_vf;
+                    int64_t vl_ix_89166;
+                    int64_t vl_vo = (vela_bounds_check((vl_ix_89166 = vela_add_range((vela_mul_range((vl_v), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24049)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24049)), 1310720, "build\\compiler.vel", 24049), vl_nd[vl_ix_89166]);
+                    int64_t vl_vf = (vela_intern((vela_concat((vela_concat(((vela_interned(vl_vo, "build\\compiler.vel", 24050))), vela_str_lit("$", 1))), (vela_int_text(vl_file))))));
+                    int64_t vl_ix_89192;
+                    vela_bounds_check((vl_ix_89192 = vela_add_range((vela_mul_range((vl_v), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24051)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24051)), 1310720, "build\\compiler.vel", 24051);
+                    vl_nd[vl_ix_89192] = vl_vf;
                     (void)(vl_rename_refs(vl_nd, vl_ni0, vl_ni1, vl_vo, vl_vf));
                     (void)(vl_rename_params(vl_nd, vl_ni0, vl_ni1, vl_vo, vl_vf));
                     (void)(vl_rename_arm_refs(vl_nd, vl_ni0, vl_ni1, vl_vo, vl_vf));
                     (void)(vl_decl_record(vl_mem, vl_vf, vl_file, 36LL, vl_enumpub));
-                    int64_t vl_ix_89020;
-                    vl_v = (vela_bounds_check((vl_ix_89020 = vela_add_range((vela_mul_range((vl_v), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24003)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24003)), 1310720, "build\\compiler.vel", 24003), vl_nd[vl_ix_89020]);
+                    int64_t vl_ix_89234;
+                    vl_v = (vela_bounds_check((vl_ix_89234 = vela_add_range((vela_mul_range((vl_v), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24056)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24056)), 1310720, "build\\compiler.vel", 24056), vl_nd[vl_ix_89234]);
                 }
             }
-            int64_t vl_ix_89031;
-            vl_s = (vela_bounds_check((vl_ix_89031 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24006)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24006)), 1310720, "build\\compiler.vel", 24006), vl_nd[vl_ix_89031]);
+            int64_t vl_ix_89245;
+            vl_s = (vela_bounds_check((vl_ix_89245 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24059)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24059)), 1310720, "build\\compiler.vel", 24059), vl_nd[vl_ix_89245]);
         }
     }
-    int64_t vl_ix_89042;
-    vl_s = (vela_bounds_check((vl_ix_89042 = vela_add_range((vela_mul_range((vl_m), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24013)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24013)), 1310720, "build\\compiler.vel", 24013), vl_nd[vl_ix_89042]);
+    int64_t vl_ix_89256;
+    vl_s = (vela_bounds_check((vl_ix_89256 = vela_add_range((vela_mul_range((vl_m), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24066)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24066)), 1310720, "build\\compiler.vel", 24066), vl_nd[vl_ix_89256]);
     while ((vl_s >= 0LL)) {
         if ((vl_nd_kind(vl_nd, vl_s) == 40LL)) {
-            int64_t vl_ix_89059;
-            if (((vela_bounds_check((vl_ix_89059 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24016)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24016)), 1310720, "build\\compiler.vel", 24016), vl_nd[vl_ix_89059]) > 0LL)) {
-                int64_t vl_ix_89068;
-                int64_t vl_pr = (vela_bounds_check((vl_ix_89068 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24017)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24017)), 1310720, "build\\compiler.vel", 24017), vl_nd[vl_ix_89068]);
+            int64_t vl_ix_89273;
+            if (((vela_bounds_check((vl_ix_89273 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24069)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24069)), 1310720, "build\\compiler.vel", 24069), vl_nd[vl_ix_89273]) > 0LL)) {
+                int64_t vl_ix_89282;
+                int64_t vl_pr = (vela_bounds_check((vl_ix_89282 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24070)), (8LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24070)), 1310720, "build\\compiler.vel", 24070), vl_nd[vl_ix_89282]);
                 while ((vl_pr > 0LL)) {
-                    int64_t vl_ix_89080;
-                    int64_t vl_orig_import = (vela_bounds_check((vl_ix_89080 = vela_add_range((vela_mul_range((vl_pr), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24019)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24019)), 1310720, "build\\compiler.vel", 24019), vl_nd[vl_ix_89080]);
-                    int64_t vl_ix_89089;
-                    int64_t vl_local_name = (vela_bounds_check((vl_ix_89089 = vela_add_range((vela_mul_range((vl_pr), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24020)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24020)), 1310720, "build\\compiler.vel", 24020), vl_nd[vl_ix_89089]);
-                    int64_t vl_ix_89098;
-                    int64_t vl_imported = (vela_bounds_check((vl_ix_89098 = vela_add_range((vela_mul_range((vl_pr), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24021)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24021)), 1310720, "build\\compiler.vel", 24021), vl_nd[vl_ix_89098]);
-                    int64_t vl_ix_89107;
-                    int64_t vl_tf = (vela_bounds_check((vl_ix_89107 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24022)), (9LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24022)), 1310720, "build\\compiler.vel", 24022), vl_nd[vl_ix_89107]);
-                    int64_t vl_cand2 = (vela_intern((vela_concat((vela_concat(((vela_interned(vl_imported, "build\\compiler.vel", 24023))), vela_str_lit("$", 1))), (vela_int_text(vl_tf))))));
+                    int64_t vl_ix_89294;
+                    int64_t vl_orig_import = (vela_bounds_check((vl_ix_89294 = vela_add_range((vela_mul_range((vl_pr), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24072)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24072)), 1310720, "build\\compiler.vel", 24072), vl_nd[vl_ix_89294]);
+                    int64_t vl_ix_89303;
+                    int64_t vl_local_name = (vela_bounds_check((vl_ix_89303 = vela_add_range((vela_mul_range((vl_pr), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24073)), (2LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24073)), 1310720, "build\\compiler.vel", 24073), vl_nd[vl_ix_89303]);
+                    int64_t vl_ix_89312;
+                    int64_t vl_imported = (vela_bounds_check((vl_ix_89312 = vela_add_range((vela_mul_range((vl_pr), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24074)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24074)), 1310720, "build\\compiler.vel", 24074), vl_nd[vl_ix_89312]);
+                    int64_t vl_ix_89321;
+                    int64_t vl_tf = (vela_bounds_check((vl_ix_89321 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24075)), (9LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24075)), 1310720, "build\\compiler.vel", 24075), vl_nd[vl_ix_89321]);
+                    int64_t vl_cand2 = (vela_intern((vela_concat((vela_concat(((vela_interned(vl_imported, "build\\compiler.vel", 24076))), vela_str_lit("$", 1))), (vela_int_text(vl_tf))))));
                     if ((vl_decl_owner(vl_mem, vl_cand2) >= 0LL)) {
                         if ((!vl_decl_pub(vl_mem, vl_cand2))) {
                             vela_str vl_what2 = vl_decl_kind_name(vl_mem, vl_cand2);
-                            (void)(vl_load_fail(vl_path, vl_nd_line(vl_nd, vl_s), (vela_concat((vela_concat((vela_concat((vela_concat(vela_str_lit("cannot import private ", 22), (vl_what2))), vela_str_lit(" '", 2))), ((vela_interned(vl_imported, "build\\compiler.vel", 24028))))), vela_str_lit("': it is not exported by the imported module", 44)))));
+                            (void)(vl_load_fail(vl_path, vl_nd_line(vl_nd, vl_s), (vela_concat((vela_concat((vela_concat((vela_concat(vela_str_lit("cannot import private ", 22), (vl_what2))), vela_str_lit(" '", 2))), ((vela_interned(vl_imported, "build\\compiler.vel", 24081))))), vela_str_lit("': it is not exported by the imported module", 44)))));
                         }
                         vl_imported = vl_cand2;
                     }
@@ -23318,19 +23379,19 @@ static void vl_load_file(vela_str vl_path, vela_str vl_src, int64_t vl_base, int
                         (void)(vl_rename_ty(vl_ty, vl_ty0, vl_ty1, vl_orig_import, vl_imported));
                         (void)(vl_rename_ty(vl_ty, vl_ty0, vl_ty1, vl_local_name, vl_imported));
                     }
-                    int64_t vl_ix_89230;
-                    vl_pr = (vela_bounds_check((vl_ix_89230 = vela_add_range((vela_mul_range((vl_pr), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24039)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24039)), 1310720, "build\\compiler.vel", 24039), vl_nd[vl_ix_89230]);
+                    int64_t vl_ix_89444;
+                    vl_pr = (vela_bounds_check((vl_ix_89444 = vela_add_range((vela_mul_range((vl_pr), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24092)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24092)), 1310720, "build\\compiler.vel", 24092), vl_nd[vl_ix_89444]);
                 }
             }
         }
-        int64_t vl_ix_89242;
-        vl_s = (vela_bounds_check((vl_ix_89242 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24043)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24043)), 1310720, "build\\compiler.vel", 24043), vl_nd[vl_ix_89242]);
+        int64_t vl_ix_89456;
+        vl_s = (vela_bounds_check((vl_ix_89456 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24096)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24096)), 1310720, "build\\compiler.vel", 24096), vl_nd[vl_ix_89456]);
     }
-    int64_t vl_ix_89252;
-    vl_s = (vela_bounds_check((vl_ix_89252 = vela_add_range((vela_mul_range((vl_m), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24048)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24048)), 1310720, "build\\compiler.vel", 24048), vl_nd[vl_ix_89252]);
+    int64_t vl_ix_89466;
+    vl_s = (vela_bounds_check((vl_ix_89466 = vela_add_range((vela_mul_range((vl_m), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24101)), (1LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24101)), 1310720, "build\\compiler.vel", 24101), vl_nd[vl_ix_89466]);
     while ((vl_s >= 0LL)) {
-        int64_t vl_ix_89263;
-        int64_t vl_nxt = (vela_bounds_check((vl_ix_89263 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24050)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24050)), 1310720, "build\\compiler.vel", 24050), vl_nd[vl_ix_89263]);
+        int64_t vl_ix_89477;
+        int64_t vl_nxt = (vela_bounds_check((vl_ix_89477 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24103)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24103)), 1310720, "build\\compiler.vel", 24103), vl_nd[vl_ix_89477]);
         int64_t vl_k = vl_nd_kind(vl_nd, vl_s);
         if ((vl_k != 40LL)) {
             if ((vl_k == 2LL)) {
@@ -23340,18 +23401,18 @@ static void vl_load_file(vela_str vl_path, vela_str vl_src, int64_t vl_base, int
             } else if ((vl_k == 35LL)) {
                 (void)(vl_note_decl(vl_nd, vl_mem, vl_path, vl_s, vl_file));
             }
-            int64_t vl_ix_89317;
-            vela_bounds_check((vl_ix_89317 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24060)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24060)), 1310720, "build\\compiler.vel", 24060);
-            vl_nd[vl_ix_89317] = vela_neg_int(1LL, "build\\compiler.vel", 24060);
+            int64_t vl_ix_89531;
+            vela_bounds_check((vl_ix_89531 = vela_add_range((vela_mul_range((vl_s), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24113)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24113)), 1310720, "build\\compiler.vel", 24113);
+            vl_nd[vl_ix_89531] = vela_neg_int(1LL, "build\\compiler.vel", 24113);
             if ((vl_ld->f_head < 0LL)) {
                 vl_ld->f_head = vl_s;
             } else {
-                int64_t vl_ix_89336;
-                vela_bounds_check((vl_ix_89336 = vela_add_range((vela_mul_range((vl_ld->f_tail), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24064)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24064)), 1310720, "build\\compiler.vel", 24064);
-                vl_nd[vl_ix_89336] = vl_s;
+                int64_t vl_ix_89550;
+                vela_bounds_check((vl_ix_89550 = vela_add_range((vela_mul_range((vl_ld->f_tail), (10LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24117)), (7LL), INT64_MIN, INT64_MAX, "build\\compiler.vel", 24117)), 1310720, "build\\compiler.vel", 24117);
+                vl_nd[vl_ix_89550] = vl_s;
             }
             vl_ld->f_tail = vl_s;
-            vl_ld->f_count = vela_add_range(vl_ld->f_count, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 24067);
+            vl_ld->f_count = vela_add_range(vl_ld->f_count, 1LL, INT64_MIN, INT64_MAX, "build\\compiler.vel", 24120);
         }
         vl_s = vl_nxt;
     }
@@ -23364,8 +23425,8 @@ static void vl_main(void) {
         (void)(vl_usage());
         (void)((vela_panic_str(vela_str_lit("the front end needs a mode and a file", 37))));
     }
-    vela_str vl_mode = (vela_arg(1LL, "build\\compiler.vel", 24078));
-    vela_str vl_path = (vela_arg(2LL, "build\\compiler.vel", 24079));
+    vela_str vl_mode = (vela_arg(1LL, "build\\compiler.vel", 24131));
+    vela_str vl_path = (vela_arg(2LL, "build\\compiler.vel", 24132));
     vela_str vl_src = (vela_read_text(vl_path));
     if (((((int64_t)vl_src.len)) == 0LL)) {
         (void)((vela_warn_str(vela_str_lit("vela: cannot read ", 18))));
@@ -23378,9 +23439,9 @@ static void vl_main(void) {
     int64_t* vl_nd = (int64_t*)vela_arena_alloc((size_t)1310720 * sizeof(int64_t));
     int64_t* vl_ty = (int64_t*)vela_arena_alloc((size_t)262144 * sizeof(int64_t));
     double* vl_flt = (double*)vela_arena_alloc((size_t)262144 * sizeof(double));
-    struct vl_Ctx vl_cx = (struct vl_Ctx){ 0LL, 1LL, 0LL, 0LL, 0LL, 0LL, 0LL, 0LL, 0LL, 0LL, vela_neg_int(1LL, "build\\compiler.vel", 24093), vela_neg_int(1LL, "build\\compiler.vel", 24093), 0LL, 0LL, 0LL, 0LL, 0LL };
+    struct vl_Ctx vl_cx = (struct vl_Ctx){ 0LL, 1LL, 0LL, 0LL, 0LL, 0LL, 0LL, 0LL, 0LL, 0LL, vela_neg_int(1LL, "build\\compiler.vel", 24146), vela_neg_int(1LL, "build\\compiler.vel", 24146), 0LL, 0LL, 0LL, 0LL, 0LL };
     int64_t* vl_mem = (int64_t*)vela_arena_alloc((size_t)3741696 * sizeof(int64_t));
-    struct vl_Load vl_ld = (struct vl_Load){ vela_neg_int(1LL, "build\\compiler.vel", 24098), vela_neg_int(1LL, "build\\compiler.vel", 24098), 0LL, 1LL, vela_str_lit("", 0) };
+    struct vl_Load vl_ld = (struct vl_Load){ vela_neg_int(1LL, "build\\compiler.vel", 24151), vela_neg_int(1LL, "build\\compiler.vel", 24151), 0LL, 1LL, vela_str_lit("", 0) };
     if ((vela_str_eq(vl_mode, vela_str_lit("lex", 3)))) {
         (void)(vl_lex(vl_src, vl_tk, vl_tkf, (&vl_cx)));
     } else if ((vela_str_eq(vl_mode, vela_str_lit("count", 5)))) {
@@ -23389,17 +23450,17 @@ static void vl_main(void) {
         (void)(vl_stack_push(vl_mem, (vela_intern(vl_path))));
         (void)(vl_load_file(vl_path, vl_src, 1LL, 0LL, 0LL, vl_tk, vl_tkf, vl_nd, vl_ty, vl_flt, (&vl_cx), vl_mem, (&vl_ld)));
         (void)(vl_stack_pop(vl_mem));
-        int64_t vl_ix_89497;
-        vela_bounds_check((vl_ix_89497 = 1LL), 1310720, "build\\compiler.vel", 24113);
-        vl_nd[vl_ix_89497] = vl_ld.f_head;
-        int64_t vl_ix_89503;
-        vela_bounds_check((vl_ix_89503 = 2LL), 1310720, "build\\compiler.vel", 24114);
-        vl_nd[vl_ix_89503] = vl_ld.f_count;
+        int64_t vl_ix_89711;
+        vela_bounds_check((vl_ix_89711 = 1LL), 1310720, "build\\compiler.vel", 24166);
+        vl_nd[vl_ix_89711] = vl_ld.f_head;
+        int64_t vl_ix_89717;
+        vela_bounds_check((vl_ix_89717 = 2LL), 1310720, "build\\compiler.vel", 24167);
+        vl_nd[vl_ix_89717] = vl_ld.f_count;
     }
     vela_str vl_prog = vl_ld.f_all;
     vela_str vl_diag = vl_path;
-    int64_t vl_ix_89519;
-    if (((vela_bounds_check((vl_ix_89519 = vl_MEM_SRCS()), 3741696, "build\\compiler.vel", 24122), vl_mem[vl_ix_89519]) > 1LL)) {
+    int64_t vl_ix_89733;
+    if (((vela_bounds_check((vl_ix_89733 = vl_MEM_SRCS()), 3741696, "build\\compiler.vel", 24175), vl_mem[vl_ix_89733]) > 1LL)) {
         vl_diag = vl_encode_sources(vl_mem);
     }
     if ((vl_cx.f_err == 1LL)) {
@@ -23448,7 +23509,7 @@ static void vl_main(void) {
         (void)(vl_ck_module(vl_nd, vl_ty, vl_mem, vl_diag, (&vl_vm4)));
         vl_vm4.f_after_main = vl_find_function(vl_nd, vl_mem, vl_vm4, vela_str_lit("dbg_exit", 8));
         vl_vm4.f_dbg_on = 1LL;
-        (void)(vl_run_main(vl_nd, vl_ty, vl_mem, vl_fmem4, vl_flt, vl_ipool4, vl_fpool4, vl_bpool4, vl_prog, vl_diag, (vela_arg(3LL, "build\\compiler.vel", 24196)), (&vl_vm4)));
+        (void)(vl_run_main(vl_nd, vl_ty, vl_mem, vl_fmem4, vl_flt, vl_ipool4, vl_fpool4, vl_bpool4, vl_prog, vl_diag, (vela_arg(3LL, "build\\compiler.vel", 24249)), (&vl_vm4)));
         return;
     }
     if ((vela_str_eq(vl_mode, vela_str_lit("check", 5)))) {
@@ -23471,7 +23532,7 @@ static void vl_main(void) {
         struct vl_VM vl_vmD = vl_vm_new();
         (void)(vl_resolve_module(vl_nd, vl_ty, vl_mem, vl_diag, (&vl_vmD)));
         (void)(vl_ck_module(vl_nd, vl_ty, vl_mem, vl_diag, (&vl_vmD)));
-        (void)(vl_do_build_llvm((vela_arg(0LL, "build\\compiler.vel", 24223)), vl_path, vela_str_lit("", 0), vl_nd, vl_ty, vl_flt, vl_prog, vl_mem, (&vl_vmD)));
+        (void)(vl_do_build_llvm((vela_arg(0LL, "build\\compiler.vel", 24276)), vl_path, vela_str_lit("", 0), vl_nd, vl_ty, vl_flt, vl_prog, vl_mem, (&vl_vmD)));
         return;
     }
     (void)(vl_usage());
