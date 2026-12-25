@@ -1,0 +1,74 @@
+# Generic functions: type parameters, constraints via `T.op`, nested generic
+# calls, multiple type parameters, function-type substitution, and a `defer`
+# inside a cloned body.
+
+trait Ordered {
+    def lt(a: Self, b: Self) -> bool
+}
+
+impl Ordered for int {
+    def lt(a: int, b: int) -> bool {
+        return a < b
+    }
+}
+
+# `str` has no language-level `<`; length order is enough to instantiate the
+# same `max_of` template at a second concrete type.
+impl Ordered for str {
+    def lt(a: str, b: str) -> bool {
+        return len(a) < len(b)
+    }
+}
+
+def identity[T](x: T) -> T {
+    return x
+}
+
+def twice[T](x: T) -> T {
+    return identity[T](x)
+}
+
+def max_of[T: Ordered](a: T, b: T) -> T {
+    if T.lt(a, b) {
+        return b
+    }
+    return a
+}
+
+def min_of[T: Ordered](a: T, b: T) -> T {
+    if T.lt(a, b) {
+        return a
+    }
+    return b
+}
+
+def first_of[A, B](a: A, b: B) -> A {
+    return a
+}
+
+def apply[T](f: (T) -> T, x: T) -> T {
+    return f(x)
+}
+
+def inc(x: int) -> int {
+    return x + 1
+}
+
+def announce[T](x: T) -> T {
+    defer {
+        print("cleanup")
+    }
+    return x
+}
+
+def main() -> None {
+    print(identity[int](7))
+    print(twice[int](4))
+    print(twice[str]("ok"))
+    print(max_of[int](3, 9))
+    print(min_of[int](3, 9))
+    print(max_of[str]("pear", "apple"))
+    print(first_of[str, int]("first", 5))
+    print(apply[int](inc, 41))
+    print(announce[int](5))
+}

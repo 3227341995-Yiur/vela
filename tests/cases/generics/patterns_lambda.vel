@@ -1,0 +1,70 @@
+# Run-case: main's pattern matching (nested patterns, or-patterns, guards,
+# wildcards) and lambdas inside generic bodies.  Cloning substitutes T through
+# lambda parameter/result annotations and their signature record, deep-clones
+# the pattern tree and the guard for each instance, and monomorphization walks
+# lambda bodies and guard expressions in concrete code.
+
+enum Inner {
+    Small(n: int)
+    Zero
+}
+
+enum Outer {
+    Wrap(inner: Inner)
+    Pair(a: Inner, b: int)
+    Nothing
+}
+
+def score[T](tag: T, o: Outer) -> int {
+    match o {
+        Wrap(Small(n)) if n > 2 {
+            return n * 10
+        }
+        Wrap(Small(n)) | Pair(Small(n), _) {
+            return n
+        }
+        Wrap(Zero) | Pair(Zero, _) {
+            return 0
+        }
+        Nothing {
+            return 0 - 1
+        }
+    }
+}
+
+def apply_twice[T](f: (T) -> T, x: T) -> T {
+    return f(f(x))
+}
+
+# A lambda returned from a generic body: T appears in the result type, in the
+# lambda's annotation and signature record, and in the captured value.
+def make_const[T](x: T) -> (T) -> T {
+    return lambda(y: T) -> T: x
+}
+
+def local_lambda[T](x: T) -> T {
+    f: (T) -> T = lambda(y: T) -> T: y
+    return f(x)
+}
+
+def block_lambda[T](x: T) -> T {
+    f: (T) -> T = lambda(y: T) -> T {
+        return y
+    }
+    return f(x)
+}
+
+def main() -> None {
+    print(score[int](7, Wrap(Small(5))))
+    print(score[int](7, Pair(Small(3), 1)))
+    print(score[str]("x", Wrap(Zero)))
+    print(score[int](7, Nothing))
+
+    print(apply_twice[int](lambda(n: int) -> int: n + 1, 10))
+    c1: (int) -> int = make_const[int](9)
+    print(c1(0))
+    c2: (str) -> str = make_const[str]("hi")
+    print(c2("ignored"))
+    print(local_lambda[int](7))
+    print(block_lambda[int](8))
+}

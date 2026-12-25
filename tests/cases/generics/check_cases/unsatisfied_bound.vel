@@ -1,0 +1,22 @@
+# `Point` never implements Ordered, so `max_of[Point]` is refused where it is written.
+struct Point {
+    x: int
+}
+
+trait Ordered {
+    def lt(a: Self, b: Self) -> bool
+}
+
+def max_of[T: Ordered](a: T, b: T) -> T {
+    if T.lt(a, b) {
+        return b
+    }
+    return a
+}
+
+def main() -> None {
+    a: Point = Point(1)
+    b: Point = Point(2)
+    p: Point = max_of[Point](a, b)
+    print(p.x)
+}

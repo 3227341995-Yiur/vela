@@ -71,6 +71,7 @@ build/                 构建产物（已忽略）
 - [语言重设计（RFC）](docs/REDESIGN.zh-CN.md) · [English](docs/REDESIGN.md)
 - [便利语法：链式比较与条件表达式](docs/CONVENIENCE_SYNTAX.zh-CN.md) · [English](docs/CONVENIENCE_SYNTAX.md)
 - [全语言设计审计](docs/LANGUAGE_AUDIT.zh-CN.md)
+- [泛型与 trait 约束（第一切片）](docs/GENERICS.zh-CN.md)
 - [路线图与测量目标](docs/ROADMAP.zh-CN.md) · [English](docs/ROADMAP.md)
 - [贡献指南](CONTRIBUTING.md)
 

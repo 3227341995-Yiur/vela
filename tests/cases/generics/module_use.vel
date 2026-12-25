@@ -1,0 +1,31 @@
+# Generics across a module boundary: both `import genlib as g` (qualified
+# access) and `from genlib import ...` (direct bindings) reach the same
+# generic template, and the root module may implement the imported trait for
+# one of its own types.
+
+import genlib as g
+from genlib import Wrapper, best, Ranked
+
+struct Item {
+    n: int
+}
+
+impl Ranked for Item {
+    def rank(a: Item) -> int {
+        return a.n
+    }
+}
+
+def main() -> None {
+    w: g.Wrapper[int] = g.Wrapper[int](7)
+    print(w.get())
+    w2: Wrapper[str] = Wrapper[str]("hi")
+    print(w2.get())
+
+    print(g.best[int](4, 9))
+
+    i1: Item = Item(5)
+    i2: Item = Item(2)
+    i3: Item = best[Item](i1, i2)
+    print(i3.n)
+}

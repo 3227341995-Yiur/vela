@@ -1,0 +1,14 @@
+# `lt` must answer bool, as the trait signature says.
+trait Ordered {
+    def lt(a: Self, b: Self) -> bool
+}
+
+impl Ordered for int {
+    def lt(a: int, b: int) -> int {
+        return 0
+    }
+}
+
+def main() -> None {
+    print(1)
+}

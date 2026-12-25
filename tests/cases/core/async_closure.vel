@@ -1,0 +1,42 @@
+# Closure capture as async callbacks: a lambda passed to map/then may capture
+# local bindings by value, and a closure returned from an ordinary helper is a
+# first-class function value accepted by the same combinators.  Both the
+# interpreter and the compiled path must agree byte for byte.
+
+async def one(x: int) -> int {
+    return x
+}
+
+async def boom() -> int {
+    fail("bad")
+    return 0
+}
+
+def make_mul(k: int) -> (int) -> int {
+    return lambda(x: int) -> int: x * k
+}
+
+def make_add(k: int) -> (int) -> int {
+    return lambda(x: int) -> int: x + k
+}
+
+async def main() -> None {
+    mut factor: int = 4
+    p: Future[int] = one(5)
+    m: Future[int] = map(p, lambda(x: int) -> int: x * factor)
+    factor = 100
+    print("captured ", await m, "\n")
+
+    mul: (int) -> int = make_mul(3)
+    add: (int) -> int = make_add(10)
+    q: Future[int] = one(7)
+    mq: Future[int] = map(q, mul)
+    print("returned-mul ", await mq, "\n")
+
+    tq: Future[int] = then(one(2), add, lambda(e: Error) -> int: -1)
+    print("returned-add ", await tq, "\n")
+
+    tag: str = "err:"
+    ft: Future[str] = then(boom(), lambda(x: int) -> str: "ok", lambda(e: Error) -> str: concat(tag, error_message(e)))
+    print("captured-err ", await ft, "\n")
+}

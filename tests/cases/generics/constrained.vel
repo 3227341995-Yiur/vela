@@ -1,0 +1,85 @@
+# Constraints on generic types and multiple trait bounds.  `Holder[T: Ordered]`
+# may only exist at types that implement Ordered; `describe` needs two bounds
+# at once; an `impl` may target a generic instance (`Box[int]`).
+
+trait Ordered {
+    def lt(a: Self, b: Self) -> bool
+}
+
+trait Show {
+    def show(a: Self) -> str
+}
+
+impl Ordered for int {
+    def lt(a: int, b: int) -> bool {
+        return a < b
+    }
+}
+
+impl Show for int {
+    def show(a: int) -> str {
+        return to_str(a)
+    }
+}
+
+impl Ordered for str {
+    def lt(a: str, b: str) -> bool {
+        return len(a) < len(b)
+    }
+}
+
+struct Point {
+    x: int
+    y: int
+}
+
+impl Ordered for Point {
+    def lt(a: Point, b: Point) -> bool {
+        return a.x < b.x
+    }
+}
+
+struct Box[T] {
+    value: T
+}
+
+impl Ordered for Box[int] {
+    def lt(a: Box[int], b: Box[int]) -> bool {
+        return a.value < b.value
+    }
+}
+
+struct Holder[T: Ordered] {
+    value: T
+
+    def largest(self: Holder[T], other: T) -> T {
+        if T.lt(self.value, other) {
+            return other
+        }
+        return self.value
+    }
+}
+
+def describe[T: Ordered + Show](x: T) -> str {
+    return T.show(x)
+}
+
+def main() -> None {
+    hi: Holder[int] = Holder[int](10)
+    print(hi.largest(3))
+    print(hi.largest(30))
+
+    p1: Point = Point(1, 5)
+    p2: Point = Point(4, 2)
+    hp: Holder[Point] = Holder[Point](p1)
+    q: Point = hp.largest(p2)
+    print(q.x)
+
+    b1: Box[int] = Box[int](3)
+    b2: Box[int] = Box[int](9)
+    hb: Holder[Box[int]] = Holder[Box[int]](b1)
+    b3: Box[int] = hb.largest(b2)
+    print(b3.value)
+
+    print(describe[int](42))
+}

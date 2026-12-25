@@ -1,0 +1,10 @@
+# A generic struct's name needs its type arguments in type position as well;
+# `Box` alone is refused by name.
+struct Box[T] {
+    value: T
+}
+
+def main() -> None {
+    b: Box = Box(3)
+    print(b.value)
+}

@@ -1,0 +1,87 @@
+# library/std/src/collections/mod.vel -- reusable generic containers and a
+# constrained utility, written against Vela's type parameters and traits.
+#
+# This is the first standard-library module that is *generic*: `Box[T]` and
+# `Pair[A, B]` are declared once as templates and every use names its type
+# arguments (`Box[int]`, `Pair[int, str]`), which the self-hosted compiler
+# expands into ordinary monomorphic structs.  `max_of`/`min_of` are polymorphic
+# over any type that implements the `Ordered` trait this module declares, so a
+# user type joins them by writing its own `impl Ordered for ThatType`.
+#
+#   import std.collections as coll
+#
+#   mut b: coll.Box[int] = coll.Box[int](1)
+#   old: int = b.replace(5)
+#   print(coll.max_of[int](old, b.get()))
+#
+# The module has no dependencies: it imports nothing, which keeps the generic
+# examples usable from any program (including the compiler's own test corpus).
+# An `Ordered` implementation is deliberately left to each type: strings do not
+# have a language-level `<`, and a length order pretending to be lexicographic
+# would be a lie in a library.
+
+# `lt(a, b)` is the one operation "ordered" means.  A generic body calls it as
+# `T.lt(a, b)`: T is the type parameter and the bound on the trait is what makes
+# the call legal before any concrete type is known.
+pub trait Ordered {
+    def lt(a: Self, b: Self) -> bool
+}
+
+impl Ordered for int {
+    def lt(a: int, b: int) -> bool {
+        return a < b
+    }
+}
+
+# A one-value container.  `replace` is the mutating accessor: it hands back the
+# previous value, which is the shape `Box` needs in Vela because a struct value
+# is copied into a `mut` parameter by the caller's own slot.
+pub struct Box[T] {
+    pub value: T
+
+    pub def get(self: Box[T]) -> T {
+        return self.value
+    }
+
+    pub def set(mut self: Box[T], v: T) -> None {
+        self.value = v
+    }
+
+    pub def replace(mut self: Box[T], v: T) -> T {
+        old: T = self.value
+        self.value = v
+        return old
+    }
+}
+
+# Two values of independent types.  `swapped` returns the *other* instantiation
+# (`Pair[B, A]`), so one method body instantiates two generic structs at once.
+pub struct Pair[A, B] {
+    pub first: A
+    pub second: B
+
+    pub def swapped(self: Pair[A, B]) -> Pair[B, A] {
+        return Pair[B, A](self.second, self.first)
+    }
+}
+
+# The reusable constrained utilities: both only need `T: Ordered`.
+pub def max_of[T: Ordered](a: T, b: T) -> T {
+    if T.lt(a, b) {
+        return b
+    }
+    return a
+}
+
+pub def min_of[T: Ordered](a: T, b: T) -> T {
+    if T.lt(a, b) {
+        return a
+    }
+    return b
+}
+
+# `identity` is the smallest non-constrained generic function: it shows the
+# erasure-free path (the clone's parameter and result are the concrete T).
+pub def identity[T](x: T) -> T {
+    return x
+}

@@ -76,6 +76,11 @@ run           path_basic                               tests/cases/core/path_bas
 run           python_floor_semantics                   tests/cases/core/python_floor_semantics.vel
 run           range_single_arg                         tests/cases/core/range_single_arg.vel
 run           range_step                               tests/cases/core/range_step.vel
+run           forin_array                              tests/cases/core/forin_array.vel
+run           forin_str                                tests/cases/core/forin_str.vel
+run           forin_iterator                           tests/cases/core/forin_iterator.vel
+run           forin_interleaved                        tests/cases/core/forin_interleaved.vel
+run           forin_stdlib_iter                        tests/cases/core/forin_stdlib_iter.vel
 run           recursion_fib                            tests/cases/core/recursion_fib.vel
 run           str_index_slice                          tests/cases/core/str_index_slice.vel
 run           str_order                                examples/str_order.vel
@@ -110,6 +115,7 @@ run           own_match_pattern_ok                    tests/cases/core/own_match
 native        addr_of_element                          tests/cases/core/addr_of_element.vel
 run           async_await                              tests/cases/core/async_await.vel
 run           async_block_on                           tests/cases/core/async_block_on.vel
+run           async_closure                            tests/cases/core/async_closure.vel
 native        bytes_basic                              tests/cases/core/bytes_basic.vel
 native        bytes_buffer                             tests/cases/core/bytes_buffer.vel
 native        extern_c_probe                           tests/cases/core/extern/extern_c_probe.vel
@@ -197,6 +203,9 @@ refuse        float_to_int_variable                    tests/cases/core/check_ca
 refuse        fn_call_not_a_function                   tests/cases/core/check_cases/fn_call_not_a_function.vel
 refuse        fn_call_of_a_call                        tests/cases/core/check_cases/fn_call_of_a_call.vel
 refuse        fn_call_wrong_arity                      tests/cases/core/check_cases/fn_call_wrong_arity.vel
+refuse        forin_bad_step                           tests/cases/core/forin_bad_step.vel
+refuse        forin_missing_next                       tests/cases/core/forin_missing_next.vel
+refuse        forin_not_iterable                       tests/cases/core/forin_not_iterable.vel
 refuse        from_missing_module                      tests/cases/core/check_cases/from_import_not_yet.vel
 refuse        fstring_float_refused                    tests/cases/core/check_cases/fstring_float_refused.vel
 refuse        immutable_array_element                  tests/cases/core/check_cases/immutable_array_element.vel
@@ -252,6 +261,9 @@ refuse        own_match_arm_move                      tests/cases/core/check_cas
 refuse        own_move_param                          tests/cases/core/check_cases/own_move_param.vel
 refuse        own_lambda_capture_param                tests/cases/core/check_cases/own_lambda_capture_param.vel
 refuse        own_array_literal_reinit                tests/cases/core/check_cases/own_array_literal_reinit.vel
+refuse        own_try_moved_use                       tests/cases/core/check_cases/own_try_moved_use.vel
+refuse        own_conditional_moved_use               tests/cases/core/check_cases/own_conditional_moved_use.vel
+refuse        own_chain_moved_use                     tests/cases/core/check_cases/own_chain_moved_use.vel
 
 # --- refuse-interp ---
 refuse-interp extern_c_probe_interp                    tests/cases/core/extern/extern_c_probe.vel
@@ -420,3 +432,30 @@ panic         narrow_i32_runtime                     tests/cases/core/safety/nar
 panic         abs_min_runtime                        tests/cases/core/safety/abs_min_runtime.vel
 run           safety_checked_boundaries              tests/cases/core/safety/safety_checked_boundaries.vel
 native        safety_buffer_stress                   tests/cases/core/safety/safety_buffer_stress.vel
+# --- generics: type parameters, trait constraints, monomorphization ---
+run           generics_functions                       tests/cases/generics/functions.vel
+run           generics_structs                         tests/cases/generics/structs.vel
+run           generics_constrained                     tests/cases/generics/constrained.vel
+run           generics_collections_std                 tests/cases/generics/collections_std.vel
+run           generics_module_use                      tests/cases/generics/module_use.vel
+refuse        generics_refuse_unsatisfied_bound        tests/cases/generics/check_cases/unsatisfied_bound.vel
+refuse        generics_refuse_unknown_trait            tests/cases/generics/check_cases/unknown_trait.vel
+refuse        generics_refuse_trait_method_not_in_bound tests/cases/generics/check_cases/trait_method_not_in_bound.vel
+refuse        generics_refuse_trait_method_unconstrained tests/cases/generics/check_cases/trait_method_unconstrained.vel
+refuse        generics_refuse_impl_missing_method      tests/cases/generics/check_cases/impl_missing_method.vel
+refuse        generics_refuse_impl_extra_method        tests/cases/generics/check_cases/impl_extra_method.vel
+refuse        generics_refuse_impl_wrong_return        tests/cases/generics/check_cases/impl_wrong_return.vel
+refuse        generics_refuse_impl_wrong_arity         tests/cases/generics/check_cases/impl_wrong_arity.vel
+refuse        generics_refuse_missing_call_targs       tests/cases/generics/check_cases/missing_call_targs.vel
+refuse        generics_refuse_wrong_targ_count         tests/cases/generics/check_cases/wrong_targ_count.vel
+refuse        generics_refuse_not_generic_call         tests/cases/generics/check_cases/not_generic_call.vel
+refuse        generics_refuse_generic_type_no_args     tests/cases/generics/check_cases/generic_type_no_args.vel
+refuse        generics_refuse_duplicate_impl           tests/cases/generics/check_cases/duplicate_impl.vel
+run           generics_trait_namespace                tests/cases/generics/trait_namespace.vel
+run           generics_trait_visibility               tests/cases/generics/trait_visibility.vel
+refuse        generics_refuse_private_trait_import    tests/cases/generics/private_trait_import.vel
+refuse        generics_refuse_private_trait_use       tests/cases/generics/private_trait_use.vel
+run           generics_patterns_lambda               tests/cases/generics/patterns_lambda.vel
+run           generics_option_result                 tests/cases/generics/option_result.vel
+run           generics_sugar                         tests/cases/generics/sugar.vel
+run           generics_iterators                     tests/cases/generics/iterators.vel

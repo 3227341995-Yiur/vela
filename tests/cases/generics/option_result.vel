@@ -1,0 +1,45 @@
+# Run-case: generics compose with main's built-in Option[T]/Result[T,E] enums
+# and postfix `?`.  Option[T] substitutes through T; both Result slots are
+# substituted (Result[T, T] swaps to Result[T, T]); `expr?` (node kind 51) is
+# cloned and monomorphized in generic bodies.  Interpreter and LLVM match.
+
+def unwrap_or[T](o: Option[T], d: T) -> T {
+    match o {
+        Option.Some(v) { return v }
+        Option.None { return d }
+    }
+}
+
+def wrap[T](x: T) -> Option[T] {
+    return Option.Some(x)
+}
+
+def swap_res[T](r: Result[T, T]) -> Result[T, T] {
+    match r {
+        Result.Ok(v) { return Result.Err(v) }
+        Result.Err(e) { return Result.Ok(e) }
+    }
+}
+
+def try_get[T](o: Option[T]) -> Option[T] {
+    v: T = o?
+    return Option.Some(v)
+}
+
+def main() -> None {
+    a: Option[int] = wrap[int](5)
+    print(unwrap_or[int](a, 0))
+    b: Option[str] = wrap[str]("hi")
+    print(unwrap_or[str](b, "none"))
+    r: Result[int, int] = Result.Ok(3)
+    s: Result[int, int] = swap_res[int](r)
+    match s {
+        Result.Ok(x) { print("ok", x) }
+        Result.Err(e) { print("err", e) }
+    }
+    d: Option[int] = try_get[int](Option.Some(8))
+    match d {
+        Option.Some(v) { print("some", v) }
+        Option.None { print("none") }
+    }
+}

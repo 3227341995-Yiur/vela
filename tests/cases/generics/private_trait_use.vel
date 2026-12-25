@@ -1,0 +1,11 @@
+# Even with the module imported as an alias, a private trait cannot be named in
+# a bound (`sec.Secret`): the qualified reference is refused by name.
+import trait_secret as sec
+
+def use_secret[T: sec.Secret](x: T) -> int {
+    return T.secret(x)
+}
+
+def main() -> None {
+    print(use_secret[int](1))
+}

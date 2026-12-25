@@ -7,6 +7,33 @@
 `future_is_done` 轮询与具名回调约束均不存在。结构化取消 / `TaskGroup`、async 方法和
 `async lambda` 是第 3/6 节明确记录的后续 gap，不在本 commit 中冒充完成。
 
+## 0. 用户速查：`async def` / `await` / `block_on`
+
+```vela
+async def double(x: int) -> int {
+    return x * 2
+}
+
+async def main() -> None {
+    p: Future[int] = double(21)   # 调用只入队任务，立刻返回 Future[int]
+    print(await p)                # await 解包为 int：42
+}
+```
+
+- `async def f(...) -> T` 的声明返回类型是结果值 `T`；调用表达式得到 `Future[T]`
+  （`Promise[T]` 是同义拼写）。`async def main() -> None` 作为根任务自动经
+  `block_on` 启动并驱动队列到静止。
+- `await p` 只在 `async def` 体内使用：已结算直接取值/抛错，未结算则驱动同一线程的
+  FIFO job 队列直到 `p` 结算。**`await` 是主要用法**，写异步代码不需要回调风格。
+- 在同步 `def main() -> None` 或普通同步函数中，用显式边界
+  `v: int = block_on(p)` 取结果；`block_on` 不能在 async 任务或 handler 回调里重入。
+- 回调是普通 Vela 函数值：lambda、按值捕获的闭包、具名 `def`、函数类型参数/局部变量。
+  例如 `factor: int = 4; m: Future[int] = map(p, lambda(x: int) -> int: x * factor)`。
+  捕获是创建时的值快照；handler 始终由 FIFO 队列入队执行，绝不在注册或结算点内联。
+- `fail("msg")` 仅在 `async def` 体内拒绝当前任务；`recover(p, on_err)` 或
+  `then(p, on_ok, on_err)` 的 `Error` 回调可用 `error_kind(e)`、`error_line(e)`、
+  `error_message(e)` 读取原因。`Error` 当前携带 kind/行号/消息，根诊断会打印源文件位置。
+
 ## 1. 模型：共享 Promise + FIFO job
 
 `async def f(...) -> T` 返回一个**共享、单次结算、多观察者**的 `Future[T]`
@@ -95,7 +122,9 @@
 - **已实现**：`async def`/`await`/`Future[T]`/`Promise[T]`；`then`/`map`/`flat_map`/
   `recover`；`Error` + `error_kind`/`error_line`/`error_message`；`fail`；`block_on`；
   `async def main` 根入口；lambda/闭包/具名 def/函数类型参数回调；多观察者共享
-  Promise；handler 始终由 FIFO 队列入队执行（即使源已结算）。
+  Promise；handler 始终由 FIFO 队列入队执行（即使源已结算）。按值捕获的局部变量、
+  helper 返回的闭包用作回调及 rejection 上的捕获回调由 `async_closure` 的
+  compiled+interpreted parity 覆盖。
 - **类型范围**：T/U 支持具体标量、`str`、`struct`、`enum` 和 `None` 载荷；嵌套
   `Future[Future[T]]`、把数组/函数类型作为异步载荷、`Array[Future[T], N]` 由
   checker 拒绝或记录为 gap。函数类型的回调签名比较、`Future` 赋值/返回兼容性和

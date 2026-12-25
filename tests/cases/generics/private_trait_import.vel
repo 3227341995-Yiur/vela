@@ -1,0 +1,7 @@
+# `Secret` is private to trait_secret; `from trait_secret import Secret` must
+# be refused at the import line, naming the trait as private.
+from trait_secret import Secret
+
+def main() -> None {
+    print(1)
+}

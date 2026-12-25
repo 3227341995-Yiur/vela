@@ -1,0 +1,2 @@
+vela: type error: duplicate impl of trait 'Ordered' for type 'int'
+  at tests/cases/generics/check_cases/duplicate_impl.vel:12

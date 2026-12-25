@@ -1,0 +1,2 @@
+vela: type error: type parameter 'T' has no trait bound declaring method 'eq': add the trait to the type parameter list
+  at tests/cases/generics/check_cases/trait_method_not_in_bound.vel:13
