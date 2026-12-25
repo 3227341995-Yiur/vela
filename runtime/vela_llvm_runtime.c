@@ -251,49 +251,11 @@ int64_t vela_llvm_run_command(vela_str cmd)
  * here.  The LLVM back end generates them as internal `vl$mem_*` helpers
  * (`ll_emit_mem_helpers`) calling only the UCRT's malloc/free/memmove. */
 
-/* Typed raw-pointer slice (team/pointer): the C ABI side of *mut T / *const T.
- * `std.mem` declares these with pointer types, so LLVM emits a real `ptr`
- * parameter/return and the C side receives the same machine pointer.  Sizes
- * use this slice's scalar layout (int 8, u8 1, i32 4, float 8).  team/selfhost
- * retired the integer raw-memory C wrappers, so these typed allocators call
- * malloc directly. */
-int64_t *vela_ptr_alloc_int(int64_t n)
-{
-    if (n <= 0) return (int64_t *)0;
-    return (int64_t *)malloc((size_t)n * 8);
-}
-
-uint8_t *vela_ptr_alloc_u8(int64_t n)
-{
-    if (n <= 0) return (uint8_t *)0;
-    return (uint8_t *)malloc((size_t)n);
-}
-
-int32_t *vela_ptr_alloc_i32(int64_t n)
-{
-    if (n <= 0) return (int32_t *)0;
-    return (int32_t *)malloc((size_t)n * 4);
-}
-
-double *vela_ptr_alloc_float(int64_t n)
-{
-    if (n <= 0) return (double *)0;
-    return (double *)malloc((size_t)n * 8);
-}
-
-int64_t *vela_ptr_null_int(void) { return (int64_t *)0; }
-uint8_t *vela_ptr_null_u8(void) { return (uint8_t *)0; }
-int32_t *vela_ptr_null_i32(void) { return (int32_t *)0; }
-double *vela_ptr_null_float(void) { return (double *)0; }
-
-/* A read through a typed pointer parameter, used by the FFI ABI case. */
-int64_t vela_ptr_sum_i64(const int64_t *p, int64_t n)
-{
-    int64_t i, s = 0;
-    if (p == 0 || n <= 0) return 0;
-    for (i = 0; i < n; i++) s += p[i];
-    return s;
-}
+/* The typed raw-pointer helpers (vela_ptr_alloc_int/u8/i32/float,
+ * vela_ptr_null_int/u8/i32/float, vela_ptr_sum_i64) are no longer exported
+ * here.  The LLVM back end generates them as internal `vl$ptr_*` helpers
+ * (`ll_emit_ptr_helpers`) calling only the UCRT malloc; ll_call_expr redirects
+ * the extern-c spellings to them. */
 
 /* ---------------------------------------------------------------- threads */
 
