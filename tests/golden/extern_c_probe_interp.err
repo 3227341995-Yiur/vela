@@ -1,2 +1,2 @@
 vela: panic: this value cannot be printed
-  at tests/cases/core/extern/extern_c_probe.vel:18
+  at tests/cases/core/extern/extern_c_probe.vel:19

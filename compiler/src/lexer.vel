@@ -303,6 +303,16 @@ def keyword_id(src: str, off: int, ln: int) -> int {
     if name_eq(src, off, ln, "lambda") {
         return 29
     }
+    # 30 is `unsafe`, the explicit capability boundary for the foreign function
+    # interface (task-13).  It is a keyword because the statement forms
+    # `unsafe def ...`, `unsafe extern c def ...` and `unsafe { ... }` have no
+    # other reading: an ordinary name followed by `def` or `{` is not a legal
+    # statement, and a program that used the word as a name would silently get a
+    # different language the day the boundary arrived.  Checked across the tree:
+    # no .vel file used it as an identifier.
+    if name_eq(src, off, ln, "unsafe") {
+        return 30
+    }
     return 0
 }
 

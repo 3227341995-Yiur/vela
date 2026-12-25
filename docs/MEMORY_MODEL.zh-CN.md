@@ -44,7 +44,8 @@
 - 类型表仍为 8-word 记录。指针类型是 `kind=1`、`base=intern("*const"|"*mut")`，
   **word 5 存 pointee 的 type 索引**；word 2 保持 -1，所以现有数组代码不会把指针
   误认成 `Array`。
-- 打包 kind：`K_PTR`（22）在低 8 位；bits 8..39 为 `pointee_packed * 2 + mut`。
+- 打包 kind：`K_PTR`（23；main 的 `K_GROUP` 占 22）在低 8 位；bits 8..39 为
+  `pointee_packed * 2 + mut`。
   `pack_kind/unpack_len` 原样复用；`ptr_elem_pk(packed)` 取回 pointee 的 packed
   kind，`ptr_is_mut(packed)` 取 mut 位。指针类型相等比较整个 payload
   （`ck_same_type` 对 `K_PTR` 比较 `unpack_len`），所以 `*mut int` 与 `*const int`
@@ -53,8 +54,8 @@
   LLVM 的 `ll_type_of(K_PTR)` 是 `ptr`，`ll_esize(K_PTR)` 为 8。
 - 本切片的 pointee 只允许标量：`int`（8 字节）、`float`（8）、`i32`（4）、
   `u8`（1）。`ptr_load/store/offset/size_of/align_of` 会对其他 pointee（struct、
-  array、str、嵌套指针）给出具名拒绝；指针类型本身可出现在参数/返回值/`extern c`
-  声明中。`bool`/`f32` pointee 暂未列入（见第 7 节）。
+  array、str、嵌套指针）给出具名拒绝；指针类型本身可出现在参数/返回值/
+  `unsafe extern c def` 声明中。`bool`/`f32` pointee 暂未列入（见第 7 节）。
 
 ## 3. `unsafe def` 与安全边界
 
@@ -66,9 +67,14 @@ unsafe def touch(p: *mut int) -> None {
 }
 ```
 
-解析器把 `unsafe` 作为顶层 contextual 前缀接受，设置 def 节点 flag `256`
-（`FLAG_UNSAFE`）。检查器进入该函数 body 时把 `vm.ckunsafe = 1`，离开时清零。
-以下**编译器原语**只能在 `unsafe def` 内调用，否则是类型错误：
+本切片沿用 main 的 task-13 FFI 安全边界（不是另造的一套）：`unsafe def`、
+`unsafe extern c def` 和 `unsafe { ... }` 三种形状由 `parse_unsafe_stmt` 解析；
+`unsafe def`/`unsafe extern c def` 节点带 flag `256`（`FLAG_UNSAFE`）。检查器用
+`VM.unsd` 深度表示当前 unsafe 上下文（`unsafe def` 体从 0 置 1，`unsafe { ... }`
+块递增/恢复，因此可嵌套）；main 的 `ck_unsafe_call` 在调用点拒绝安全上下文中
+调用 `unsafe def` 或 `unsafe extern c` 声明，也拒绝把 unsafe 函数/外部函数当值。
+以下**编译器原语**同样只在 `vm.unsd > 0`（`unsafe def` 体或 `unsafe { ... }`
+块内）允许，否则是类型错误：
 
 > `ptr_load`、`ptr_store`、`ptr_offset`、`ptr_eq`、`ptr_is_null`、`ptr_to_int`、
 > `ptr_size_of`、`ptr_align_of`、`ptr_addr_of`、`ptr_addr_of_mut`
@@ -78,11 +84,12 @@ unsafe def touch(p: *mut int) -> None {
 
 安全代码仍可：
 - 声明/传递/返回指针类型变量与参数；
-- 调用 `std.mem` 的分配/空指针包装（它们只取得/释放一个地址，不解引用），
-  例如 `mem.alloc_int(4)`、`mem.null_int()`；
-- 调用普通 Vela 函数，即使那个函数内部是 `unsafe def`——当前切片没有对
-  “安全调用者调用 unsafe 函数必须再写 unsafe”做跨函数传播，调用者必须自己阅读
-  API 的契约（这是本切片的已知限制，见第 7 节）。
+- 调用 `std.mem` 的分配/空指针包装（`alloc_*`/`null_*`，内部用 `unsafe { ... }`
+  块只取得一个地址，不解引用），例如 `mem.alloc_int(4)`、`mem.null_int()`。
+
+调用 `unsafe def` 或 `unsafe extern c def` 必须位于 unsafe 上下文（由 main 的
+`ck_unsafe_call` 强制）；方法不能声明为 `unsafe def`（parser 拒绝）；lambda 需要
+自己的 `unsafe { ... }` 块，不继承外层块上下文。
 
 `ptr_store` 的整数宽度规则沿用绑定规则：`int` 值可以存入 `*mut i32`/`*mut u8`，
 按低位截断，**不**做运行期范围检查（本切片没有窄化检查）；浮点只接受同宽
@@ -115,13 +122,17 @@ unsafe def touch(p: *mut int) -> None {
 
 ## 5. 分配、空指针与 FFI typed ABI
 
-`library/std/src/mem/mod.vel` 新增（全部是普通 `pub def`，不解引用）：
+`library/std/src/mem/mod.vel` 新增（全部是普通 `pub def`，内部用 `unsafe { ... }`
+块调用 `unsafe extern c def`，不解引用）：
 `alloc_int/alloc_u8/alloc_i32/alloc_float` 返回 `*mut T`，
 `null_int/null_u8/null_i32/null_float` 返回 `*const T`。实现是 C 运行时
-`vela_ptr_alloc_*`/`vela_ptr_null_*`（`runtime/vela_llvm_runtime.c`），
-Vela 侧 `extern c def` 的参数/返回类型就是 `*mut T`/`*const T`——LLVM 生成真正的
-`ptr` 类型签名，C 侧收到/返回同样的机器指针，这就是 **FFI typed pointer ABI** 的
-实现与测试面（`ptr_basic` 中的 `vela_ptr_sum_i64(p: *mut int, n: int)`）。
+`vela_ptr_alloc_*`/`vela_ptr_null_*`（`runtime/vela_llvm_runtime.c`，用
+`malloc`/`free` 的 UCRT 入口；main 的 selfhost 迁移已删除旧的整数 raw-memory C
+包装，这些 typed 分配器不依赖它们），Vela 侧 `unsafe extern c def` 的参数/返回
+类型就是 `*mut T`/`*const T`——LLVM 生成真正的 `ptr` 类型签名，C 侧收到/返回
+同样的机器指针，这就是 **FFI typed pointer ABI** 的实现与测试面（`ptr_basic`
+中的 `unsafe extern c def vela_ptr_sum_i64(p: *mut int, n: int)`，在
+`unsafe def main` 内调用）。
 
 分配失败/`n <= 0` 返回空指针；释放用 `mem.release(ptr_to_int(p))`（`ptr_to_int`
 是 unsafe 原语）。`ptr_alloc` 不初始化内存，`ptr_load` 未写入的块是未定义值——
@@ -151,14 +162,17 @@ Vela 侧 `extern c def` 的参数/返回类型就是 `*mut T`/`*const T`——LL
    指针 provenance 传播或 Miri 式动态别名/UB 检测；越界/悬垂/双重释放是 UB 合同。
 3. **pointee 只支持标量**：不支持 `*mut struct`、`*mut Array[T,N]`、`*mut str`、
    `*const *const T`（类型可写但原语会具名拒绝）；没有 `bool`/`f32` pointee。
-4. **unsafe 只约束原语调用**：没有 `unsafe {}` 块；安全函数调用 `unsafe def`
-   不会在调用点被拒绝（仅文档约定）；`extern c` 本身不要求 unsafe。
+4. **unsafe 边界已与 main task-13 合并**：`unsafe def`/`unsafe extern c def`/
+   `unsafe { ... }` 和调用点门槛都是 main 的语义；指针原语只额外要求 `vm.unsd>0`。
+   仍没有：不继承外层上下文的 unsafe lambda 语法（lambda 需要自己的 unsafe 块）、
+   `unsafe def` 方法（parser 拒绝）、模块级 capability 声明；unsafe 内错原型/越界
+   仍是作者责任。
 5. **缺少的 API**：typed `realloc`、`memcpy`/`memmove`/`slice`/`bytes view`/typed
    `free`（用 `ptr_to_int`+`mem.release` 代替）、`ptr_cast`/类型间转换、
    `null_mut`、`ptr_is_aligned`、对数组/切片视图的 typed pointer。
 6. **generic 交互**：`*const T` 不能出现在泛型类型参数替换/单态化中（`gen_ty_key`/
-   `gen_subst_type` 未处理指针记录；compile-time 可能报未知键/误配）；`unsafe def`
-   是自由函数限定层面的普通 def，没有 trait 的 unsafe 方法。
+   `gen_subst_type` 未处理指针记录；compile-time 可能报未知键/误配）；没有 trait
+   的 unsafe 方法（main 的 parser 拒绝所有 `unsafe def` 方法）。
 7. **`addr_of` 只接受变量名**（局部/参数槽），不接受字段、数组元素或临时值；
    `ptr_addr_of` 的借用生命周期检查不存在。
 8. **std.mem 旧整数 API 仍在**：`block/load_i64/...` 保留给旧代码，没有迁移到

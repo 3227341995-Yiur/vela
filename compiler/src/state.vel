@@ -102,9 +102,13 @@ def K_FUTURE() -> int { return 20 }
 # values that arithmetic or comparison can look inside.
 def K_ERROR() -> int { return 21 }
 
-# Typed raw pointer: the low byte is K_PTR and bits 8..39 carry
+# `K_GROUP()` is 22: the opaque handle of a structured TaskGroup scope.  A
+# group owns adopted Futures and records their first failure/cancellation; it is
+# never a Future payload or a printable value.
+def K_GROUP() -> int { return 22 }
+# Typed raw pointer (team/pointer): the low byte is K_PTR and bits 8..39 carry
 # (pointee packed kind * 2 + mut) -- see the helpers next to ty_base below.
-def K_PTR() -> int { return 22 }
+def K_PTR() -> int { return 23 }
 
 # ------------------------------------------------------------- mem cell words
 
@@ -165,11 +169,11 @@ def sc_owner(mem: Array[int, 3741696], i: int) -> int {
     return mem[MEM_SOWN() + i]
 }
 
-def lam_sigty(nd: Array[int, 1310720], e: int) -> int {
+def lam_sigty(nd: Array[int, 1966080], e: int) -> int {
     return nd[e * 10 + 6] >> 6
 }
 
-def lam_is_expr(nd: Array[int, 1310720], e: int) -> bool {
+def lam_is_expr(nd: Array[int, 1966080], e: int) -> bool {
     return (nd[e * 10 + 6] & 1) == 1
 }
 
@@ -626,16 +630,25 @@ def B_FAIL() -> int { return 48 }
 def B_ERROR_KIND() -> int { return 49 }
 def B_ERROR_LINE() -> int { return 50 }
 def B_ERROR_MESSAGE() -> int { return 51 }
-def B_PTR_LOAD() -> int { return 52 }
-def B_PTR_STORE() -> int { return 53 }
-def B_PTR_OFFSET() -> int { return 54 }
-def B_PTR_EQ() -> int { return 55 }
-def B_PTR_IS_NULL() -> int { return 56 }
-def B_PTR_TO_INT() -> int { return 57 }
-def B_PTR_SIZE_OF() -> int { return 58 }
-def B_PTR_ALIGN_OF() -> int { return 59 }
-def B_PTR_ADDR_OF() -> int { return 60 }
-def B_PTR_ADDR_OF_MUT() -> int { return 61 }
+def B_PTR_LOAD() -> int { return 57 }
+def B_PTR_STORE() -> int { return 58 }
+def B_PTR_OFFSET() -> int { return 59 }
+def B_PTR_EQ() -> int { return 60 }
+def B_PTR_IS_NULL() -> int { return 61 }
+def B_PTR_TO_INT() -> int { return 62 }
+def B_PTR_SIZE_OF() -> int { return 63 }
+def B_PTR_ALIGN_OF() -> int { return 64 }
+def B_PTR_ADDR_OF() -> int { return 65 }
+def B_PTR_ADDR_OF_MUT() -> int { return 66 }
+
+# Structured cancellation / TaskGroup (task-18).  `cancel(p)` is a synchronous
+# cooperative request; the group builtins are explicit Swift-style scope
+# operations.  `group_wait` is only legal in an async task body.
+def B_CANCEL() -> int { return 52 }
+def B_GROUP_NEW() -> int { return 53 }
+def B_GROUP_ADOPT() -> int { return 54 }
+def B_GROUP_CANCEL() -> int { return 55 }
+def B_GROUP_WAIT() -> int { return 56 }
 
 
 # The element kind of an Array record decides which pool holds its elements.
@@ -790,7 +803,19 @@ struct VM {
     nfut: int
     nobs: int
     nerr: int
-    ckunsafe: int
+    # task-18: encoded current async task id + 1 (0 = no task) and the group
+    # table cursor.  Appended so the positional vm_new constructor only grows
+    # by two zeros at its end.
+    cur_task: int
+    ngrp: int
+    # --- the FFI safety boundary (task-13), after the async fields -----------
+    # `unsd` is the checker's unsafe depth: 0 in ordinary code, 1 or more while
+    # checking the body of an `unsafe def` or an `unsafe { ... }` block.  The
+    # checker reads it at a call site: an `extern c` call or a call to an
+    # `unsafe def` is allowed only when it is positive.  Appended after the async
+    # fields so both slices keep their own ordering and vm_new just gets one more
+    # zero at the end.
+    unsd: int
 }
 
 def vm_new() -> VM {
@@ -804,7 +829,7 @@ def vm_new() -> VM {
     # the field is read at all.  The three enum-table cursors (nenum, nvr, vfln)
     # are the 36th, 37th and 38th, which is why they were appended rather than
     # grouped with the other cursors: this list does not have to be recounted.
-    return VM(0, 0, 0, 0, 0, 0, 0, 0, HEAP0(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    return VM(0, 0, 0, 0, 0, 0, 0, 0, HEAP0(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 }
 
 # ------------------------------------------------------------- small accessors
@@ -894,19 +919,19 @@ def vfl_put(mut mem: Array[int, 3741696], i: int, v: int) -> None {
 # e, f.  Word 4 (`d`) is dead in the parser and is the for-loop's step for a
 # `for` node, so nothing here reads it.
 
-def nd_kind(nd: Array[int, 1310720], n: int) -> int {
+def nd_kind(nd: Array[int, 1966080], n: int) -> int {
     return nd[n * 10 + 0]
 }
 
-def nd_w(nd: Array[int, 1310720], n: int, k: int) -> int {
+def nd_w(nd: Array[int, 1966080], n: int, k: int) -> int {
     return nd[n * 10 + k]
 }
 
-def nd_line(nd: Array[int, 1310720], n: int) -> int {
+def nd_line(nd: Array[int, 1966080], n: int) -> int {
     return nd[n * 10 + 5]
 }
 
-def nd_nx(nd: Array[int, 1310720], n: int) -> int {
+def nd_nx(nd: Array[int, 1966080], n: int) -> int {
     return nd[n * 10 + 7]
 }
 
@@ -1014,8 +1039,6 @@ def ptr_is_mut(packed: int) -> bool {
     return unpack_len(packed) % 2 == 1
 }
 
-def FLAG_UNSAFE() -> int { return 256 }
-
 # ------------------------------------------------------- generics pass tables
 #
 # The monomorphization pass (`generics.vel`) runs before the resolver and keeps
@@ -1069,3 +1092,8 @@ def NK_TRAIT() -> int { return 60 }
 def NK_IMPL() -> int { return 61 }
 def FLAG_GENERIC() -> int { return 64 }
 def FLAG_SIG() -> int { return 128 }
+# Flag bit 256 on a `def` node: an `unsafe def` (task-13).  Its body is an unsafe
+# context, and a call to it needs one.  An `unsafe extern c def` carries this bit
+# plus the extern bit 8, but a foreign function is recognised by its body being
+# negative (FT_BODY < 0), the way it always was.
+def FLAG_UNSAFE() -> int { return 256 }

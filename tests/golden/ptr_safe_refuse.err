@@ -1,2 +1,2 @@
-vela: type error: `ptr_load` is a raw-pointer operation; it may only be called inside an `unsafe def`
+vela: type error: `ptr_load` is a raw-pointer operation; it may only be called inside an `unsafe def` or `unsafe { ... }` block
   at tests/cases/core/check_cases/ptr_safe_refuse.vel:2

@@ -6,8 +6,10 @@
 # `unsigned int` and Vela has no kind for one.  So the *call* is what is judged
 # here (the argument is the declared kind, the arity is right, the result is
 # discarded), and the build of a real one is the user's declaration to get right.
-extern c def vela_probe_void_call(x: i32) -> None
+unsafe extern c def vela_probe_void_call(x: i32) -> None
 
 def main() -> None {
-    vela_probe_void_call(1)
+    unsafe {
+        vela_probe_void_call(1)
+    }
 }

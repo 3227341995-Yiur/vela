@@ -4,7 +4,7 @@
 # contract (the interpreter refuses `ptr_*` primitives by name).
 import std.mem as mem
 
-extern c def vela_ptr_sum_i64(p: *mut int, n: int) -> int
+unsafe extern c def vela_ptr_sum_i64(p: *mut int, n: int) -> int
 
 unsafe def sum_at(p: *const int, n: int) -> int {
     mut s: int = 0

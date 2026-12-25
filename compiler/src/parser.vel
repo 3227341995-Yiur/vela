@@ -103,6 +103,12 @@
 # once and must not evaluate `c` when the first test is false.  A single
 # comparison is still kind 30, so the canonical dump and every existing digest
 # that contains one are unchanged.
+# kind 62 unsafe      a=first stmt  b=stmt count   an `unsafe { ... }` block
+#                     statement (task-13).  Its body is an ordinary block: the
+#                     resolver scopes it like any other, the checker raises its
+#                     unsafe depth while it walks the body, and both executors
+#                     run the statements in place (control flow -- return,
+#                     break, continue -- propagates out of it unchanged).
 # kind 51 try         a=operand       `expr?`: postfix error propagation.
 #                     The checker fills NT_LIT (the success variant), NT_VAL
 #                     (the failure variant), NT_ROW (the failure variant of the
@@ -235,7 +241,7 @@ def tok_text(src: str, tk: Array[int, 1572864], cx: Ctx) -> str {
     return substr(src, o, e)
 }
 
-def new_node(mut nd: Array[int, 1310720], mut cx: Ctx, kind: int, line: int) -> int {
+def new_node(mut nd: Array[int, 1966080], mut cx: Ctx, kind: int, line: int) -> int {
     n: int = cx.ni
     # The node pool is the compiler's own ceiling and this is where it is reached:
     # it grew from 65536 to 131072 when the front end outgrew the old one (the
@@ -251,7 +257,7 @@ def new_node(mut nd: Array[int, 1310720], mut cx: Ctx, kind: int, line: int) -> 
     # code (a small generated file that trips the ceiling reproduces it in
     # seconds).  A refusal that hangs is worse than a refusal that stops, because
     # nothing reading the exit code can tell it from work still in progress.
-    if n >= 131072 {
+    if n >= 196608 {
         perr(cx, "this file has too many syntax nodes", line)
         panic("this file has too many syntax nodes")
     }
@@ -659,6 +665,15 @@ def parse_type(src: str, tk: Array[int, 1572864], mut ty: Array[int, 1048576],
         }
         return ty_add(ty, cx, intern("Error"), -1, -1, line)
     }
+    if qname == "TaskGroup" {
+        # The opaque structured-scope handle.  Its adopted Futures and error
+        # state are owned by the executor and reached through the group_* builtins.
+        if at_op(tk, cx, 14) {
+            perr(cx, "TaskGroup takes no type arguments", ti_line(tk, cx))
+            return -1
+        }
+        return ty_add(ty, cx, intern("TaskGroup"), -1, -1, line)
+    }
     mut elem: int = -1
     mut size: int = -1
     if at_op(tk, cx, 14) {
@@ -752,7 +767,7 @@ def parse_trait_ref(src: str, tk: Array[int, 1572864], mut cx: Ctx) -> int {
 }
 
 def parse_tparams(src: str, tk: Array[int, 1572864],
-                  mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                  mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                   mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     cx.ti += 1
     mut head: int = -1
@@ -852,7 +867,7 @@ def end_of_stmt(src: str, tk: Array[int, 1572864], mut cx: Ctx) -> None {
 # exactly one return value and threading a second one through a pool would be
 # worse than one documented out-parameter.
 def parse_body(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-               mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+               mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     cx.rslot = 0
     if cx.err != 0 {
@@ -1007,7 +1022,7 @@ def at_import_end(tk: Array[int, 1572864], cx: Ctx) -> bool {
 #   * `import mathlib` — a bare name needs a search rule, which is step 6, so it is
 #     refused with the spelling that works today;
 #   * an `import` inside a block — a declaration of the file in the wrong place.
-def parse_import(src: str, tk: Array[int, 1572864], mut nd: Array[int, 1310720],
+def parse_import(src: str, tk: Array[int, 1572864], mut nd: Array[int, 1966080],
                  mut cx: Ctx, line: int, top: int) -> int {
     if top != 1 {
         perr(cx,
@@ -1099,7 +1114,7 @@ def parse_import(src: str, tk: Array[int, 1572864], mut nd: Array[int, 1310720],
 #     that leaves the function through another door would skip every cleanup that is
 #     still pending.
 def parse_defer(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                 mut flt: Array[float, 262144], mut cx: Ctx, line: int,
                 iserr: int) -> int {
     cx.ti += 1
@@ -1147,7 +1162,7 @@ def parse_defer(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 # independent chain, so this links the last statement of one to the first of the
 # next; done once, after the body is parsed, because the links are the same for
 # every exit.
-def defers_chain(mut nd: Array[int, 1310720], head: int) -> int {
+def defers_chain(mut nd: Array[int, 1966080], head: int) -> int {
     mut first: int = -1
     mut tail: int = -1
     mut r: int = head
@@ -1170,7 +1185,7 @@ def defers_chain(mut nd: Array[int, 1310720], head: int) -> int {
     return first
 }
 
-def defers_count(nd: Array[int, 1310720], head: int) -> int {
+def defers_count(nd: Array[int, 1966080], head: int) -> int {
     mut n0: int = 0
     mut r: int = head
     while r > 0 {
@@ -1183,7 +1198,7 @@ def defers_count(nd: Array[int, 1310720], head: int) -> int {
 # Hang the cleanup list off every `return` in this body -- including the ones a
 # reader forgets, inside `if`, `while`, `for` and a `match` arm.  Slot 8 of a
 # `return` is read by all three paths and by nothing else.
-def defers_stamp(mut nd: Array[int, 1310720], first: int, dchain: int,
+def defers_stamp(mut nd: Array[int, 1966080], first: int, dchain: int,
                  echain: int) -> None {
     mut s: int = first
     while s > 0 {
@@ -1202,6 +1217,11 @@ def defers_stamp(mut nd: Array[int, 1310720], first: int, dchain: int,
             defers_stamp(nd, nd[s * 10 + 8], dchain, echain)
         } else if k == 56 {
             defers_stamp(nd, nd[s * 10 + 3], dchain, echain)
+        } else if k == 62 {
+            # an `unsafe { ... }` block (task-13): word 1 is its first statement,
+            # so a `return` written in it runs the function's cleanups like any
+            # other return
+            defers_stamp(nd, nd[s * 10 + 1], dchain, echain)
         } else if k == 37 {
             mut a: int = nd[s * 10 + 2]
             while a > 0 {
@@ -1277,7 +1297,7 @@ def at_unpack_shape(tk: Array[int, 1572864], cx: Ctx) -> bool {
 # resolve has read the function and struct tables.  So this function's whole job
 # is the shape, and resolve refuses the shapes it cannot honour.
 def parse_unpack(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                 mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                 mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                  mut flt: Array[float, 262144], mut cx: Ctx,
                  line: int) -> int {
     n: int = new_node(nd, cx, 46, line)
@@ -1334,8 +1354,84 @@ def parse_unpack(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     return n
 }
 
+# `unsafe` — the explicit capability boundary for the foreign function interface
+# (task-13).  Three forms, and nothing else:
+#
+#   unsafe def f(...) -> T { ... }        an unsafe function: its body is an
+#                                         unsafe context and calling it needs one
+#   unsafe extern c def f(...) -> T       a C declaration: the only spelling of
+#                                         one, and a call to it needs an unsafe
+#                                         context
+#   unsafe { ... }                        an unsafe block statement inside a
+#                                         function body
+#
+# The parser only records the shapes.  The rules are the checker's (a call site
+# outside an unsafe context is a type error with the line of the call), and the
+# flag bit `FLAG_UNSAFE` in a def node's word 6 is how the checker learns that a
+# function is one: 256, the next bit above the generic (64) and trait-signature
+# (128) bits, both of which already live in the same word.
+#
+# The block is node kind 62: word 1 is the first statement, word 2 the count --
+# the same two words an `if` then-body uses (kind 10 words 2/3), so the resolver,
+# the checker and the two back ends treat its body exactly like any other block.
+def parse_unsafe_stmt(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
+                      mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
+                      mut flt: Array[float, 262144], mut cx: Ctx, line: int) -> int {
+    cx.ti += 1
+    if at_kw(tk, cx, 1) {
+        if cx.instruct == 1 {
+            # A method is called through a receiver (`p.m()`), which resolves to
+            # a method record and not to a `SYM_FUNC` name; the capability check
+            # reads direct calls.  Until the method path carries it too, an
+            # `unsafe def` is refused where it could only be a hole.
+            perr(cx, "a method cannot be an `unsafe def`: write a top-level `unsafe def` and pass the value as a parameter", line)
+            return -1
+        }
+        return parse_funcdef(src, tk, tkf, nd, ty, flt, cx, FLAG_UNSAFE())
+    }
+    if at_kw(tk, cx, 23) {
+        cx.ti += 1
+        if not at_name(tk, cx) {
+            perr(cx, "expected 'c' after 'extern'", line)
+            return -1
+        }
+        if not name_eq(src, tk_off(tk, cx.ti), tk_len(tk, cx.ti), "c") {
+            perr(cx, "'extern' declares C functions only: write 'extern c'",
+                 line)
+            return -1
+        }
+        cx.ti += 1
+        if not at_kw(tk, cx, 1) {
+            perr(cx, "expected a function definition after 'unsafe extern c'", line)
+            return -1
+        }
+        return parse_funcdef(src, tk, tkf, nd, ty, flt, cx, 8 + FLAG_UNSAFE())
+    }
+    if at_op(tk, cx, 33) {
+        # A block, not a function: it needs a function body to live in the way a
+        # `defer` does.  The statements are an ordinary block (`parse_body`), so
+        # declarations inside it are scoped to it and a `return` in it returns
+        # from the enclosing function.
+        if cx.fndef == 0 {
+            perr(cx, "an `unsafe` block belongs to a function body", line)
+            return -1
+        }
+        first: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
+        cnt: int = cx.rslot
+        if cx.err != 0 {
+            return -1
+        }
+        n: int = new_node(nd, cx, 62, line)
+        nd[n * 10 + 1] = first
+        nd[n * 10 + 2] = cnt
+        return n
+    }
+    perr(cx, "`unsafe` must be followed by `def`, `extern c def`, or a `{ ... }` block", line)
+    return -1
+}
+
 def parse_stmt(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-               mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+               mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                mut flt: Array[float, 262144], mut cx: Ctx, top: int) -> int {
     if cx.err != 0 {
         return -1
@@ -1489,42 +1585,21 @@ def parse_stmt(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
             }
         }
     }
-    if top == 1 and at_name(tk, cx) and tok_text(src, tk, cx) == "unsafe" {
-        if tk_kind(tk, cx.ti + 1) == 1 and tk_ival(tk, cx.ti + 1) == 1 {
-            cx.ti += 1
-            ud: int = parse_funcdef(src, tk, tkf, nd, ty, flt, cx, 0)
-            if ud > 0 {
-                nd[ud * 10 + 6] = nd[ud * 10 + 6] | FLAG_UNSAFE()
-            }
-            return ud
-        }
-    }
     if at_kw(tk, cx, 1) {
         return parse_funcdef(src, tk, tkf, nd, ty, flt, cx, 0)
     }
+    if at_kw(tk, cx, 30) {
+        # `unsafe` opens the FFI capability boundary (task-13).  All three shapes
+        # are parsed in `parse_unsafe_stmt`: `unsafe def` (an unsafe function),
+        # `unsafe extern c def` (a C declaration) and `unsafe { ... }` (a block).
+        return parse_unsafe_stmt(src, tk, tkf, nd, ty, flt, cx, line)
+    }
     if at_kw(tk, cx, 23) {
-        # `extern c def puts(s: str) -> None` — a *declaration*, not a
-        # definition: it says a C library function exists and what its C
-        # prototype is, and Vela emits that prototype and the call.  There is no
-        # header to name, because the declaration *is* the prototype; and there
-        # is no body, which is what flag 8 means to the resolver and the emitter.
-        cx.ti += 1
-        if not at_name(tk, cx) {
-            perr(cx, "expected 'c' after 'extern'", line)
-            return -1
-        }
-        if not name_eq(src, tk_off(tk, cx.ti), tk_len(tk, cx.ti), "c") {
-            perr(cx, "'extern' declares C functions only: write 'extern c'",
-                 line)
-            return -1
-        }
-        cx.ti += 1
-
-        if not at_kw(tk, cx, 1) {
-            perr(cx, "expected a function definition after 'extern c'", line)
-            return -1
-        }
-        return parse_funcdef(src, tk, tkf, nd, ty, flt, cx, 8)
+        # A bare `extern c def` is no longer a declaration: the boundary has to
+        # be spelled out.  Refusing it here, at the place the reader wrote it,
+        # is the whole difference between a reviewable boundary and a comment.
+        perr(cx, "an `extern c` declaration is an unsafe boundary: write `unsafe extern c def ...`", line)
+        return -1
     }
     if at_kw(tk, cx, 21) {
         return parse_structdef(src, tk, tkf, nd, ty, flt, cx)
@@ -1629,7 +1704,7 @@ def parse_stmt(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 
 # `flag` is what goes into the node's flag word: 8 for extern declarations, 0 otherwise
 def parse_funcdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                  mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                  mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                   mut flt: Array[float, 262144], mut cx: Ctx, flag: int) -> int {
     line: int = ti_line(tk, cx)
     cx.ti += 1
@@ -1818,7 +1893,7 @@ def parse_funcdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 # the interpreter's job, so the parser stores the block as it stands and one
 # shape of body covers both.
 def parse_structdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                    mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                    mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                     mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     cx.ti += 1
@@ -1862,7 +1937,7 @@ def parse_structdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144]
 # A payload field reuses the parameter node (kind 3: name and type), so the two
 # places a "name: type" pair is parsed stay the same shape.
 def parse_enumdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                  mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                  mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                   mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     cx.ti += 1
@@ -1931,7 +2006,7 @@ def parse_enumdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_variant(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                  mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                  mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                   mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     if not at_name(tk, cx) {
@@ -2004,7 +2079,7 @@ def parse_variant(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 # signatures, standing for whichever type an `impl` binds the trait to; the
 # generics pass is what substitutes and checks it.
 def parse_traitdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                   mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                   mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                    mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     cx.ti += 1
@@ -2076,7 +2151,7 @@ def parse_traitdef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 # against the trait signature, gives each a mangled top-level function name
 # (`Ord$Point$lt`) and turns the block into those functions.
 def parse_impldef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                  mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                  mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                   mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     cx.ti += 1
@@ -2115,7 +2190,7 @@ def parse_impldef(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_if(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-             mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+             mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
              mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     cx.ti += 1
@@ -2163,7 +2238,7 @@ def parse_if(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_while(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                 mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     cx.ti += 1
@@ -2180,7 +2255,7 @@ def parse_while(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_for(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-              mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+              mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
               mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     cx.ti += 1
@@ -2291,7 +2366,7 @@ def parse_for(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 # duplicate arm, an arm after `else`, a missing variant -- is the checker's
 # question, not the parser's, because the answer needs the enum's variant list.
 def parse_match(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                 mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     cx.ti += 1
@@ -2359,7 +2434,7 @@ def parse_match(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 # and checker's questions.
 def parse_pattern_primary(src: str, tk: Array[int, 1572864],
                            tkf: Array[float, 262144],
-                           mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                           mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                            mut flt: Array[float, 262144], mut cx: Ctx,
                            nested: int) -> int {
     line: int = ti_line(tk, cx)
@@ -2450,7 +2525,7 @@ def parse_pattern_primary(src: str, tk: Array[int, 1572864],
 # `A | B | C` at the top of an arm, or one primary pattern.
 def parse_pattern_arm(src: str, tk: Array[int, 1572864],
                       tkf: Array[float, 262144],
-                      mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                      mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                       mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     first: int = parse_pattern_primary(src, tk, tkf, nd, ty, flt, cx, 0)
@@ -2479,7 +2554,7 @@ def parse_pattern_arm(src: str, tk: Array[int, 1572864],
 }
 
 def parse_arm(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-              mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+              mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
               mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     pat: int = parse_pattern_arm(src, tk, tkf, nd, ty, flt, cx)
@@ -2507,7 +2582,7 @@ def parse_arm(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 
 # `mut x: int = 0`, `x: int = 0`, `x = e`, `x += e`, `f(x)`
 def parse_simple(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                 mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                 mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                  mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     if at_kw(tk, cx, 19) {
@@ -2616,7 +2691,7 @@ def parse_simple(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 # read the grammar you read these signatures in order.
 
 def parse_expr(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-               mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+               mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     # `a if cond else b` is Python's conditional expression: lower precedence
     # than `or`, right-associative, and lazy -- only the chosen arm is
@@ -2653,7 +2728,7 @@ def parse_expr(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_or(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-             mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+             mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
              mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     mut node: int = parse_and(src, tk, tkf, nd, ty, flt, cx)
     while cx.err == 0 and at_kw(tk, cx, 14) {
@@ -2670,7 +2745,7 @@ def parse_or(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_and(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-              mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+              mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
               mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     mut node: int = parse_not(src, tk, tkf, nd, ty, flt, cx)
     while cx.err == 0 and at_kw(tk, cx, 13) {
@@ -2687,7 +2762,7 @@ def parse_and(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_not(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-              mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+              mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
               mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     if cx.err != 0 {
         return -1
@@ -2712,7 +2787,7 @@ def parse_not(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 # an operand: each link is tested by the checker against the *previous operand*
 # (Python semantics), which is why `1 == 1 == 1` means `(1 == 1) and (1 == 1)`.
 def parse_cmp(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-              mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+              mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
               mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     left: int = parse_bitor(src, tk, tkf, nd, ty, flt, cx)
     if cx.err != 0 {
@@ -2763,7 +2838,7 @@ def parse_cmp(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_bitor(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                 mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     mut node: int = parse_bitxor(src, tk, tkf, nd, ty, flt, cx)
     while cx.err == 0 and at_op(tk, cx, 18) {
@@ -2780,7 +2855,7 @@ def parse_bitor(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_bitxor(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                 mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                 mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                  mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     mut node: int = parse_bitand(src, tk, tkf, nd, ty, flt, cx)
     while cx.err == 0 and at_op(tk, cx, 19) {
@@ -2797,7 +2872,7 @@ def parse_bitxor(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_bitand(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                 mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                 mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                  mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     mut node: int = parse_shift(src, tk, tkf, nd, ty, flt, cx)
     while cx.err == 0 and at_op(tk, cx, 17) {
@@ -2814,7 +2889,7 @@ def parse_bitand(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_shift(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                 mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     mut node: int = parse_additive(src, tk, tkf, nd, ty, flt, cx)
     while cx.err == 0 and (at_op(tk, cx, 35) or at_op(tk, cx, 36)) {
@@ -2832,7 +2907,7 @@ def parse_shift(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_additive(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                   mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                   mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                    mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     mut node: int = parse_multiplicative(src, tk, tkf, nd, ty, flt, cx)
     while cx.err == 0 and (at_op(tk, cx, 1) or at_op(tk, cx, 2)) {
@@ -2850,7 +2925,7 @@ def parse_additive(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_multiplicative(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                         mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                         mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                          mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     mut node: int = parse_unary(src, tk, tkf, nd, ty, flt, cx)
     while cx.err == 0 and (at_op(tk, cx, 3) or at_op(tk, cx, 4) or at_op(tk, cx, 5) or at_op(tk, cx, 20)) {
@@ -2867,7 +2942,7 @@ def parse_multiplicative(src: str, tk: Array[int, 1572864], tkf: Array[float, 26
     return node
 }
 
-def mk_call2(mut nd: Array[int, 1310720], mut cx: Ctx, name: str, a: int,
+def mk_call2(mut nd: Array[int, 1966080], mut cx: Ctx, name: str, a: int,
               b: int, line: int) -> int {
     # `future_start(f, x)` and `future_wait(h)` are the whole of what `async` and
     # `await` mean, so the sugar builds exactly those two calls and every stage after
@@ -2887,7 +2962,7 @@ def mk_call2(mut nd: Array[int, 1310720], mut cx: Ctx, name: str, a: int,
 }
 
 def parse_unary(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                 mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     if cx.err != 0 {
         return -1
@@ -2935,7 +3010,7 @@ def parse_unary(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_power(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                 mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     node: int = parse_postfix(src, tk, tkf, nd, ty, flt, cx)
     if cx.err != 0 {
@@ -2990,7 +3065,7 @@ def typeargs_ahead(tk: Array[int, 1572864], cx: Ctx) -> bool {
 # kind-49 chain of type indices; the call node keeps it in word 4 until the
 # generics pass rewrites the call to the instantiated function.
 def parse_targs(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                 mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     cx.ti += 1
     mut head: int = -1
@@ -3024,7 +3099,7 @@ def parse_targs(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_postfix(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                  mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                  mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                   mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     mut node: int = parse_atom(src, tk, tkf, nd, ty, flt, cx)
     mut pending: int = -1
@@ -3180,7 +3255,7 @@ def parse_postfix(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 # The conversion is a *call to the `to_str` builtin*, so no new node kind, no new
 # checker rule and no new back-end case exist for interpolation: the lowering is
 # exactly what a user could have typed.
-def fstr_join(mut nd: Array[int, 1310720], mut cx: Ctx, left: int, right: int,
+def fstr_join(mut nd: Array[int, 1966080], mut cx: Ctx, left: int, right: int,
               line: int) -> int {
     if left < 0 {
         return right
@@ -3200,7 +3275,7 @@ def fstr_join(mut nd: Array[int, 1310720], mut cx: Ctx, left: int, right: int,
     return n
 }
 
-def fstr_to_str(mut nd: Array[int, 1310720], mut cx: Ctx, e: int,
+def fstr_to_str(mut nd: Array[int, 1966080], mut cx: Ctx, e: int,
                 line: int) -> int {
     callee: int = new_node(nd, cx, 25, line)
     nd[callee * 10 + 1] = intern("to_str")
@@ -3213,7 +3288,7 @@ def fstr_to_str(mut nd: Array[int, 1310720], mut cx: Ctx, e: int,
 }
 
 def parse_fstring(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                  mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                  mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                   mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     mut node: int = -1
@@ -3268,7 +3343,7 @@ def parse_fstring(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 }
 
 def parse_atom(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-               mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+               mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     if cx.err != 0 {
         return -1
@@ -3420,7 +3495,7 @@ def parse_atom(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 # what makes the checker's rule explicit and lets the resolver build the
 # function record before the checker runs.
 def parse_lambda(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                 mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                 mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                  mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     line: int = ti_line(tk, cx)
     cx.ti += 1
@@ -3563,7 +3638,7 @@ def parse_lambda(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
 # the whole file
 
 def parse_module(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
-                 mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
+                 mut nd: Array[int, 1966080], mut ty: Array[int, 1048576],
                  mut flt: Array[float, 262144], mut cx: Ctx) -> int {
     m: int = new_node(nd, cx, 1, 1)
     mut head: int = -1
