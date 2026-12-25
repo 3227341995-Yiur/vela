@@ -3,7 +3,6 @@
 # boundary.  Combinators take ordinary function values: lambdas, closures made
 # by a helper, and named functions.  Error callbacks receive the Error that
 # `fail` rejected the task with.
-import std.str as str
 
 async def price_of(units: int) -> int {
     if units <= 0 {

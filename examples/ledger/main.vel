@@ -9,7 +9,6 @@ import menu
 import money
 import std.collections as coll
 import std.fmt as fmt
-import std.str as str
 from std.collections import Ordered
 from std.fmt import Display
 
