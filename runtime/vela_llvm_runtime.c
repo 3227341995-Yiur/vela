@@ -110,45 +110,26 @@ void vela_llvm_runtime_init(void)
  * and one exit status (SAFETY.md §3, `hole_narrowing_binding_i32`). */
 /* --------------------------------------------------------------- the host surface
  *
- * The builtins a *compiler* cannot do without, and the reason the LLVM path could not
- * build `build/compiler.vel` any further: the C back end writes `vela_emit_str(...)`,
- * `vela_warn_str(...)` and friends into its output, and those are `static` in
- * `runtime/vela_runtime.h`, so an IR call needs a name.  Each is the header's own
- * function under a `vela_llvm_` name -- the same wrapper rule as every other function
- * in this file, and the reason the numbers a program prints are the same whichever
- * back end built it.  Interning is no longer in this group: the LLVM back end emits
- * its own table and internal helper in `compiler/src/llvm_backend.vel`.
+ * The remaining host wrappers are OS-facing primitives: clock, environment and
+ * the argument-vector accessors below.  Output semantics (stdout/stderr routing,
+ * flush order, NaN spelling and float formatting) have moved to generated code
+ * in `compiler/src/llvm_backend.vel` and call the UCRT stream ABI directly.
  *
  * A `vela_str` parameter is written *by value* here and passed by the IR as a pointer,
  * which is not a mismatch: a 16-byte struct crosses the Microsoft ABI by reference, so
  * this file's `vela_str s` and the IR's `ptr %s` are the same argument (see
  * `vela_llvm_concat` above, where the header's comment says so at length). */
-void vela_llvm_emit_str(vela_str s)  { vela_emit_str(s); }
-void vela_llvm_emit_float(double v)  { vela_emit_float(v); }
-
-void vela_llvm_warn_str(vela_str s)  { vela_warn_str(s); }
-void vela_llvm_warn_nl(void)         { vela_warn_nl(); }
-
 double vela_llvm_now(void) { return vela_now(); }
 
 vela_str vela_llvm_env(vela_str name) { return vela_env(name); }
 
 /* ------------------------------------------------------------------ output
  *
- * Printing is a **byte** contract, not a formatting preference: the corpus
- * compares a program's stdout with its golden byte for byte.  `vela_print_f64` is
- * what defines "print a float" in this language, and MSVC's stdout is in text mode,
- * so a newline arrives as CR LF — which is why every golden in `tests/golden` holds
- * CR LF and why an emitter that formats its own floats would pass every test until
- * it silently diverged on the one value where its format and this one disagree.
- *
- * Integer and bool text, `print` separators/newlines, and `emit_int`/`emit_nl`/
- * `warn_int` are lowered by the Vela-written backend to its shared integer helper
- * and the string sinks; only the float spelling and raw byte sinks remain here.
+ * Output is generated for each module by the Vela-written LLVM backend:
+ * `vl$write_stdout`, `vl$warn_text`, `vl$warn_newline` and `vl$write_float`.
+ * Those helpers call UCRT streams directly and keep the exact byte contract;
+ * no output or formatting wrapper remains in this C file.
  */
-
-void vela_llvm_print_f64(double v)    { vela_print_f64(v); }
-void vela_llvm_print_str(vela_str s)  { vela_print_str(s); }
 
 /* ------------------------------------------------------------------ strings
  *

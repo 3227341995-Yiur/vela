@@ -8,9 +8,10 @@ or present proposed features as implemented. The next language surface is in
 
 1. **The compiler is written in Vela.** C is used only for the checked-in
    bootstrap snapshot (`compiler/bootstrap/vela.c`) and the runtime/LLVM shim.
-2. **One native backend.** After the front end, `llvm_backend.vel` builds an
-   object through in-process libLLVM and invokes `lld-link`. There is no C code
-   generator, `emit-c`, `build-c`, or fallback backend.
+2. **One native backend.** After the front end, `llvm_backend.vel` builds a
+   module, runs LLVM's default O2 pipeline over it (`vshim_optimize_module`),
+   emits the object through in-process libLLVM and invokes `lld-link`. There is
+   no C code generator, `emit-c`, `build-c`, or fallback backend.
 3. **One front end, two executors.** The interpreter and native code share lexer,
    parser, resolver and checker. The interpreter exists for direct execution and
    differential tests.
@@ -41,8 +42,11 @@ build/                   generated output (ignored)
 ## Pipeline
 
 - Interpret: source -> lexer -> parser -> generics -> resolver/checker -> interpreter.
-- Native: the same front end -> `llvm_backend.vel` -> LLVM object -> `lld-link`
-  with the runtime object (and compiler shim where needed) -> executable.
+- Native: the same front end -> `llvm_backend.vel` -> LLVM `default<O2>` passes on
+  the module -> verified LLVM object -> `lld-link` with the runtime object (and
+  compiler shim where needed) -> executable. `emit-llvm` prints this
+  post-optimization IR; the checks the front end emitted stay explicit control
+  flow, so passes remove only what they can prove redundant.
 - `build` is the only native build command. `emit-llvm` exists only as an
   inspection/debugging command.
 

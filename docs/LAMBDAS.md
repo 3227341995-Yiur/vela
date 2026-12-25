@@ -62,13 +62,19 @@ to:
   closure (`make_reader` in `tests/cases/core/lambda_capture.vel` pins this);
 * arrays and function values retain their ordinary value semantics: an array
   is a handle to its elements (capturing it keeps that handle, not a deep
-  copy), and a captured closure is the same closure.
+  copy), and a captured closure is the same closure.  Under the ownership
+  slice ([OWNERSHIP.zh-CN.md](OWNERSHIP.zh-CN.md)) an array is the non-Copy
+  owning handle, so capturing an array **moves** it: the closure takes the
+  handle and the enclosing binding is dead afterwards (a later use is a
+  `use of moved value` safety error).
 
 Captured bindings are **read-only inside the lambda** (the checker pushes them
 as non-`mut` locals), and a `mut` binding of the enclosing function is *not* a
 mutable capture: the closure keeps the value it had when it was created.
-There is deliberately no mutable-reference or move capture in this slice;
-`TYPE_SYSTEM_AUDIT.zh-CN.md` records ownership/lifetime rules as a later stage.
+There is deliberately no mutable-reference capture in this slice; the
+ownership/mutability rules -- including the move of a non-Copy capture and the
+checking of a lambda body as its own function -- are in
+[OWNERSHIP.zh-CN.md](OWNERSHIP.zh-CN.md).
 
 A lambda nested inside another lambda may refer to a binding of any enclosing
 frame.  The resolver propagates the capture through every intermediate lambda

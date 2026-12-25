@@ -356,30 +356,34 @@ resolver 只沿函数体链（以及 marker 的 block）走语句，所以克隆
 
 - 编译器源码本身不使用泛型语法（bootstrap seed 必须能编译它）；`generics.vel`
   只用已有语言特性。合并 main 后编译器源码也不使用 lambda/pattern 新语法。
-- **`VSHIM_BUF_MAX` 64 → 128 MiB 的评估**（`runtime/vela_llvm_shim.h`）：
+- **`VSHIM_BUF_MAX` 的评估（最终：保持 main 的 64 MiB，不抬高）**：
+  `runtime/vela_llvm_shim.h` 在本分支最终与 main 完全一致（64 MiB）。测量记录：
   - main 691819c 的编译器（patterns + lambdas）自举 IR 是 **58,183,641 字节**，
     低于 64 MiB = 67,108,864 字节，所以 main 自身不需要提高上限。
-  - 合并本分支后，同一 `build/compiler.vel` 的 IR 逐次实测为：只合 main
-    691819c 时 76,710,233；加 573d6d3 selfhost 输出下沉后 77,321,839；再加
-    224bf47（team/types：Option/Result、`expr?`）及泛型侧对它们的克隆/替换
-    支持后 **80,261,194 字节**（`tools/build.ps1` fixpoint），超过 64 MiB
-    **13,152,330 字节**。增长来自 generics.vel（~2100 行单态化/trait/克隆
-    实现）被编进编译器、trait 命名空间/可见性 pass，以及泛型 clone 对 main
+  - 未合 O2 的中间轮次：只加 generics 后 76,710,233；+573d6d3 后 77,321,839；
+    +224bf47（team/types）及泛型侧对它们的克隆/替换支持后 **80,261,194 字节**
+    （`tools/build.ps1` fixpoint），超过 64 MiB **13,152,330 字节**。当时中间
+    提交确实因此把上限提到 128 MiB（128 MiB 的 59.8% 被使用，余约 54.0 MB），
+    不是静默扩容，数值记录在案。增长来自 generics.vel（~2100 行单态化/trait/
+    克隆实现）被编进编译器、trait 命名空间/可见性 pass，以及泛型 clone 对 main
     lambda/pattern/Option/Result AST 的支持；都在编译器自身源码里，都会进 IR。
-  - 因此 128 MiB 对当前树是**必要的**（64 MiB 会在自举 emit-llvm 时被
-    `vshim_module_ir_buf` 拒绝），不是顺手放宽。128 MiB 的 59.8% 被使用，
-    还剩约 54.0 MB；常量注释与本节记录了测量值，`VSHIM_ERR_TOO_LONG` 仍会在
-    上限处拒绝，没有静默扩容。
+  - 合并 main 4b02f09（team/perf 给 LLVM 模块加 `default<O2>`）后，同一
+    `build/compiler.vel` 的 fixpoint IR 是 **38,134,125 字节**（O2 把编译器
+    自身 IR 从 80.26 MB 降到 38.13 MB，约为 64 MiB 的 56.8%）。因此 128 MiB
+    不再必要：本分支把 `VSHIM_BUF_MAX` 恢复为 main 的 64 MiB，并用 64 MiB
+    重新构建验证（`RESULT: ok`，fixpoint 38,134,125 字节相同）。上限仍是拒绝
+    线，`VSHIM_ERR_TOO_LONG` 依然在 64 MiB 处拒绝。
 - `compiler/bootstrap/vela.c` 用 `build/old-emitter.exe emit-c build/compiler.vel`
-  重新生成（1,752,201 字节 C；573 合并时是 1,679,793；main 原 seed 1,656,193）；
-  `tools/build.ps1` 重新走 C seed → stage2 → IR 不动点：**80,261,194 字节逐字节
-  相同**，耗时约 256 秒，RESULT: ok。
+  重新生成（1,830,212 字节 C）；`tools/build.ps1` 重新走 C seed → stage2 →
+  IR 不动点：**38,134,125 字节逐字节相同**，耗时约 226 秒，RESULT: ok。
 
-### 2.10 与 main（patterns + lambdas）合并
+### 2.10 与 main（patterns/lambdas/types/perf/ownership/selfhost）合并
 
-- 合并基线：main 先 691819c（team/patterns、team/lambda、runtime intern），
-  再 **573d6d3**（selfhost 输出下沉；其全量 326/326），再 **224bf47**
-  （team/types：Option/Result、`expr?`）。
+- 合并基线：main **4b02f09**。它由 691819c（team/patterns、team/lambda、runtime
+  intern）→ 573d6d3（selfhost 输出下沉；全量 326/326）→ 224bf47（team/types：
+  Option/Result、`expr?`；+12 = 338/338）→ 4b02f09（team/perf 的
+  `default<O2>`、team/ownership 的 move/borrow 检查、team/selfhost 的
+  stdout/stderr/float 输出下沉；main 日志记载全量 374/374）递进。
 - main 的 AST 新节点：46 unpack、47 wildcard、48 lambda、49 pattern、50
   or-pattern；本分支的泛型节点从 47–51 改为 **56 tparam / 57 bound / 58 targ /
   59 trait / 60 impl**（`state.vel` 的 `NK_*` 常量；`generics.vel`、parser、
@@ -388,7 +392,7 @@ resolver 只沿函数体链（以及 marker 的 block）走语句，所以克隆
   这两个 flag 只出现在 def/struct/enum 节点上，不冲突。
 - main 的 patterns（嵌套 pattern、or-pattern、guard、exhaustiveness）与 lambda
   （闭包、thunk、`VSHIM_MAX_PARAMS=20`、24 字节函数值）代码全部保留；合并后
-  `-Filter lambda` 3/3、`-Filter pattern` 12/12 通过。
+  `-Filter lambda` 8/8、`-Filter pattern` 14/14 通过（4b02f09 之后）。
 - 573d6d3 的 selfhost 输出下沉（`llvm_backend.vel` 把 `emit_int`/`print` 的
   整数、分隔符、换行等下沉到共享 helper；`runtime/vela_llvm_runtime.c` 删除
   `vela_llvm_emit_int` 等 wrapper）也一并合并：该 delta 新增的 48 处
@@ -415,6 +419,18 @@ resolver 只沿函数体链（以及 marker 的 block）走语句，所以克隆
   - `expr?`（kind 51）在 `gen_clone_expr`/`gen_mono_expr` 按操作数克隆/遍历；
   - 新测试 `generics_option_result`（泛型函数返回/匹配 Option[T]、
     `swap_res[T](Result[T,T])`、泛型体内的 `o?`），解释器与 LLVM 一致。
+- 4b02f09 的 team/perf + team/ownership + team/selfhost 全部保留：自动合并进
+  checker/resolver/interpreter/llvm_backend 的 O2 pass、move/borrow 检查、输出
+  下沉没有与 8-word 类型表冲突（本轮只新出现 6 处 `Array[int, 262144]` 签名，
+  全部改成 1048576；没有新增的 `ty[... * 4]` 直接下标）。
+  `runtime/vela_llvm_shim.h` 最终取 main 的 64 MiB 版本（见 2.9），
+  `VSHIM_MAX_PARAMS=20` 保持不变。
+- `dump.vel` 补齐泛型节点：kind 56 tparam、57 bound、58 targ、59 trait、60 impl
+  都有专用分支；泛型 def/struct/enum 头会打印 `tparam name=... bounds=...`
+  链，带显式类型实参的 call 会打印 `targs` 段（`targ type=...` 复用
+  `d_type`，支持嵌套应用）。`vela parse` 在 `generics/functions.vel`、
+  `constrained.vel`、`trait_visibility.vel` 上都不再出现 `unknown-node-*`；
+  非泛型文件的 dump 输出不变（digest 照旧）。§7 的 dump 缺口关闭。
 - 标准库、文档、golden、seed、digest 按合并后的树重锁。
 
 ## 3. 诊断
@@ -587,17 +603,16 @@ def main() -> None {
 ```
 tools\build.ps1 -Quiet                      # C seed → stage2 → IR fixpoint
 tests\run.ps1 -Filter generics -Quiet       # 24 passed, 0 failed
-tests\run.ps1 -Quiet                        # 362 passed, 0 failed (of 362 checks, 668 captures)
-tests\run.ps1 -Filter lambda -Quiet         # 3 passed, 0 failed（main 特性保留）
-tests\run.ps1 -Filter pattern -Quiet        # 12 passed, 0 failed（main 特性保留）
+tests\run.ps1 -Quiet                        # 399 passed, 0 failed (of 399 checks, 750 captures)
+tests\run.ps1 -Filter lambda -Quiet         # 8 passed, 0 failed（main 特性保留）
+tests\run.ps1 -Filter pattern -Quiet        # 14 passed, 0 failed（main 特性保留）
 ```
 
 `tests/golden/digests.txt` 已用 update-digests 机制重新锁定（合并 main 后
 compiler 源文件变化较大；这是对源文件的正常重锁，不是放松）。完整构建的
 IR 不动点结果见第 2.9 节；全量运行中 `selfhost_fixpoint` 也通过（generation 2
-逐字节复现 IR）。main 573d6d3 的基线是 326/326，merge 224bf47（team/types）
-后新增 12 个检查（338/338）；本分支再增加 24 个 generics 检查后共
-362/362。
+逐字节复现 IR）。main 4b02f09 的基线是 374/374；本分支增加 24 个 generics
+检查后共 399/399。
 
 ## 7. 明确的缺口（不在本次切片内）
 
@@ -629,16 +644,16 @@ IR 不动点结果见第 2.9 节；全量运行中 `selfhost_fixpoint` 也通过
 12. **资源上限**：类型池 131072 条记录（1048576 words）；模板 4096、impl
     方法 4096、实例 4096、trait 1024（`state.vel`）。编译器 node/token 池
     未因本次变化而突破（自举源码不使用泛型；`gen_expand` 快路径返回）。
-13. **`parse` dump 的可读性**：`dump.vel` 的类型表部分已适配 8-word 记录并
-    会打印泛型应用；但 `trait`/`impl`/类型参数节点（kind 56–60）还没有专门
-    的 dump 分支，`vela parse` 会显示 `unknown-node-56`/`unknown-node-59`/
-    `unknown-node-60`。这不影响
-    check/run/build；语法 digest 锁目前仍只覆盖既有文件，没有把泛型语法的
-    dump 输出钉住。
+13. **`parse` dump 的可读性**：已关闭。`dump.vel` 为 kind 56–60 加了专用分支，
+    泛型声明头打印 tparam 列表，显式类型实参的 call 打印 `targs`（见 2.10）。
+    `vela parse` 对 `generics/functions.vel`、`constrained.vel`、
+    `trait_visibility.vel` 不再输出 `unknown-node-*`。没有为泛型语法新增
+    digest 锁，但既有文件的 dump 输出逐字不变（digest 通过）。
 
 trait 的模块可见性原列在此处，已在合并 main 时实现并测试（见 1.3、2.3、
 第 6 节），不再是缺口。main 的 lambda（kind 48）、模式 arm 新布局（kind 47/
-49/50）、`unpack`（kind 46）在泛型体内也由克隆/单态化支持（第 2.5、2.10 节）。
+49/50）、`unpack`（kind 46）、`expr?`（kind 51）在泛型体内也由克隆/单态化
+支持（第 2.5、2.10 节）。
 
 ## 8. 文件清单
 
@@ -656,11 +671,12 @@ trait 的模块可见性原列在此处，已在合并 main 时实现并测试�
   应用记录；trait 命名空间/可见性（`rename_trait_refs`、
   `resolve_qualified_traits`、trait 的 `note_decl`/`decl_kind_name`、from-import
   的 trait 改写）；五个执行/检查模式在 resolve 前调用 `gen_expand`。
-- `compiler/src/dump.vel`：类型转储适配 8-word 记录并打印应用。
+- `compiler/src/dump.vel`：类型转储适配 8-word 记录并打印应用；kind 56–60 的
+  专用分支、泛型声明头的 tparam 列表、显式类型实参 call 的 `targs`。
 - `compiler/src/lexer.vel`：没有关键字变化（`trait`/`impl` 是上下文形式，
   仍是普通名字）。
-- `runtime/vela_llvm_shim.h`：`VSHIM_BUF_MAX` 64 MiB → 128 MiB（实测依据见
-  2.9；main 的 `VSHIM_MAX_PARAMS=20` 保留）。
+- `runtime/vela_llvm_shim.h`：最终与 main 完全一致（`VSHIM_BUF_MAX` 保持
+  64 MiB；中间轮次的 128 MiB 测量记录见 2.9）。
 - `library/std/src/collections/mod.vel`（新）：`Ordered`、`Box[T]`、`Pair[A,B]`、
   `max_of`、`min_of`、`identity`。
 - `tools/link-compiler.vel`：加入 `generics.vel` 为第 3 个 part（part_count 11）。

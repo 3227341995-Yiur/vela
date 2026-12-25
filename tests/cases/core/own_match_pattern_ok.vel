@@ -1,0 +1,23 @@
+# A match arm's bindings are live frame slots of its body, and a move inside
+# the arm is checked against the merged pattern machinery's arm layout.
+#
+# Expected stdout, byte for byte:
+#     3 1
+enum Shape {
+    Dot
+    Sized(w: int)
+}
+
+def main() -> None {
+    mut a: Array[int, 2] = [1, 2]
+    mut s: Shape = Sized(3)
+    match s {
+        Sized(w) {
+            mut b: Array[int, 2] = a
+            print(w, b[0])
+        }
+        Dot {
+            print(0)
+        }
+    }
+}

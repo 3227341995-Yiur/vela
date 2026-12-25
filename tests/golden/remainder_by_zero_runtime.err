@@ -1,0 +1,2 @@
+vela: panic: remainder by zero
+  at tests/cases/core/safety/remainder_by_zero_runtime.vel:6

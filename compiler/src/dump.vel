@@ -276,6 +276,31 @@ def d_pattern(src: str, nd: Array[int, 1310720], p: int, depth: int) -> None {
     emit_nl()
 }
 
+# The type-parameter list of a generic def/struct/enum (kind-56 nodes chained
+# through word 7; each one owns a chain of kind-57 bound nodes).  `vela parse`
+# is a syntax dump and generic declarations are syntax; the generic pass is not
+# run in parse mode, so these nodes are still in the tree the dumper walks.
+def d_tparams(nd: Array[int, 1310720], p: int, depth: int) -> None {
+    mut q: int = p
+    while q > 0 {
+        d_indent(depth)
+        emit_str("tparam name=")
+        d_name(nd, q)
+        emit_str(" bounds=")
+        emit_int(nd[q * 10 + 3])
+        emit_nl()
+        mut b: int = nd[q * 10 + 2]
+        while b > 0 {
+            d_indent(depth + 1)
+            emit_str("bound trait=")
+            emit_str(interned(nd[b * 10 + 1]))
+            emit_nl()
+            b = nd[b * 10 + 7]
+        }
+        q = nd[q * 10 + 7]
+    }
+}
+
 def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 1048576],
            flt: Array[float, 262144], n: int, depth: int) -> None {
     k: int = nd[n * 10]
@@ -295,6 +320,55 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 1048576],
         d_node(src, nd, ty, flt, nd[n * 10 + 1], depth + 1)
         return
     }
+    if k == 56 {
+        d_indent(depth)
+        emit_str("tparam name=")
+        d_name(nd, n)
+        emit_str(" bounds=")
+        emit_int(nd[n * 10 + 3])
+        emit_nl()
+        return
+    }
+    if k == 57 {
+        d_indent(depth)
+        emit_str("bound trait=")
+        emit_str(interned(nd[n * 10 + 1]))
+        emit_nl()
+        return
+    }
+    if k == 58 {
+        d_indent(depth)
+        emit_str("targ type=")
+        d_type(ty, nd[n * 10 + 1])
+        emit_nl()
+        return
+    }
+    if k == 59 {
+        d_indent(depth)
+        emit_str("trait name=")
+        d_name(nd, n)
+        emit_nl()
+        mut tm: int = nd[n * 10 + 2]
+        while tm > 0 {
+            d_node(src, nd, ty, flt, tm, depth + 1)
+            tm = nd[tm * 10 + 7]
+        }
+        return
+    }
+    if k == 60 {
+        d_indent(depth)
+        emit_str("impl trait=")
+        emit_str(interned(nd[n * 10 + 1]))
+        emit_str(" for=")
+        d_type(ty, nd[n * 10 + 2])
+        emit_nl()
+        mut im: int = nd[n * 10 + 3]
+        while im > 0 {
+            d_node(src, nd, ty, flt, im, depth + 1)
+            im = nd[im * 10 + 7]
+        }
+        return
+    }
     if k == 2 {
         d_indent(depth)
         emit_str("def name=")
@@ -307,6 +381,12 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 1048576],
         emit_str(" ret=")
         d_type(ty, nd[n * 10 + 2])
         emit_nl()
+        mut dth: int = nd[n * 10 + 9]
+        if dth > 0 {
+            if nd_kind(nd, dth) == 56 {
+                d_tparams(nd, dth, depth + 1)
+            }
+        }
         mut p: int = nd[n * 10 + 3]
         while p >= 0 {
             d_indent(depth + 1)
@@ -338,6 +418,12 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 1048576],
         emit_str("struct name=")
         d_name(nd, n)
         emit_nl()
+        mut sth: int = nd[n * 10 + 4]
+        if sth > 0 {
+            if nd_kind(nd, sth) == 56 {
+                d_tparams(nd, sth, depth + 1)
+            }
+        }
         # fields first, then methods — the order the Python AST stores them in
         mut c: int = nd[n * 10 + 2]
         while c >= 0 {
@@ -370,6 +456,12 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 1048576],
         emit_str("enum name=")
         d_name(nd, n)
         emit_nl()
+        mut eth: int = nd[n * 10 + 4]
+        if eth > 0 {
+            if nd_kind(nd, eth) == 56 {
+                d_tparams(nd, eth, depth + 1)
+            }
+        }
         mut v: int = nd[n * 10 + 2]
         while v >= 0 {
             d_node(src, nd, ty, flt, v, depth + 1)
@@ -647,6 +739,16 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 1048576],
         d_indent(depth)
         emit_str("call")
         emit_nl()
+        if nd[n * 10 + 4] > 0 {
+            d_indent(depth + 1)
+            emit_str("targs")
+            emit_nl()
+            mut ta: int = nd[n * 10 + 4]
+            while ta > 0 {
+                d_node(src, nd, ty, flt, ta, depth + 2)
+                ta = nd[ta * 10 + 7]
+            }
+        }
         d_node(src, nd, ty, flt, nd[n * 10 + 1], depth + 1)
         d_chain(src, nd, ty, flt, nd[n * 10 + 2], depth + 1)
         return

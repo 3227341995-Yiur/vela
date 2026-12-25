@@ -2,6 +2,12 @@ def main() -> None {
     emit_str("a")
     emit_int(7)
     emit_nl()
+    emit_float(1.5)
+    emit_nl()
+    mut z: float = 0.0
+    mut inf: float = 1.0 / z
+    emit_float(inf - inf)
+    emit_nl()
     warn_str("w")
     warn_int(3)
     warn_nl()

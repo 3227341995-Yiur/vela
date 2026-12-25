@@ -51,6 +51,7 @@ run           fstring_basic                            tests/cases/core/fstring_
 run           fstring_braces                           tests/cases/core/fstring_braces.vel
 run           fstring_call_args                        examples/fstring.vel
 run           host_roundtrip                           tests/cases/probes/host_roundtrip.vel
+run           host_builtins                            tests/cases/llvm/host_builtins.vel
 run           int_width_literals                       tests/cases/core/int_width_literals.vel
 run           io_module                                examples/io.vel
 run           loop_shadows_local                       tests/cases/core/loop_shadows_local.vel
@@ -96,6 +97,14 @@ run           two_arrays                               tests/cases/llvm/two_arra
 run           unpack_assign                            tests/cases/core/unpack_assign.vel
 run           value_semantics_copy                     tests/cases/core/value_semantics_copy.vel
 run           while_with_narrowing                     tests/cases/core/while_with_narrowing.vel
+run           own_move_array                           tests/cases/core/own_move_array.vel
+run           own_borrow_shared                        tests/cases/core/own_borrow_shared.vel
+run           own_branch_move                          tests/cases/core/own_branch_move.vel
+run           own_move_in_branch_reinit                tests/cases/core/own_move_in_branch_reinit.vel
+run           own_copy_struct                          tests/cases/core/own_copy_struct.vel
+run           own_mut_self_field_ok                    tests/cases/core/own_mut_self_field_ok.vel
+run           own_lambda_capture_copy                 tests/cases/core/own_lambda_capture_copy.vel
+run           own_match_pattern_ok                    tests/cases/core/own_match_pattern_ok.vel
 
 # --- native ---
 native        addr_of_element                          tests/cases/core/addr_of_element.vel
@@ -226,6 +235,20 @@ refuse        unpack_too_many_names                    tests/cases/core/check_ca
 refuse        unterminated_string                      tests/cases/core/lexer_error.vel
 refuse        useless_expression_statement             tests/cases/core/check_cases/useless_expression_statement.vel
 refuse        value_from_void_function                 tests/cases/core/check_cases/value_from_void_function.vel
+refuse        own_use_after_move                       tests/cases/core/check_cases/own_use_after_move.vel
+refuse        own_use_after_move_call                  tests/cases/core/check_cases/own_use_after_move_call.vel
+refuse        own_use_after_move_branch                tests/cases/core/check_cases/own_use_after_move_branch.vel
+refuse        own_use_after_move_loop                  tests/cases/core/check_cases/own_use_after_move_loop.vel
+refuse        own_borrow_alias                         tests/cases/core/check_cases/own_borrow_alias.vel
+refuse        own_borrow_alias_two_mut                 tests/cases/core/check_cases/own_borrow_alias_two_mut.vel
+refuse        own_mut_self_field                       tests/cases/core/check_cases/own_mut_self_field.vel
+refuse        own_field_write_nested                   tests/cases/core/check_cases/own_field_write_nested.vel
+refuse        own_lambda_capture_move                 tests/cases/core/check_cases/own_lambda_capture_move.vel
+refuse        own_lambda_body_move                    tests/cases/core/check_cases/own_lambda_body_move.vel
+refuse        own_match_arm_move                      tests/cases/core/check_cases/own_match_arm_move.vel
+refuse        own_move_param                          tests/cases/core/check_cases/own_move_param.vel
+refuse        own_lambda_capture_param                tests/cases/core/check_cases/own_lambda_capture_param.vel
+refuse        own_array_literal_reinit                tests/cases/core/check_cases/own_array_literal_reinit.vel
 
 # --- refuse-interp ---
 refuse-interp extern_c_probe_interp                    tests/cases/core/extern/extern_c_probe.vel
@@ -372,6 +395,21 @@ run           lambda_basic                             tests/cases/core/lambda_b
 run           lambda_capture                           tests/cases/core/lambda_capture.vel
 run           lambda_str                               tests/cases/core/lambda_str.vel
 
+# --- memory-safety guards: bounds, overflow, narrowing, and valid boundaries ---
+panic         bounds_negative_index_read             tests/cases/core/safety/bounds_negative_index_read.vel
+panic         bounds_negative_index_write            tests/cases/core/safety/bounds_negative_index_write.vel
+panic         bounds_index_at_length                  tests/cases/core/safety/bounds_index_at_length.vel
+panic         overflow_sub_runtime                   tests/cases/core/safety/overflow_sub_runtime.vel
+panic         overflow_negate_runtime                tests/cases/core/safety/overflow_negate_runtime.vel
+panic         overflow_division_min                  tests/cases/core/safety/overflow_division_min.vel
+panic         remainder_by_zero_runtime              tests/cases/core/safety/remainder_by_zero_runtime.vel
+panic         shift_negative_runtime                 tests/cases/core/safety/shift_negative_runtime.vel
+panic         shift_64_runtime                       tests/cases/core/safety/shift_64_runtime.vel
+panic         narrow_u8_runtime                      tests/cases/core/safety/narrow_u8_runtime.vel
+panic         narrow_i32_runtime                     tests/cases/core/safety/narrow_i32_runtime.vel
+panic         abs_min_runtime                        tests/cases/core/safety/abs_min_runtime.vel
+run           safety_checked_boundaries              tests/cases/core/safety/safety_checked_boundaries.vel
+native        safety_buffer_stress                   tests/cases/core/safety/safety_buffer_stress.vel
 # --- generics: type parameters, trait constraints, monomorphization ---
 run           generics_functions                       tests/cases/generics/functions.vel
 run           generics_structs                         tests/cases/generics/structs.vel
