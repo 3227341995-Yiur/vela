@@ -297,6 +297,11 @@ int64_t vshim_type_size(int64_t module, int64_t type);
  * message, past `VSHIM_MAX_PARAMS`. */
 int64_t vshim_sig_begin(int64_t module, int64_t return_type);
 int32_t vshim_sig_param(int64_t signature, int64_t parameter_type);
+/* Mark the signature being built as variadic before finishing it.  This is an
+ * ABI shape for C variadic entry points (for example printf), not a Vela
+ * language feature: callers still build and type-check every explicit
+ * argument at the call site. */
+int32_t vshim_sig_vararg(int64_t signature);
 int64_t vshim_sig_finish(int64_t signature);
 int32_t vshim_sig_abandon(int64_t signature);
 

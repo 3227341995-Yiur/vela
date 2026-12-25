@@ -37,7 +37,7 @@
 #     call void @vela_llvm_str_lit(ptr sret(%vela_str) %slot, ptr @.s<node>, i64 len)
 #
 # and what the rest of this emitter carries around is `%slot` - the pointer -
-# which is exactly what `vela_llvm_print_str(ptr)` wants.
+# which is exactly what the generated `vl$write_stdout(ptr)` helper consumes.
 #
 # ## Every alloca lives in the entry block, and that is a measurement, not a style
 #
@@ -148,12 +148,12 @@ struct LG {
     t_f32: int       # the element type of `Array[f32, N]`
     f_setargs: int    # void(i32, ptr)
     f_init: int       # void()
-    f_pstr: int       # void(ptr)
-    f_pi64: int       # void(i64)
-    f_pf64: int       # void(f64)
-    f_pbool: int      # void(i1)
-    f_sep: int
-    f_nl: int
+    f_stdout_write: int   # generated void(ptr): bytes to stdout
+    f_iob: int            # ptr(i32): UCRT __acrt_iob_func
+    f_printf: int         # i32(ptr, ...): UCRT printf (variadic)
+    f_fwrite: int         # i64(ptr, i64, i64, ptr): UCRT fwrite
+    f_fflush: int         # i32(ptr): UCRT fflush
+    f_fputc: int          # i32(i32, ptr): UCRT fputc
     f_malloc: int     # ptr(i64) -- UCRT malloc for persistent string copies
     f_memcpy: int     # ptr(ptr, ptr, i64) -- UCRT byte copy for dynamic panic messages
     f_add: int        # i64(i64, i64, i64, i64, ptr, i32)
@@ -206,19 +206,17 @@ struct LG {
     # `vela_llvm_cstr(str) -> char *`: the NUL-terminated view of a `str`, which is
     # what an `extern c` call's `str` argument has to be.
     f_cstr: int
-    # The host surface the compiler itself needs: `vela_llvm_emit_*`, `vela_llvm_warn_*`,
-    # `vela_llvm_unescape`, `vela_llvm_env`, `vela_llvm_now`, `vela_llvm_argc`,
-    # `vela_llvm_arg` and the exit primitive.  They are the header's own `static`
-    # helpers re-exported under names the emitted IR can call
-    # (runtime/vela_llvm_runtime.c).  `f_intern` is different: it names the internal
-    # helper this back end generates itself, and its table lives in `g_intern_*`.
+    # The remaining host surface: `vela_llvm_unescape`, `env`, `now`, `argc`,
+    # `arg` and the exit primitive.  Output helpers and `f_intern`/`f_inttext`
+    # name internal functions this back end generates itself.  Retired C-slot
+    # names below stay zero while the positional zero-builder is kept stable.
     f_emit_str: int
     f_emit_int: int
-    f_emit_float: int
+    f_float_write: int
     f_emit_nl: int
-    f_warn_str: int
+    f_warn_text: int
     f_warn_int: int
-    f_warn_nl: int
+    f_warn_newline: int
     f_intern: int
     g_intern_tab: int
     f_unescape: int
@@ -1677,6 +1675,40 @@ def ll_declare(lg: LG, name: str, ret: int, ps: Array[int, 16], n: int,
     return ll_ck(lg, what, vshim_fn_declare_buf(lg.m, t))
 }
 
+# A signature whose fixed parameters are followed by a C variadic tail.  Only
+# the ABI shape is different; the fixed arguments are still checked by the shim.
+def ll_sig_vararg_of(lg: LG, ret: int, ps: Array[int, 16], n: int,
+                     what: str) -> int {
+    mut sig: int = vshim_sig_begin(lg.m, ret)
+    if sig == 0 {
+        ll_fail(lg, what)
+    }
+    mut i: int = 0
+    while i < n {
+        if vshim_sig_param(sig, ps[i]) != 0 {
+            ll_fail(lg, what)
+        }
+        i += 1
+    }
+    if vshim_sig_vararg(sig) != 0 {
+        ll_fail(lg, what)
+    }
+    mut t: int = vshim_sig_finish(sig)
+    if t == 0 {
+        ll_fail(lg, what)
+    }
+    return t
+}
+
+def ll_declare_vararg(lg: LG, name: str, ret: int, ps: Array[int, 16],
+                      n: int, what: str) -> int {
+    mut t: int = ll_sig_vararg_of(lg, ret, ps, n, what)
+    if not ll_buf(name) {
+        ll_fail(lg, what)
+    }
+    return ll_ck(lg, what, vshim_fn_declare_buf(lg.m, t))
+}
+
 # ------------------------------------------------------------------ the module
 
 def ll_open_module(mut lg: LG) -> None {
@@ -1710,12 +1742,38 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
                               "declaring vela_llvm_set_args")
     lg.f_init = ll_declare(lg, "vela_llvm_runtime_init", lg.t_void, ps, 0,
                            "declaring vela_llvm_runtime_init")
+    # Output reaches UCRT's stream ABI directly.  The emitter generates one
+    # module-local helper for each semantic operation, so C keeps no output
+    # wrapper (and no language formatting) beyond the OS/CRT function calls.
+    ps[0] = lg.t_i32
+    lg.f_iob = ll_declare(lg, "__acrt_iob_func", lg.t_ptr, ps, 1,
+                          "declaring __acrt_iob_func")
     ps[0] = lg.t_ptr
-    lg.f_pstr = ll_declare(lg, "vela_llvm_print_str", lg.t_void, ps, 1,
-                           "declaring vela_llvm_print_str")
+    ps[1] = lg.t_i64
+    ps[2] = lg.t_i64
+    ps[3] = lg.t_ptr
+    lg.f_fwrite = ll_declare(lg, "fwrite", lg.t_i64, ps, 4,
+                             "declaring fwrite")
+    ps[0] = lg.t_ptr
+    lg.f_fflush = ll_declare(lg, "fflush", lg.t_i32, ps, 1,
+                             "declaring fflush")
+    ps[0] = lg.t_i32
+    ps[1] = lg.t_ptr
+    lg.f_fputc = ll_declare(lg, "fputc", lg.t_i32, ps, 2,
+                            "declaring fputc")
+    ps[0] = lg.t_ptr
+    lg.f_printf = ll_declare_vararg(lg, "printf", lg.t_i32, ps, 1,
+                                    "declaring printf")
+    ps[0] = lg.t_ptr
+    lg.f_stdout_write = ll_declare(lg, "vl$write_stdout", lg.t_void, ps, 1,
+                                   "declaring the generated stdout helper")
+    lg.f_warn_text = ll_declare(lg, "vl$warn_text", lg.t_void, ps, 1,
+                                "declaring the generated warning text helper")
+    lg.f_warn_newline = ll_declare(lg, "vl$warn_newline", lg.t_void, ps, 0,
+                                   "declaring the generated warning newline helper")
     ps[0] = lg.t_f64
-    lg.f_pf64 = ll_declare(lg, "vela_llvm_print_f64", lg.t_void, ps, 1,
-                           "declaring vela_llvm_print_f64")
+    lg.f_float_write = ll_declare(lg, "vl$write_float", lg.t_void, ps, 1,
+                                  "declaring the generated float output helper")
     # void (ptr sret(%vela_str), ptr, i64) -- the shape M1 measured, and the
     # reason `vshim_fn_sret_param` exists at all
     ps[0] = lg.t_ptr
@@ -1827,18 +1885,7 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
     lg.f_powflt = ll_declare(lg, "pow", lg.t_f64, ps, 2, "declaring pow")
     ps[0] = lg.t_f64
     lg.f_floor = ll_declare(lg, "floor", lg.t_f64, ps, 1, "declaring floor")
-    # ---- the host surface, in the order `runtime/vela_llvm_runtime.c` declares them
-    ps[0] = lg.t_ptr
-    lg.f_emit_str = ll_declare(lg, "vela_llvm_emit_str", lg.t_void, ps, 1,
-                               "declaring vela_llvm_emit_str")
-    ps[0] = lg.t_f64
-    lg.f_emit_float = ll_declare(lg, "vela_llvm_emit_float", lg.t_void, ps, 1,
-                                 "declaring vela_llvm_emit_float")
-    ps[0] = lg.t_ptr
-    lg.f_warn_str = ll_declare(lg, "vela_llvm_warn_str", lg.t_void, ps, 1,
-                               "declaring vela_llvm_warn_str")
-    lg.f_warn_nl = ll_declare(lg, "vela_llvm_warn_nl", lg.t_void, ps, 0,
-                              "declaring vela_llvm_warn_nl")
+    # The output helpers above are generated internal functions, not C exports.
     ps[0] = lg.t_ptr
     lg.f_intern = ll_declare(lg, "vl$intern", lg.t_i64, ps, 1,
                              "declaring the generated intern helper")
@@ -2034,7 +2081,7 @@ def ll_param_type(lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     if k == K_STR() {
         # A `str` parameter crosses as a pointer to the caller's 16 bytes -- the
         # shape the Microsoft ABI uses for any 16-byte struct, and the shape every
-        # `str` call in this back end already has (`vela_llvm_print_str(ptr)`).
+        # `str` call in this back end already has (`vl$write_stdout(ptr)`).
         # Which storage the pointer names is the caller's business; the callee
         # copies the pointee into a slot of its own in `ll_function`, so a `str`
         # parameter is a value here in the same sense C's is.
@@ -3124,15 +3171,15 @@ def ll_panic_emit(mut lg: LG, msg: int, path: str, line: int) -> None {
     prefix: int = ll_const_slot(lg, "\nvela: panic: ", 20, "the panic prefix")
     at: int = ll_const_slot(lg, "\n  at ", 21, "the panic location prefix")
     colon: int = ll_const_slot(lg, ":", 22, "the panic location colon")
-    ll_call1(lg, lg.f_warn_str, prefix)
-    ll_call1(lg, lg.f_warn_str, msg)
-    ll_call1(lg, lg.f_warn_str, at)
-    ll_call1(lg, lg.f_warn_str, loc)
-    ll_call1(lg, lg.f_warn_str, colon)
+    ll_call1(lg, lg.f_warn_text, prefix)
+    ll_call1(lg, lg.f_warn_text, msg)
+    ll_call1(lg, lg.f_warn_text, at)
+    ll_call1(lg, lg.f_warn_text, loc)
+    ll_call1(lg, lg.f_warn_text, colon)
     lno: int = const_i64(lg, line)
     lnt: int = ll_int_text_value(lg, lno)
-    ll_call1(lg, lg.f_warn_str, lnt)
-    ll_call0(lg, lg.f_warn_nl)
+    ll_call1(lg, lg.f_warn_text, lnt)
+    ll_call0(lg, lg.f_warn_newline)
     ll_call1(lg, lg.f_exit, const_i32(lg, 2))
 }
 
@@ -3418,6 +3465,175 @@ def ll_int_text_body(mut lg: LG) -> None {
     lg.exitb = old_exitb
     lg.brkb = old_brkb
     lg.contb = old_contb
+}
+
+# NUL-terminated compiler-owned bytes for a C ABI call such as printf's format.
+def ll_const_cstr(lg: LG, text: str, id: int, what: str) -> int {
+    if not ll_buf(text) {
+        ll_fail(lg, what)
+    }
+    return ll_ck(lg, what, vshim_cstring_constant_buf(lg.m, id))
+}
+
+# Each output helper is emitted once per module.  UCRT is the minimal stream
+# ABI; the language decisions (which stream, flush order, NaN spelling and
+# "%.6f" formatting) are the generated instructions here.
+def ll_write_stdout_body(mut lg: LG) -> None {
+    old_cur: int = lg.cur
+    old_fnn: int = lg.fnn
+    old_term: int = lg.term
+    old_retk: int = lg.retk
+    old_rslot: int = lg.rslot
+    old_exitb: int = lg.exitb
+    old_brkb: int = lg.brkb
+    old_contb: int = lg.contb
+    lg.fnn = lg.f_stdout_write
+    lg.retk = pack_kind(K_NONE(), 0)
+    lg.rslot = 0
+    ll_ckst(lg, "making the generated stdout helper internal",
+            vshim_fn_set_internal(lg.f_stdout_write))
+    ll_new(lg, "stdout-write-entry")
+    s: int = ll_ck(lg, "the generated stdout input string",
+                   vshim_fn_param(lg.f_stdout_write, 0))
+    data: int = ll_str_ptr(lg, s)
+    ln: int = ll_str_len(lg, s)
+    one: int = ll_ck(lg, "one", vshim_const_i64(lg.m, 1))
+    one32: int = ll_ck(lg, "stdout stream id", vshim_const_i32(lg.m, 1))
+    out: int = ll_call1(lg, lg.f_iob, one32)
+    ll_call4(lg, lg.f_fwrite, data, one, ln, out)
+    ll_ret_void(lg)
+    lg.cur = old_cur
+    lg.fnn = old_fnn
+    lg.term = old_term
+    lg.retk = old_retk
+    lg.rslot = old_rslot
+    lg.exitb = old_exitb
+    lg.brkb = old_brkb
+    lg.contb = old_contb
+}
+
+def ll_warn_text_body(mut lg: LG) -> None {
+    old_cur: int = lg.cur
+    old_fnn: int = lg.fnn
+    old_term: int = lg.term
+    old_retk: int = lg.retk
+    old_rslot: int = lg.rslot
+    old_exitb: int = lg.exitb
+    old_brkb: int = lg.brkb
+    old_contb: int = lg.contb
+    lg.fnn = lg.f_warn_text
+    lg.retk = pack_kind(K_NONE(), 0)
+    lg.rslot = 0
+    ll_ckst(lg, "making the generated warning text helper internal",
+            vshim_fn_set_internal(lg.f_warn_text))
+    ll_new(lg, "warn-text-entry")
+    s: int = ll_ck(lg, "the generated warning input string",
+                   vshim_fn_param(lg.f_warn_text, 0))
+    data: int = ll_str_ptr(lg, s)
+    ln: int = ll_str_len(lg, s)
+    one: int = ll_ck(lg, "one", vshim_const_i64(lg.m, 1))
+    one32: int = ll_ck(lg, "stdout stream id", vshim_const_i32(lg.m, 1))
+    two32: int = ll_ck(lg, "stderr stream id", vshim_const_i32(lg.m, 2))
+    out: int = ll_call1(lg, lg.f_iob, one32)
+    err: int = ll_call1(lg, lg.f_iob, two32)
+    ll_call1(lg, lg.f_fflush, out)
+    ll_call4(lg, lg.f_fwrite, data, one, ln, err)
+    ll_ret_void(lg)
+    lg.cur = old_cur
+    lg.fnn = old_fnn
+    lg.term = old_term
+    lg.retk = old_retk
+    lg.rslot = old_rslot
+    lg.exitb = old_exitb
+    lg.brkb = old_brkb
+    lg.contb = old_contb
+}
+
+def ll_warn_newline_body(mut lg: LG) -> None {
+    old_cur: int = lg.cur
+    old_fnn: int = lg.fnn
+    old_term: int = lg.term
+    old_retk: int = lg.retk
+    old_rslot: int = lg.rslot
+    old_exitb: int = lg.exitb
+    old_brkb: int = lg.brkb
+    old_contb: int = lg.contb
+    lg.fnn = lg.f_warn_newline
+    lg.retk = pack_kind(K_NONE(), 0)
+    lg.rslot = 0
+    ll_ckst(lg, "making the generated warning newline helper internal",
+            vshim_fn_set_internal(lg.f_warn_newline))
+    ll_new(lg, "warn-newline-entry")
+    one32: int = ll_ck(lg, "stdout stream id", vshim_const_i32(lg.m, 1))
+    two32: int = ll_ck(lg, "stderr stream id", vshim_const_i32(lg.m, 2))
+    newline: int = ll_ck(lg, "a newline byte", vshim_const_i32(lg.m, 10))
+    out: int = ll_call1(lg, lg.f_iob, one32)
+    err: int = ll_call1(lg, lg.f_iob, two32)
+    ll_call1(lg, lg.f_fflush, out)
+    ll_call2(lg, lg.f_fputc, newline, err)
+    ll_call1(lg, lg.f_fflush, err)
+    ll_ret_void(lg)
+    lg.cur = old_cur
+    lg.fnn = old_fnn
+    lg.term = old_term
+    lg.retk = old_retk
+    lg.rslot = old_rslot
+    lg.exitb = old_exitb
+    lg.brkb = old_brkb
+    lg.contb = old_contb
+}
+
+def ll_float_write_body(mut lg: LG) -> None {
+    old_cur: int = lg.cur
+    old_fnn: int = lg.fnn
+    old_term: int = lg.term
+    old_retk: int = lg.retk
+    old_rslot: int = lg.rslot
+    old_exitb: int = lg.exitb
+    old_brkb: int = lg.brkb
+    old_contb: int = lg.contb
+    lg.fnn = lg.f_float_write
+    lg.retk = pack_kind(K_NONE(), 0)
+    lg.rslot = 0
+    ll_ckst(lg, "making the generated float output helper internal",
+            vshim_fn_set_internal(lg.f_float_write))
+    ll_new(lg, "float-output-entry")
+    v: int = ll_ck(lg, "the generated float output value",
+                   vshim_fn_param(lg.f_float_write, 0))
+    nan_slot: int = ll_ck(lg, "a NaN output string slot",
+                          vshim_build_entry_alloca(lg.m, lg.t_str, 8))
+    fmt: int = ll_const_cstr(lg, "%.6f", 30, "a float format string")
+    isnan: int = ll_ck(lg, "a NaN test", vshim_build_fcmp(lg.m, 1, v, v))
+    here: int = lg.cur
+    nanb: int = ll_new(lg, "float-output-nan")
+    numb: int = ll_new(lg, "float-output-number")
+    done: int = ll_new(lg, "float-output-done")
+    ll_at(lg, here, "positioning the builder at the NaN output test")
+    ll_cbr(lg, isnan, nanb, numb)
+    ll_at(lg, nanb, "positioning the builder in the NaN output block")
+    ll_const_text_into(lg, nan_slot, "nan", 28)
+    ll_call1(lg, lg.f_stdout_write, nan_slot)
+    ll_br(lg, done)
+    ll_at(lg, numb, "positioning the builder in the numeric output block")
+    ll_call2(lg, lg.f_printf, fmt, v)
+    ll_br(lg, done)
+    ll_at(lg, done, "positioning the builder after float output")
+    ll_ret_void(lg)
+    lg.cur = old_cur
+    lg.fnn = old_fnn
+    lg.term = old_term
+    lg.retk = old_retk
+    lg.rslot = old_rslot
+    lg.exitb = old_exitb
+    lg.brkb = old_brkb
+    lg.contb = old_contb
+}
+
+def ll_emit_output_helpers(mut lg: LG) -> None {
+    ll_write_stdout_body(lg)
+    ll_warn_text_body(lg)
+    ll_warn_newline_body(lg)
+    ll_float_write_body(lg)
 }
 
 def ll_raw_byte_load(mut lg: LG, data: int, i: int) -> int {
@@ -4846,15 +5062,14 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
             trap(path, nd_line(nd, e),
                  "`to_str` is defined for int, bool and str (and a float through `to_str_f`)")
         }
-        # ---- the host surface: the builtins a *compiler* written in this language
-        # cannot do without, each one the header's own function under an IR-callable
-        # name (see `ll_declare_rt`).  `emit_*` writes to stdout and `warn_*` to
-        # stderr, which is what makes `vm.exe emit-c` and its diagnostics work at all
-        # when the compiler is built by this back end.
+        # ---- the host output surface.  The Vela-written backend emits
+        # `vl$write_stdout` and `vl$warn_text`/`vl$warn_newline` once per module;
+        # those helpers call UCRT streams directly, so the compiler and its
+        # diagnostics no longer link an output wrapper from the C runtime.
         if b == B_EMIT_STR() {
             v: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
                              lit, fns, nd[e * 10 + 2])
-            ll_call1(lg, lg.f_emit_str, v)
+            ll_call1(lg, lg.f_stdout_write, v)
             return v
         }
         if b == B_EMIT_INT() {
@@ -4863,25 +5078,25 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
             wk: int = expr_kind(nd, ty, mem, vm, nd[e * 10 + 2])
             wv: int = ll_wide(lg, wk, v)
             ts: int = ll_int_text_value(lg, wv)
-            ll_call1(lg, lg.f_emit_str, ts)
+            ll_call1(lg, lg.f_stdout_write, ts)
             return v
         }
         if b == B_EMIT_FLT() {
             v: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
                              lit, fns, nd[e * 10 + 2])
-            ll_call1(lg, lg.f_emit_float, v)
+            ll_call1(lg, lg.f_float_write, v)
             return v
         }
         if b == B_EMIT_NL() {
             ts2: int = ll_const_text_value(lg, "\n", 27,
                                            "an emit newline text slot")
-            ll_call1(lg, lg.f_emit_str, ts2)
+            ll_call1(lg, lg.f_stdout_write, ts2)
             return ll_ck(lg, "a zero", vshim_const_i64(lg.m, 0))
         }
         if b == B_WARN_STR() {
             v2: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
                               lit, fns, nd[e * 10 + 2])
-            ll_call1(lg, lg.f_warn_str, v2)
+            ll_call1(lg, lg.f_warn_text, v2)
             return v2
         }
         if b == B_WARN_INT() {
@@ -4890,11 +5105,11 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
             wk3: int = expr_kind(nd, ty, mem, vm, nd[e * 10 + 2])
             wv3: int = ll_wide(lg, wk3, v3)
             ts3: int = ll_int_text_value(lg, wv3)
-            ll_call1(lg, lg.f_warn_str, ts3)
+            ll_call1(lg, lg.f_warn_text, ts3)
             return v3
         }
         if b == B_WARN_NL() {
-            ll_call0(lg, lg.f_warn_nl)
+            ll_call0(lg, lg.f_warn_newline)
             return ll_ck(lg, "a zero", vshim_const_i64(lg.m, 0))
         }
         if b == B_INTERN() {
@@ -4913,9 +5128,9 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                                slotkind, lit, fns, nd[e * 10 + 2])
             prefix: int = ll_const_slot(lg, "\nvela: panic: ", 20,
                                         "the panic prefix")
-            ll_call1(lg, lg.f_warn_str, prefix)
-            ll_call1(lg, lg.f_warn_str, msg)
-            ll_call0(lg, lg.f_warn_nl)
+            ll_call1(lg, lg.f_warn_text, prefix)
+            ll_call1(lg, lg.f_warn_text, msg)
+            ll_call0(lg, lg.f_warn_newline)
             ll_call1(lg, lg.f_exit, const_i32(lg, 2))
             # `exit` does not return, but the caller still needs a value in the IR.
             return ll_ck(lg, "a zero", vshim_const_i64(lg.m, 0))
@@ -5880,7 +6095,7 @@ def ll_print(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     mut n: int = 0
     while a > 0 {
         if n > 0 {
-            ll_call1(lg, lg.f_pstr, space)
+            ll_call1(lg, lg.f_stdout_write, space)
         }
         k: int = expr_kind(nd, ty, mem, vm, a)
         if k == K_ENUM() {
@@ -5901,25 +6116,25 @@ def ll_print(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
         v: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
                          lit, fns, a)
         if k == K_STR() {
-            ll_call1(lg, lg.f_pstr, v)
+            ll_call1(lg, lg.f_stdout_write, v)
         } else if k == K_FLT() {
-            ll_call1(lg, lg.f_pf64, v)
+            ll_call1(lg, lg.f_float_write, v)
         } else if k == K_BOOL() {
             btxt: int = ll_ck(lg, "a boolean print text slot",
                               vshim_build_entry_alloca(lg.m, lg.t_str, 8))
             ll_bool_text_into(lg, btxt, v)
-            ll_call1(lg, lg.f_pstr, btxt)
+            ll_call1(lg, lg.f_stdout_write, btxt)
         } else {
             # `u8` and `i32` are widened first: printing the raw i8 would print
             # 200 as -56, and an i32 is sign-extended, matching the C values.
             wv: int = ll_wide(lg, k, v)
             itxt: int = ll_int_text_value(lg, wv)
-            ll_call1(lg, lg.f_pstr, itxt)
+            ll_call1(lg, lg.f_stdout_write, itxt)
         }
         a = nd_nx(nd, a)
         n += 1
     }
-    ll_call1(lg, lg.f_pstr, newline)
+    ll_call1(lg, lg.f_stdout_write, newline)
 }
 
 # ---------------------------------------------------------------- statements
@@ -7075,6 +7290,7 @@ def ll_program(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     }
     ll_intern_body(lg)
     ll_int_text_body(lg)
+    ll_emit_output_helpers(lg)
     midx: int = find_main(mem, vm, nd)
     if midx < 0 {
         fail(path, 1, "this program has no `def main() -> None` to compile")
