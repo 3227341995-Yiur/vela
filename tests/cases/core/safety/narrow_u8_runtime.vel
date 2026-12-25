@@ -1,0 +1,7 @@
+# Narrow-store guard: a runtime int that does not fit u8 is refused.
+def main() -> None {
+    mut v: int = 300
+    mut b: u8 = 0
+    b = v
+    print(b)
+}

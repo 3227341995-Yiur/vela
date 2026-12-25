@@ -1,0 +1,6 @@
+# Shift guard: a runtime negative count is refused.
+def main() -> None {
+    mut k: int = 0 - 1
+    mut a: int = 1
+    print(a << k)
+}

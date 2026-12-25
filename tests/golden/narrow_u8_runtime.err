@@ -1,0 +1,2 @@
+vela: panic: 300 does not fit in u8
+  at tests/cases/core/safety/narrow_u8_runtime.vel:5

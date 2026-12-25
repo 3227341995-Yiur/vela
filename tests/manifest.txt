@@ -371,3 +371,19 @@ refuse        result_ctor_no_expected                 tests/cases/core/result_ct
 run           lambda_basic                             tests/cases/core/lambda_basic.vel
 run           lambda_capture                           tests/cases/core/lambda_capture.vel
 run           lambda_str                               tests/cases/core/lambda_str.vel
+
+# --- memory-safety guards: bounds, overflow, narrowing, and valid boundaries ---
+panic         bounds_negative_index_read             tests/cases/core/safety/bounds_negative_index_read.vel
+panic         bounds_negative_index_write            tests/cases/core/safety/bounds_negative_index_write.vel
+panic         bounds_index_at_length                  tests/cases/core/safety/bounds_index_at_length.vel
+panic         overflow_sub_runtime                   tests/cases/core/safety/overflow_sub_runtime.vel
+panic         overflow_negate_runtime                tests/cases/core/safety/overflow_negate_runtime.vel
+panic         overflow_division_min                  tests/cases/core/safety/overflow_division_min.vel
+panic         remainder_by_zero_runtime              tests/cases/core/safety/remainder_by_zero_runtime.vel
+panic         shift_negative_runtime                 tests/cases/core/safety/shift_negative_runtime.vel
+panic         shift_64_runtime                       tests/cases/core/safety/shift_64_runtime.vel
+panic         narrow_u8_runtime                      tests/cases/core/safety/narrow_u8_runtime.vel
+panic         narrow_i32_runtime                     tests/cases/core/safety/narrow_i32_runtime.vel
+panic         abs_min_runtime                        tests/cases/core/safety/abs_min_runtime.vel
+run           safety_checked_boundaries              tests/cases/core/safety/safety_checked_boundaries.vel
+native        safety_buffer_stress                   tests/cases/core/safety/safety_buffer_stress.vel

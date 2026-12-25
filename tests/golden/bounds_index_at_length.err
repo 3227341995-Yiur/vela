@@ -1,0 +1,2 @@
+vela: panic: index 3 out of range for array of length 3 (the compiler could not prove this index in range)
+  at tests/cases/core/safety/bounds_index_at_length.vel:6

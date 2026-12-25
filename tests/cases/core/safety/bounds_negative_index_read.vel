@@ -1,0 +1,7 @@
+# Bounds guard: a dynamic negative index is rejected by an unsigned comparison.
+# A signed comparison would accept -1 and read before the array.
+def main() -> None {
+    mut a: Array[int, 4] = [10, 20, 30, 40]
+    mut i: int = 0 - 1
+    print(a[i])
+}
