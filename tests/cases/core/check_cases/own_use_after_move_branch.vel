@@ -1,0 +1,9 @@
+# Refuse-case.  A move on one arm of an `if` is a move after the branch.
+def main() -> None {
+    mut a: Array[int, 2] = [1, 2]
+    if True {
+        mut b: Array[int, 2] = a
+        print(b[0])
+    }
+    print(a[0])
+}

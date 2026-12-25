@@ -1232,18 +1232,17 @@ def ck_member_call(nd: Array[int, 1310720], mem: Array[int, 3741696],
     # binding -- the same rule a field write answers to.  `MET_MUTSELF` was recorded by
     # the resolver and read by nothing, so `b.set(...)` written on a non-`mut` local
     # wrote through it in all three engines; measured before this rule: `b.v: 11`.
+    # The receiver is a *place*: `o.w.bump()` writes through `o`, so the root
+    # binding is the one that has to be `mut` (ck_root_bound walks the chain).
     if met_get(mem, mi, MET_MUTSELF()) == 1 {
         recv: int = nd[callee * 10 + 1]
-        if nd_kind(nd, recv) == 25 {
-            rn: int = nd[recv * 10 + 1]
-            bi: int = ck_bound(mem, vm, rn)
-            if bi >= 0 {
-                if not is_mut_binding(sc_ckind(mem, bi)) {
-                    ck_safety(path, nd_line(nd, callee),
-                              ck_quoted("cannot call the `mut self` method '",
-                                        nm,
-                                        "': the receiver was not declared mut"))
-                }
+        bi: int = ck_root_bound(nd, mem, vm, recv)
+        if bi >= 0 {
+            if not is_mut_binding(sc_ckind(mem, bi)) {
+                ck_safety(path, nd_line(nd, callee),
+                          ck_quoted("cannot call the `mut self` method '",
+                                    nm,
+                                    "': the receiver was not declared mut"))
             }
         }
     }
@@ -1890,8 +1889,14 @@ def ck_store_name(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
                      ck_value_kind(nd, mem, vm, nd[s * 10 + 2]))
     }
     if ck_is_array_ck(ck) {
-        ck_safety(path, nd_line(nd, s),
-                  ck_quoted("cannot rebind array '", name, "'"))
+        # A plain `a = e` is judged by the ownership pass: a moved-from `mut`
+        # binding may be re-initialised by an assignment, a live one may not
+        # (same message, same line).  A compound assignment is never a
+        # re-initialisation, so it is refused here as before.
+        if nd_kind(nd, s) == 7 {
+            ck_safety(path, nd_line(nd, s),
+                      ck_quoted("cannot rebind array '", name, "'"))
+        }
     }
 }
 
@@ -1987,18 +1992,15 @@ def ck_store(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         # written, and `mut` belongs to the *binding*, which is why the scope
         # stack is asked rather than the type pool
         base: int = nd[tgt * 10 + 1]
-        if nd_kind(nd, base) == 25 {
-            name: int = nd[base * 10 + 1]
-            i: int = ck_bound(mem, vm, name)
-            if i >= 0 {
-                ck: int = sc_ckind(mem, i)
-                if ck_is_array_ck(ck) {
-                    if not is_mut_binding(ck) {
-                        ck_safety(path, nd_line(nd, s),
-                                  ck_quoted("cannot write to elements of '",
-                                            name,
-                                            "': the array is not mutable"))
-                    }
+        i: int = ck_root_bound(nd, mem, vm, base)
+        if i >= 0 {
+            ck: int = sc_ckind(mem, i)
+            if ck_is_array_ck(ck) {
+                if not is_mut_binding(ck) {
+                    ck_safety(path, nd_line(nd, s),
+                              ck_quoted("cannot write to elements of '",
+                                        ck_root_name(nd, base),
+                                        "': the array is not mutable"))
                 }
             }
         }
@@ -2015,16 +2017,13 @@ def ck_store(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         # written to (measured: non-mut `b.v = 5` was accepted, non-mut `a[0] = 5`
         # was refused).
         rc0: int = nd[tgt * 10 + 1]
-        if nd_kind(nd, rc0) == 25 {
-            rname: int = nd[rc0 * 10 + 1]
-            ri: int = ck_bound(mem, vm, rname)
-            if ri >= 0 {
-                if not is_mut_binding(sc_ckind(mem, ri)) {
-                    ck_safety(path, nd_line(nd, s),
-                              ck_quoted("cannot write to a field of '",
-                                        rname,
-                                        "': it was not declared mut"))
-                }
+        ri: int = ck_root_bound(nd, mem, vm, rc0)
+        if ri >= 0 {
+            if not is_mut_binding(sc_ckind(mem, ri)) {
+                ck_safety(path, nd_line(nd, s),
+                          ck_quoted("cannot write to a field of '",
+                                    ck_root_name(nd, rc0),
+                                    "': it was not declared mut"))
             }
         }
         ck_expr(nd, mem, path, vm, rc0)
@@ -2075,6 +2074,728 @@ def ck_member_write(nd: Array[int, 1310720], mem: Array[int, 3741696],
     }
     ck_type(path, nd_line(nd, tgt),
             ck_member_msg(mem, sid, " has no field '", nm))
+}
+
+# ------------------------------------------------------------------ ownership
+#
+# The first slice of Vela's ownership discipline.  The rules are stated in
+# docs/OWNERSHIP.zh-CN.md; this section is their enforcement, and it is a
+# *front-end* rule: the interpreter and the LLVM back end both run after this
+# pass, so a program this section refuses is refused on both execution paths
+# with the same diagnostic, and a program it accepts means the same thing on
+# both.
+#
+#   * Copy classification.  A scalar (int, i32, u8, float, f32, bool, str,
+#     None), a function value, a struct all of whose fields are Copy, and an
+#     enum all of whose payload fields are Copy are Copy.  An Array is an
+#     owning handle and is never Copy.  The classification is structural, so a
+#     struct that ever gains a non-Copy field becomes non-Copy by itself.
+#   * Move.  A non-Copy binding is moved when it is used as a value in a
+#     consuming position: the initialiser of a binding, the right-hand side of
+#     an assignment, a `return` value, an element of an array literal, or an
+#     argument of a struct/variant constructor.  After the move the binding is
+#     dead: any use of it is a safety error until a `mut` binding is given a
+#     new value by an assignment (which re-initialises it).
+#   * Borrow.  A function argument is a borrow, not a move: a non-`mut`
+#     parameter is a shared borrow, a `mut` parameter a mutable borrow.  The
+#     borrow lasts for the call.  In one call a binding may not be borrowed
+#     mutably twice, nor mutably and immutably at the same time; the receiver
+#     of a `mut self` method is a mutable borrow of the receiver's root
+#     binding.
+#   * Mutability.  A write through a field or an array element is a write to
+#     the *root* binding, so `o.w.l.x = 7` needs `o` to be `mut`, and
+#     `o.w.bump()` needs `o` to be `mut` for a `mut self` method.
+#
+# The move state lives in a small array indexed by the function's frame slot
+# (`FT_NLOCAL` slots, the same number the interpreter and the back ends use),
+# not in the checker's scope stack: a slot is a binding's identity for the
+# whole function, so a move in an inner block is still a move after the block
+# ends, and a shadowing declaration in an inner block is a different slot.
+# Branches are merged by snapshotting the state: after an `if` a binding is
+# moved if it was moved on *either* path, and a loop body is walked twice so a
+# value moved on the first iteration is caught on the second.
+
+# ------------------------------------------------------------------ ownership
+#
+# The first slice of Vela's ownership discipline.  The rules are stated in
+# docs/OWNERSHIP.zh-CN.md; this section is their enforcement, and it is a
+# *front-end* rule: the interpreter and the LLVM back end both run after this
+# pass, so a program this section refuses is refused on both execution paths
+# with the same diagnostic, and a program it accepts means the same thing on
+# both.
+#
+#   * Copy classification.  A scalar (int, i32, u8, float, f32, bool, str,
+#     None), a function value, a struct all of whose fields are Copy, and an
+#     enum all of whose payload fields are Copy are Copy.  An Array is an
+#     owning handle and is never Copy.  The classification is structural, so a
+#     struct that ever gains a non-Copy field becomes non-Copy by itself.
+#   * Move.  A non-Copy binding is moved when it is used as a value in a
+#     consuming position: the initialiser of a binding, the right-hand side of
+#     an assignment, a `return` value, an element of an array literal, or an
+#     argument of a struct/variant constructor.  After the move the binding is
+#     dead: any use of it is a safety error until a `mut` binding is given a
+#     new value by an assignment (which re-initialises it).
+#   * Borrow.  A function argument is a borrow, not a move: a non-`mut`
+#     parameter is a shared borrow, a `mut` parameter a mutable borrow.  The
+#     borrow lasts for the call.  In one call a binding may not be borrowed
+#     mutably twice, nor mutably and immutably at the same time; the receiver
+#     of a `mut self` method is a mutable borrow of the receiver's root
+#     binding.  Only a non-Copy value can alias: a Copy argument is evaluated
+#     into its own value before the call.
+#   * Mutability.  A write through a field or an array element is a write to
+#     the *root* binding, so `o.w.l.x = 7` needs `o` to be `mut`, and
+#     `o.w.bump()` needs `o` to be `mut` for a `mut self` method.
+#
+# The move state is one bit per frame slot (`FT_NLOCAL` slots, the same number
+# the interpreter and the back ends use), not a name in the checker's scope
+# stack: a slot is a binding's identity for the whole function, so a move in an
+# inner block is still a move after the block ends, and a shadowing declaration
+# in an inner block is a different slot.  Branches are merged by snapshotting
+# the state: after an `if` a binding is moved if it was moved on *either* path,
+# and a loop body is walked twice so a value moved on the first iteration is
+# caught on the second.
+#
+# The state lives in the free tail of `mem` between the module tables (which
+# end at 1358192) and the node table (1600000): 240000 words that no other
+# stage touches while the checker runs.  A local array would be arena memory in
+# the bootstrap compiler (never freed), which is why the state is not one.
+
+def OWN_SLOTS() -> int { return 2048 }
+def OWN_WORDS() -> int { return 32 }
+def OWN_STATE() -> int { return 1 }
+def OWN_SNAP() -> int { return 33 }
+def OWN_SNAP_MAX() -> int { return 32768 }
+
+def MEM_OWN() -> int { return 1360000 }
+
+def own_get(mem: Array[int, 3741696], slot: int) -> int {
+    return (mem[MEM_OWN() + OWN_STATE() + slot // 64] >> (slot % 64)) & 1
+}
+
+def own_set(mut mem: Array[int, 3741696], slot: int, v: int) -> None {
+    w: int = MEM_OWN() + OWN_STATE() + slot // 64
+    bit: int = 1 << (slot % 64)
+    if v == 1 {
+        mem[w] = mem[w] | bit
+    } else {
+        mem[w] = mem[w] & (0 - 1 - bit)
+    }
+}
+
+def own_nw(nlocal: int) -> int {
+    return (nlocal + 63) // 64
+}
+
+def own_snap(mut mem: Array[int, 3741696], nlocal: int) -> int {
+    nw: int = own_nw(nlocal)
+    c: int = mem[MEM_OWN()]
+    if c + nw > OWN_SNAP_MAX() {
+        panic("vela: compiler: the ownership analysis ran out of snapshot space")
+    }
+    mut i: int = 0
+    while i < nw {
+        mem[MEM_OWN() + OWN_SNAP() + c + i] = mem[MEM_OWN() + OWN_STATE() + i]
+        i += 1
+    }
+    mem[MEM_OWN()] = c + nw
+    return OWN_SNAP() + c
+}
+
+def own_restore(mut mem: Array[int, 3741696], nlocal: int, base: int) -> None {
+    nw: int = own_nw(nlocal)
+    mut i: int = 0
+    while i < nw {
+        mem[MEM_OWN() + OWN_STATE() + i] = mem[MEM_OWN() + base + i]
+        i += 1
+    }
+}
+
+def own_drop(mut mem: Array[int, 3741696], nlocal: int) -> None {
+    mem[MEM_OWN()] = mem[MEM_OWN()] - own_nw(nlocal)
+}
+
+def own_merge(mut mem: Array[int, 3741696], nlocal: int, base: int) -> None {
+    nw: int = own_nw(nlocal)
+    mut i: int = 0
+    while i < nw {
+        mem[MEM_OWN() + OWN_STATE() + i] = mem[MEM_OWN() + OWN_STATE() + i] | mem[MEM_OWN() + base + i]
+        i += 1
+    }
+}
+
+def own_union(mut mem: Array[int, 3741696], nlocal: int, base: int) -> None {
+    nw: int = own_nw(nlocal)
+    mut i: int = 0
+    while i < nw {
+        mem[MEM_OWN() + base + i] = mem[MEM_OWN() + base + i] | mem[MEM_OWN() + OWN_STATE() + i]
+        i += 1
+    }
+}
+
+# A value is Copy when duplicating it is a plain copy of its representation.
+# Arrays are owning handles, so they never are.  `depth` is a guard against a
+# type that contains itself; the resolver refuses those by name, so the guard
+# only keeps a malformed table from recursing forever.
+def ck_is_copy_packed(mem: Array[int, 3741696], vm: VM, pk: int,
+                      depth: int) -> bool {
+    if depth > 32 {
+        return False
+    }
+    if ck_is_array_ck(pk) {
+        return False
+    }
+    k: int = unpack_kind(pk)
+    if k == K_ST() {
+        return ck_struct_copy(mem, vm, unpack_len(pk), depth)
+    }
+    if k == K_ENUM() {
+        return ck_enum_copy(mem, vm, unpack_len(pk), depth)
+    }
+    return True
+}
+
+def ck_struct_copy(mem: Array[int, 3741696], vm: VM, sid: int,
+                   depth: int) -> bool {
+    if sid < 0 or sid >= vm.nstruct {
+        return True
+    }
+    n: int = stb_get(mem, sid, STB_NFIELD())
+    off: int = stb_get(mem, sid, STB_FOFF())
+    mut i: int = 0
+    while i < n {
+        if not ck_is_copy_packed(mem, vm, sfl_get(mem, off + i * 2 + 1),
+                                 depth + 1) {
+            return False
+        }
+        i += 1
+    }
+    return True
+}
+
+def ck_enum_copy(mem: Array[int, 3741696], vm: VM, row: int,
+                 depth: int) -> bool {
+    eid: int = enum_of_row(mem, vm, row)
+    if eid < 0 {
+        return True
+    }
+    nv: int = enb_get(mem, eid, ENB_NVAR())
+    voff: int = enb_get(mem, eid, ENB_VOFF())
+    mut i: int = 0
+    while i < nv {
+        vi: int = voff + i
+        nf: int = vrb_get(mem, vi, VRB_NFIELD())
+        foff: int = vrb_get(mem, vi, VRB_FOFF())
+        mut j: int = 0
+        while j < nf {
+            if not ck_is_copy_packed(mem, vm, vfl_get(mem, foff + j * 2 + 1),
+                                     depth + 1) {
+                return False
+            }
+            j += 1
+        }
+        i += 1
+    }
+    return True
+}
+
+def ck_moved_use(path: str, line: int, name: int) -> None {
+    ck_safety(path, line,
+              ck_quoted("use of moved value '", name,
+                        "': its value was moved earlier; give a `mut` binding a new value with an assignment before using it again"))
+}
+
+def ck_own_alias_err(path: str, line: int, name: int) -> None {
+    ck_safety(path, line,
+              ck_quoted("cannot borrow '", name,
+                        "' as mutable because it is also borrowed by another argument of this call"))
+}
+
+# The binding a place expression is rooted at: `a`, `a[i]`, `s.f`, `a[i].f`
+# all answer the slot of `a` / `s`.  -1 for anything that is not a local place
+# (a call result, a literal, a global).
+def ck_own_root_slot(nd: Array[int, 1310720], mem: Array[int, 3741696],
+                     e: int) -> int {
+    mut x: int = e
+    while x > 0 {
+        k: int = nd_kind(nd, x)
+        if k == 25 {
+            if nt_get(mem, x, NT_SYM()) == SYM_LOCAL() {
+                return nt_get(mem, x, NT_VAL())
+            }
+            return -1
+        }
+        if k == 32 or k == 31 {
+            x = nd[x * 10 + 1]
+        } else {
+            return -1
+        }
+    }
+    return -1
+}
+
+def ck_own_root_name(nd: Array[int, 1310720], e: int) -> int {
+    mut x: int = e
+    while x > 0 {
+        k: int = nd_kind(nd, x)
+        if k == 25 {
+            return nd[x * 10 + 1]
+        }
+        if k == 32 or k == 31 {
+            x = nd[x * 10 + 1]
+        } else {
+            return 0
+        }
+    }
+    return 0
+}
+
+# The mutability of a place is the mutability of the binding it is rooted at.
+# `ck_root_bound` is the checker's scope entry for that binding, or -1 when the
+# place is not rooted at a local (a call result, a literal, a global).
+def ck_root_bound(nd: Array[int, 1310720], mem: Array[int, 3741696], vm: VM,
+                  e: int) -> int {
+    mut x: int = e
+    while x > 0 {
+        k: int = nd_kind(nd, x)
+        if k == 25 {
+            return ck_bound(mem, vm, nd[x * 10 + 1])
+        }
+        if k == 32 or k == 31 {
+            x = nd[x * 10 + 1]
+        } else {
+            return -1
+        }
+    }
+    return -1
+}
+
+def ck_root_name(nd: Array[int, 1310720], e: int) -> int {
+    mut x: int = e
+    while x > 0 {
+        k: int = nd_kind(nd, x)
+        if k == 25 {
+            return nd[x * 10 + 1]
+        }
+        if k == 32 or k == 31 {
+            x = nd[x * 10 + 1]
+        } else {
+            return 0
+        }
+    }
+    return 0
+}
+
+# One call's borrows.  The receiver of a method is parameter 0; a `mut self`
+# receiver is a mutable borrow of the receiver's root binding, and a `mut`
+# parameter is a mutable borrow of the argument's root binding.  A mutable
+# borrow conflicts with every other borrow of the same binding in the same
+# call.  Two shared borrows of one binding are fine (`f(a, a)` with two
+# non-`mut` parameters), and a borrow ends when the call returns.
+def ck_own_alias(nd: Array[int, 1310720], ty: Array[int, 262144],
+                 mem: Array[int, 3741696], path: str, vm: VM, e: int,
+                 callee: int) -> None {
+    mut fn: int = -1
+    mut rslot: int = -1
+    mut rmut: int = 0
+    mut is_method: bool = False
+    if nd_kind(nd, callee) == 32 {
+        is_method = True
+        recv: int = nd[callee * 10 + 1]
+        # Only a non-Copy value is a borrow that can alias: a Copy argument is
+        # evaluated into its own value before the call, so reading `cx.pos`
+        # beside a `mut cx` argument is not a conflict (the compiler's own
+        # `push_tok(tk, cx, 46, cx.pos, ...)` is that shape).
+        if not ck_is_copy_packed(mem, vm, expr_packed(nd, ty, mem, vm, recv),
+                                 0) {
+            rslot = ck_own_root_slot(nd, mem, recv)
+        }
+        rc: int = ck_recv_ck(nd, mem, vm, recv)
+        if unpack_kind(rc) == K_ST() {
+            mi: int = find_method(mem, unpack_len(rc), nd[callee * 10 + 2])
+            if mi >= 0 {
+                fn = met_get(mem, mi, MET_FN())
+                if met_get(mem, mi, MET_MUTSELF()) == 1 {
+                    rmut = 1
+                }
+            }
+        }
+    } else {
+        if nd_kind(nd, callee) == 25 {
+            if nt_get(mem, callee, NT_SYM()) == SYM_FUNC() {
+                fn = nt_get(mem, callee, NT_VAL())
+            }
+        }
+    }
+    mut p: int = 0
+    if fn >= 0 {
+        p = ft_get(mem, fn, FT_PARAM())
+        if is_method {
+            # the receiver is parameter 0; the argument chain starts at 1
+            p = nd_nx(nd, p)
+        }
+    }
+    # a mutable receiver conflicts with any argument that borrows the same binding
+    if rmut == 1 and rslot >= 0 {
+        mut a0: int = nd[e * 10 + 2]
+        while a0 > 0 {
+            if ck_own_root_slot(nd, mem, a0) == rslot {
+                if not ck_is_copy_packed(mem, vm,
+                                         expr_packed(nd, ty, mem, vm, a0), 0) {
+                    ck_own_alias_err(path, nd_line(nd, e),
+                                     ck_own_root_name(nd, a0))
+                }
+            }
+            a0 = nd_nx(nd, a0)
+        }
+    }
+    # each mutable argument conflicts with the receiver and with every other argument
+    mut a: int = nd[e * 10 + 2]
+    while a > 0 {
+        mut amut: int = 0
+        if p > 0 {
+            if (nd[p * 10 + 6] & 1) == 1 {
+                amut = 1
+            }
+            p = nd_nx(nd, p)
+        }
+        if amut == 1 {
+            aslot: int = ck_own_root_slot(nd, mem, a)
+            if aslot >= 0 {
+                if not ck_is_copy_packed(mem, vm,
+                                         expr_packed(nd, ty, mem, vm, a), 0) {
+                    if rslot == aslot {
+                        ck_own_alias_err(path, nd_line(nd, e),
+                                         ck_own_root_name(nd, a))
+                    }
+                    mut b: int = nd[e * 10 + 2]
+                    while b > 0 {
+                        if b != a {
+                            if ck_own_root_slot(nd, mem, b) == aslot {
+                                if not ck_is_copy_packed(mem, vm,
+                                                         expr_packed(nd, ty, mem, vm, b),
+                                                         0) {
+                                    ck_own_alias_err(path, nd_line(nd, e),
+                                                     ck_own_root_name(nd, a))
+                                }
+                            }
+                        }
+                        b = nd_nx(nd, b)
+                    }
+                }
+            }
+        }
+        a = nd_nx(nd, a)
+    }
+}
+
+def ck_own_call(nd: Array[int, 1310720], ty: Array[int, 262144],
+                mut mem: Array[int, 3741696], path: str, vm: VM, e: int,
+                nlocal: int) -> None {
+    callee: int = nd[e * 10 + 1]
+    mut consume_args: int = 0
+    if nd_kind(nd, callee) == 32 {
+        ck_own_expr(nd, ty, mem, path, vm, nd[callee * 10 + 1], nlocal, 0)
+    } else {
+        ck_own_expr(nd, ty, mem, path, vm, callee, nlocal, 0)
+        if nd_kind(nd, callee) == 25 {
+            if nt_get(mem, callee, NT_SYM()) == SYM_STRUCT() {
+                consume_args = 1
+            }
+            if nt_get(mem, callee, NT_SYM()) == SYM_VARIANT() {
+                consume_args = 1
+            }
+        }
+    }
+    # A function argument is a borrow; a struct/variant constructor takes its
+    # arguments by value, so those are consuming positions.
+    mut a: int = nd[e * 10 + 2]
+    while a > 0 {
+        ck_own_expr(nd, ty, mem, path, vm, a, nlocal, consume_args)
+        a = nd_nx(nd, a)
+    }
+    ck_own_alias(nd, ty, mem, path, vm, e, callee)
+}
+
+# `consume` is 1 when the expression's value is taken (moved if non-Copy) and 0
+# when it is only read or borrowed.  A name is the only expression that can
+# move: a call, a constructor and an array literal produce a fresh value, and
+# moving out of a field or an element is refused by name rather than tracked
+# partially.
+def ck_own_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
+                mut mem: Array[int, 3741696], path: str, vm: VM, e: int,
+                nlocal: int, consume: int) -> None {
+    if e <= 0 {
+        return
+    }
+    k: int = nd_kind(nd, e)
+    if k == 25 {
+        if nt_get(mem, e, NT_SYM()) == SYM_LOCAL() {
+            slot: int = nt_get(mem, e, NT_VAL())
+            if slot >= 0 and slot < nlocal {
+                if own_get(mem, slot) == 1 {
+                    ck_moved_use(path, nd_line(nd, e), nd[e * 10 + 1])
+                }
+                if consume == 1 {
+                    if not ck_is_copy_packed(mem, vm, nt_get(mem, e, NT_LIT()),
+                                             0) {
+                        own_set(mem, slot, 1)
+                    }
+                }
+            }
+        }
+        return
+    }
+    if k == 26 {
+        ck_own_call(nd, ty, mem, path, vm, e, nlocal)
+        return
+    }
+    if k == 27 {
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], nlocal, 0)
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 3], nlocal, 0)
+        return
+    }
+    if k == 28 {
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], nlocal, 0)
+        return
+    }
+    if k == 29 or k == 30 {
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], nlocal, 0)
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 3], nlocal, 0)
+        return
+    }
+    if k == 31 {
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], nlocal, 0)
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], nlocal, 0)
+        if consume == 1 {
+            if not ck_is_copy_packed(mem, vm, expr_packed(nd, ty, mem, vm, e),
+                                     0) {
+                ck_safety(path, nd_line(nd, e),
+                          "cannot move out of an array element: move the whole array, or copy the element into a binding first")
+            }
+        }
+        return
+    }
+    if k == 32 {
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], nlocal, 0)
+        if consume == 1 {
+            if not ck_is_copy_packed(mem, vm, expr_packed(nd, ty, mem, vm, e),
+                                     0) {
+                ck_safety(path, nd_line(nd, e),
+                          "cannot move out of a field: move the whole value, or copy the field into a binding first")
+            }
+        }
+        return
+    }
+    if k == 33 {
+        mut el: int = nd[e * 10 + 1]
+        while el > 0 {
+            ck_own_expr(nd, ty, mem, path, vm, el, nlocal, 1)
+            el = nd_nx(nd, el)
+        }
+        return
+    }
+    if k == 34 {
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], nlocal, 0)
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], nlocal, 0)
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 3], nlocal, 0)
+        return
+    }
+    if k == 44 {
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], nlocal, 0)
+        return
+    }
+    # literals and the remaining leaves have nothing to move
+}
+
+def ck_own_body(nd: Array[int, 1310720], ty: Array[int, 262144],
+                mut mem: Array[int, 3741696], path: str, vm: VM, head: int,
+                nlocal: int) -> None {
+    mut s: int = head
+    while s > 0 {
+        ck_own_stmt(nd, ty, mem, path, vm, s, nlocal)
+        s = nd_nx(nd, s)
+    }
+}
+
+def ck_own_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
+                mut mem: Array[int, 3741696], path: str, vm: VM, s: int,
+                nlocal: int) -> None {
+    k: int = nd_kind(nd, s)
+    if k == 6 {
+        tgt: int = nd[s * 10 + 1]
+        v: int = nd[s * 10 + 2]
+        if (nd[s * 10 + 6] & 2) == 2 {
+            # a declaration: the new binding starts live, and its initialiser
+            # is a consuming position
+            slot: int = nt_get(mem, s, NT_SLOT())
+            if slot >= 0 and slot < nlocal {
+                own_set(mem, slot, 0)
+            }
+            if v > 0 {
+                ck_own_expr(nd, ty, mem, path, vm, v, nlocal, 1)
+            }
+            return
+        }
+        if nd_kind(nd, tgt) == 25 {
+            # `x = e`: the right-hand side is evaluated first, then the target
+            # is live again (a `mut` binding may be re-initialised after a move)
+            mut slot2: int = -1
+            if nt_get(mem, tgt, NT_SYM()) == SYM_LOCAL() {
+                slot2 = nt_get(mem, tgt, NT_VAL())
+            }
+            if slot2 >= 0 and slot2 < nlocal {
+                # an array binding is fixed storage: it may only be assigned
+                # when it is moved (a re-initialisation).  A live array is
+                # still refused, with the message the checker always used.
+                if ck_is_array_ck(nt_get(mem, tgt, NT_LIT())) {
+                    if own_get(mem, slot2) == 0 {
+                        ck_safety(path, nd_line(nd, s),
+                                  ck_quoted("cannot rebind array '",
+                                            nd[tgt * 10 + 1], "'"))
+                    }
+                }
+            }
+            if v > 0 {
+                ck_own_expr(nd, ty, mem, path, vm, v, nlocal, 1)
+            }
+            if slot2 >= 0 and slot2 < nlocal {
+                own_set(mem, slot2, 0)
+            }
+            return
+        }
+        ck_own_expr(nd, ty, mem, path, vm, tgt, nlocal, 0)
+        if v > 0 {
+            ck_own_expr(nd, ty, mem, path, vm, v, nlocal, 1)
+        }
+        return
+    }
+    if k == 7 {
+        ck_own_expr(nd, ty, mem, path, vm, nd[s * 10 + 1], nlocal, 0)
+        ck_own_expr(nd, ty, mem, path, vm, nd[s * 10 + 2], nlocal, 1)
+        return
+    }
+    if k == 8 {
+        ck_own_expr(nd, ty, mem, path, vm, nd[s * 10 + 1], nlocal, 0)
+        return
+    }
+    if k == 9 {
+        if nd[s * 10 + 1] > 0 {
+            ck_own_expr(nd, ty, mem, path, vm, nd[s * 10 + 1], nlocal, 1)
+        }
+        return
+    }
+    if k == 10 {
+        ck_own_expr(nd, ty, mem, path, vm, nd[s * 10 + 1], nlocal, 0)
+        base1: int = own_snap(mem, nlocal)
+        ck_own_body(nd, ty, mem, path, vm, nd[s * 10 + 2], nlocal)
+        base2: int = own_snap(mem, nlocal)
+        own_restore(mem, nlocal, base1)
+        e: int = nd[s * 10 + 4]
+        if e > 0 {
+            ck_own_body(nd, ty, mem, path, vm, e, nlocal)
+        }
+        own_merge(mem, nlocal, base2)
+        own_drop(mem, nlocal)
+        own_drop(mem, nlocal)
+        return
+    }
+    if k == 11 {
+        ck_own_expr(nd, ty, mem, path, vm, nd[s * 10 + 1], nlocal, 0)
+        base1: int = own_snap(mem, nlocal)
+        ck_own_body(nd, ty, mem, path, vm, nd[s * 10 + 2], nlocal)
+        base2: int = own_snap(mem, nlocal)
+        # walk the body a second time from the state the first walk ended in:
+        # a value moved on the first iteration must not be used on the second
+        own_restore(mem, nlocal, base2)
+        ck_own_body(nd, ty, mem, path, vm, nd[s * 10 + 2], nlocal)
+        base3: int = own_snap(mem, nlocal)
+        own_restore(mem, nlocal, base1)
+        own_merge(mem, nlocal, base3)
+        own_drop(mem, nlocal)
+        own_drop(mem, nlocal)
+        own_drop(mem, nlocal)
+        return
+    }
+    if k == 12 {
+        ck_own_expr(nd, ty, mem, path, vm, nd[s * 10 + 2], nlocal, 0)
+        ck_own_expr(nd, ty, mem, path, vm, nd[s * 10 + 3], nlocal, 0)
+        if nd[s * 10 + 4] > 0 {
+            ck_own_expr(nd, ty, mem, path, vm, nd[s * 10 + 4], nlocal, 0)
+        }
+        base1: int = own_snap(mem, nlocal)
+        ck_own_body(nd, ty, mem, path, vm, nd[s * 10 + 8], nlocal)
+        base2: int = own_snap(mem, nlocal)
+        own_restore(mem, nlocal, base2)
+        ck_own_body(nd, ty, mem, path, vm, nd[s * 10 + 8], nlocal)
+        base3: int = own_snap(mem, nlocal)
+        own_restore(mem, nlocal, base1)
+        own_merge(mem, nlocal, base3)
+        own_drop(mem, nlocal)
+        own_drop(mem, nlocal)
+        own_drop(mem, nlocal)
+        return
+    }
+    if k == 37 {
+        ck_own_expr(nd, ty, mem, path, vm, nd[s * 10 + 1], nlocal, 0)
+        base1: int = own_snap(mem, nlocal)
+        baseu: int = own_snap(mem, nlocal)
+        mut a: int = nd[s * 10 + 2]
+        while a > 0 {
+            own_restore(mem, nlocal, base1)
+            mut b: int = nd[a * 10 + 2]
+            while b > 0 {
+                slotb: int = nt_get(mem, b, NT_SLOT())
+                if slotb >= 0 and slotb < nlocal {
+                    own_set(mem, slotb, 0)
+                }
+                b = nd_nx(nd, b)
+            }
+            ck_own_body(nd, ty, mem, path, vm, nd[a * 10 + 3], nlocal)
+            own_union(mem, nlocal, baseu)
+            a = nd_nx(nd, a)
+        }
+        own_restore(mem, nlocal, baseu)
+        own_drop(mem, nlocal)
+        own_drop(mem, nlocal)
+        return
+    }
+    if k == 43 {
+        ck_own_body(nd, ty, mem, path, vm, nd[s * 10 + 1], nlocal)
+        return
+    }
+    if k == 46 {
+        ck_own_expr(nd, ty, mem, path, vm, nd[s * 10 + 2], nlocal, 1)
+        mut t: int = nd[s * 10 + 1]
+        while t > 0 {
+            slot46: int = nt_get(mem, t, NT_SLOT())
+            if slot46 >= 0 and slot46 < nlocal {
+                own_set(mem, slot46, 0)
+            }
+            t = nd_nx(nd, t)
+        }
+        return
+    }
+    # 13 break, 14 continue, 15 pass, 35 enum: nothing to move
+}
+
+def ck_own_function(nd: Array[int, 1310720], ty: Array[int, 262144],
+                    mut mem: Array[int, 3741696], path: str, vm: VM,
+                    f: int) -> None {
+    if ft_get(mem, f, FT_BODY()) < 0 {
+        return
+    }
+    nlocal: int = ft_get(mem, f, FT_NLOCAL())
+    if nlocal > OWN_SLOTS() {
+        panic("vela: compiler: the ownership analysis supports at most 2048 locals per function")
+    }
+    # a fresh function: an empty snapshot stack and a live state for every slot
+    mem[MEM_OWN()] = 0
+    mut i: int = 0
+    while i < OWN_WORDS() {
+        mem[MEM_OWN() + OWN_STATE() + i] = 0
+        i += 1
+    }
+    ck_own_body(nd, ty, mem, path, vm, ft_get(mem, f, FT_BODY()), nlocal)
 }
 
 # ------------------------------------------------------------------- bodies
@@ -2712,6 +3433,11 @@ def ck_function(nd: Array[int, 1310720], ty: Array[int, 262144],
                     ck_quoted("function '", nd[d * 10 + 1],
                               f"{"' may finish without returning "}{ck_spell_ck(retp)}"))
         }
+    }
+    if not ext {
+        # The ownership pass runs after the ordinary checks, on the same body:
+        # it is a front-end rule, so both execution paths see the same verdict.
+        ck_own_function(nd, ty, mem, path, vm, f)
     }
     vm.cret = saved
     vm.scn = mark

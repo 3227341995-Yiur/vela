@@ -1,0 +1,19 @@
+# A move on both arms of an `if` leaves the binding moved after the branch;
+# the binding is re-initialised before it is used again.
+#
+# Expected stdout, byte for byte:
+#     1
+#     7
+def main() -> None {
+    mut a: Array[int, 2] = [1, 2]
+    mut c: Array[int, 2] = [7, 8]
+    if True {
+        mut b: Array[int, 2] = a
+        print(b[0])
+    } else {
+        mut b: Array[int, 2] = a
+        print(b[1])
+    }
+    a = c
+    print(a[0])
+}

@@ -1,0 +1,10 @@
+# Refuse-case.  Two mutable borrows of one binding in one call alias.
+def swap(mut xs: Array[int, 2], mut ys: Array[int, 2]) -> None {
+    xs[0] = ys[0]
+}
+
+def main() -> None {
+    mut a: Array[int, 2] = [1, 2]
+    swap(a, a)
+    print(a[0])
+}

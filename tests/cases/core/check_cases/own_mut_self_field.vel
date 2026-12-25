@@ -1,0 +1,19 @@
+# Refuse-case.  A `mut self` method called through a field writes through the
+# root binding, so the root has to be `mut`.
+struct Inner {
+    pub v: int
+
+    pub def bump(mut self: Inner) -> None {
+        self.v = self.v + 1
+    }
+}
+
+struct Outer {
+    pub inner: Inner
+}
+
+def main() -> None {
+    o: Outer = Outer(Inner(1))
+    o.inner.bump()
+    print(o.inner.v)
+}

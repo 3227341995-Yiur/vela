@@ -1,0 +1,2 @@
+vela: safety error: use of moved value 'a': its value was moved earlier; give a `mut` binding a new value with an assignment before using it again
+  at tests/cases/core/check_cases/own_use_after_move_loop.vel:7
