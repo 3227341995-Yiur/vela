@@ -1,0 +1,2 @@
+vela: type error: the two branches of a conditional expression have different types: int and str
+  at tests/cases/core/check_cases/conditional_branch_types.vel:2

@@ -1,0 +1,10 @@
+# Sugar syntax inside an imported module: the qualified call still resolves
+# and the new expression nodes survive the loader's name rewrite.
+import sugar_helper
+
+def main() -> None {
+    print(sugar_helper.classify(3))
+    print(sugar_helper.classify(30))
+    print(sugar_helper.grade(5))
+    print(sugar_helper.grade(50))
+}

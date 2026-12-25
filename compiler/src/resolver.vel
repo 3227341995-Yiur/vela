@@ -1084,6 +1084,27 @@ def walk_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
         walk_expr(nd, ty, mem, path, vm, nd[e * 10 + 3])
         return
     }
+    if k == 52 {
+        # `a if cond else b`: all three subexpressions are ordinary expressions
+        # and every name in them has to be bound; which arm runs is a run-time
+        # question.
+        walk_expr(nd, ty, mem, path, vm, nd[e * 10 + 1])
+        walk_expr(nd, ty, mem, path, vm, nd[e * 10 + 2])
+        walk_expr(nd, ty, mem, path, vm, nd[e * 10 + 3])
+        return
+    }
+    if k == 53 {
+        # the chain's first operand, then each link's rhs; the link nodes are
+        # not expressions (they carry an operator and one operand), so they are
+        # followed through their nx chain rather than handed to walk_expr.
+        walk_expr(nd, ty, mem, path, vm, nd[e * 10 + 1])
+        mut l: int = nd[e * 10 + 2]
+        while l > 0 {
+            walk_expr(nd, ty, mem, path, vm, nd[l * 10 + 2])
+            l = nd_nx(nd, l)
+        }
+        return
+    }
     if k == 31 {
         walk_expr(nd, ty, mem, path, vm, nd[e * 10 + 1])
         walk_expr(nd, ty, mem, path, vm, nd[e * 10 + 2])

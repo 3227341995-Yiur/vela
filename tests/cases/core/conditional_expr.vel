@@ -1,0 +1,54 @@
+# The Python-order conditional expression `a if cond else b`: the condition is
+# a bool expression, exactly one arm is evaluated, and the arms must have the
+# same type (full type: two different structs are not the same even though both
+# are named `struct` in a diagnostic).
+struct Point {
+    x: int
+}
+
+def bump(mut c: Array[int, 1]) -> int {
+    c[0] += 1
+    return c[0]
+}
+
+def main() -> None {
+    x: int = 5
+    print(x if x > 3 else 0)
+    print(0 if x > 3 else x)
+    # the conditional is looser than `or`: its then-arm is the whole 1 + 2
+    print(1 + 2 if False else 3 + 4)
+    print((1 if True else 2) + 10)
+    # right-associative nested conditional
+    print(1 if x == 1 else 2 if x == 2 else 3)
+    # the untaken arm is never evaluated
+    mut c: Array[int, 1] = [0]
+    v: int = bump(c) if False else 7
+    print(v)
+    print(c[0])
+    w: int = bump(c) if True else bump(c)
+    print(w)
+    print(c[0])
+    # str, bool and float arms
+    flag: bool = x == 5
+    print("yes" if flag else "no")
+    f: float = 1.5 if flag else 2.5
+    print(f)
+    print(True if False else False)
+    # a comparison chain as the condition
+    print("mid" if 0 < x < 10 else "out")
+    # struct arms are copied into the binding
+    p: Point = Point(1) if flag else Point(2)
+    print(p.x)
+    q: Point = Point(1) if not flag else Point(2)
+    print(q.x)
+    # in a loop and as an argument of an arithmetic expression
+    mut total: int = 0
+    for i in range(5) {
+        total += i if i % 2 == 0 else 0
+    }
+    print(total)
+    print((0 if x < 0 else x) * 2)
+    mut y: int = 0
+    y = 9 if x == 5 else 1
+    print(y)
+}
