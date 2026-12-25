@@ -1,0 +1,2 @@
+vela: safety error: an array assignment needs another array binding name
+  at tests/cases/core/check_cases/own_array_literal_reinit.vel:7

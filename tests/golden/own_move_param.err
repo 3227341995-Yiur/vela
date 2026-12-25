@@ -1,0 +1,2 @@
+vela: safety error: cannot move out of borrowed parameter 'a': a parameter is a borrow, not an owned value
+  at tests/cases/core/check_cases/own_move_param.vel:5

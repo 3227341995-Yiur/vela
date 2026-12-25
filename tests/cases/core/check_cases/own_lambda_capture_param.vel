@@ -1,0 +1,12 @@
+# Refuse-case.  A lambda capture of a non-Copy parameter would move the
+# borrowed handle into the closure; parameters are borrowed, so capturing them
+# by value is refused like any other move out of a parameter.
+def capture(a: Array[int, 3]) -> (int) -> int {
+    return lambda(i: int) -> int: a[i]
+}
+
+def main() -> None {
+    mut a: Array[int, 3] = [4, 5, 6]
+    f: (int) -> int = capture(a)
+    print(f(1))
+}

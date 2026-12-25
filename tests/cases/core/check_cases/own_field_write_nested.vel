@@ -1,0 +1,14 @@
+# Refuse-case.  A nested field write is a write to the root binding.
+struct Leaf {
+    pub x: int
+}
+
+struct Wrap {
+    pub l: Leaf
+}
+
+def main() -> None {
+    o: Wrap = Wrap(Leaf(1))
+    o.l.x = 7
+    print(o.l.x)
+}

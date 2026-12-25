@@ -2843,6 +2843,25 @@ def ll_array_decl(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     if n <= 0 {
         trap(path, line, "this array declaration has no declared length")
     }
+    v: int = nd[s * 10 + 2]
+    if v > 0 {
+        if nd_kind(nd, v) != 33 {
+            # A move: the initialiser is another array value.  An array binding's
+            # slot holds the pointer to its storage, so the move is a load of the
+            # source's pointer and a store into this binding's slot; no new
+            # storage is allocated.  The checker has already marked the source
+            # moved, so the two bindings never both name the storage.
+            if nd_kind(nd, v) == 25 {
+                if nt_get(mem, v, NT_SYM()) == SYM_LOCAL() {
+                    srcp: int = ll_array_ptr(lg, nd, mem, slots, slotkind, path, v)
+                    ll_ckst(lg, "storing a moved array's address",
+                            vshim_build_store(lg.m, srcp, h))
+                    return
+                }
+            }
+            trap(path, line, "an array declaration needs an array literal")
+        }
+    }
     ek: int = elem_kind_of(unpack_kind(kp))
     # `Array[S, N]`: the element's struct row is on the declaration node's type row, and
     # the byte count is `n * sizeof`, which a GEP's scaled index *is* -- so `ll_esize_of`
@@ -2870,7 +2889,6 @@ def ll_array_decl(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                            vshim_const_i64(lg.m, n * esz)))
     }
     ll_ckst(lg, "storing an array's address", vshim_build_store(lg.m, p, h))
-    v: int = nd[s * 10 + 2]
     if v <= 0 {
         return
     }
@@ -6382,6 +6400,22 @@ def ll_assign(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                         vshim_build_load(lg.m, lg.t_str, ss))
         ll_ckst(lg, "copying a str", vshim_build_store(lg.m, sv, h))
         return
+    }
+    if is_array(k) {
+        # `a = b`: an array binding's slot holds the pointer to its storage, so
+        # assigning one array to another is a load of the source's pointer and a
+        # store into the destination's slot.  The checker only allows this when
+        # the destination is moved (a re-initialisation), so the two bindings
+        # never both name the storage.
+        if nd_kind(nd, v) == 25 {
+            if nt_get(mem, v, NT_SYM()) == SYM_LOCAL() {
+                srcp: int = ll_array_ptr(lg, nd, mem, slots, slotkind, path, v)
+                ll_ckst(lg, "storing an array's address",
+                        vshim_build_store(lg.m, srcp, h))
+                return
+            }
+        }
+        trap(path, line, "an array assignment needs another array name")
     }
     val: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
                        lit, fns, v)

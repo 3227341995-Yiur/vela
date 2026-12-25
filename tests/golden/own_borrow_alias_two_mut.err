@@ -1,0 +1,2 @@
+vela: safety error: cannot borrow 'a' as mutable because it is also borrowed by another argument of this call
+  at tests/cases/core/check_cases/own_borrow_alias_two_mut.vel:8
