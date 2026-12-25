@@ -6,10 +6,10 @@
 # and no C state: `startup` hands back a WSAData block as an explicit context,
 # and the caller passes it back to `shutdown`.
 #
-# Scope, honestly: numeric IPv4 addresses only, TCP and UDP, blocking calls, no
-# DNS, no TLS, no timeout/cancellation, no errno-like global beyond
-# `last_error`.  Each call returns an explicit `...Result` enum with a Winsock
-# error code on failure.
+# Scope, honestly: numeric IPv4 addresses only, TCP and UDP, blocking calls with
+# optional socket receive/send timeouts, no DNS, no TLS, no connect timeout or
+# cancellation, no errno-like global beyond `last_error`.  Each call returns an
+# explicit `...Result` enum with a Winsock error code on failure.
 #
 # The Windows x64 ABI passes SOCKET as 64 bits; `int` is Vela's 64-bit int, so
 # socket handles and raw addresses are `int`.  C `int` parameters are `i32`,
@@ -31,6 +31,7 @@ extern c def send(s: int, buf: str, length: i32, flags: i32) -> i32
 extern c def recv(s: int, buf: int, length: i32, flags: i32) -> i32
 extern c def sendto(s: int, buf: str, length: i32, flags: i32, to: int, to_len: i32) -> i32
 extern c def recvfrom(s: int, buf: int, length: i32, flags: i32, from: int, from_len: int) -> i32
+extern c def setsockopt(s: int, level: i32, optname: i32, optval: int, optlen: i32) -> i32
 extern c def inet_pton(family: i32, text: str, out: int) -> i32
 
 enum StartupResult {
@@ -57,6 +58,11 @@ enum RecvResult {
 enum UdpRecvResult {
     UdpReceived(text: str, host: str, port: int)
     UdpReceiveFailed(code: i32)
+}
+
+enum TimeoutResult {
+    TimeoutSet
+    TimeoutFailed(code: i32)
 }
 
 def last_error() -> int {
@@ -382,6 +388,40 @@ def udp_recv_from(s: int, capacity: int) -> UdpRecvResult {
     mem.release(from)
     mem.release(lenp)
     return UdpReceived(text, host, port)
+}
+
+# SOL_SOCKET = 0xffff, SO_RCVTIMEO = 0x1006, SO_SNDTIMEO = 0x1005; the option
+# value is a DWORD of milliseconds.  This is a per-socket timeout, not a
+# cancellation token and not a connect timeout; 0 disables it.
+def set_timeout_option(s: int, ms: int, optname: i32) -> TimeoutResult {
+    if s == -1 or ms < 0 or ms > 2147483647 {
+        return TimeoutFailed(10022)
+    }
+    value: int = mem.block(8)
+    if value == 0 {
+        return TimeoutFailed(-1)
+    }
+    if not mem.store_i64(value, 0, ms) {
+        mem.release(value)
+        return TimeoutFailed(-1)
+    }
+    optlen: i32 = 4
+    rc: i32 = setsockopt(s, 65535, optname, value, optlen)
+    if rc != 0 {
+        err: i32 = WSAGetLastError()
+        mem.release(value)
+        return TimeoutFailed(err)
+    }
+    mem.release(value)
+    return TimeoutSet
+}
+
+def set_recv_timeout(s: int, milliseconds: int) -> TimeoutResult {
+    return set_timeout_option(s, milliseconds, 4102)
+}
+
+def set_send_timeout(s: int, milliseconds: int) -> TimeoutResult {
+    return set_timeout_option(s, milliseconds, 4101)
 }
 
 def close_socket(s: int) -> int {

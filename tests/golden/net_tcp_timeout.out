@@ -1,0 +1,6 @@
+started
+timeout set
+recv timed out True
+server sent 5
+after timeout after
+stopped

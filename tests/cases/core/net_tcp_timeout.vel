@@ -1,0 +1,104 @@
+import net
+import str
+
+def main() -> None {
+    boot: net.StartupResult = net.startup()
+    mut ctx: int = 0
+    match boot {
+        Started(context) {
+            ctx = context
+            print("started")
+        }
+        StartupFailed(code) {
+            print("startup failed")
+            return
+        }
+    }
+    lr: net.SocketResult = net.tcp_listen("127.0.0.1", 0, 16)
+    mut listener: int = -1
+    match lr {
+        Opened(handle) {
+            listener = handle
+        }
+        SocketFailed(code) {
+            print("listen failed")
+            shut0: int = net.shutdown(ctx)
+            return
+        }
+    }
+    port: int = net.local_port(listener)
+    cr: net.SocketResult = net.tcp_connect("127.0.0.1", port)
+    mut client: int = -1
+    match cr {
+        Opened(handle) {
+            client = handle
+        }
+        SocketFailed(code) {
+            print("connect failed")
+            c0: int = net.close_socket(listener)
+            shut1: int = net.shutdown(ctx)
+            return
+        }
+    }
+    ar: net.SocketResult = net.tcp_accept(listener)
+    mut server: int = -1
+    match ar {
+        Opened(handle) {
+            server = handle
+        }
+        SocketFailed(code) {
+            print("accept failed")
+            c1: int = net.close_socket(client)
+            c2: int = net.close_socket(listener)
+            shut2: int = net.shutdown(ctx)
+            return
+        }
+    }
+    tr: net.TimeoutResult = net.set_recv_timeout(client, 150)
+    match tr {
+        TimeoutSet {
+            print("timeout set")
+        }
+        TimeoutFailed(code) {
+            print("timeout set failed")
+        }
+    }
+    rr: net.RecvResult = net.recv_text(client, 16)
+    match rr {
+        RecvFailed(code) {
+            print(concat("recv timed out ", to_str(code == 10060)))
+        }
+        Received(text) {
+            print(concat("unexpected data ", text))
+        }
+        PeerClosed {
+            print("unexpected close")
+        }
+    }
+    sr: net.SendResult = net.send_text(server, "after")
+    match sr {
+        Sent(count) {
+            print(concat("server sent ", to_str(count)))
+        }
+        SendFailed(code) {
+            print("server send failed")
+        }
+    }
+    rr2: net.RecvResult = net.recv_text(client, 16)
+    match rr2 {
+        Received(text) {
+            print(concat("after timeout ", text))
+        }
+        RecvFailed(code) {
+            print("second receive failed")
+        }
+        PeerClosed {
+            print("closed after timeout")
+        }
+    }
+    c3: int = net.close_socket(client)
+    c4: int = net.close_socket(server)
+    c5: int = net.close_socket(listener)
+    shut3: int = net.shutdown(ctx)
+    print("stopped")
+}

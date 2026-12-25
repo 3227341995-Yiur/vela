@@ -187,7 +187,11 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   tcp_listen/tcp_connect/tcp_accept/local_port/send_text/recv_text/
   close_socket/last_error，错误用不同 Result 枚举的独立变体携带 Winsock 错误码。
   随后同一模块补 UDP：udp_bind/udp_send_to/udp_recv_from（返回数据文本、来源
-  IPv4、来源端口，支持向来源回包与零长度数据报，不当成关闭）。
+  IPv4、来源端口，支持向来源回包与零长度数据报，不当成关闭）。socket 级
+  `set_recv_timeout`/`set_send_timeout` 用 `setsockopt` 写 4 字节毫秒 DWORD
+  （SO_RCVTIMEO=0x1006/SO_SNDTIMEO=0x1005，SOL_SOCKET=0xffff）；native
+  `net_tcp_timeout` 验证没有数据时 recv 在 150ms 后返回 `RecvFailed(10060)`
+  （WSAETIMEDOUT），且同一 socket 随后仍能收到 server 发来的 “after”。
   driver 只在 Windows 的 lld-link 参数里加 `ws2_32.lib`（import library 无引用
   即不导入）。同时修了 LLVM 后端的 `ll_fit`：i32→i32 等窄源赋值先
   `ll_wide(srck,v)` 成 i64 再做 U8/I32 范围比较，否则
@@ -195,9 +199,9 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   `net_tcp_loopback` 完成同线程回环：绑定 127.0.0.1:0 → local_port →
   connect/accept → 双向 ping/pong → 非法地址失败 → 四个资源清理与 shutdown；
   新增 native `net_udp_loopback` 覆盖临时端口、ping/pong 来源地址回包、源端口
-  匹配、零长度数据报与坏地址失败。完整 Fast：**286 passed / 0 failed（287 checks）**，Fast 仅 skip
+  匹配、零长度数据报与坏地址失败。完整 Fast：**287 passed / 0 failed（288 checks）**，Fast 仅 skip
   selfhost_fixpoint，同构建另行单跑通过；构建 IR fixpoint **40,497,331 字节一致**。
-  网络仍明确局限：Windows-only、阻塞、数值 IPv4，无 DNS/IPv6/超时/取消/
+  网络仍明确局限：Windows-only、阻塞、数值 IPv4，无 DNS/IPv6/非阻塞/连接超时/取消/
   TLS/HTTP，不是成熟网络库。
 
 ## 配套事实
