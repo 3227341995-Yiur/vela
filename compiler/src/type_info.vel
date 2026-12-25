@@ -284,3 +284,208 @@ def builtin_kind(b: int) -> int {
     if b == B_ENV() { return K_STR() }
     return K_NONE()
 }
+
+# ------------------------------------------------------- the iterator protocol
+#
+# `for x in expr` is not a range loop with a different spelling: it drives one
+# protocol that arrays, `str` and user types share (docs/ITERATORS.zh-CN.md).
+#
+#   * an *iterator* is a struct with a method `next(mut self) -> Step`;
+#   * `Step` is an enum with exactly two variants: one with no payload (the done
+#     value) and one with a single payload field (the next value).  The names are
+#     the program's own -- the protocol reads the shape, not a spelling, so two
+#     iterators in one module do not fight over a variant name;
+#   * an *iterable* is an array, a `str`, an iterator, or a struct with
+#     `iter(self) -> I` where `I` is an iterator.
+#
+# The queries below are the one place that knows the protocol; the resolver, the
+# checker, the interpreter and the LLVM back end all ask them, so the four stages
+# cannot drift into four different ideas of what an iterator is.
+
+# The `next` method of a struct, or -1.
+def iter_next_of(mem: Array[int, 3741696], vm: VM, sid: int) -> int {
+    if sid < 0 {
+        return -1
+    }
+    return find_method(mem, sid, intern("next"))
+}
+
+# The `iter` method of a struct, or -1.
+def iter_iter_of(mem: Array[int, 3741696], vm: VM, sid: int) -> int {
+    if sid < 0 {
+        return -1
+    }
+    return find_method(mem, sid, intern("iter"))
+}
+
+# The struct id of the iterator an iterable packed kind names, or -1: a struct
+# with `next`, or a struct with `iter() -> I` where I has `next`.
+def iter_sid_of(ty: Array[int, 1048576], mem: Array[int, 3741696], vm: VM,
+                pk: int) -> int {
+    if unpack_kind(pk) != K_ST() {
+        return -1
+    }
+    sid: int = unpack_len(pk)
+    if iter_next_of(mem, vm, sid) >= 0 {
+        return sid
+    }
+    mi: int = iter_iter_of(mem, vm, sid)
+    if mi < 0 {
+        return -1
+    }
+    fn: int = met_get(mem, mi, MET_FN())
+    rp: int = type_packed(ty, ft_get(mem, fn, FT_RETTY()), mem, vm)
+    if unpack_kind(rp) != K_ST() {
+        return -1
+    }
+    isid: int = unpack_len(rp)
+    if iter_next_of(mem, vm, isid) < 0 {
+        return -1
+    }
+    return isid
+}
+
+# The layout row of the enum `next` returns, or -1.
+def iter_step_row(ty: Array[int, 1048576], mem: Array[int, 3741696], vm: VM,
+                  sid: int) -> int {
+    mi: int = iter_next_of(mem, vm, sid)
+    if mi < 0 {
+        return -1
+    }
+    fn: int = met_get(mem, mi, MET_FN())
+    rp: int = type_packed(ty, ft_get(mem, fn, FT_RETTY()), mem, vm)
+    if unpack_kind(rp) != K_ENUM() {
+        return -1
+    }
+    return unpack_len(rp)
+}
+
+# The runtime tag of the step enum's done variant (no payload), or -1.
+#
+# The tag a value carries is the *variant record's* index + 1 -- the same number
+# `set_variant` writes and `match` compares against -- not the variant's
+# position inside its own enum (`VRB_TAG`).  The two agree only for the first
+# enum in a file, which is why this reads the record index.
+def iter_done_tag(mem: Array[int, 3741696], vm: VM, row: int) -> int {
+    eid: int = enum_of_row(mem, vm, row)
+    if eid < 0 {
+        return -1
+    }
+    mut i: int = 0
+    while i < enb_get(mem, eid, ENB_NVAR()) {
+        vi: int = enb_get(mem, eid, ENB_VOFF()) + i
+        if vrb_get(mem, vi, VRB_NFIELD()) == 0 {
+            return vi + 1
+        }
+        i += 1
+    }
+    return -1
+}
+
+# The runtime tag of the step enum's value variant (one payload), or -1.
+def iter_value_tag(mem: Array[int, 3741696], vm: VM, row: int) -> int {
+    eid: int = enum_of_row(mem, vm, row)
+    if eid < 0 {
+        return -1
+    }
+    mut i: int = 0
+    while i < enb_get(mem, eid, ENB_NVAR()) {
+        vi: int = enb_get(mem, eid, ENB_VOFF()) + i
+        if vrb_get(mem, vi, VRB_NFIELD()) == 1 {
+            return vi + 1
+        }
+        i += 1
+    }
+    return -1
+}
+
+# The packed kind of the value the step enum's value variant carries, or K_BAD().
+def iter_step_value_packed(mem: Array[int, 3741696], vm: VM, row: int) -> int {
+    eid: int = enum_of_row(mem, vm, row)
+    if eid < 0 {
+        return K_BAD()
+    }
+    mut i: int = 0
+    while i < enb_get(mem, eid, ENB_NVAR()) {
+        vi: int = enb_get(mem, eid, ENB_VOFF()) + i
+        if vrb_get(mem, vi, VRB_NFIELD()) == 1 {
+            return vfl_get(mem, vrb_get(mem, vi, VRB_FOFF()) + 1)
+        }
+        i += 1
+    }
+    return K_BAD()
+}
+
+# Is this step enum a well-formed next/done pair?  Exactly two variants: one with
+# no payload and one with a single payload field.
+def iter_step_ok(mem: Array[int, 3741696], vm: VM, row: int) -> bool {
+    eid: int = enum_of_row(mem, vm, row)
+    if eid < 0 {
+        return False
+    }
+    if enb_get(mem, eid, ENB_NVAR()) != 2 {
+        return False
+    }
+    return iter_done_tag(mem, vm, row) > 0 and iter_value_tag(mem, vm, row) > 0
+}
+
+# The shape row of an expression's value, or -1 when this pass cannot name it.
+# A name carries its row from the resolver's scope (`NT_ROW`); an index carries
+# its base's row; everything else is rebuilt from the packed kind when that kind
+# is a struct or an enum.
+def expr_row_of(nd: Array[int, 1310720], ty: Array[int, 1048576],
+                mem: Array[int, 3741696], vm: VM, e: int) -> int {
+    if e <= 0 {
+        return -1
+    }
+    k: int = nd_kind(nd, e)
+    if k == 25 {
+        return nt_get(mem, e, NT_ROW())
+    }
+    pk: int = expr_packed(nd, ty, mem, vm, e)
+    if unpack_kind(pk) == K_ENUM() or unpack_kind(pk) == K_ST() {
+        return unpack_len(pk)
+    }
+    if k == 31 {
+        return expr_row_of(nd, ty, mem, vm, nd[e * 10 + 1])
+    }
+    return -1
+}
+
+# The packed kind of the element `for x in expr` binds when `expr` has packed
+# kind `pk` and shape row `row_hint`, or K_BAD() when the value is not iterable.
+# Arrays and `str` are built-in iterables; a struct is iterable when it is an
+# iterator or has `iter() -> I`.
+def iter_elem_packed(ty: Array[int, 1048576], mem: Array[int, 3741696], vm: VM,
+                     pk: int, row_hint: int) -> int {
+    k: int = unpack_kind(pk)
+    if is_array(k) {
+        ek: int = elem_kind_of(k)
+        if ek == K_ST() {
+            mut sid: int = row_hint
+            if sid < 0 {
+                sid = unpack_elem_sid(pk)
+            }
+            if sid < 0 {
+                return K_BAD()
+            }
+            if enum_of_row(mem, vm, sid) >= 0 {
+                return pack_kind(K_ENUM(), sid)
+            }
+            return pack_kind(K_ST(), sid)
+        }
+        return pack_kind(elem_value_kind(ek), 0)
+    }
+    if k == K_STR() {
+        return K_STR()
+    }
+    sid2: int = iter_sid_of(ty, mem, vm, pk)
+    if sid2 < 0 {
+        return K_BAD()
+    }
+    row: int = iter_step_row(ty, mem, vm, sid2)
+    if row < 0 or not iter_step_ok(mem, vm, row) {
+        return K_BAD()
+    }
+    return iter_step_value_packed(mem, vm, row)
+}

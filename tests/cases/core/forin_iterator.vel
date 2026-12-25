@@ -1,0 +1,293 @@
+# A user type is iterable by implementing the protocol: a struct with
+# `next(mut self) -> Step`, where `Step` is an enum with one payload-free variant
+# (the done value) and one single-payload variant (the next value).  The protocol
+# reads the shape, not the names, so the variants here are the program's own.
+#
+# `for x in expr` evaluates `expr` once, calls `next()` until the done variant,
+# and binds the payload of the value variant to `x`.  A struct with `iter()` is
+# an iterable that is not itself an iterator: `iter()` is called once and the
+# result is driven.
+#
+# Expected stdout, byte for byte:
+#     3
+#     2
+#     1
+#     2
+#     1
+#     done
+#     3
+#     2
+#     10
+#     20
+#     10
+#     20
+#     one
+#     two
+#     1.500000
+#     2.500000
+#     32
+#     6
+#     36
+#     3
+#     0
+def main() -> None {
+    # an iterator is a struct with `next`
+    for v in countdown(3) {
+        print(v)
+    }
+
+    # the same iterator stepped by hand: `next()` is an ordinary typed method
+    mut it: Countdown = countdown(2)
+    match it.next() {
+        CountDone {
+            print("unexpected")
+        }
+        CountValue(v) {
+            print(v)
+        }
+    }
+    match it.next() {
+        CountDone {
+            print("unexpected")
+        }
+        CountValue(v) {
+            print(v)
+        }
+    }
+    match it.next() {
+        CountDone {
+            print("done")
+        }
+        CountValue(v) {
+            print(v)
+        }
+    }
+
+    # `for x in it` advances the loop's own copy of the iterator value: a struct
+    # has value semantics, so the binding outside the loop is not consumed.
+    mut it2: Countdown = countdown(2)
+    mut copied: int = 0
+    for v in it2 {
+        copied += v
+    }
+    print(copied)
+    match it2.next() {
+        CountDone {
+            print("unexpected")
+        }
+        CountValue(v) {
+            print(v)
+        }
+    }
+
+    # `iter()` returns a fresh iterator, so the same value can be iterated twice
+    p: Pair = Pair(10, 20)
+    for v in p {
+        print(v)
+    }
+    for v in p {
+        print(v)
+    }
+
+    # a str payload
+    for w in words("one two") {
+        print(w)
+    }
+
+    # a float payload
+    for h in halves(2) {
+        print(h)
+    }
+
+    # break, continue and return inside a custom iterator loop
+    mut sum: int = 0
+    for v in countdown(10) {
+        if v == 8 {
+            continue
+        }
+        if v == 5 {
+            break
+        }
+        sum += v
+    }
+    print(sum)
+
+    # nested loops over custom iterators
+    mut pairs: int = 0
+    for a in countdown(3) {
+        for b in countdown(2) {
+            pairs += 1
+        }
+    }
+    print(pairs)
+
+    # a struct payload: the loop variable is a Point
+    mut total: int = 0
+    for q in points() {
+        total += q.x * 10 + q.y
+    }
+    print(total)
+
+    # returning from inside the loop leaves the function
+    print(first_over(3, 2))
+    print(first_over(3, 9))
+}
+
+# ---------------------------------------------------------------- countdown
+
+enum CountStep {
+    CountDone
+    CountValue(v: int)
+}
+
+struct Countdown {
+    n: int
+
+    def next(mut self: Countdown) -> CountStep {
+        if self.n <= 0 {
+            return CountDone
+        }
+        v: int = self.n
+        self.n = self.n - 1
+        return CountValue(v)
+    }
+}
+
+def countdown(n: int) -> Countdown {
+    return Countdown(n)
+}
+
+# ---------------------------------------------------------------- pair
+
+struct Pair {
+    a: int
+    b: int
+
+    def iter(self: Pair) -> PairIter {
+        return PairIter(self, 0)
+    }
+}
+
+struct PairIter {
+    p: Pair
+    i: int
+
+    def next(mut self: PairIter) -> PairStep {
+        if self.i == 0 {
+            self.i = 1
+            return PairValue(self.p.a)
+        }
+        if self.i == 1 {
+            self.i = 2
+            return PairValue(self.p.b)
+        }
+        return PairDone
+    }
+}
+
+enum PairStep {
+    PairDone
+    PairValue(v: int)
+}
+
+# ---------------------------------------------------------------- words
+
+enum WordStep {
+    WordDone
+    WordValue(w: str)
+}
+
+struct Words {
+    s: str
+    i: int
+
+    def next(mut self: Words) -> WordStep {
+        while self.i < len(self.s) {
+            if self.s[self.i] == " " {
+                self.i = self.i + 1
+                continue
+            }
+            mut j: int = self.i
+            while j < len(self.s) {
+                if self.s[j] == " " {
+                    break
+                }
+                j = j + 1
+            }
+            w: str = self.s[self.i:j]
+            self.i = j
+            return WordValue(w)
+        }
+        return WordDone
+    }
+}
+
+def words(s: str) -> Words {
+    return Words(s, 0)
+}
+
+# ---------------------------------------------------------------- halves
+
+enum HalfStep {
+    HalfDone
+    HalfValue(v: float)
+}
+
+struct Halves {
+    cur: float
+    left: int
+
+    def next(mut self: Halves) -> HalfStep {
+        if self.left <= 0 {
+            return HalfDone
+        }
+        v: float = self.cur
+        self.cur = self.cur + 1.0
+        self.left = self.left - 1
+        return HalfValue(v)
+    }
+}
+
+def halves(n: int) -> Halves {
+    return Halves(1.5, n)
+}
+
+# ---------------------------------------------------------------- points
+
+struct Point {
+    pub x: int
+    pub y: int
+}
+
+enum PointStep {
+    PointDone
+    PointValue(p: Point)
+}
+
+struct Points {
+    i: int
+
+    def next(mut self: Points) -> PointStep {
+        if self.i >= 3 {
+            return PointDone
+        }
+        p: Point = Point(self.i, self.i + 1)
+        self.i = self.i + 1
+        return PointValue(p)
+    }
+}
+
+def points() -> Points {
+    return Points(0)
+}
+
+# ---------------------------------------------------------------- early return
+
+def first_over(start: int, limit: int) -> int {
+    for v in countdown(start) {
+        if v > limit {
+            return v
+        }
+    }
+    return 0
+}

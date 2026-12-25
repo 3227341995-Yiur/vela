@@ -966,24 +966,24 @@ def TRT_MAX() -> int { return 1024 }
 def GINST_MAX() -> int { return 4096 }
 def GIMPL_MAX() -> int { return 1024 }
 
-# Node kinds introduced for generics.  They start at 56: 46-50 belong to the
-# pattern matcher and lambdas (`46 unpack`, `47 wildcard`, `48 lambda`,
-# `49 pattern`, `50 or-pattern`), so the generics pass uses the next fresh
-# block, 56-60.
-#   56 tparam   a=name handle, b=first bound node, c=bound count, nx=next
-#   57 bound    a=trait name handle, nx=next
-#   58 targ     a=type index, nx=next
-#   59 trait    a=name, b=first method def, c=count
-#   60 impl     a=trait name, b=type index, c=first method def, d=count
+# Node kinds introduced for generics.  They start at 57: main owns 46-54
+# (`46 unpack`, `47 wildcard`, `48 lambda`, `49 pattern`, `50 or-pattern`,
+# `51 try`, `52 ifexpr`, `53 cmpchain`, `54 cmplink`) and `56 forin`
+# (team/iterators); the generics pass uses the next fresh block, 57-61.
+#   57 tparam   a=name handle, b=first bound node, c=bound count, nx=next
+#   58 bound    a=trait name handle, nx=next
+#   59 targ     a=type index, nx=next
+#   60 trait    a=name, b=first method def, c=count
+#   61 impl     a=trait name, b=type index, c=first method def, d=count
 #
 # Generic declarations keep their flag bit 64 and carry the tparam chain head in
 # word 9 of a `def` (the body count word, which nothing reads) or word 4 of a
 # `struct`/`enum` (unused).  Trait method signatures use flag bit 128: they have
 # no body and are never registered by the resolver.
-def NK_TPARAM() -> int { return 56 }
-def NK_BOUND() -> int { return 57 }
-def NK_TARG() -> int { return 58 }
-def NK_TRAIT() -> int { return 59 }
-def NK_IMPL() -> int { return 60 }
+def NK_TPARAM() -> int { return 57 }
+def NK_BOUND() -> int { return 58 }
+def NK_TARG() -> int { return 59 }
+def NK_TRAIT() -> int { return 60 }
+def NK_IMPL() -> int { return 61 }
 def FLAG_GENERIC() -> int { return 64 }
 def FLAG_SIG() -> int { return 128 }

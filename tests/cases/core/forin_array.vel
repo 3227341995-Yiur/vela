@@ -1,0 +1,125 @@
+# `for x in arr` -- an array is an iterable: its elements in index order, each
+# copied into the loop variable.  `break` and `continue` are the loop's own, and
+# the loop variable is a fresh local of the loop's block.
+#
+# Expected stdout, byte for byte:
+#     100
+#     100
+#     40
+#     6
+#     7
+#     7
+#     9
+#     7
+#     4
+#     11
+#     6
+def sum(xs: Array[int, 4]) -> int {
+    mut total: int = 0
+    for x in xs {
+        total += x
+    }
+    return total
+}
+
+def sum2(xs: Array[int, 2]) -> int {
+    mut t: int = 0
+    for x in xs {
+        t += x
+    }
+    return t
+}
+
+struct Item {
+    pub n: int
+}
+
+enum Color {
+    Red
+    Green
+    Blue
+}
+
+def color_code(c: Color) -> int {
+    match c {
+        Red {
+            return 1
+        }
+        Green {
+            return 2
+        }
+        Blue {
+            return 3
+        }
+    }
+}
+
+def main() -> None {
+    mut xs: Array[int, 4] = [10, 20, 30, 40]
+    print(sum(xs))
+    mut total: int = 0
+    for x in xs {
+        total += x
+    }
+    print(total)
+
+    # break leaves the loop; continue skips the rest of this iteration
+    mut odd: int = 0
+    for x in xs {
+        if x == 20 {
+            continue
+        }
+        if x == 40 {
+            break
+        }
+        odd += x
+    }
+    print(odd)
+
+    # a str array: each element is the str value itself
+    mut words: Array[str, 3] = ["ab", "cde", "f"]
+    mut lens: int = 0
+    for w in words {
+        lens += len(w)
+    }
+    print(lens)
+
+    # a struct array: the loop variable is a copy of the element
+    mut items: Array[Item, 3] = [Item(1), Item(2), Item(4)]
+    mut sumn: int = 0
+    for it in items {
+        sumn += it.n
+    }
+    print(sumn)
+    print(items[0].n + items[1].n + items[2].n)
+
+    # nested loops over the same array
+    mut pairs: int = 0
+    for a in items {
+        for b in items {
+            pairs += 1
+        }
+    }
+    print(pairs)
+
+    # the loop variable is scoped to the loop and may shadow an outer name
+    x: int = 7
+    mut seen: int = 0
+    for x in xs {
+        seen += 1
+    }
+    print(x)
+    print(seen)
+
+    # a loop over a parameter array
+    mut p: Array[int, 2] = [5, 6]
+    print(sum2(p))
+
+    # an array of enums: the loop variable is the enum value itself, matchable
+    mut cs: Array[Color, 3] = [Red, Green, Blue]
+    mut codes: int = 0
+    for c in cs {
+        codes += color_code(c)
+    }
+    print(codes)
+}

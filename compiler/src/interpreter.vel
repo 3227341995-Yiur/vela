@@ -2688,6 +2688,183 @@ def exec_for(nd: Array[int, 1310720], ty: Array[int, 1048576],
     return C_NEXT()
 }
 
+# Call a method on a receiver cell that is already a value.  `call_method` reads
+# its receiver off a call node; the `for x in expr` loop has no call node to read,
+# so this is the same call with the receiver handed in directly.
+def call_method_cell(nd: Array[int, 1310720], ty: Array[int, 1048576],
+                     mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
+                     flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+                     mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+                     src: str, path: str, mut vm: VM, recv: int, mi: int,
+                     dst: int) -> None {
+    if vm.depth >= 500 {
+        trap(path, vm.line, "call depth exceeded (500 frames)")
+    }
+    fn: int = met_get(mem, mi, MET_FN())
+    nargs: int = ft_get(mem, fn, FT_NPARAM()) - 1
+    mark: int = vm.sp
+    argbase: int = vm.sp
+    mut r: int = 0
+    while r < nargs + 1 {
+        c: int = cell_alloc(vm)
+        r += 1
+    }
+    # The receiver is argument 0 and it is the same storage the caller has: a
+    # `mut self` method advances the iterator the loop is holding.
+    copy_cell(mem, fmem, argbase, recv)
+    # `enter_call` writes the callee's `return` into `vm.dst`, so the caller's
+    # destination has to be the cell this call was asked to fill.
+    saved: int = vm.dst
+    vm.dst = dst
+    enter_call(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, fn,
+               argbase, 0, dst)
+    vm.dst = saved
+    vm.sp = mark
+}
+
+# `for x in expr`: one protocol, four kinds of iterable.
+#
+#   * an array: the elements in index order, each copied into the loop variable;
+#   * a `str`: one one-byte character at a time, the same value `s[i]` gives;
+#   * a struct with `iter()`: the iterator it returns, then `next()`;
+#   * a struct with `next()`: the value itself, then `next()`.
+#
+# `next()` answers a step enum: the payload-free variant ends the loop, the
+# single-payload variant carries the next value.  The protocol is the same one
+# the resolver used to type the loop variable (`iter_elem_packed`), so the
+# interpreter cannot run a loop the checker typed differently.
+def exec_forin(nd: Array[int, 1310720], ty: Array[int, 1048576],
+               mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
+               flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+               mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+               src: str, path: str, mut vm: VM, s: int) -> int {
+    mark: int = vm.sp
+    mut it: int = cell_alloc(vm)
+    keep: int = vm.dst
+    vm.dst = it
+    eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+              nd[s * 10 + 2])
+    vm.dst = keep
+    slot: int = nt_get(mem, s, NT_SLOT())
+    var: int = vm.fp + slot
+    tag: int = mem[it * 4 + 0]
+    if is_array(tag) {
+        n: int = mem[it * 4 + 2]
+        mut i: int = 0
+        while i < n {
+            elem_load(mem, fmem, ipool, fpool, bpool, path, vm, it, i, var)
+            c: int = run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
+                              path, vm, nd[s * 10 + 3])
+            if c == C_RET() {
+                vm.sp = mark
+                return C_RET()
+            }
+            if c == C_BREAK() {
+                vm.sp = mark
+                return C_NEXT()
+            }
+            i += 1
+        }
+        vm.sp = mark
+        return C_NEXT()
+    }
+    if tag == K_STR() {
+        s2: str = interned(mem[it * 4 + 1])
+        n2: int = len(s2)
+        mut j: int = 0
+        while j < n2 {
+            set_str(mem, fmem, var, intern(substr(s2, j, j + 1)))
+            c2: int = run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
+                               path, vm, nd[s * 10 + 3])
+            if c2 == C_RET() {
+                vm.sp = mark
+                return C_RET()
+            }
+            if c2 == C_BREAK() {
+                vm.sp = mark
+                return C_NEXT()
+            }
+            j += 1
+        }
+        vm.sp = mark
+        return C_NEXT()
+    }
+    if tag != K_ST() {
+        vm.sp = mark
+        trap(path, vm.line, "this value is not iterable")
+    }
+    mut isid: int = mem[it * 4 + 2]
+    mut mi: int = find_method(mem, isid, intern("iter"))
+    if mi >= 0 {
+        itc: int = cell_alloc(vm)
+        call_method_cell(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                         vm, it, mi, itc)
+        it = itc
+        if mem[it * 4 + 0] != K_ST() {
+            vm.sp = mark
+            trap(path, vm.line, "`iter()` must return an iterator struct")
+        }
+        isid = mem[it * 4 + 2]
+    } else {
+        # Value semantics: the loop advances its own copy of an iterator value,
+        # so `for x in it` leaves the binding outside the loop alone -- and it
+        # has to, because `it` need not be a `mut` binding while `next` takes
+        # `mut self`.  The compiled back end copies the struct into the loop's
+        # own slot for the same reason.
+        itc2: int = cell_alloc(vm)
+        copy_value(mem, fmem, path, vm, itc2, it)
+        it = itc2
+        isid = mem[it * 4 + 2]
+    }
+    mi = find_method(mem, isid, intern("next"))
+    if mi < 0 {
+        vm.sp = mark
+        trap(path, vm.line,
+             "this struct is not iterable: it has no `next` method")
+    }
+    row: int = iter_step_row(ty, mem, vm, isid)
+    done_tag: int = iter_done_tag(mem, vm, row)
+    value_tag: int = iter_value_tag(mem, vm, row)
+    if done_tag < 0 or value_tag < 0 {
+        vm.sp = mark
+        trap(path, vm.line,
+             "`next()` must return an enum with one payload-free variant and one single-payload variant")
+    }
+    step: int = cell_alloc(vm)
+    while True {
+        call_method_cell(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                         vm, it, mi, step)
+        if mem[step * 4 + 0] != K_ST() {
+            vm.sp = mark
+            trap(path, vm.line, "`next()` must return the step enum")
+        }
+        base: int = mem[step * 4 + 1]
+        tg: int = mem[base * 4 + 1]
+        if tg == done_tag {
+            vm.sp = mark
+            return C_NEXT()
+        }
+        if tg != value_tag {
+            vm.sp = mark
+            trap(path, vm.line,
+                 "`next()` returned a variant that is neither the done nor the value variant")
+        }
+        copy_value(mem, fmem, path, vm, var, base + 1)
+        c3: int = run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
+                           path, vm, nd[s * 10 + 3])
+        if c3 == C_RET() {
+            vm.sp = mark
+            return C_RET()
+        }
+        if c3 == C_BREAK() {
+            vm.sp = mark
+            return C_NEXT()
+        }
+    }
+    vm.sp = mark
+    return C_NEXT()
+}
+
 def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 1048576],
               mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
               flt: Array[float, 262144], mut ipool: Array[int, 2097152],
@@ -2987,6 +3164,10 @@ def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 1048576],
     if k == 12 {
         return exec_for(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
                         vm, s)
+    }
+        if k == 56 {
+            return exec_forin(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                              vm, s)
     }
     if k == 13 {
         return C_BREAK()
@@ -3539,6 +3720,10 @@ def dbg_walk_body(mut recs: Array[int, 8192], mut n: int,
         if k == 12 {
             dbg_mark(recs, n, s, nt_get(mem, s, NT_SLOT()), mem, nd)
             dbg_walk_body(recs, n, mem, nd, nd[s * 10 + 8], upto)
+        }
+            if k == 56 {
+                dbg_mark(recs, n, s, nt_get(mem, s, NT_SLOT()), mem, nd)
+                dbg_walk_body(recs, n, mem, nd, nd[s * 10 + 3], upto)
         }
         if k == 10 {
             dbg_walk_body(recs, n, mem, nd, nd[s * 10 + 2], upto)

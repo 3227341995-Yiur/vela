@@ -2676,6 +2676,44 @@ def ll_reserve_stmt(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576]
                         lit, nd[s * 10 + 8])
         return
     }
+        if k == 56 {
+            # `for x in expr`: the loop variable is a local of the loop whose packed
+        # kind and slot the resolver wrote onto the node, so the declaration path
+        # reserves it.  A struct iterator also needs a slot for the iterator value
+        # and one for the step enum; an array or `str` loop uses the iterator slot
+        # as its index.
+        ll_reserve_expr(lg, nd, ty, flt, src, path, mem, vm, slots, lit,
+                        nd[s * 10 + 2])
+        ll_reserve_decl(lg, nd, mem, vm, slots, slotkind, lit, path, s)
+        pk: int = expr_packed(nd, ty, mem, vm, nd[s * 10 + 2])
+        kk: int = unpack_kind(pk)
+        islot: int = nt_get(mem, s, NT_VAL())
+        sslot: int = nt_get(mem, s, NT_TY())
+        if is_array(kk) or kk == K_STR() {
+            ll_note(lg, slots, slotkind, islot, K_INT(),
+                    ll_alloca(lg, K_INT(), path, nd_line(nd, s)), path,
+                    nd_line(nd, s))
+        } else {
+            sid: int = iter_sid_of(ty, mem, vm, pk)
+            if sid < 0 {
+                trap(path, nd_line(nd, s), "this value is not iterable")
+            }
+            st: int = ll_sty_of(lg, mem, vm, lit, sid, path, nd_line(nd, s))
+            ll_note(lg, slots, slotkind, islot, K_ST(),
+                    ll_ck(lg, "an iterator's slot",
+                          vshim_build_alloca(lg.m, st, 8)), path,
+                    nd_line(nd, s))
+            row: int = iter_step_row(ty, mem, vm, sid)
+            et: int = ll_enum_ty(lg, mem, vm, lit, row, path, nd_line(nd, s))
+            ll_note(lg, slots, slotkind, sslot, K_ENUM(),
+                    ll_ck(lg, "a step's slot",
+                          vshim_build_alloca(lg.m, et, 8)), path,
+                    nd_line(nd, s))
+        }
+        ll_reserve_body(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                        lit, nd[s * 10 + 3])
+        return
+    }
     if k == 37 {
         # A `match` reserves, in this order, the subject's own slots and then -- for
         # every arm -- the arm's binding slots and everything its body needs.  A
@@ -7112,6 +7150,245 @@ def ll_for(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
     ll_at(lg, exitb, "positioning the builder after the loop")
 }
 
+# `for x in expr` -- the iterator protocol, lowered once for all three iterable
+# shapes (docs/ITERATORS.zh-CN.md):
+#
+#   * an array: an index loop over the local array's elements, each element
+#     copied into the loop variable's own slot;
+#   * a `str`: an index loop over its bytes, `ll_char_at` writing the one-byte
+#     character into the loop variable (the same value `s[i]` gives);
+#   * a struct iterator: `iter()` when the struct has one, then `next()` until the
+#     step enum's payload-free variant; the single payload of the value variant is
+#     bound into the loop variable by `ll_enum_take`, the same copy a match arm
+#     makes.
+#
+# The loop variable, iterator and step slots were all reserved in the entry block
+# by the reserve pass, so a `for x in ...` inside another loop does not allocate
+# per iteration.  `break` leaves for the exit block and `continue` goes to the
+# increment (or, for a struct iterator, straight back to the `next()` test).
+def ll_forin(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
+             flt: Array[float, 262144], src: str, path: str,
+             mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
+             slotkind: Array[int, 4096], lit: Array[int, 132096],
+             fns: Array[int, 8192], s: int) -> None {
+    line: int = nd_line(nd, s)
+    itexpr: int = nd[s * 10 + 2]
+    pk: int = expr_packed(nd, ty, mem, vm, itexpr)
+    k: int = unpack_kind(pk)
+    var_slot: int = nt_get(mem, s, NT_SLOT())
+    epk: int = nt_get(mem, s, NT_LIT())
+    ek: int = unpack_kind(epk)
+    islot: int = nt_get(mem, s, NT_VAL())
+    sslot: int = nt_get(mem, s, NT_TY())
+    vh: int = ll_slot_for(lg, slots, slotkind, var_slot, ek, path, line)
+    if is_array(k) {
+        if nd_kind(nd, itexpr) != 25 {
+            trap(path, line,
+                 "`for x in arr` needs the array to be a local binding in the LLVM back end")
+        }
+        ptr: int = ll_array_ptr(lg, nd, mem, slots, slotkind, path, itexpr)
+        n: int = unpack_len(pk)
+        ih: int = ll_slot_for(lg, slots, slotkind, islot, K_INT(), path, line)
+        ll_ckst(lg, "initialising the loop index",
+                vshim_build_store(lg.m, const_i64(lg, 0), ih))
+        here: int = lg.cur
+        condb: int = ll_new(lg, "forin-test")
+        bodyb: int = ll_new(lg, "forin-body")
+        incb: int = ll_new(lg, "forin-inc")
+        exitb: int = ll_new(lg, "forin-exit")
+        ll_at(lg, here, "positioning the builder at the loop head")
+        ll_br(lg, condb)
+        ll_at(lg, condb, "positioning the builder at the loop test")
+        cur: int = ll_ck(lg, "loading the loop index",
+                         vshim_build_load(lg.m, lg.t_i64, ih))
+        ll_cbr(lg, ll_ck(lg, "a loop bound comparison",
+                         vshim_build_icmp(lg.m, 2, cur, const_i64(lg, n))),
+               bodyb, exitb)
+        ll_at(lg, bodyb, "positioning the builder in the loop body")
+        mut et: int = 0
+        if ek == K_ST() or ek == K_ENUM() {
+            et = ll_type_of_st(lg, mem, vm, lit, path, line, ek, unpack_len(epk))
+        } else {
+            et = ll_type_of(lg, ek)
+        }
+        if et == 0 {
+            trap(path, line, "this array's element kind has no IR type")
+        }
+        ep: int = ll_ck(lg, "an element address",
+                        vshim_build_gep(lg.m, et, ptr, cur))
+        if ek == K_ST() {
+            sv: int = ll_load_st(lg, mem, vm, lit, unpack_len(epk), ep, path,
+                                 line)
+            ll_ckst(lg, "copying an element into the loop variable",
+                    vshim_build_store(lg.m, sv, vh))
+        } else if ek == K_ENUM() {
+            sv2: int = ll_load_enum(lg, mem, vm, lit, unpack_len(epk), ep, path,
+                                    line)
+            ll_ckst(lg, "copying an enum element into the loop variable",
+                    vshim_build_store(lg.m, sv2, vh))
+        } else if ek == K_STR() {
+            sv3: int = ll_ck(lg, "reading a str element",
+                             vshim_build_load(lg.m, lg.t_str, ep))
+            ll_ckst(lg, "copying a str element into the loop variable",
+                    vshim_build_store(lg.m, sv3, vh))
+        } else {
+            mut lv: int = ll_ck(lg, "loading an element",
+                                vshim_build_load(lg.m, et, ep))
+            if ek == K_F32() {
+                lv = ll_ck(lg, "widening an f32 element",
+                           vshim_build_fpext(lg.m, lg.t_f64, lv))
+            }
+            ll_ckst(lg, "storing an element into the loop variable",
+                    vshim_build_store(lg.m, lv, vh))
+        }
+        oldbrk: int = lg.brkb
+        oldcont: int = lg.contb
+        lg.brkb = exitb
+        lg.contb = incb
+        ll_body(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns,
+                nd[s * 10 + 3])
+        if lg.term == 0 {
+            ll_br(lg, incb)
+        }
+        lg.brkb = oldbrk
+        lg.contb = oldcont
+        ll_at(lg, incb, "positioning the builder at the loop increment")
+        cur2: int = ll_ck(lg, "loading the loop index",
+                          vshim_build_load(lg.m, lg.t_i64, ih))
+        nv: int = ll_ck(lg, "incrementing the loop index",
+                        vshim_build_add(lg.m, cur2, const_i64(lg, 1)))
+        ll_ckst(lg, "storing the loop index", vshim_build_store(lg.m, nv, ih))
+        ll_br(lg, condb)
+        ll_at(lg, exitb, "positioning the builder after the loop")
+        return
+    }
+    if k == K_STR() {
+        sp: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                          lit, fns, itexpr)
+        ln: int = ll_ck(lg, "a string's length",
+                        vshim_build_load(
+                            lg.m, lg.t_i64,
+                            ll_ck(lg, "a string's length field",
+                                  vshim_build_gep_field(lg.m, lg.t_str, sp, 1))))
+        ih2: int = ll_slot_for(lg, slots, slotkind, islot, K_INT(), path, line)
+        ll_ckst(lg, "initialising the loop index",
+                vshim_build_store(lg.m, const_i64(lg, 0), ih2))
+        here2: int = lg.cur
+        condb2: int = ll_new(lg, "forin-test")
+        bodyb2: int = ll_new(lg, "forin-body")
+        incb2: int = ll_new(lg, "forin-inc")
+        exitb2: int = ll_new(lg, "forin-exit")
+        ll_at(lg, here2, "positioning the builder at the loop head")
+        ll_br(lg, condb2)
+        ll_at(lg, condb2, "positioning the builder at the loop test")
+        cur3: int = ll_ck(lg, "loading the loop index",
+                          vshim_build_load(lg.m, lg.t_i64, ih2))
+        ll_cbr(lg, ll_ck(lg, "a loop bound comparison",
+                         vshim_build_icmp(lg.m, 2, cur3, ln)), bodyb2, exitb2)
+        ll_at(lg, bodyb2, "positioning the builder in the loop body")
+        ll_char_at(lg, vh, sp, cur3, path, line)
+        oldbrk2: int = lg.brkb
+        oldcont2: int = lg.contb
+        lg.brkb = exitb2
+        lg.contb = incb2
+        ll_body(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns,
+                nd[s * 10 + 3])
+        if lg.term == 0 {
+            ll_br(lg, incb2)
+        }
+        lg.brkb = oldbrk2
+        lg.contb = oldcont2
+        ll_at(lg, incb2, "positioning the builder at the loop increment")
+        cur4: int = ll_ck(lg, "loading the loop index",
+                          vshim_build_load(lg.m, lg.t_i64, ih2))
+        nv2: int = ll_ck(lg, "incrementing the loop index",
+                         vshim_build_add(lg.m, cur4, const_i64(lg, 1)))
+        ll_ckst(lg, "storing the loop index", vshim_build_store(lg.m, nv2, ih2))
+        ll_br(lg, condb2)
+        ll_at(lg, exitb2, "positioning the builder after the loop")
+        return
+    }
+    sid: int = iter_sid_of(ty, mem, vm, pk)
+    if sid < 0 {
+        trap(path, line, "this value is not iterable")
+    }
+    itval: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                         lit, fns, itexpr)
+    ith: int = ll_slot_for(lg, slots, slotkind, islot, K_ST(), path, line)
+    sth: int = ll_slot_for(lg, slots, slotkind, sslot, K_ENUM(), path, line)
+    row: int = iter_step_row(ty, mem, vm, sid)
+    et2: int = ll_enum_ty(lg, mem, vm, lit, row, path, line)
+    # `sid` is the *iterator* struct (for a Pair that is PairIter), so the `iter`
+    # method has to be looked up on the iterable's own struct id -- the one the
+    # iterable's packed kind carries.  `iter_sid_of` already decided the type
+    # (`next` first, else `iter()`'s result); this is the same precedence the
+    # interpreter uses at run time.
+    own: int = unpack_len(pk)
+    imi: int = iter_iter_of(mem, vm, own)
+    if imi >= 0 {
+        mf: int = met_get(mem, imi, MET_FN())
+        mut iargs: Array[int, 16]
+        mut ian: int = 0
+        isr: int = ll_sret_of(lg, nd, ty, mem, vm, lit, path, mf)
+        if isr != 0 {
+            iargs[0] = ith
+            ian = 1
+        }
+        iargs[ian] = itval
+        ian += 1
+        ll_call_n(lg, fns[mf], iargs, ian)
+    } else {
+        sv4: int = ll_load_st(lg, mem, vm, lit, sid, itval, path, line)
+        ll_ckst(lg, "copying an iterator into the loop's own slot",
+                vshim_build_store(lg.m, sv4, ith))
+    }
+    nmi: int = iter_next_of(mem, vm, sid)
+    if nmi < 0 {
+        trap(path, line, "this struct is not iterable: it has no `next` method")
+    }
+    nf: int = met_get(mem, nmi, MET_FN())
+    done_tag: int = iter_done_tag(mem, vm, row)
+    here3: int = lg.cur
+    condb3: int = ll_new(lg, "forin-test")
+    bodyb3: int = ll_new(lg, "forin-body")
+    exitb3: int = ll_new(lg, "forin-exit")
+    ll_at(lg, here3, "positioning the builder at the loop head")
+    ll_br(lg, condb3)
+    ll_at(lg, condb3, "positioning the builder at the loop test")
+    mut nargs: Array[int, 16]
+    mut nn: int = 0
+    nsr: int = ll_sret_of(lg, nd, ty, mem, vm, lit, path, nf)
+    if nsr != 0 {
+        nargs[0] = sth
+        nn = 1
+    }
+    nargs[nn] = ith
+    nn += 1
+    ll_call_n(lg, fns[nf], nargs, nn)
+    tag: int = ll_ck(lg, "loading a step's tag",
+                     vshim_build_load(
+                         lg.m, lg.t_i64,
+                         ll_cell_addr(lg, et2, sth, 0, path, line)))
+    isdone: int = ll_ck(lg, "a done test",
+                        vshim_build_icmp(lg.m, 0, tag,
+                                         const_i64(lg, done_tag)))
+    ll_cbr(lg, isdone, exitb3, bodyb3)
+    ll_at(lg, bodyb3, "positioning the builder in the loop body")
+    ll_enum_take(lg, path, mem, vm, lit, et2, sth, 1, epk, vh, line)
+    oldbrk3: int = lg.brkb
+    oldcont3: int = lg.contb
+    lg.brkb = exitb3
+    lg.contb = condb3
+    ll_body(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns,
+            nd[s * 10 + 3])
+    if lg.term == 0 {
+        ll_br(lg, condb3)
+    }
+    lg.brkb = oldbrk3
+    lg.contb = oldcont3
+    ll_at(lg, exitb3, "positioning the builder after the loop")
+}
+
 # ---------------------------------------------------------------- `match`
 #
 # A match arm is a small test tree in continuation-passing form:
@@ -7343,6 +7620,10 @@ def ll_stmt(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
     if k == 12 {
         ll_for(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, s)
         return
+    }
+        if k == 56 {
+            ll_forin(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, s)
+            return
     }
     if k == 13 {
         if lg.brkb == 0 {

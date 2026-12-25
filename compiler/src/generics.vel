@@ -29,7 +29,8 @@
 # default method bodies and no generic `impl`s.
 #
 # Table layout is in state.vel (`MEM_GEN`, `MEM_IMP`, ...).  The node kinds this
-# pass adds are 56 tparam, 57 bound, 58 targ, 59 trait, 60 impl.
+# pass adds are 57 tparam, 58 bound, 59 targ, 60 trait, 61 impl (main owns
+# 46-54 and 56 for-in).
 # ---------------------------------------------------------------------------
 
 # --------------------------------------------------------------- table access
@@ -1284,6 +1285,17 @@ def gen_clone_stmt(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
         nd[n * 10 + 9] = nd[s * 10 + 9]
         return n
     }
+    if k == 56 {
+        # main's iterator for-in: word 1 variable name handle, word 2 iterable
+        # expression, word 3 first body stmt, word 4 statement count.  The
+        # resolver/checker decide iterability on the instantiated types.
+        n = new_node(nd, cx, 56, line)
+        nd[n * 10 + 1] = nd[s * 10 + 1]
+        nd[n * 10 + 2] = gen_clone_expr(nd, ty, mem, path, cx, nd[s * 10 + 2], tpl, pnames, ptypes, np)
+        nd[n * 10 + 3] = gen_clone_body(nd, ty, mem, path, cx, nd[s * 10 + 3], tpl, pnames, ptypes, np)
+        nd[n * 10 + 4] = nd[s * 10 + 4]
+        return n
+    }
     if k == 13 or k == 14 or k == 15 {
         return new_node(nd, cx, k, line)
     }
@@ -1464,6 +1476,10 @@ def gen_fix_returns_stmt(mut nd: Array[int, 1310720], s: int, obody: int,
     }
     if k == 12 {
         gen_fix_returns_chain(nd, nd[s * 10 + 8], obody, cbody)
+        return
+    }
+    if k == 56 {
+        gen_fix_returns_chain(nd, nd[s * 10 + 3], obody, cbody)
         return
     }
     if k == 37 {
@@ -1765,6 +1781,11 @@ def gen_mono_stmt(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
             gen_mono_expr(nd, ty, mem, path, cx, nd[s * 10 + 4])
         }
         gen_mono_chain(nd, ty, mem, path, cx, nd[s * 10 + 8])
+        return
+    }
+    if k == 56 {
+        gen_mono_expr(nd, ty, mem, path, cx, nd[s * 10 + 2])
+        gen_mono_chain(nd, ty, mem, path, cx, nd[s * 10 + 3])
         return
     }
     if k == 37 {

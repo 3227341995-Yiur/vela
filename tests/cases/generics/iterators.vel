@@ -1,0 +1,46 @@
+# Run-case: team/iterators' for-in (kind 56: word 1 variable name, word 2
+# iterable expression, word 3 first body stmt, word 4 stmt count) inside
+# generic bodies.  gen_clone_stmt clones the iterable and body; gen_mono walks
+# them; gen_fix_returns follows the body.  The old range-for (kind 12) still
+# clones alongside it.
+def total[T](tag: T, xs: Array[int, 4]) -> int {
+    mut s: int = 0
+    for x in xs {
+        s += x
+    }
+    return s
+}
+
+def positives[T](tag: T, xs: Array[int, 4]) -> int {
+    mut c: int = 0
+    for x in xs {
+        if 0 < x {
+            c += 1
+        }
+    }
+    return c
+}
+
+def chars[T](tag: T, text: str) -> int {
+    mut n: int = 0
+    for ch in text {
+        n += 1
+    }
+    return n
+}
+
+def range_sum[T](tag: T, n: int) -> int {
+    mut s: int = 0
+    for i in range(1, n + 1) {
+        s += i
+    }
+    return s
+}
+
+def main() -> None {
+    a: Array[int, 4] = [3, 0 - 2, 5, 1]
+    print(total[int](0, a))
+    print(positives[str]("x", a))
+    print(chars[int](0, "abcd"))
+    print(range_sum[int](0, 4))
+}

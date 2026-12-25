@@ -1,0 +1,87 @@
+# Iterators are ordinary values with state of their own: two iterators over the
+# same kind of source advance independently (nothing is a single shared slot),
+# a lazy source computes a value only when `next` is called, and `for` over an
+# iterator advances its own copy under Vela's value semantics.
+#
+# Expected stdout, byte for byte:
+#     10 100 11 101 12 102
+#     done
+#     0 1
+#     2
+#     9
+#     126
+#     2
+enum TickStep {
+    TickDone
+    TickValue(v: int)
+}
+
+struct Ticker {
+    cur: int
+    left: int
+    calls: int
+
+    def next(mut self: Ticker) -> TickStep {
+        if self.left <= 0 {
+            return TickDone
+        }
+        v: int = self.cur
+        self.cur = self.cur + 1
+        self.left = self.left - 1
+        self.calls = self.calls + 1
+        return TickValue(v)
+    }
+}
+
+def ticker(start: int, n: int) -> Ticker {
+    return Ticker(start, n, 0)
+}
+
+def take1(mut t: Ticker) -> int {
+    match t.next() {
+        TickDone {
+            return 0 - 1
+        }
+        TickValue(v) {
+            return v
+        }
+    }
+}
+
+def main() -> None {
+    # two live iterators do not share state
+    mut a: Ticker = ticker(10, 3)
+    mut b: Ticker = ticker(100, 3)
+    print(take1(a), take1(b), take1(a), take1(b), take1(a), take1(b))
+    match a.next() {
+        TickDone {
+            print("done")
+        }
+        TickValue(v) {
+            print(v)
+        }
+    }
+
+    # a lazy source counts only the `next` calls it actually received
+    mut t: Ticker = ticker(0, 5)
+    print(take1(t), take1(t))
+    print(t.calls)
+    mut sum: int = 0
+    for v in t {
+        sum += v
+    }
+    print(sum)
+
+    # nested loops over independent iterators
+    mut pairs: int = 0
+    for x in ticker(1, 3) {
+        for y in ticker(10, 2) {
+            pairs += x * y
+        }
+    }
+    print(pairs)
+
+    # `for v in t` advances a copy: t itself is still at 2 and its call count is
+    # unchanged by the loop
+    print(t.calls)
+}

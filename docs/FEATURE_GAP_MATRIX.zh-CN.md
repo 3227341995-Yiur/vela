@@ -22,7 +22,7 @@ Rust Reference/async book（泛型、traits、所有权/借用、Future）、Go/
 | 模式匹配 | 嵌套解构、or-pattern、guard、enum 穷尽/可达性诊断 | 进行中 | patterns-dev / task-4 | 现有只支持单层绑定；完整匹配待交付；与枚举限定/可见性整合 |
 | 所有权/可变性/生命周期 | move/复制、借用冲突、mutability、生命周期/值语义 | 进行中 | ownership-dev / task-5 | 尚未交付/合并；Buffer 等现有代码仍靠文档约定单所有者；分布式检查需统一解释器/LLVM |
 | Async/await/Future | `async def` 返回类型化 Future、`await` 类型传播、执行器/调度、错误/取消/超时/结构化并发 | 原状是受限 int/None token 实验；现在进行中 | async-dev / task-9 | 当前不能 await 任意类型化 Future；不得只做 parser 关键字；需要运行时/线程整合/测试 |
-| 迭代器/生成器/推导式 | 可复用迭代器协议、for-in 消费迭代器、惰性 yield/生成器、推导式 | 原状仅 range/数组下标式；进行中 | iterator-dev / task-11 | 尚未交付；与 sugar 的 for-in 重叠，以生成器/协议为独立验收 |
+| 迭代器/生成器/推导式 | 可复用迭代器协议、for-in 消费迭代器、惰性 yield/生成器、推导式 | 切片已提交待合并：`team/iterators`（合并当前 main）的结构协议 + `for x in expr`（数组/`str`/struct 迭代器/`iter()`）+ `std.iter`，见 `ITERATORS.zh-CN.md` | iterator-dev / task-11 | 无 `yield` 协程、推导式、`with`、泛型适配器；`for x in expr` 用节点 kind 56（46-50 归 patterns/lambda，52-55 归 sugar）；sugar 不再重复数组/`str` for-in |
 | FFI 安全边界 | 能力化/显式 unsafe 边界、类型/ABI 校验、C 依赖最小化 | 部分/未分配 | 无专用 task | `extern c` 仍较裸；无 capability 模型、结构体/字符串函数边界限制；需补审计与实现 |
 | 异常/错误模型与诊断 | 通用错误模型、来源/链、错误信息位置/恢复 | 部分（各域枚举+Result 方向） | type-dev 部分 | 统一 Result/Option 后仍缺错误来源/链；stdlib 仍大量 bool/空串失败 |
 | 标准库成熟度 | 泛型集合、IO/Reader/Writer、格式化、网络/DNS/TLS、时间、路径、解析/序列化、并发 | 部分：只完成字节/编码/同步等切片 | task-7 completed 后无全面 owner | 泛型容器依赖 generics；IO/JSON/HTTP/TLS/时区/日志/测试框架/随机/哈希/压缩等大量缺口（见 STD_AUDIT） |

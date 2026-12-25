@@ -276,8 +276,8 @@ def d_pattern(src: str, nd: Array[int, 1310720], p: int, depth: int) -> None {
     emit_nl()
 }
 
-# The type-parameter list of a generic def/struct/enum (kind-56 nodes chained
-# through word 7; each one owns a chain of kind-57 bound nodes).  `vela parse`
+# The type-parameter list of a generic def/struct/enum (kind-57 nodes chained
+# through word 7; each one owns a chain of kind-58 bound nodes).  `vela parse`
 # is a syntax dump and generic declarations are syntax; the generic pass is not
 # run in parse mode, so these nodes are still in the tree the dumper walks.
 def d_tparams(nd: Array[int, 1310720], p: int, depth: int) -> None {
@@ -320,7 +320,7 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 1048576],
         d_node(src, nd, ty, flt, nd[n * 10 + 1], depth + 1)
         return
     }
-    if k == 56 {
+    if k == 57 {
         d_indent(depth)
         emit_str("tparam name=")
         d_name(nd, n)
@@ -329,21 +329,21 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 1048576],
         emit_nl()
         return
     }
-    if k == 57 {
+    if k == 58 {
         d_indent(depth)
         emit_str("bound trait=")
         emit_str(interned(nd[n * 10 + 1]))
         emit_nl()
         return
     }
-    if k == 58 {
+    if k == 59 {
         d_indent(depth)
         emit_str("targ type=")
         d_type(ty, nd[n * 10 + 1])
         emit_nl()
         return
     }
-    if k == 59 {
+    if k == 60 {
         d_indent(depth)
         emit_str("trait name=")
         d_name(nd, n)
@@ -355,7 +355,7 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 1048576],
         }
         return
     }
-    if k == 60 {
+    if k == 61 {
         d_indent(depth)
         emit_str("impl trait=")
         emit_str(interned(nd[n * 10 + 1]))
@@ -383,7 +383,7 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 1048576],
         emit_nl()
         mut dth: int = nd[n * 10 + 9]
         if dth > 0 {
-            if nd_kind(nd, dth) == 56 {
+            if nd_kind(nd, dth) == 57 {
                 d_tparams(nd, dth, depth + 1)
             }
         }
@@ -420,7 +420,7 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 1048576],
         emit_nl()
         mut sth: int = nd[n * 10 + 4]
         if sth > 0 {
-            if nd_kind(nd, sth) == 56 {
+            if nd_kind(nd, sth) == 57 {
                 d_tparams(nd, sth, depth + 1)
             }
         }
@@ -458,7 +458,7 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 1048576],
         emit_nl()
         mut eth: int = nd[n * 10 + 4]
         if eth > 0 {
-            if nd_kind(nd, eth) == 56 {
+            if nd_kind(nd, eth) == 57 {
                 d_tparams(nd, eth, depth + 1)
             }
         }
@@ -665,6 +665,15 @@ def d_node(src: str, nd: Array[int, 1310720], ty: Array[int, 1048576],
             d_node(src, nd, ty, flt, st, depth + 1)
         }
         d_body(src, nd, ty, flt, nd[n * 10 + 8], depth + 1)
+        return
+    }
+        if k == 56 {
+            d_indent(depth)
+            emit_str("forin var=")
+        d_name(nd, n)
+        emit_nl()
+        d_node(src, nd, ty, flt, nd[n * 10 + 2], depth + 1)
+        d_body(src, nd, ty, flt, nd[n * 10 + 3], depth + 1)
         return
     }
     if k == 13 {

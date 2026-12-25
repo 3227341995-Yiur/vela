@@ -1,0 +1,26 @@
+# Refuse-case.  An iterator's `next` must return a two-variant step enum: one
+# payload-free variant (the done value) and one single-payload variant (the next
+# value).  Two payload variants are not a step enum, so `for x in ...` refuses
+# the type instead of guessing which variant means "done".
+enum BadStep {
+    BadA(v: int)
+    BadB(v: int)
+}
+
+struct Bad {
+    n: int
+
+    def next(mut self: Bad) -> BadStep {
+        if self.n <= 0 {
+            return BadA(0)
+        }
+        self.n = self.n - 1
+        return BadB(self.n)
+    }
+}
+
+def main() -> None {
+    for x in Bad(2) {
+        print(x)
+    }
+}

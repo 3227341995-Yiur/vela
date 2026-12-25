@@ -370,13 +370,15 @@ resolver 只沿函数体链（以及 marker 的 block）走语句，所以克隆
   - 合并 main 4b02f09（team/perf 给 LLVM 模块加 `default<O2>`）后，同一
     `build/compiler.vel` 的 fixpoint IR 是 **38,134,125 字节**（O2 把编译器
     自身 IR 从 80.26 MB 降到 38.13 MB）；再合并 main 5fa1d06（sugar kinds
-    52–54 + ownership 遍历补丁）后是 **39,507,764 字节**，约为 64 MiB 的
-    58.9%。因此 128 MiB 不再必要：本分支把 `VSHIM_BUF_MAX` 恢复为 main 的
-    64 MiB，并用 64 MiB 重新构建验证（`RESULT: ok`，fixpoint 39,507,764 字节
-    相同）。上限仍是拒绝线，`VSHIM_ERR_TOO_LONG` 依然在 64 MiB 处拒绝。
+    52–54 + ownership 遍历补丁）后是 **39,507,764 字节**；再合并 f3466f7
+    （team/iterators：for-in kind 56、typed iterator protocol）后是
+    **40,349,924 字节**，约为 64 MiB 的 60.1%。因此 128 MiB 不再必要：本分支
+    把 `VSHIM_BUF_MAX` 恢复为 main 的 64 MiB，并用 64 MiB 重新构建验证
+    （`RESULT: ok`，fixpoint 40,349,924 字节相同）。上限仍是拒绝线，
+    `VSHIM_ERR_TOO_LONG` 依然在 64 MiB 处拒绝。
 - `compiler/bootstrap/vela.c` 用 `build/old-emitter.exe emit-c build/compiler.vel`
-  重新生成（1,882,629 字节 C）；`tools/build.ps1` 重新走 C seed → stage2 →
-  IR 不动点：**39,507,764 字节逐字节相同**，耗时约 237 秒，RESULT: ok。
+  重新生成（1,932,946 字节 C）；`tools/build.ps1` 重新走 C seed → stage2 →
+  IR 不动点：**40,349,924 字节逐字节相同**，耗时约 237 秒，RESULT: ok。
 
 ### 2.10 与 main（patterns/lambdas/types/perf/ownership/selfhost/sugar）合并
 
@@ -387,11 +389,14 @@ resolver 只沿函数体链（以及 marker 的 block）走语句，所以克隆
   stdout/stderr/float 输出下沉；main 日志 374/374）→ 7bf1d0f（team/sugar：
   链式比较与条件表达式，AST kinds 52–54）→ aaa2f1a（sugar/runtime 合并；
   main 日志 382/382）→ **5fa1d06**（ownership 遍历补丁：遍历 kind 51/52/53/54
-  的操作数，新增 3 个 own_* refuse 测试；main 尚未重跑全量）。
+  的操作数，新增 3 个 own_* refuse 测试）→ **f3466f7**（team/iterators：for-in
+  kind 56、typed iterator protocol、iter stdlib 与测试）。
 - main 的 AST 新节点：46 unpack、47 wildcard、48 lambda、49 pattern、50
-  or-pattern；本分支的泛型节点从 47–51 改为 **56 tparam / 57 bound / 58 targ /
-  59 trait / 60 impl**（`state.vel` 的 `NK_*` 常量；`generics.vel`、parser、
-  loader、docs 全部引用常量）。泛型 flags 仍是 64（generic 声明）和 128
+  or-pattern、51 try、52 ifexpr、53 cmpchain、54 cmplink、56 forin；
+  **f3466f7 的 iterator 用 kind 56 表示 for-in**，因此泛型节点最终改为
+  **57 tparam / 58 bound / 59 targ / 60 trait / 61 impl**（`state.vel` 的
+  `NK_*` 常量；`generics.vel`、parser、loader、dump、docs 全部引用常量）。
+  泛型 flags 仍是 64（generic 声明）和 128
   （trait 方法签名）；main 在 kind 48 lambda 的 word 6 高位移位存签名类型，
   这两个 flag 只出现在 def/struct/enum 节点上，不冲突。
 - main 的 patterns（嵌套 pattern、or-pattern、guard、exhaustiveness）与 lambda
@@ -429,7 +434,7 @@ resolver 只沿函数体链（以及 marker 的 block）走语句，所以克隆
   全部改成 1048576；没有新增的 `ty[... * 4]` 直接下标）。
   `runtime/vela_llvm_shim.h` 最终取 main 的 64 MiB 版本（见 2.9），
   `VSHIM_MAX_PARAMS=20` 保持不变。
-- `dump.vel` 补齐泛型节点：kind 56 tparam、57 bound、58 targ、59 trait、60 impl
+- `dump.vel` 补齐泛型节点：kind 57 tparam、58 bound、59 targ、60 trait、61 impl
   都有专用分支；泛型 def/struct/enum 头会打印 `tparam name=... bounds=...`
   链，带显式类型实参的 call 会打印 `targs` 段（`targ type=...` 复用
   `d_type`，支持嵌套应用）。`vela parse` 在 `generics/functions.vel`、
@@ -442,10 +447,22 @@ resolver 只沿函数体链（以及 marker 的 block）走语句，所以克隆
   `gen_mono_expr` 遍历它们的操作数/条件/分支；新测试 `generics_sugar` 覆盖
   泛型体内的链式比较、条件表达式和作为 if 条件的链式比较（in/out、2/b、
   5/200、1/0，解释器与 LLVM 一致）。main 的 `sugar_syntax` dump digest 照旧
-  通过（新增的 56–60 dump 分支只在泛型节点出现时输出）。
+通过（新增的 57–61 dump 分支只在泛型节点出现时输出）。
 - 5fa1d06 的 ownership 遍历补丁（kind 51 try、52 ifexpr、53 cmpchain、54
   cmplink 的操作数 moved-use 检查；3 个 own_* refuse 测试）原样保留并随全量
   测试通过。
+- f3466f7 的 team/iterators：for-in 新语句 kind 56（`a=变量名 b=iterable 表达式
+  c=body 首语句 d=语句数`）、typed iterator protocol（`next()`/`iter()`/Step
+  enum）、iter stdlib、文档与测试全部保留。与泛型的两处交点：
+  - **kind 冲突与重编号**：main 的 iterator 占用了 kind 56（for-in）；本分支的
+    泛型节点从 56–60 移到 **57 tparam / 58 bound / 59 targ / 60 trait / 61 impl**
+    （`state.vel` 的 NK_*、dump 的五个 arm 与三个 tparam 头检查、注释与文档
+    同步；for-in 的 kind 56 保持 main 的语义）。旧的 `if k == 56` tparam dump
+    arm 与 main 的 forin arm 不再重叠。
+  - 泛型体里的 for-in：`gen_clone_stmt` 克隆 kind 56 的变量名、可迭代表达式和
+    循环体；`gen_mono_stmt` 遍历 iterable/body；`gen_fix_returns_stmt` 沿 body
+    修 return 清理链。新测试 `generics_iterators`（泛型体内数组/str 的 for-in、
+    range-for）覆盖；解释器与 LLVM 一致。
 - 标准库、文档、golden、seed、digest 按合并后的树重锁。
 
 ## 3. 诊断
@@ -574,9 +591,9 @@ def main() -> None {
 
 ## 6. 测试与验证
 
-`tests/manifest.txt` 末尾的 `# --- generics ---` 段，共 25 个检查：
+`tests/manifest.txt` 末尾的 `# --- generics ---` 段，共 26 个检查：
 
-- 10 个 `run`（LLVM 原生 + 解释器双跑，输出必须一致）：
+- 11 个 `run`（LLVM 原生 + 解释器双跑，输出必须一致）：
   - `generics_functions` — 约束函数、嵌套泛型调用、多类型参数、函数类型参数、
     `defer` 在泛型体中的克隆；
   - `generics_structs` — `Box[T]`/`Pair[A, B]`、`mut self` setter、工厂函数、
@@ -608,6 +625,9 @@ def main() -> None {
   - `generics_sugar` — 泛型体内的 sugar：链式比较（kind 53 + kind-54 link 链）、
     条件表达式（kind 52）以及作为 if 条件的链式比较；验证生成克隆对 link 链的
     深复制与实例化后的条件求值；解释器与 LLVM 一致（in/out、2/b、5/200、1/0）。
+  - `generics_iterators` — 泛型体内的 for-in（kind 56）与旧 range-for（kind 12）：
+    数组/str 的可迭代表达式、循环体与 return 清理链都随实例克隆；解释器与 LLVM
+    一致（7、3、4、10）。
 - 15 个 `refuse`（`check` 必须拒绝且诊断逐字匹配 golden）：
   `unsatisfied_bound`、`unknown_trait`、`trait_method_not_in_bound`、
   `trait_method_unconstrained`、`impl_missing_method`、`impl_extra_method`、
@@ -620,8 +640,8 @@ def main() -> None {
 
 ```
 tools\build.ps1 -Quiet                      # C seed → stage2 → IR fixpoint
-tests\run.ps1 -Filter generics -Quiet       # 25 passed, 0 failed
-tests\run.ps1 -Quiet                        # 410 passed, 0 failed (of 410 checks, 769 captures)
+tests\run.ps1 -Filter generics -Quiet       # 26 passed, 0 failed
+tests\run.ps1 -Quiet                        # 419 passed, 0 failed (of 419 checks, 790 captures)
 tests\run.ps1 -Filter lambda -Quiet         # 8 passed, 0 failed（main 特性保留）
 tests\run.ps1 -Filter pattern -Quiet        # 14 passed, 0 failed（main 特性保留）
 ```
@@ -630,8 +650,9 @@ tests\run.ps1 -Filter pattern -Quiet        # 14 passed, 0 failed（main 特性�
 compiler 源文件变化较大；这是对源文件的正常重锁，不是放松）。完整构建的
 IR 不动点结果见第 2.9 节；全量运行中 `selfhost_fixpoint` 也通过（generation 2
 逐字节复现 IR）。main aaa2f1a（含 sugar/runtime 合并）的日志是 382/382；
-5fa1d06 的 ownership 补丁新增 3 个 own_* 测试（main 尚未重跑全量，应为 385）；
-本分支再加 25 个 generics 检查后共 410/410（769 captures）。
+5fa1d06 的 ownership 补丁新增 3 个 own_* 测试（应为 385）；f3466f7 的 iterator
+合并再加 8 个测试（按 manifest；main 未重跑全量，应为 393）。本分支实测全量
+419/419（790 captures）：393 个 main 测试 + 26 个 generics 检查全部通过。
 
 ## 7. 明确的缺口（不在本次切片内）
 
@@ -663,7 +684,7 @@ IR 不动点结果见第 2.9 节；全量运行中 `selfhost_fixpoint` 也通过
 12. **资源上限**：类型池 131072 条记录（1048576 words）；模板 4096、impl
     方法 4096、实例 4096、trait 1024（`state.vel`）。编译器 node/token 池
     未因本次变化而突破（自举源码不使用泛型；`gen_expand` 快路径返回）。
-13. **`parse` dump 的可读性**：已关闭。`dump.vel` 为 kind 56–60 加了专用分支，
+13. **`parse` dump 的可读性**：已关闭。`dump.vel` 为 kind 57–61 加了专用分支，
     泛型声明头打印 tparam 列表，显式类型实参的 call 打印 `targs`（见 2.10）。
     `vela parse` 对 `generics/functions.vel`、`constrained.vel`、
     `trait_visibility.vel` 不再输出 `unknown-node-*`。没有为泛型语法新增
@@ -679,7 +700,7 @@ trait 的模块可见性原列在此处，已在合并 main 时实现并测试�
 - `compiler/src/generics.vel`（新）：`gen_expand` 及全部模板收集、trait/impl
   处理、类型替换、AST 克隆、实例化、就地单态化、defer 修正、诊断。
 - `compiler/src/state.vel`：8-word 类型记录 helper、`MEM_GEN/...` 区域、
-  `NK_TPARAM/BOUND/TARG/TRAIT/IMPL` 常量（值 56–60，避开 main 的 46–50）。
+`NK_TPARAM/BOUND/TARG/TRAIT/IMPL` 常量（值 57–61，避开 main 的 46–54 与 56 for-in）。
 - `compiler/src/parser.vel`：类型应用、`[T: A + B]` 类型参数、trait/impl
   （上下文关键字）、`f[T](...)` 调用、trait 方法签名、`parse_trait_ref`
   （简单/限定 trait 名）、`impl_head_ahead`（`impl alias.Trait for T` 的形状
@@ -690,7 +711,7 @@ trait 的模块可见性原列在此处，已在合并 main 时实现并测试�
   应用记录；trait 命名空间/可见性（`rename_trait_refs`、
   `resolve_qualified_traits`、trait 的 `note_decl`/`decl_kind_name`、from-import
   的 trait 改写）；五个执行/检查模式在 resolve 前调用 `gen_expand`。
-- `compiler/src/dump.vel`：类型转储适配 8-word 记录并打印应用；kind 56–60 的
+- `compiler/src/dump.vel`：类型转储适配 8-word 记录并打印应用；kind 57–61 的
   专用分支、泛型声明头的 tparam 列表、显式类型实参 call 的 `targs`。
 - `compiler/src/lexer.vel`：没有关键字变化（`trait`/`impl` 是上下文形式，
   仍是普通名字）。

@@ -76,6 +76,11 @@ run           path_basic                               tests/cases/core/path_bas
 run           python_floor_semantics                   tests/cases/core/python_floor_semantics.vel
 run           range_single_arg                         tests/cases/core/range_single_arg.vel
 run           range_step                               tests/cases/core/range_step.vel
+run           forin_array                              tests/cases/core/forin_array.vel
+run           forin_str                                tests/cases/core/forin_str.vel
+run           forin_iterator                           tests/cases/core/forin_iterator.vel
+run           forin_interleaved                        tests/cases/core/forin_interleaved.vel
+run           forin_stdlib_iter                        tests/cases/core/forin_stdlib_iter.vel
 run           recursion_fib                            tests/cases/core/recursion_fib.vel
 run           str_index_slice                          tests/cases/core/str_index_slice.vel
 run           str_order                                examples/str_order.vel
@@ -194,6 +199,9 @@ refuse        float_to_int_variable                    tests/cases/core/check_ca
 refuse        fn_call_not_a_function                   tests/cases/core/check_cases/fn_call_not_a_function.vel
 refuse        fn_call_of_a_call                        tests/cases/core/check_cases/fn_call_of_a_call.vel
 refuse        fn_call_wrong_arity                      tests/cases/core/check_cases/fn_call_wrong_arity.vel
+refuse        forin_bad_step                           tests/cases/core/forin_bad_step.vel
+refuse        forin_missing_next                       tests/cases/core/forin_missing_next.vel
+refuse        forin_not_iterable                       tests/cases/core/forin_not_iterable.vel
 refuse        from_missing_module                      tests/cases/core/check_cases/from_import_not_yet.vel
 refuse        fstring_float_refused                    tests/cases/core/check_cases/fstring_float_refused.vel
 refuse        immutable_array_element                  tests/cases/core/check_cases/immutable_array_element.vel
@@ -446,3 +454,4 @@ refuse        generics_refuse_private_trait_use       tests/cases/generics/priva
 run           generics_patterns_lambda               tests/cases/generics/patterns_lambda.vel
 run           generics_option_result                 tests/cases/generics/option_result.vel
 run           generics_sugar                         tests/cases/generics/sugar.vel
+run           generics_iterators                     tests/cases/generics/iterators.vel
