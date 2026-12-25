@@ -126,7 +126,15 @@ def HEAP0() -> int { return 262144 }            # the heap starts at this cell
 def CELL_HEAP_MAX() -> int { return 786432 }
 
 def MEM_CELLS() -> int { return 0 }
-def MEM_NT() -> int { return 1600000 }         # node table, stride 8
+def MEM_NT() -> int { return 1600000 }         # node table, stride 8 (first bank)
+# Node capacity is split over two banks exactly as team/pkg 4e903ff: the first
+# 131072 records stay at MEM_NT, the rest live in the free gap
+# [1432000, 1600000) above the module/public tables (which end at 1358192 here).
+# Only nt_get/nt_put address the table. 139264 nodes leave headroom over the
+# merged compiler's ~133.3k nodes without moving any other table.
+def NODE_FIRST() -> int { return 131072 }
+def NODE_MAX() -> int { return 139264 }
+def MEM_NT2() -> int { return 1432000 }
 def MEM_FT() -> int { return 3670016 }
 def MEM_STB() -> int { return 3702784 }
 def MEM_SFLD() -> int { return 3708928 }
@@ -169,11 +177,11 @@ def sc_owner(mem: Array[int, 3741696], i: int) -> int {
     return mem[MEM_SOWN() + i]
 }
 
-def lam_sigty(nd: Array[int, 1966080], e: int) -> int {
+def lam_sigty(nd: Array[int, 1392640], e: int) -> int {
     return nd[e * 10 + 6] >> 6
 }
 
-def lam_is_expr(nd: Array[int, 1966080], e: int) -> bool {
+def lam_is_expr(nd: Array[int, 1392640], e: int) -> bool {
     return (nd[e * 10 + 6] & 1) == 1
 }
 
@@ -850,11 +858,18 @@ def tag_of(mem: Array[int, 3741696], c: int) -> int {
 }
 
 def nt_get(mem: Array[int, 3741696], n: int, k: int) -> int {
-    return mem[MEM_NT() + n * 8 + k]
+    if n < NODE_FIRST() {
+        return mem[MEM_NT() + n * 8 + k]
+    }
+    return mem[MEM_NT2() + (n - NODE_FIRST()) * 8 + k]
 }
 
 def nt_put(mut mem: Array[int, 3741696], n: int, k: int, v: int) -> None {
-    mem[MEM_NT() + n * 8 + k] = v
+    if n < NODE_FIRST() {
+        mem[MEM_NT() + n * 8 + k] = v
+    } else {
+        mem[MEM_NT2() + (n - NODE_FIRST()) * 8 + k] = v
+    }
 }
 
 def ft_get(mem: Array[int, 3741696], f: int, k: int) -> int {
@@ -919,19 +934,19 @@ def vfl_put(mut mem: Array[int, 3741696], i: int, v: int) -> None {
 # e, f.  Word 4 (`d`) is dead in the parser and is the for-loop's step for a
 # `for` node, so nothing here reads it.
 
-def nd_kind(nd: Array[int, 1966080], n: int) -> int {
+def nd_kind(nd: Array[int, 1392640], n: int) -> int {
     return nd[n * 10 + 0]
 }
 
-def nd_w(nd: Array[int, 1966080], n: int, k: int) -> int {
+def nd_w(nd: Array[int, 1392640], n: int, k: int) -> int {
     return nd[n * 10 + k]
 }
 
-def nd_line(nd: Array[int, 1966080], n: int) -> int {
+def nd_line(nd: Array[int, 1392640], n: int) -> int {
     return nd[n * 10 + 5]
 }
 
-def nd_nx(nd: Array[int, 1966080], n: int) -> int {
+def nd_nx(nd: Array[int, 1392640], n: int) -> int {
     return nd[n * 10 + 7]
 }
 

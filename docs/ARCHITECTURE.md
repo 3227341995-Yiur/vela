@@ -74,7 +74,7 @@ gap list: [MEMORY_MODEL.zh-CN.md](MEMORY_MODEL.zh-CN.md).
 `compiler/bootstrap/vela-seed.exe.gz` is a native compiler binary seed: a Vela
 compiler executable produced by this repository's own LLVM backend from the Vela
 compiler sources (no C code generator and no generated C compiler are involved in
-producing or using it). It is checked in gzip-compressed (2,264,065 bytes) and
+producing or using it). It is checked in gzip-compressed (2,357,629 bytes) and
 only starts a fresh checkout; `build/vela.exe` is regenerated from source in
 every build.
 

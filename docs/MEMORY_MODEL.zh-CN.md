@@ -194,3 +194,28 @@ unsafe def touch(p: *mut int) -> None {
 
 实现位置：`compiler/src/{parser,resolver,checker,state,interpreter,llvm_backend}.vel`、
 `runtime/vela_llvm_runtime.c`、`library/std/src/mem/mod.vel`、`tests/manifest.txt`。
+
+## 9. 合并 main a8005f8 与自举/容量记录
+
+- **unsafe 语义以 main task-13 为准**：`unsafe def`、`unsafe extern c def`、
+  `unsafe { ... }`、`FLAG_UNSAFE=256`、`VM.unsd` 深度、`ck_unsafe_call` 的调用点
+  门槛与函数值拒绝全部来自 main；本分支只删掉合并前的临时 `vm.ckunsafe` 草案，
+  把指针原语的 gate 接到 `vm.unsd`，并把自己的 `std.mem` 包装改成
+  `unsafe extern c def` + 安全 `pub def` 内的 `unsafe { ... }` 调用。
+- **编号避让**：main 的 task-18 占用 `K_GROUP=22` 与 B id 52–56（
+  `B_CANCEL..B_GROUP_WAIT`），所以 `K_PTR=23`，`B_PTR_*` 改为 57–66。
+- **AST 容量（与 team/pkg 4e903ff 对齐）**：合并后的链接源码超过 main 种子的
+  131072 节点上限（seed 在 `build/compiler.vel` 第 33376 行报 `too many syntax
+  nodes`）。最终采用 team/pkg 同一套 **139264 nodes 双 bank 布局**：
+  `NODE_FIRST()=131072`、`NODE_MAX()=139264`、`MEM_NT2()=1432000`，只有
+  `nt_get/nt_put` 分 bank；所有节点数组 `Array[int, 1392640]`，LLVM 每节点缓存
+  `Array[int, 140288]`，`LL_NODES()=NODE_MAX()`，parser 的 `new_node` 上限为
+  `NODE_MAX()`。第一 bank 仍是 [1,600,000, 2,648,576)，第二 bank 是
+  [1,432,000, 1,497,536)；本分支没有 package context，其上方的小表结束于
+  1,358,192，所以 1,432,000 起仍是空闲区，不需要移动其它表（`mem` 大小不变）；
+  类型注记池的 131072 条上限不变。合并源码实测约 133.3k 节点，在 139264 内。
+- **自举**：合并源码超出 main 种子时，先用临时 worktree 里的 main a8005f8 +
+  容量上调（过渡期 196608 单 bank）构建过渡种子；用过渡种子构建本树得到
+  fixpoint 45,723,477 字节；随后切换到上面的 team/pkg 139264 双 bank 布局，
+  再用该种子重建（seed → stage2）——**LLVM IR fixpoint 45,755,594 字节一致**，
+  `-RegenerateSeed` 生成最终种子 **2,357,629 字节**。
