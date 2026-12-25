@@ -10,10 +10,10 @@ and session logs; it distinguishes measured facts from targets.
 | Target | Meaning | Current status |
 |---|---|---|
 | Python-like ease | Simple, readable, familiar convenience: `async/await`, string interpolation/concatenation, `print`, `for`, imports, destructuring, minimal ceremony; new features do not expose compiler internals. | A design requirement, not a benchmark. Keep the convenient surface; rework implementation. |
-| Runtime faster than C++ | On declared workloads, machine and optimisation level, Vela native code beats equivalent C++. Report ties/losses and variance. | **Not measured in this tree.** No claim is made. |
-| Safety at least comparable to Rust | Safe Vela has no memory unsafety or silent UB: checked indexing/overflow/conversion, no null/raw addresses in safe code, no use-after-free, audited FFI. | **Target, not certified.** Prototype escape cases must be redesigned under the type system. |
+| Runtime faster than C++ | On declared workloads, machine and optimisation level, Vela native code beats equivalent C++. Report ties/losses and variance. | **Measured 2026-12-25 (`c373a46`), no superiority claim.** With LLVM `default<O2>` enabled, Vela is ~2.08× faster than its `691819c` self on matmul but still ~15% slower than MSVC `/O2` C++ serial; sieve is at parity with unchecked C++. Raw data and limits: [baseline](PERFORMANCE_SAFETY_BASELINE.md). |
+| Safety at least comparable to Rust | Safe Vela has no memory unsafety or silent UB: checked indexing/overflow/conversion, no null/raw addresses in safe code, no use-after-free, audited FFI. | **Target, not certified.** Bounds/overflow/narrowing tests pass, but ownership/move is not in this tree and `mem`/`extern c` remain escape hatches; measured limits: [baseline](PERFORMANCE_SAFETY_BASELINE.md). |
 | High concurrency, low latency, low footprint | Many async tasks/connections over few OS threads; low p50/p99 tail latency, small per-task and idle memory. | **Target, not measured.** Current thread-per-task prototype is not the design. |
-| Compile speed 100× faster than Rust | On matched source, toolchain and workload, Vela compilation wall time is 100× lower than rustc. | **Aspirational target; no matched baseline yet.** Report the real ratio if smaller. |
+| Compile speed 100× faster than Rust | On matched source, toolchain and workload, Vela compilation wall time is 100× lower than rustc. | **Aspirational target; no matched baseline yet.** Small-program build times are recorded in the 2026-12-25 baseline; whole-compiler `default<O2>` IR emission costs 19–20 s per generation there. Report the real ratio if smaller. |
 
 The 100× target is not a slogan. Only reproducible measurement under the protocol
 below counts.

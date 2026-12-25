@@ -1,0 +1,50 @@
+# Boundary-valid checked operations must keep succeeding, on the interpreter and
+# on optimized native code: indices 0 and len-1, arithmetic that lands exactly
+# on INT64_MAX/INT64_MIN without crossing, the widest valid signed product, and
+# checked shifts at the 0..63 boundary.
+def sum_edges(xs: Array[int, 8]) -> int {
+    mut i: int = 0
+    mut total: int = 0
+    while i < 8 {
+        total += xs[i] + xs[7 - i]
+        i += 1
+    }
+    return total
+}
+
+def main() -> None {
+    mut xs: Array[int, 8] = [10, 20, 30, 40, 50, 60, 70, 80]
+    print(sum_edges(xs))
+    mut loop_sum: int = 0
+    for i in range(0, 8) {
+        loop_sum += xs[i]
+    }
+    print(loop_sum)
+
+    mut hi: int = 9223372036854775807
+    mut one: int = 1
+    mut zero: int = 0
+    mut lo: int = -9223372036854775807 - 1
+    print(hi - one)
+    print(hi - one + one)
+    print(lo + one)
+    print(hi + zero)
+    print(lo - zero)
+    print(hi - hi)
+    print(lo // one)
+    print(abs(lo + one))
+
+    mut p: int = 3037000499
+    mut q: int = 0 - 3037000499
+    print(p * p)
+    print(p * q)
+    print(q * q)
+
+    mut sh: int = 63
+    print(one << sh)
+    print(lo >> sh)
+    print(p >> sh)
+
+    mut u: int = 7
+    print(xs[u], xs[8 - 1])
+}

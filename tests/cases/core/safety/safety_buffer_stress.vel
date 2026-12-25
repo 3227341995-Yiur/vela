@@ -1,0 +1,40 @@
+# Native stress for bytes.Buffer bounds and growth: 4096 pushes cross many
+# capacity doublings while probing both ends and the two invalid neighbours on
+# every iteration.  Invalid operations return False/-1 instead of touching
+# memory; finish and the second release keep the binding consistent.
+import std.bytes as bytes
+
+def main() -> None {
+    mut b: bytes.Buffer = bytes.buffer(0)
+    mut i: int = 0
+    mut sum: int = 0
+    while i < 4096 {
+        v: int = (i * 13 + 7) % 256
+        if not b.push(v) {
+            panic("push failed")
+        }
+        if b.byte_at(b.length()) != 0 - 1 {
+            panic("read past end did not report -1")
+        }
+        if b.byte_at(0 - 1) != 0 - 1 {
+            panic("negative index did not report -1")
+        }
+        if b.byte_at(b.length() - 1) != v {
+            panic("last byte mismatch")
+        }
+        sum += v
+        i += 1
+    }
+    print(b.length(), b.capacity(), sum)
+    t1: bool = b.truncate(2048)
+    print(t1, b.length(), b.byte_at(2047), b.byte_at(2048))
+    print(b.set_byte(2048, 84), b.set_byte(b.length(), 1), b.set_byte(0 - 1, 1))
+    print(b.push(256), b.push(0 - 1), b.length())
+    a1: bool = b.append_text("tail")
+    print(a1, b.length(), b.set_byte(2048, 84), b.byte_at(2048), len(b.text()))
+    t: str = b.finish()
+    print(len(t), bytes_at(t, 0), bytes_at(t, 2047), bytes_at(t, 2048))
+    r1: bool = b.release()
+    r2: bool = b.release()
+    print(r1, r2, b.length(), b.capacity(), b.is_empty())
+}

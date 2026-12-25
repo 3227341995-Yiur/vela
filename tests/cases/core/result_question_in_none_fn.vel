@@ -1,0 +1,11 @@
+# Refuse-case.  Claim: `?` is only allowed in a function whose result is
+# Option[T] or Result[T, E]; `main` returns None.
+
+def g() -> Result[int, str] {
+    return Result.Ok(1)
+}
+
+def main() -> None {
+    v: int = g()?
+    print(v)
+}

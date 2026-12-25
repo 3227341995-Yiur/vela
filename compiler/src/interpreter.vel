@@ -627,6 +627,10 @@ def fill_literal(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.dst = tmp
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, a)
         vm.dst = keep
+        if vm.unwind != 0 {
+            vm.sp = mark
+            return
+        }
         elem_store(mem, fmem, ipool, fpool, bpool, path, vm, ac, i, tmp)
         i += 1
         a = nd_nx(nd, a)
@@ -966,6 +970,57 @@ def eval_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
               src: str, path: str, mut vm: VM, e: int) -> None {
     vm.line = nd[e * 10 + 5]
     k: int = nd_kind(nd, e)
+    # A `?` that early-returned set `unwind`: nothing in this function may
+    # evaluate another operand or have a side effect until the call boundary.
+    if vm.unwind != 0 {
+        return
+    }
+    if k == 51 {
+        # `expr?`: evaluate the operand once; on the failure variant build the
+        # enclosing function's result enum (from the return variant the checker
+        # filed in NT_ROW) and flag the early return.  On the success variant
+        # copy the payload into this expression's destination.
+        markQ: int = vm.sp
+        tmpQ: int = cell_alloc(vm)
+        keepQ: int = vm.dst
+        vm.dst = tmpQ
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[e * 10 + 1])
+        vm.dst = keepQ
+        if vm.unwind != 0 {
+            vm.sp = markQ
+            return
+        }
+        if mem[tmpQ * 4 + 0] != K_ST() {
+            trap(path, vm.line, "`?` needs an Option or Result value")
+        }
+        baseQ: int = mem[tmpQ * 4 + 1]
+        tagQ: int = mem[baseQ * 4 + 1]
+        badvi: int = nt_get(mem, e, NT_VAL())
+        if tagQ == badvi + 1 {
+            retvi: int = nt_get(mem, e, NT_ROW())
+            baseR: int = set_variant(mem, fmem, path, vm, retvi, vm.rdst)
+            # The failure payloads of the operand's instantiation and the
+            # function's result instantiation are the same type (the checker
+            # required it), so the payload fields copy one for one.
+            nfQ: int = vrb_get(mem, retvi, VRB_NFIELD())
+            mut jQ: int = 0
+            while jQ < nfQ {
+                copy_value(mem, fmem, path, vm, baseR + 1 + jQ, baseQ + 1 + jQ)
+                jQ += 1
+            }
+            vm.unwind = 1
+            vm.sp = markQ
+            return
+        }
+        okvi: int = nt_get(mem, e, NT_LIT())
+        if vrb_get(mem, okvi, VRB_NFIELD()) != 1 {
+            trap(path, vm.line, "`?` on a variant without a payload")
+        }
+        copy_value(mem, fmem, path, vm, keepQ, baseQ + 1)
+        vm.sp = markQ
+        return
+    }
     if k == 44 {
         # `await h`: join the thread and answer its result.  The interpreter has no
         # threads, so it refuses by name rather than pretending the work happened; the
@@ -1016,9 +1071,15 @@ def eval_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.dst = lc
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                   nd[e * 10 + 2])
+        if vm.unwind != 0 {
+            return
+        }
         vm.dst = rc
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                   nd[e * 10 + 3])
+        if vm.unwind != 0 {
+            return
+        }
         vm.dst = keep
         combine(mem, fmem, path, vm, nd[e * 10 + 1], lc, rc, keep)
         vm.sp = mark
@@ -1031,6 +1092,9 @@ def eval_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.dst = oc
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                   nd[e * 10 + 2])
+        if vm.unwind != 0 {
+            return
+        }
         vm.dst = keep2
         op: int = nd[e * 10 + 1]
         t: int = mem[oc * 4 + 0]
@@ -1091,6 +1155,9 @@ def eval_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.dst = lc2
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                   nd[e * 10 + 2])
+        if vm.unwind != 0 {
+            return
+        }
         vm.dst = keep3
         b: bool = as_bool(path, vm, mem, lc2)
         op2: int = nd[e * 10 + 1]
@@ -1123,9 +1190,15 @@ def eval_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.dst = lc3
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                   nd[e * 10 + 2])
+        if vm.unwind != 0 {
+            return
+        }
         vm.dst = rc3
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                   nd[e * 10 + 3])
+        if vm.unwind != 0 {
+            return
+        }
         vm.dst = keep4
         cmp_op_ok(path, vm, mem, lc3, nd[e * 10 + 1])
         sign: int = cmp_sign(path, vm, mem, fmem, lc3, rc3)
@@ -1194,9 +1267,15 @@ def eval_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.dst = ac
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                   nd[e * 10 + 1])
+        if vm.unwind != 0 {
+            return
+        }
         vm.dst = ic
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                   nd[e * 10 + 2])
+        if vm.unwind != 0 {
+            return
+        }
         vm.dst = keepA
         if mem[ic * 4 + 0] != K_INT() {
             trap(path, vm.line, "an index must be an int")
@@ -1230,6 +1309,9 @@ def eval_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.dst = rc
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                   nd[e * 10 + 1])
+        if vm.unwind != 0 {
+            return
+        }
         vm.dst = keepG
         copy_value(mem, fmem, path, vm, keepG,
                    field_cell(mem, path, vm, rc, nd[e * 10 + 2]))
@@ -1249,6 +1331,9 @@ def eval_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.dst = bc
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                   nd[e * 10 + 1])
+        if vm.unwind != 0 {
+            return
+        }
         vm.dst = keepS
         if mem[bc * 4 + 0] != K_STR() {
             trap(path, vm.line, "only a str can be sliced")
@@ -1261,6 +1346,9 @@ def eval_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
             vm.dst = lc
             eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                       nd[e * 10 + 2])
+            if vm.unwind != 0 {
+                return
+            }
             vm.dst = keepS
             if mem[lc * 4 + 0] != K_INT() {
                 trap(path, vm.line, "a slice bound must be an int")
@@ -1272,6 +1360,9 @@ def eval_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
             vm.dst = hc
             eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                       nd[e * 10 + 3])
+            if vm.unwind != 0 {
+                return
+            }
             vm.dst = keepS
             if mem[hc * 4 + 0] != K_INT() {
                 trap(path, vm.line, "a slice bound must be an int")
@@ -1707,6 +1798,10 @@ def exec_construct(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.dst = argbase + i
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, a)
         vm.dst = keep
+        if vm.unwind != 0 {
+            vm.sp = mark
+            return
+        }
         a = nd_nx(nd, a)
         i += 1
     }
@@ -1793,6 +1888,10 @@ def exec_make_variant(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.dst = argbase + i
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, a)
         vm.dst = keep
+        if vm.unwind != 0 {
+            vm.sp = mark
+            return
+        }
         a = nd_nx(nd, a)
         i += 1
     }
@@ -1909,6 +2008,10 @@ def exec_match(nd: Array[int, 1310720], ty: Array[int, 262144],
     eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
               nd[s * 10 + 1])
     vm.dst = keep
+    if vm.unwind != 0 {
+        vm.sp = mark
+        return C_RET()
+    }
     if mem[subj * 4 + 0] != K_ST() {
         trap(path, vm.line, "the subject of a match must be an enum value")
     }
@@ -1931,6 +2034,10 @@ def exec_match(nd: Array[int, 1310720], ty: Array[int, 262144],
                 eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
                           path, vm, g)
                 vm.dst = keep2
+                if vm.unwind != 0 {
+                    vm.sp = mark
+                    return C_RET()
+                }
                 if mem[gc * 4 + 0] != K_BOOL() {
                     vm.sp = mark
                     trap(path, vm.line, "a match guard must be a bool")
@@ -1973,6 +2080,10 @@ def call_method(nd: Array[int, 1310720], ty: Array[int, 262144],
     eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
               nd[callee * 10 + 1])
     vm.dst = keep
+    if vm.unwind != 0 {
+        vm.sp = mark
+        return
+    }
     if mem[recv * 4 + 0] != K_ST() {
         trap(path, vm.line, "only a struct has methods")
     }
@@ -2003,6 +2114,10 @@ def call_method(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.dst = argbase + 1 + i
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, a)
         vm.dst = keep2
+        if vm.unwind != 0 {
+            vm.sp = mark
+            return
+        }
         a = nd_nx(nd, a)
         i += 1
     }
@@ -2027,6 +2142,10 @@ def call_builtin(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.dst = argbase + i
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, a)
         vm.dst = keep
+        if vm.unwind != 0 {
+            vm.sp = mark
+            return
+        }
         a = nd_nx(nd, a)
         i += 1
     }
@@ -2119,6 +2238,11 @@ def call_user(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.dst = argbase + i
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, a)
         vm.dst = keep0
+        if vm.unwind != 0 {
+            vm.sp = argbase
+            vm.dst = saved_dst
+            return
+        }
         a = nd_nx(nd, a)
         i += 1
     }
@@ -2144,6 +2268,10 @@ def enter_call(nd: Array[int, 1310720], ty: Array[int, 262144],
         selflimit("the interpreter ran out of stack cells")
     }
     saved_dst: int = vm.dst
+    saved_rdst: int = vm.rdst
+    saved_unwind: int = vm.unwind
+    vm.rdst = dst
+    vm.unwind = 0
     saved_fp: int = vm.fp
     saved_hmark: int = vm.hmark
     saved_ipm: int = vm.ipm
@@ -2249,6 +2377,8 @@ def enter_call(nd: Array[int, 1310720], ty: Array[int, 262144],
     vm.fpm = saved_fpm
     vm.bpm = saved_bpm
     vm.dst = saved_dst
+    vm.rdst = saved_rdst
+    vm.unwind = saved_unwind
 }
 
 # ------------------------------------------------------------- statements
@@ -2371,9 +2501,15 @@ def store_place(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.dst = ac
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                   nd[tgt * 10 + 1])
+        if vm.unwind != 0 {
+            return
+        }
         vm.dst = ic
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                   nd[tgt * 10 + 2])
+        if vm.unwind != 0 {
+            return
+        }
         vm.dst = keep
         if mem[ic * 4 + 0] != K_INT() {
             trap(path, vm.line, "an index must be an int")
@@ -2403,6 +2539,9 @@ def store_place(nd: Array[int, 1310720], ty: Array[int, 262144],
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                   nd[tgt * 10 + 1])
         vm.dst = keep
+        if vm.unwind != 0 {
+            return
+        }
         # ... and so is a field (`p.x = big` with `x: i32`), whose width is the
         # struct table's, not the value's
         narrow_check(mem, path, vm, dst_packed_of(nd, mem, vm, tgt), value)
@@ -2429,6 +2568,9 @@ def run_body(nd: Array[int, 1310720], ty: Array[int, 262144],
         c: int = exec_stmt(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
                            path, vm, s)
         vm.dst = keep
+        if vm.unwind != 0 {
+            return C_RET()
+        }
         if c != C_NEXT() {
             return c
         }
@@ -2450,14 +2592,23 @@ def exec_for(nd: Array[int, 1310720], ty: Array[int, 262144],
     vm.dst = lo
     eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
               nd[s * 10 + 2])
+    if vm.unwind != 0 {
+        return C_RET()
+    }
     vm.dst = hi
     eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
               nd[s * 10 + 3])
+    if vm.unwind != 0 {
+        return C_RET()
+    }
     stepnode: int = nd[s * 10 + 4]
     if stepnode > 0 {
         vm.dst = st
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                   stepnode)
+        if vm.unwind != 0 {
+            return C_RET()
+        }
     } else {
         set_int(mem, fmem, st, 1)
     }
@@ -2561,6 +2712,10 @@ def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
                 eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
                           vm, v)
                 vm.dst = keepS
+                if vm.unwind != 0 {
+                    vm.sp = markS
+                    return C_RET()
+                }
                 copy_value(mem, fmem, path, vm, dstc, tmpS)
                 vm.sp = markS
                 return C_NEXT()
@@ -2571,6 +2726,9 @@ def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
             vm.dst = dstc
             eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                       v)
+            if vm.unwind != 0 {
+                return C_RET()
+            }
             # a declaration writes the local's own cell, so it does not pass
             # through `store_name` and the narrow-store check has to be made here
             # as well -- `mut x: i32 = big` is this line, not an assignment
@@ -2586,6 +2744,9 @@ def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.dst = tmp
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, v)
         vm.dst = keep
+        if vm.unwind != 0 {
+            return C_RET()
+        }
         store_place(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                     tgt, tmp)
         vm.sp = mark
@@ -2608,6 +2769,10 @@ def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                   nd[s * 10 + 2])
         vm.dst = keep46
+        if vm.unwind != 0 {
+            vm.sp = mark46
+            return C_RET()
+        }
         if mem[tmp46 * 4 + 0] != K_ST() {
             trap(path, vm.line, "this value is not a struct")
         }
@@ -2638,9 +2803,15 @@ def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
         vm.dst = cur
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                   tgt2)
+        if vm.unwind != 0 {
+            return C_RET()
+        }
         vm.dst = add
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                   nd[s * 10 + 2])
+        if vm.unwind != 0 {
+            return C_RET()
+        }
         vm.dst = keep2
         combine(mem, fmem, path, vm, nd[s * 10 + 3], cur, add, cur)
         store_place(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
@@ -2654,6 +2825,9 @@ def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                   nd[s * 10 + 1])
         vm.dst = keep3
+        if vm.unwind != 0 {
+            return C_RET()
+        }
         return C_NEXT()
     }
     if k == 43 {
@@ -2672,6 +2846,9 @@ def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
                 return C_RET()
             }
             eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, v2)
+            if vm.unwind != 0 {
+                return C_RET()
+            }
             return C_RET()
         }
         # The value is computed **first**, into a cell of its own: a `defer` block is
@@ -2687,6 +2864,10 @@ def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
             set_none(mem, fmem, rc)
         } else {
             eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, v2)
+        }
+        if vm.unwind != 0 {
+            vm.sp = markR
+            return C_RET()
         }
         # The `errdefer` group runs when the value on its way out is the `Err` variant
         # of the function's result enum, and it runs **before** the plain cleanups --
@@ -2731,6 +2912,9 @@ def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
         eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                   nd[s * 10 + 1])
         vm.dst = keep4
+        if vm.unwind != 0 {
+            return C_RET()
+        }
         take: bool = as_bool(path, vm, mem, cond)
         vm.sp = mark3
         if take {
@@ -2754,6 +2938,9 @@ def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
             eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                       nd[s * 10 + 1])
             vm.dst = keep5
+            if vm.unwind != 0 {
+                return C_RET()
+            }
             run: bool = as_bool(path, vm, mem, cond2)
             vm.sp = mark4
             if not run {

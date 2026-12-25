@@ -1,0 +1,2 @@
+vela: type error: Result.Ok / Result.Err build a Result[T, E], but the expected type is Option<int>
+  at tests/cases/core/option_result_ctor_family.vel:5

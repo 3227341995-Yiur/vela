@@ -1,0 +1,7 @@
+# Refuse-case.  Claim: prelude constructors only build their own family:
+# Result.Ok cannot stand where an Option type is expected.
+
+def main() -> None {
+    o: Option[int] = Result.Ok(1)
+    print(1)
+}
