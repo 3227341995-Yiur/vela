@@ -564,7 +564,7 @@ def link_llvm(vcv: str, lld: str, obj: str, rtobj: str, exe: str,
 }
 
 def do_build_llvm(self: str, path: str, rt: str, nd: Array[int, 1310720],
-                  ty: Array[int, 262144], flt: Array[float, 262144], src: str,
+                  ty: Array[int, 1048576], flt: Array[float, 262144], src: str,
                   mut mem: Array[int, 3741696], mut vm: VM) -> None {
     exe: str = f"{strip_vel(path)}{".exe"}"
     # both intermediates go to the scratch directory, and their names carry the
@@ -819,16 +819,50 @@ def rename_arm_refs(mut nd: Array[int, 1310720], first: int, last: int,
     }
 }
 
-def rename_ty(mut ty: Array[int, 262144], first: int, last: int, old: int,
+# Trait names are not expression names: they live in the trait bound of a type
+# parameter (kind NK_BOUND, word 1) and in the head of an impl (kind NK_IMPL,
+# word 1).  A module's own trait declaration is renamed to `Trait$<file>` by
+# the same rule functions and types follow, so those two places are rewritten
+# here -- and the from-import pass uses the same helper when a local imported
+# spelling is bound to the target module's name.
+def rename_trait_refs(mut nd: Array[int, 1310720], first: int, last: int,
+                      old: int, fresh: int) -> None {
+    mut i: int = first
+    while i < last {
+        k: int = nd_kind(nd, i)
+        if k == NK_BOUND() or k == NK_IMPL() {
+            if nd[i * 10 + 1] == old {
+                nd[i * 10 + 1] = fresh
+            }
+        }
+        i += 1
+    }
+}
+
+def rename_ty(mut ty: Array[int, 1048576], first: int, last: int, old: int,
               fresh: int) -> None {
     mut i: int = first
     while i < last {
-        if interned(ty[i * 4 + 1]) == "fn" {
-            i = i + 1 + ty[i * 4 + 3]
+        k: int = ty[i * 8]
+        if k == 0 {
+            i += 1
             continue
         }
-        if ty[i * 4 + 1] == old {
-            ty[i * 4 + 1] = fresh
+        if k == 2 {
+            # a generic application `Box[T]` whose base names a module-renamed
+            # struct: rename the base and skip the argument records
+            if ty[i * 8 + 1] == old {
+                ty[i * 8 + 1] = fresh
+            }
+            i = i + 1 + ty[i * 8 + 4]
+            continue
+        }
+        if interned(ty[i * 8 + 1]) == "fn" {
+            i = i + 1 + ty[i * 8 + 3]
+            continue
+        }
+        if ty[i * 8 + 1] == old {
+            ty[i * 8 + 1] = fresh
         }
         i += 1
     }
@@ -872,6 +906,9 @@ def decl_kind(mem: Array[int, 3741696], name: int) -> int {
 
 def decl_kind_name(mem: Array[int, 3741696], name: int) -> str {
     k: int = decl_kind(mem, name)
+    if k == NK_TRAIT() {
+        return "trait"
+    }
     if k == 4 or k == 35 {
         return "type"
     }
@@ -911,6 +948,58 @@ def note_decl(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         exported = 1
     }
     decl_record(mem, name, file, nd_kind(nd, s), exported)
+}
+
+# A trait reference written through a module alias (`pick.Ord`) keeps its
+# dotted spelling from the parser.  Resolve the qualifier against this file's
+# plain imports and replace it with the trait's module-qualified internal name
+# (`Ord$<target file>`), refusing a private trait by name.  Bounds and impl
+# heads are the only places a trait is named; from-import bindings are handled
+# later by the from-import pass through `rename_trait_refs`.
+def resolve_qualified_traits(mut nd: Array[int, 1310720],
+                             mem: Array[int, 3741696], path: str, src: str,
+                             m: int, first: int, last: int) -> None {
+    mut n: int = first
+    while n < last {
+        k: int = nd_kind(nd, n)
+        if k == NK_BOUND() or k == NK_IMPL() {
+            th: int = nd[n * 10 + 1]
+            ts: str = interned(th)
+            dot: int = find_in(ts, ".")
+            if dot > 0 {
+                alias_s: str = substr(ts, 0, dot)
+                member: str = substr(ts, dot + 1, len(ts))
+                mut imp: int = m * 10 + 1
+                while imp >= 0 {
+                    if nd_kind(nd, imp) == 40 and nd[imp * 10 + 8] == 0 {
+                        lit: str = substr(src, nd[imp * 10 + 1],
+                                          nd[imp * 10 + 1] + nd[imp * 10 + 2])
+                        mut alias2: str = ""
+                        if nd[imp * 10 + 4] > 0 {
+                            alias2 = substr(src, nd[imp * 10 + 3],
+                                            nd[imp * 10 + 3] + nd[imp * 10 + 4])
+                        }
+                        if alias_name(lit, alias2) == alias_s {
+                            fi2: int = nd[imp * 10 + 9]
+                            candt: int = intern(f"{member}${fi2}")
+                            if decl_owner(mem, candt) >= 0 {
+                                if not decl_pub(mem, candt) {
+                                    load_fail(path, nd_line(nd, n),
+                                              f"cannot access private trait '{member}': it is not exported by the imported module")
+                                }
+                                nd[n * 10 + 1] = candt
+                            }
+                            imp = -1
+                        }
+                    }
+                    if imp >= 0 {
+                        imp = nd[imp * 10 + 7]
+                    }
+                }
+            }
+        }
+        n += 1
+    }
 }
 
 def is_abs_path(p: str) -> bool {
@@ -1160,7 +1249,7 @@ def encode_sources(mem: Array[int, 3741696]) -> str {
 
 def load_file(path: str, src: str, base: int, depth: int, file: int,
               mut tk: Array[int, 1572864], mut tkf: Array[float, 262144],
-              mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+              mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
               mut flt: Array[float, 262144], mut cx: Ctx,
               mut mem: Array[int, 3741696], mut ld: Load) -> None {
     # D7: this file's first line number, and the path every diagnostic about it
@@ -1315,10 +1404,20 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
     # This runs after imports are loaded and before their spans are shifted.
     mut qt: int = ty0
     while qt < ty1 {
-        tn: int = ty[qt * 4 + 1]
+        if ty[qt * 8] == 0 {
+            # an argument record of a generic application: its base slot holds a
+            # type index, not a name handle
+            qt += 1
+            continue
+        }
+        mut step: int = 1
+        if ty[qt * 8] == 2 {
+            step = 1 + ty[qt * 8 + 4]
+        }
+        tn: int = ty[qt * 8 + 1]
         ts: str = interned(tn)
-        if ts == "fn" {
-            qt = qt + 1 + ty[qt * 4 + 3]
+        if ty[qt * 8] == 1 and ts == "fn" {
+            qt = qt + 1 + ty[qt * 8 + 3]
             continue
         }
         dot: int = find_in(ts, ".")
@@ -1343,7 +1442,7 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
                                 load_fail(path, nd_line(nd, imp),
                                           f"cannot access private type '{member}': it is not exported by the imported module")
                             }
-                            ty[qt * 4 + 1] = candt
+                            ty[qt * 8 + 1] = candt
                         }
                         imp = -1
                     }
@@ -1353,8 +1452,14 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
                 }
             }
         }
-        qt += 1
+        qt = qt + step
     }
+
+    # Trait bounds and impl heads may name a trait through a module alias
+    # (`pick.Ord`); resolve those to the target module's internal trait name
+    # before the same-file declaration rename and the from-import binding pass
+    # run.  A private trait reached this way is refused by name.
+    resolve_qualified_traits(nd, mem, path, src, m, ni0, ni1)
 
     # `alias.Variant(...)` in a match pattern: the parser keeps the dotted
     # spelling in a kind-49 pattern node (nested patterns included).  Imports are loaded and their
@@ -1428,7 +1533,7 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
     s = nd[m * 10 + 1]
     while s >= 0 {
         kd: int = nd_kind(nd, s)
-        if kd == 2 or kd == 4 or kd == 35 {
+        if kd == 2 or kd == 4 or kd == 35 or kd == NK_TRAIT() {
             if (kd != 2) or nd[s * 10 + 8] >= 0 {
                 old: int = nd[s * 10 + 1]
                 if interned(old) != "main" and (file > 0 or src_count(mem) > 1) {
@@ -1436,6 +1541,7 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
                     nd[s * 10 + 1] = fresh
                     rename_refs(nd, ni0, ni1, old, fresh)
                     rename_params(nd, ni0, ni1, old, fresh)
+                    rename_trait_refs(nd, ni0, ni1, old, fresh)
                     if kd == 4 or kd == 35 {
                         rename_ty(ty, ty0, ty1, old, fresh)
                     }
@@ -1502,6 +1608,7 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
                     rename_refs(nd, ni0, ni1, local_name, imported)
                     rename_params(nd, ni0, ni1, local_name, imported)
                     rename_arm_refs(nd, ni0, ni1, local_name, imported)
+                    rename_trait_refs(nd, ni0, ni1, local_name, imported)
                     if decl_owner(mem, cand2) >= 0 {
                         rename_ty(ty, ty0, ty1, orig_import, imported)
                         rename_ty(ty, ty0, ty1, local_name, imported)
@@ -1525,6 +1632,8 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
             } else if k == 4 {
                 note_decl(nd, mem, path, s, file)
             } else if k == 35 {
+                note_decl(nd, mem, path, s, file)
+            } else if k == NK_TRAIT() {
                 note_decl(nd, mem, path, s, file)
             }
             nd[s * 10 + 7] = -1
@@ -1558,7 +1667,7 @@ def main() -> None {
     mut tk: Array[int, 1572864]
     mut tkf: Array[float, 262144]
     mut nd: Array[int, 1310720]
-    mut ty: Array[int, 262144]
+    mut ty: Array[int, 1048576]
     mut flt: Array[float, 262144]
     mut cx: Ctx = Ctx(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0)
     # the arena is allocated here rather than inside each mode, because the
@@ -1622,6 +1731,7 @@ def main() -> None {
         mut fpool: Array[float, 1048576]
         mut bpool: Array[u8, 33554432]
         mut vm: VM = vm_new()
+        gen_expand(nd, ty, mem, diag, cx)
         resolve_module(nd, ty, mem, diag, vm)
         ck_module(nd, ty, mem, diag, vm)
         # the empty string is the directory argument `debug` fills in: `run` is
@@ -1649,6 +1759,7 @@ def main() -> None {
         mut fpool4: Array[float, 1048576]
         mut bpool4: Array[u8, 33554432]
         mut vm4: VM = vm_new()
+        gen_expand(nd, ty, mem, diag, cx)
         resolve_module(nd, ty, mem, diag, vm4)
         ck_module(nd, ty, mem, diag, vm4)
         # the exit event has to be a *function*, and this compiler cannot hand
@@ -1668,6 +1779,7 @@ def main() -> None {
     }
     if mode == "check" {
         mut vm3: VM = vm_new()
+        gen_expand(nd, ty, mem, diag, cx)
         resolve_module(nd, ty, mem, diag, vm3)
         ck_module(nd, ty, mem, diag, vm3)
         emit_str("ok")
@@ -1680,6 +1792,7 @@ def main() -> None {
         # printed as C
         pass
         mut vmL: VM = vm_new()
+        gen_expand(nd, ty, mem, diag, cx)
         resolve_module(nd, ty, mem, diag, vmL)
         ck_module(nd, ty, mem, diag, vmL)
         ll_emit_ir(nd, ty, flt, prog, path, mem, vmL)
@@ -1688,6 +1801,7 @@ def main() -> None {
     if mode == "build" {
         # The single native path: in-process LLVM IR -> object -> lld-link.
         mut vmD: VM = vm_new()
+        gen_expand(nd, ty, mem, diag, cx)
         resolve_module(nd, ty, mem, diag, vmD)
         ck_module(nd, ty, mem, diag, vmD)
         do_build_llvm(arg(0), path, "", nd, ty, flt, prog, mem, vmD)

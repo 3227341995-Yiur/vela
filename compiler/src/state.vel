@@ -863,20 +863,50 @@ def nd_nx(nd: Array[int, 1310720], n: int) -> int {
 
 # --------------------------------------------------------------- type records
 #
-# Stride 4: kind (always 1), base name handle, element type index or -1,
-# array length or -1.  `Array[int, 8]` is a record named "Array" whose element
-# is an `int` record and whose length is 8.
+# Stride 8: kind, base name handle, element type index or -1, array length or
+# -1, generic argument count, and three reserved words.  `Array[int, 8]` is a
+# record named "Array" whose element is an `int` record and whose length is 8.
+#
+# `kind` is 1 for every record the parser could always build (named type, array
+# or function signature) and 2 for a *generic application* (`Box[int]`): base is
+# the generic declaration's name, word 4 is how many type arguments it has, and
+# the argument type indices follow the record in the base slot of the next
+# `nargs` records -- the same layout function signatures already use for their
+# parameter types.  The monomorphization pass turns every application record
+# into an ordinary named record for the instantiated declaration (`Box$int`)
+# before the resolver runs, so nothing downstream needs to understand kind 2.
 
-def ty_base(ty: Array[int, 262144], t: int) -> int {
-    return ty[t * 4 + 1]
+def ty_base(ty: Array[int, 1048576], t: int) -> int {
+    return ty[t * 8 + 1]
 }
 
-def ty_elem(ty: Array[int, 262144], t: int) -> int {
-    return ty[t * 4 + 2]
+def ty_elem(ty: Array[int, 1048576], t: int) -> int {
+    return ty[t * 8 + 2]
 }
 
-def ty_len(ty: Array[int, 262144], t: int) -> int {
-    return ty[t * 4 + 3]
+def ty_len(ty: Array[int, 1048576], t: int) -> int {
+    return ty[t * 8 + 3]
+}
+
+def ty_record_kind(ty: Array[int, 1048576], t: int) -> int {
+    if t < 0 {
+        return 0
+    }
+    return ty[t * 8]
+}
+
+def ty_nargs(ty: Array[int, 1048576], t: int) -> int {
+    return ty[t * 8 + 4]
+}
+
+# Type argument `j` of a generic application record.  The argument type indices
+# sit in the base slot of the records that follow the application, exactly the
+# way `ty_fparam` reads a function signature's parameter types.
+def ty_garg(ty: Array[int, 1048576], t: int, j: int) -> int {
+    if j < 0 or j >= ty_nargs(ty, t) {
+        return -1
+    }
+    return ty[(t + 1 + j) * 8 + 1]
 }
 
 # A function type's signature.  The record's own slots say `base = intern("fn")`,
@@ -885,21 +915,75 @@ def ty_len(ty: Array[int, 262144], t: int) -> int {
 # there, right after the record itself, which is the one place that decides the
 # layout (`parse_type`).  Those records are not types: their `base` slot holds a
 # type index instead of a name handle, and nothing but `ty_fparam` may read one.
-def ty_is_fn(ty: Array[int, 262144], t: int) -> bool {
+def ty_is_fn(ty: Array[int, 1048576], t: int) -> bool {
     return interned(ty_base(ty, t)) == "fn"
 }
 
-def ty_fret(ty: Array[int, 262144], t: int) -> int {
+def ty_fret(ty: Array[int, 1048576], t: int) -> int {
     return ty_elem(ty, t)
 }
 
-def ty_farity(ty: Array[int, 262144], t: int) -> int {
+def ty_farity(ty: Array[int, 1048576], t: int) -> int {
     return ty_len(ty, t)
 }
 
-def ty_fparam(ty: Array[int, 262144], t: int, j: int) -> int {
+def ty_fparam(ty: Array[int, 1048576], t: int, j: int) -> int {
     if j < 0 or j >= ty_len(ty, t) {
         return -1
     }
     return ty_base(ty, t + 1 + j)
 }
+
+# ------------------------------------------------------- generics pass tables
+#
+# The monomorphization pass (`generics.vel`) runs before the resolver and keeps
+# its tables in the arena gap between the node and function tables, which no
+# earlier stage uses.  Each table is a count word followed by fixed-stride
+# records:
+#
+#   MEM_GEN    templates: (decl node, kind 1 def / 2 struct, name, tparam head)
+#   MEM_IMP    impl method dispatch: (trait, type key, method, fn name)
+#   MEM_IMPL   impl blocks: (trait, type key, method count)
+#   MEM_TRT    traits: (name, first method node, method count)
+#   MEM_GINST  monomorphization memo: (mangled clone name, clone node or -1)
+#   MEM_GTOPK  top-level chain tail while the pass appends clones
+#   MEM_GIMPL  impl blocks pulled out of the chain, waiting to be expanded
+#
+# A type key is the interned canonical spelling of a concrete type: `int`,
+# `Point$2` for a module-renamed struct, `Box$int` for an instantiated generic.
+# The mangled name of an instance is built from the same keys.
+def MEM_GEN() -> int { return 2700000 }
+def MEM_IMP() -> int { return 2720000 }
+def MEM_IMPL() -> int { return 2740000 }
+def MEM_TRT() -> int { return 2760000 }
+def MEM_GINST() -> int { return 2780000 }
+def MEM_GTOPK() -> int { return 2650000 }
+def MEM_GIMPL() -> int { return 2650100 }
+def GEN_MAX() -> int { return 4096 }
+def IMP_MAX() -> int { return 4096 }
+def IMPL_MAX() -> int { return 1024 }
+def TRT_MAX() -> int { return 1024 }
+def GINST_MAX() -> int { return 4096 }
+def GIMPL_MAX() -> int { return 1024 }
+
+# Node kinds introduced for generics.  They start at 57: main owns 46-54
+# (`46 unpack`, `47 wildcard`, `48 lambda`, `49 pattern`, `50 or-pattern`,
+# `51 try`, `52 ifexpr`, `53 cmpchain`, `54 cmplink`) and `56 forin`
+# (team/iterators); the generics pass uses the next fresh block, 57-61.
+#   57 tparam   a=name handle, b=first bound node, c=bound count, nx=next
+#   58 bound    a=trait name handle, nx=next
+#   59 targ     a=type index, nx=next
+#   60 trait    a=name, b=first method def, c=count
+#   61 impl     a=trait name, b=type index, c=first method def, d=count
+#
+# Generic declarations keep their flag bit 64 and carry the tparam chain head in
+# word 9 of a `def` (the body count word, which nothing reads) or word 4 of a
+# `struct`/`enum` (unused).  Trait method signatures use flag bit 128: they have
+# no body and are never registered by the resolver.
+def NK_TPARAM() -> int { return 57 }
+def NK_BOUND() -> int { return 58 }
+def NK_TARG() -> int { return 59 }
+def NK_TRAIT() -> int { return 60 }
+def NK_IMPL() -> int { return 61 }
+def FLAG_GENERIC() -> int { return 64 }
+def FLAG_SIG() -> int { return 128 }

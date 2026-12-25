@@ -1,0 +1,12 @@
+# T has no bound at all, so there is no trait that could supply `lt`.
+trait Ordered {
+    def lt(a: Self, b: Self) -> bool
+}
+
+def same[T](a: T, b: T) -> bool {
+    return T.lt(a, b)
+}
+
+def main() -> None {
+    print(same[int](1, 2))
+}

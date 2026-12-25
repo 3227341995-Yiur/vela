@@ -1,0 +1,2 @@
+vela: type error: type 'Point' does not implement trait 'Ordered', required by type parameter 'T'
+  at tests/cases/generics/check_cases/unsatisfied_bound.vel:20

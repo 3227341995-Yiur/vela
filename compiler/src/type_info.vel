@@ -7,7 +7,7 @@ def local_kind(mem: Array[int, 3741696], e: int) -> int {
     return nt_get(mem, e, NT_LIT())
 }
 
-def expr_kind(nd: Array[int, 1310720], ty: Array[int, 262144],
+def expr_kind(nd: Array[int, 1310720], ty: Array[int, 1048576],
               mem: Array[int, 3741696], vm: VM, e: int) -> int {
     return unpack_kind(expr_packed(nd, ty, mem, vm, e))
 }
@@ -23,7 +23,7 @@ def is_async_fn(nd: Array[int, 1310720], mem: Array[int, 3741696], f: int) -> bo
     return (nd[d * 10 + 6] & 16) == 16
 }
 
-def expr_packed(nd: Array[int, 1310720], ty: Array[int, 262144],
+def expr_packed(nd: Array[int, 1310720], ty: Array[int, 1048576],
                 mem: Array[int, 3741696], vm: VM, e: int) -> int {
     if e <= 0 {
         return K_NONE()
@@ -219,7 +219,7 @@ def expr_packed(nd: Array[int, 1310720], ty: Array[int, 262144],
     return K_NONE()
 }
 
-def param_packed(nd: Array[int, 1310720], ty: Array[int, 262144],
+def param_packed(nd: Array[int, 1310720], ty: Array[int, 1048576],
                  mem: Array[int, 3741696], vm: VM, p: int) -> int {
     t: int = nd[p * 10 + 2]
     k: int = type_kind(ty, t, mem, vm)
@@ -320,7 +320,7 @@ def iter_iter_of(mem: Array[int, 3741696], vm: VM, sid: int) -> int {
 
 # The struct id of the iterator an iterable packed kind names, or -1: a struct
 # with `next`, or a struct with `iter() -> I` where I has `next`.
-def iter_sid_of(ty: Array[int, 262144], mem: Array[int, 3741696], vm: VM,
+def iter_sid_of(ty: Array[int, 1048576], mem: Array[int, 3741696], vm: VM,
                 pk: int) -> int {
     if unpack_kind(pk) != K_ST() {
         return -1
@@ -346,7 +346,7 @@ def iter_sid_of(ty: Array[int, 262144], mem: Array[int, 3741696], vm: VM,
 }
 
 # The layout row of the enum `next` returns, or -1.
-def iter_step_row(ty: Array[int, 262144], mem: Array[int, 3741696], vm: VM,
+def iter_step_row(ty: Array[int, 1048576], mem: Array[int, 3741696], vm: VM,
                   sid: int) -> int {
     mi: int = iter_next_of(mem, vm, sid)
     if mi < 0 {
@@ -433,7 +433,7 @@ def iter_step_ok(mem: Array[int, 3741696], vm: VM, row: int) -> bool {
 # A name carries its row from the resolver's scope (`NT_ROW`); an index carries
 # its base's row; everything else is rebuilt from the packed kind when that kind
 # is a struct or an enum.
-def expr_row_of(nd: Array[int, 1310720], ty: Array[int, 262144],
+def expr_row_of(nd: Array[int, 1310720], ty: Array[int, 1048576],
                 mem: Array[int, 3741696], vm: VM, e: int) -> int {
     if e <= 0 {
         return -1
@@ -456,7 +456,7 @@ def expr_row_of(nd: Array[int, 1310720], ty: Array[int, 262144],
 # kind `pk` and shape row `row_hint`, or K_BAD() when the value is not iterable.
 # Arrays and `str` are built-in iterables; a struct is iterable when it is an
 # iterator or has `iter() -> I`.
-def iter_elem_packed(ty: Array[int, 262144], mem: Array[int, 3741696], vm: VM,
+def iter_elem_packed(ty: Array[int, 1048576], mem: Array[int, 3741696], vm: VM,
                      pk: int, row_hint: int) -> int {
     k: int = unpack_kind(pk)
     if is_array(k) {

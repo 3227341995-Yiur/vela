@@ -1,0 +1,14 @@
+# `lt` takes two Self values; this method takes one.
+trait Ordered {
+    def lt(a: Self, b: Self) -> bool
+}
+
+impl Ordered for int {
+    def lt(a: int) -> bool {
+        return True
+    }
+}
+
+def main() -> None {
+    print(1)
+}

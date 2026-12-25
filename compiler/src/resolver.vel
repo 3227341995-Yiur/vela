@@ -247,7 +247,7 @@ def enum_of_row(mem: Array[int, 3741696], vm: VM, row: int) -> int {
     return -1
 }
 
-def enum_of_type(ty: Array[int, 262144], t: int,
+def enum_of_type(ty: Array[int, 1048576], t: int,
                  mem: Array[int, 3741696], vm: VM) -> int {
     if t < 0 {
         return -1
@@ -264,7 +264,7 @@ def enum_of_type(ty: Array[int, 262144], t: int,
 # row its values actually use; for an array, the row of its elements (an array of
 # enums is an array of *that* enum's values).  This is what rides in the scope
 # stack's shape word and in `NT_ROW()` on a name node.
-def shape_of_type(ty: Array[int, 262144], t: int,
+def shape_of_type(ty: Array[int, 1048576], t: int,
                   mem: Array[int, 3741696], vm: VM) -> int {
     if t < 0 {
         return -1
@@ -286,7 +286,7 @@ def shape_of_type(ty: Array[int, 262144], t: int,
 # A nested array (`Array[Array[int, 4], 8]`) has no representation here and is
 # refused rather than silently stored as something else.
 
-def type_kind(ty: Array[int, 262144], t: int, mem: Array[int, 3741696],
+def type_kind(ty: Array[int, 1048576], t: int, mem: Array[int, 3741696],
               vm: VM) -> int {
     if t < 0 {
         return K_NONE()
@@ -348,7 +348,7 @@ def type_kind(ty: Array[int, 262144], t: int, mem: Array[int, 3741696],
     return K_BAD()
 }
 
-def struct_of_type(ty: Array[int, 262144], t: int,
+def struct_of_type(ty: Array[int, 1048576], t: int,
                    mem: Array[int, 3741696], vm: VM) -> int {
     if t < 0 {
         return -1
@@ -366,7 +366,7 @@ def struct_of_type(ty: Array[int, 262144], t: int,
 # use, so that `Array[E, 4]` has a stride (`STB_SIZE`) and `copy_value` has a
 # count.  It is the enum's layout row, the same number a struct binding carries,
 # which is why `K_ENUM` and `K_ST` differ in the kind byte and agree in the rest.
-def type_packed(ty: Array[int, 262144], t: int,
+def type_packed(ty: Array[int, 1048576], t: int,
                 mem: Array[int, 3741696], vm: VM) -> int {
     k: int = type_kind(ty, t, mem, vm)
     if k == K_FN() {
@@ -447,7 +447,7 @@ def enum_prelude_kind(mem: Array[int, 3741696], eid: int) -> int {
 
 # The canonical spelling of a type, used both as the name of a concrete
 # instantiation and in diagnostics.
-def ty_spell(ty: Array[int, 262144], t: int) -> str {
+def ty_spell(ty: Array[int, 1048576], t: int) -> str {
     if t < 0 {
         return "?"
     }
@@ -527,50 +527,56 @@ def add_prelude_enum(mut mem: Array[int, 3741696], path: str, mut vm: VM,
 # (so a struct field of type Result[...] gets the enum's row, not garbage).
 # Inner instantiations are allocated before outer ones by the parser, so a
 # single ascending scan sees rewritten names for nested arguments.
-def prelude_materialize(mut ty: Array[int, 262144], mut mem: Array[int, 3741696],
+def prelude_materialize(mut ty: Array[int, 1048576], mut mem: Array[int, 3741696],
                         path: str, mut vm: VM) -> None {
     mut t: int = 0
-    while ty[t * 4] == 1 {
-        if ty_is_fn(ty, t) {
+    # 8-word type records also hold generic-application records (kind 2) with
+    # their argument records right behind them; a concrete application has
+    # already been rewritten to a named instance by gen_expand, so skip the
+    # whole block here and keep scanning later records.
+    while ty[t * 8] != 0 {
+        if ty[t * 8] == 2 {
+            t = t + 1 + ty[t * 8 + 4]
+        } else if ty_is_fn(ty, t) {
             t = t + 1 + ty_farity(ty, t)
-            continue
+        } else {
+            b: str = interned(ty_base(ty, t))
+            if b == "Option" {
+                if ty_elem(ty, t) < 0 {
+                    fail_kind(path, 1, "type error", "Option needs one type argument: write Option[T]")
+                    return
+                }
+                a0: int = ty_elem(ty, t)
+                sp: str = f"{"Option<"}{ty_spell(ty, a0)}{">"}"
+                nh: int = intern(sp)
+                if find_enum(mem, vm, nh) < 0 {
+                    add_prelude_enum(mem, path, vm, nh, 1, type_packed(ty, a0, mem, vm), 0)
+                }
+                ty[t * 8 + 1] = nh
+                ty[t * 8 + 2] = -1
+                ty[t * 8 + 3] = -1
+            } else if b == "Result" {
+                if ty_elem(ty, t) < 0 or ty_len(ty, t) < 0 {
+                    fail_kind(path, 1, "type error", "Result needs two type arguments: write Result[T, E]")
+                    return
+                }
+                a0r: int = ty_elem(ty, t)
+                a1r: int = ty_len(ty, t)
+                spr: str = f"{"Result<"}{ty_spell(ty, a0r)}{", "}{ty_spell(ty, a1r)}{">"}"
+                nhr: int = intern(spr)
+                if find_enum(mem, vm, nhr) < 0 {
+                    add_prelude_enum(mem, path, vm, nhr, 2, type_packed(ty, a0r, mem, vm), type_packed(ty, a1r, mem, vm))
+                }
+                ty[t * 8 + 1] = nhr
+                ty[t * 8 + 2] = -1
+                ty[t * 8 + 3] = -1
+            }
+            t += 1
         }
-        b: str = interned(ty_base(ty, t))
-        if b == "Option" {
-            if ty_elem(ty, t) < 0 {
-                fail_kind(path, 1, "type error", "Option needs one type argument: write Option[T]")
-                return
-            }
-            a0: int = ty_elem(ty, t)
-            sp: str = f"{"Option<"}{ty_spell(ty, a0)}{">"}"
-            nh: int = intern(sp)
-            if find_enum(mem, vm, nh) < 0 {
-                add_prelude_enum(mem, path, vm, nh, 1, type_packed(ty, a0, mem, vm), 0)
-            }
-            ty[t * 4 + 1] = nh
-            ty[t * 4 + 2] = -1
-            ty[t * 4 + 3] = -1
-        } else if b == "Result" {
-            if ty_elem(ty, t) < 0 or ty_len(ty, t) < 0 {
-                fail_kind(path, 1, "type error", "Result needs two type arguments: write Result[T, E]")
-                return
-            }
-            a0r: int = ty_elem(ty, t)
-            a1r: int = ty_len(ty, t)
-            spr: str = f"{"Result<"}{ty_spell(ty, a0r)}{", "}{ty_spell(ty, a1r)}{">"}"
-            nhr: int = intern(spr)
-            if find_enum(mem, vm, nhr) < 0 {
-                add_prelude_enum(mem, path, vm, nhr, 2, type_packed(ty, a0r, mem, vm), type_packed(ty, a1r, mem, vm))
-            }
-            ty[t * 4 + 1] = nhr
-            ty[t * 4 + 2] = -1
-            ty[t * 4 + 3] = -1
-        }
-        t += 1
     }
 }
 
-def add_field(nd: Array[int, 1310720], ty: Array[int, 262144],
+def add_field(nd: Array[int, 1310720], ty: Array[int, 1048576],
               mut mem: Array[int, 3741696], path: str,
               mut vm: VM, sid: int, f: int) -> None {
     mut h: int = 0
@@ -661,7 +667,7 @@ def add_struct_shell(nd: Array[int, 1310720],
 # A struct's fields and methods, filled in after every top-level name (and the
 # built-in Option/Result instantiations) exists: a field's declared type is
 # looked up in the tables the name pass built.
-def fill_struct(nd: Array[int, 1310720], ty: Array[int, 262144],
+def fill_struct(nd: Array[int, 1310720], ty: Array[int, 1048576],
                 mut mem: Array[int, 3741696], path: str, mut vm: VM,
                 s: int) -> None {
     sid: int = find_struct(mem, vm, nd[s * 10 + 1])
@@ -801,7 +807,7 @@ def add_enum_names(nd: Array[int, 1310720],
     enb_put(mem, eid, ENB_NMAX(), widest)
 }
 
-def add_enum_variants(nd: Array[int, 1310720], ty: Array[int, 262144],
+def add_enum_variants(nd: Array[int, 1310720], ty: Array[int, 1048576],
                       mut mem: Array[int, 3741696], path: str, mut vm: VM,
                       s: int) -> None {
     eid: int = find_enum(mem, vm, nd[s * 10 + 1])
@@ -822,7 +828,7 @@ def add_enum_variants(nd: Array[int, 1310720], ty: Array[int, 262144],
     }
 }
 
-def add_variant(nd: Array[int, 1310720], ty: Array[int, 262144],
+def add_variant(nd: Array[int, 1310720], ty: Array[int, 1048576],
                 mut mem: Array[int, 3741696], path: str, mut vm: VM,
                 eid: int, v: int, tag: int) -> None {
     name: int = nd[v * 10 + 1]
@@ -902,7 +908,7 @@ def count_chain(nd: Array[int, 1310720], head: int) -> int {
     return n
 }
 
-def check_call(nd: Array[int, 1310720], ty: Array[int, 262144],
+def check_call(nd: Array[int, 1310720], ty: Array[int, 1048576],
                mut mem: Array[int, 3741696], path: str,
                vm: VM, e: int, callee: int) -> None {
     nargs: int = count_chain(nd, nd[e * 10 + 2])
@@ -1034,7 +1040,7 @@ def bind_name(nd: Array[int, 1310720], mut mem: Array[int, 3741696], path: str,
     fail_name(path, nd_line(nd, e), "undeclared name", interned(h))
 }
 
-def walk_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
+def walk_expr(nd: Array[int, 1310720], ty: Array[int, 1048576],
               mut mem: Array[int, 3741696], path: str, mut vm: VM,
               e: int) -> None {
     if e <= 0 {
@@ -1150,7 +1156,7 @@ def walk_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
 
 # -------------------------------------------------------- binding statements
 
-def declare_local(nd: Array[int, 1310720], ty: Array[int, 262144],
+def declare_local(nd: Array[int, 1310720], ty: Array[int, 1048576],
                   mut mem: Array[int, 3741696], path: str, mut vm: VM,
                   decl: int, tgt: int) -> None {
     if nd_kind(nd, tgt) != 25 {
@@ -1232,7 +1238,7 @@ def declare_local(nd: Array[int, 1310720], ty: Array[int, 262144],
     nt_put(mem, decl, NT_VAL(), sid)
 }
 
-def walk_body(nd: Array[int, 1310720], ty: Array[int, 262144],
+def walk_body(nd: Array[int, 1310720], ty: Array[int, 1048576],
               mut mem: Array[int, 3741696], path: str, mut vm: VM,
               head: int) -> None {
     mut s: int = head
@@ -1319,7 +1325,7 @@ def prelude_pattern_variant(mem: Array[int, 3741696], vm: VM, eid: int,
     return enb_get(mem, eid, ENB_VOFF()) + tag
 }
 
-def walk_pat(nd: Array[int, 1310720], ty: Array[int, 262144],
+def walk_pat(nd: Array[int, 1310720], ty: Array[int, 1048576],
              mut mem: Array[int, 3741696], path: str, mut vm: VM,
              p: int, expect: int, seid: int, firstalt: int,
              mut names: Array[int, 64], mut firstn: Array[int, 64],
@@ -1463,7 +1469,7 @@ def walk_pat(nd: Array[int, 1310720], ty: Array[int, 262144],
     state[1] += 1
 }
 
-def walk_arm(nd: Array[int, 1310720], ty: Array[int, 262144],
+def walk_arm(nd: Array[int, 1310720], ty: Array[int, 1048576],
              mut mem: Array[int, 3741696], path: str, mut vm: VM,
              a: int, seid: int) -> None {
     mut names: Array[int, 64]
@@ -1541,7 +1547,7 @@ def walk_arm(nd: Array[int, 1310720], ty: Array[int, 262144],
 # to a reader and are not: a method's result type depends on its receiver
 # (`check_call` returns early for one), and a constructor is a struct *name* bound
 # as SYM_STRUCT.
-def unpack_row(nd: Array[int, 1310720], ty: Array[int, 262144],
+def unpack_row(nd: Array[int, 1310720], ty: Array[int, 1048576],
                mut mem: Array[int, 3741696], path: str, vm: VM,
                s: int) -> int {
     line: int = nd_line(nd, s)
@@ -1599,7 +1605,7 @@ def unpack_row(nd: Array[int, 1310720], ty: Array[int, 262144],
     return sid
 }
 
-def walk_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
+def walk_stmt(nd: Array[int, 1310720], ty: Array[int, 1048576],
               mut mem: Array[int, 3741696], path: str, mut vm: VM,
               s: int) -> None {
     k: int = nd_kind(nd, s)
@@ -1944,7 +1950,7 @@ def add_lambda_function(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
     return fn
 }
 
-def resolve_lambda(nd: Array[int, 1310720], ty: Array[int, 262144],
+def resolve_lambda(nd: Array[int, 1310720], ty: Array[int, 1048576],
                    mut mem: Array[int, 3741696], path: str, mut vm: VM,
                    lam: int) -> None {
     f: int = add_lambda_function(nd, mem, path, vm, lam)
@@ -1988,7 +1994,7 @@ def resolve_lambda(nd: Array[int, 1310720], ty: Array[int, 262144],
     }
 }
 
-def resolve_function(nd: Array[int, 1310720], ty: Array[int, 262144],
+def resolve_function(nd: Array[int, 1310720], ty: Array[int, 1048576],
                      mut mem: Array[int, 3741696], path: str, mut vm: VM,
                      fn: int) -> None {
     vm.lam_cur = 0
@@ -2103,7 +2109,7 @@ def check_enum_cycles(mem: Array[int, 3741696], path: str, vm: VM) -> None {
     }
 }
 
-def resolve_module(nd: Array[int, 1310720], mut ty: Array[int, 262144],
+def resolve_module(nd: Array[int, 1310720], mut ty: Array[int, 1048576],
                    mut mem: Array[int, 3741696], path: str,
                    mut vm: VM) -> None {
     # Pass 1: every top-level *name*.  An enum registers its own name and the

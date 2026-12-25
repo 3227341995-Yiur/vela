@@ -725,7 +725,7 @@ def ll_type_of(lg: LG, k: int) -> int {
 #
 # `lit` here is the struct-type cache (`ll_sty_of`), which is the upper half of
 # the string-literal table.
-def ll_field_addr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_field_addr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                   mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
                   slotkind: Array[int, 4096], mut lit: Array[int, 132096],
                   path: str, e: int, flt: Array[float, 262144], src: str,
@@ -817,7 +817,7 @@ def ll_field_kind_at(mem: Array[int, 3741696], sid: int, i: int) -> int {
 # end) and its value otherwise.  Each of the three is C's own assignment spelled out:
 # `f = (struct vl_X){...}` copies the struct, `f = s` copies the 16 bytes of a string,
 # and `f = 3` converts and stores (through the narrow-store check, `ll_fit`).
-def ll_store_into(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_store_into(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                   flt: Array[float, 262144], src: str, path: str,
                   mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
                   slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -869,7 +869,7 @@ def ll_store_into(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
 # end's compound literal `(struct vl_P){ 1, 2 }` -- and what the expression is
 # worth is the *address* of the slot the reservation pass allocated for this very
 # node (`ll_reserve_expr`), which is this back end's spelling of a struct value.
-def ll_construct(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_construct(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                  flt: Array[float, 262144], src: str, path: str,
                  mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
                  slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -1128,7 +1128,7 @@ def ll_enum_put(mut lg: LG, path: str, mem: Array[int, 3741696], vm: VM,
 # field list -- in order, so a payload field's *index inside the variant* becomes a
 # cell offset through the field widths (`str` is two cells) rather than being
 # assumed equal to it.
-def ll_variant_make(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_variant_make(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                     flt: Array[float, 262144], src: str, path: str,
                     mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
                     slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -1992,7 +1992,7 @@ def ll_fn_name(nd: Array[int, 1310720], mem: Array[int, 3741696], vm: VM,
 # The struct case needs the type cache (`lit`, whose upper half is the struct-type
 # table; see `ll_sty_of`), which is why this takes it: the pointee type *is* the
 # named `%vl_X`, and building it twice would produce two types with one name.
-def ll_sret_of(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_sret_of(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                mem: Array[int, 3741696], vm: VM, mut lit: Array[int, 132096],
                path: str, f: int) -> int {
     if ft_get(mem, f, FT_BODY()) < 0 {
@@ -2022,7 +2022,7 @@ def ll_sret_of(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     return 0
 }
 
-def ll_fn_ret_type(lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_fn_ret_type(lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                    mem: Array[int, 3741696], vm: VM, path: str, f: int,
                    sret: int) -> int {
     k: int = unpack_kind(type_packed(ty, ft_get(mem, f, FT_RETTY()), mem, vm))
@@ -2074,7 +2074,7 @@ def ll_fn_ret_type(lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     return t
 }
 
-def ll_param_type(lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_param_type(lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                   mem: Array[int, 3741696], vm: VM, path: str, p: int) -> int {
     pk: int = param_packed(nd, ty, mem, vm, p)
     k: int = unpack_kind(pk)
@@ -2128,7 +2128,7 @@ def ll_param_type(lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     return t
 }
 
-def ll_declare_fn(lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_declare_fn(lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                   mem: Array[int, 3741696], vm: VM, mut lit: Array[int, 132096],
                   path: str, f: int) -> int {
     sr: int = ll_sret_of(lg, nd, ty, mem, vm, lit, path, f)
@@ -2200,7 +2200,7 @@ def ll_declare_fn(lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
 # every string literal.  See the header: an alloca placed where a variable is
 # declared is re-executed by every iteration of an enclosing loop.
 
-def ll_reserve_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_reserve_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                     flt: Array[float, 262144], src: str, path: str,
                     mut mem: Array[int, 3741696], vm: VM,
                     mut slots: Array[int, 4096], mut lit: Array[int, 132096],
@@ -2578,7 +2578,7 @@ def ll_reserve_decl(mut lg: LG, nd: Array[int, 1310720],
     ll_note(lg, slots, slotkind, slot, k, ll_alloca(lg, k, path, line), path, line)
 }
 
-def ll_reserve_body(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_reserve_body(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                     flt: Array[float, 262144], src: str, path: str,
                     mut mem: Array[int, 3741696], vm: VM,
                     mut slots: Array[int, 4096], mut slotkind: Array[int, 4096],
@@ -2591,7 +2591,7 @@ def ll_reserve_body(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     }
 }
 
-def ll_reserve_stmt(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_reserve_stmt(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                     flt: Array[float, 262144], src: str, path: str,
                     mut mem: Array[int, 3741696], vm: VM,
                     mut slots: Array[int, 4096], mut slotkind: Array[int, 4096],
@@ -2823,7 +2823,7 @@ def ll_bounds(mut lg: LG, index: int, len: int, path: str, line: int) -> None {
 # the array's pointer out of its slot (`ll_array_ptr`), the index as a value, and a GEP
 # on the element type -- which is exactly what `a[i]` does minus the load and minus the
 # runtime's bound check, because the caller asked for the address rather than the value.
-def ll_addr_of(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_addr_of(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                flt: Array[float, 262144], src: str, path: str,
                mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
                slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -2867,7 +2867,7 @@ def ll_addr_of(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                                       vshim_build_gep(lg.m, et, p, iv)))
 }
 
-def ll_index_addr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_index_addr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                   flt: Array[float, 262144], src: str, path: str,
                   mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
                   slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -2908,7 +2908,7 @@ def ll_index_addr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
 # binding's slot, and the written elements stored one by one.  The elements the
 # literal does not mention are zeroed by the arena, which is what the C back end
 # relies on too.
-def ll_array_decl(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_array_decl(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                   flt: Array[float, 262144], src: str, path: str,
                   mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
                   slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -3033,7 +3033,7 @@ def ll_slot_name(lg: LG, nd: Array[int, 1310720], mem: Array[int, 3741696],
 # where the struct lives, a `mut` one's slot *holds a pointer* to it
 # (`ll_addr`, which is the C back end's `->`/`.` rule).  Everything else is
 # loaded out of its slot.
-def ll_name(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_name(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
             mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
             slotkind: Array[int, 4096], path: str, e: int) -> int {
     h: int = ll_slot_name(lg, nd, mem, slots, slotkind, path, e)
@@ -4515,7 +4515,7 @@ def ll_range_mul(mut lg: LG, a: int, b: int, lo: int, hi: int,
     return ll_finish_range(lg, q, bad, "integer overflow (multiply)", 18, path, line)
 }
 
-def ll_binop(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_binop(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
              flt: Array[float, 262144], src: str, path: str,
              mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
              slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -4724,7 +4724,7 @@ def ll_cmp_vals(mut lg: LG, op: int, lk: int, a: int, rk: int, b: int,
     return 0
 }
 
-def ll_cmp(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_cmp(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
            flt: Array[float, 262144], src: str, path: str,
            mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
            slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -4752,7 +4752,7 @@ def ll_cmp(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
 # only on the path that reaches it, so a false link branches straight to the
 # exit (short circuit) and the middle operand is an SSA value used by both
 # comparisons rather than a re-evaluation of its expression.
-def ll_cmp_chain(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_cmp_chain(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                  flt: Array[float, 262144], src: str, path: str,
                  mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
                  slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -4809,7 +4809,7 @@ def ll_cmp_chain(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
 # whose value is the address of its storage in this back end -- is the slot
 # itself.  The arms are required by the checker to have the same type, so the
 # slot is exactly one arm's type and a store never needs a conversion.
-def ll_ifexpr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_ifexpr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
               flt: Array[float, 262144], src: str, path: str,
               mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
               slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -4886,7 +4886,7 @@ def ll_ifexpr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                  vshim_build_load(lg.m, rt, dst))
 }
 
-def ll_unary(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_unary(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
              flt: Array[float, 262144], src: str, path: str,
              mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
              slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -4951,7 +4951,7 @@ def ll_unary(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     return 0
 }
 
-def ll_logic(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_logic(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
              flt: Array[float, 262144], src: str, path: str,
              mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
              slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -5047,7 +5047,7 @@ def ll_builtin_name(b: int) -> str {
     return "unnamed"
 }
 
-def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                  flt: Array[float, 262144], src: str, path: str,
                  mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
                  slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -5670,7 +5670,7 @@ def ll_closure_make(mut lg: LG, direct: int, closure: int, env: int) -> int {
 # Load the value of a binding by its packed kind.  This mirrors `ll_name`: a
 # `str` and an aggregate are addresses, a pointer-bound struct or enum loads its
 # pointer slot, arrays and function values load their pointer, scalars load.
-def ll_binding_read(mut lg: LG, ty: Array[int, 262144],
+def ll_binding_read(mut lg: LG, ty: Array[int, 1048576],
                     mem: Array[int, 3741696], vm: VM,
                     slots: Array[int, 4096], slotkind: Array[int, 4096],
                     lit: Array[int, 132096], path: str, line: int,
@@ -5699,7 +5699,7 @@ def ll_binding_read(mut lg: LG, ty: Array[int, 262144],
 # and strings are copied into malloc'd storage here, which is what makes a
 # capture a snapshot by value rather than an alias of a frame that is about to
 # return.
-def ll_capture_env_word(mut lg: LG, ty: Array[int, 262144],
+def ll_capture_env_word(mut lg: LG, ty: Array[int, 1048576],
                         mem: Array[int, 3741696], vm: VM,
                         slots: Array[int, 4096], slotkind: Array[int, 4096],
                         lit: Array[int, 132096], path: str, line: int,
@@ -5754,7 +5754,7 @@ def ll_capture_env_word(mut lg: LG, ty: Array[int, 262144],
     return 0
 }
 
-def ll_capture_slot_alloc(mut lg: LG, ty: Array[int, 262144],
+def ll_capture_slot_alloc(mut lg: LG, ty: Array[int, 1048576],
                           mem: Array[int, 3741696], vm: VM,
                           lit: Array[int, 132096], path: str, line: int,
                           packed: int) -> int {
@@ -5779,7 +5779,7 @@ def ll_capture_slot_alloc(mut lg: LG, ty: Array[int, 262144],
     return ll_alloca(lg, k, path, line)
 }
 
-def ll_capture_store_slot(mut lg: LG, ty: Array[int, 262144],
+def ll_capture_store_slot(mut lg: LG, ty: Array[int, 1048576],
                           mem: Array[int, 3741696], vm: VM,
                           lit: Array[int, 132096], path: str, line: int,
                           packed: int, h: int, word: int) -> None {
@@ -5854,7 +5854,7 @@ def ll_closure_param_ir(lg: LG, k: int) -> int {
     return ll_type_of(lg, k)
 }
 
-def ll_lambda_make(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_lambda_make(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                    flt: Array[float, 262144], src: str, path: str,
                    mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
                    slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -5892,7 +5892,7 @@ def ll_lambda_make(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                            env_bits)
 }
 
-def ll_declare_thunk(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_declare_thunk(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                      mem: Array[int, 3741696], vm: VM,
                      mut lit: Array[int, 132096], path: str, f: int) -> int {
     sr: int = ll_sret_of(lg, nd, ty, mem, vm, lit, path, f)
@@ -5930,7 +5930,7 @@ def ll_declare_thunk(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144]
     return fn
 }
 
-def ll_emit_thunk(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_emit_thunk(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                   mem: Array[int, 3741696], vm: VM,
                   mut lit: Array[int, 132096], path: str,
                   fns: Array[int, 8192], f: int) -> None {
@@ -5964,7 +5964,7 @@ def ll_emit_thunk(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
 # An expression-bodied lambda (`lambda(x: int) -> int: x * 2`) has an expression where
 # a block function has a statement chain; this writes its value through the
 # same hidden-pointer / return-slot discipline `ll_return_stmt` uses.
-def ll_emit_expr_return(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_emit_expr_return(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                         flt: Array[float, 262144], src: str, path: str,
                         mem: Array[int, 3741696], vm: VM,
                         slots: Array[int, 4096], slotkind: Array[int, 4096],
@@ -6040,7 +6040,7 @@ def ll_emit_expr_return(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 2621
 # pointer.  A str/struct/enum result comes back through the caller's result
 # slot, reserved by `ll_reserve_expr` for this call node; scalar results come
 # back in a register.
-def ll_call_value(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_call_value(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                   flt: Array[float, 262144], src: str, path: str,
                   mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
                   slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -6184,7 +6184,7 @@ def ll_call_value(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
 
 # `expr?`: a tag test, an early `ret` that builds the function's result enum
 # from the failure payload, and a success path that extracts the payload.
-def ll_try_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_try_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                 flt: Array[float, 262144], src: str, path: str,
                 mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
                 slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -6260,7 +6260,7 @@ def ll_try_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     return ll_ck(lg, "loading the try result", vshim_build_load(lg.m, ft, dst))
 }
 
-def ll_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
             flt: Array[float, 262144], src: str, path: str,
             mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
             slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -6474,7 +6474,7 @@ def ll_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
 
 # -------------------------------------------------------------------- print
 
-def ll_print(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_print(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
              flt: Array[float, 262144], src: str, path: str,
              mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
              slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -6529,7 +6529,7 @@ def ll_print(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
 
 # ---------------------------------------------------------------- statements
 
-def ll_assign(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_assign(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
               flt: Array[float, 262144], src: str, path: str,
               mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
               slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -6689,7 +6689,7 @@ def ll_assign(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
 # slot rather than from a temporary of this statement's is what keeps the call made
 # once: the slot belongs to the call site and is reused where the call is emitted,
 # the way the string-literal slots are.
-def ll_unpack(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_unpack(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
               flt: Array[float, 262144], src: str, path: str,
               mut mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
               slotkind: Array[int, 4096], mut lit: Array[int, 132096],
@@ -6741,7 +6741,7 @@ def ll_unpack(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     }
 }
 
-def ll_aug(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_aug(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
            flt: Array[float, 262144], src: str, path: str,
            mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
            slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -6856,7 +6856,7 @@ def ll_aug(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
 # and not four copies of five lines.  The value is already stored by the time this
 # runs -- into `rslot`, or through the hidden pointer for a `str`/struct result --
 # so a cleanup cannot change the answer, which is the rule `defer` promises.
-def ll_ret_branch(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_ret_branch(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                   flt: Array[float, 262144], src: str, path: str,
                   mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
                   slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -6867,7 +6867,7 @@ def ll_ret_branch(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     ll_br(lg, lg.exitb)
 }
 
-def ll_return_stmt(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_return_stmt(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                    flt: Array[float, 262144], src: str, path: str,
                    mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
                    slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -6995,7 +6995,7 @@ def ll_return_stmt(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
                   fns, cl)
 }
 
-def ll_if(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_if(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
           flt: Array[float, 262144], src: str, path: str,
           mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
           slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -7035,7 +7035,7 @@ def ll_if(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     ll_at(lg, join, "positioning the builder at the join block")
 }
 
-def ll_while(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_while(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
              flt: Array[float, 262144], src: str, path: str,
              mut mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
              slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -7078,7 +7078,7 @@ def ll_while(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
 #
 # The increment is the *checked* add, because that is what the compiled program
 # does: a range that runs off the end of int64 must panic, not wrap.
-def ll_for(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_for(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
            flt: Array[float, 262144], src: str, path: str,
            mut mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
            slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -7166,7 +7166,7 @@ def ll_for(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
 # by the reserve pass, so a `for x in ...` inside another loop does not allocate
 # per iteration.  `break` leaves for the exit block and `continue` goes to the
 # increment (or, for a struct iterator, straight back to the `next()` test).
-def ll_forin(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_forin(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
              flt: Array[float, 262144], src: str, path: str,
              mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
              slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -7495,7 +7495,7 @@ def ll_pat_test(mut lg: LG, nd: Array[int, 1310720], mem: Array[int, 3741696],
     trap(path, nd_line(nd, p), "the LLVM back end cannot lower this pattern kind")
 }
 
-def ll_match(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_match(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
              flt: Array[float, 262144], src: str, path: str,
              mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
              slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -7566,7 +7566,7 @@ def ll_match(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     ll_at(lg, join, "positioning the builder after the match")
 }
 
-def ll_stmt(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_stmt(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
             flt: Array[float, 262144], src: str, path: str,
             mut mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
             slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -7655,7 +7655,7 @@ def ll_stmt(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     trap(path, nd_line(nd, s), "the LLVM back end has no lowering for this statement yet")
 }
 
-def ll_body(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_body(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
             flt: Array[float, 262144], src: str, path: str,
             mut mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
             slotkind: Array[int, 4096], lit: Array[int, 132096],
@@ -7669,7 +7669,7 @@ def ll_body(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
 
 # ------------------------------------------------------------ one whole function
 
-def ll_function(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_function(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                 flt: Array[float, 262144], src: str, path: str,
                 mut mem: Array[int, 3741696], vm: VM,
                 mut slots: Array[int, 4096], mut slotkind: Array[int, 4096],
@@ -7867,7 +7867,7 @@ def ll_function(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
 # performs the same three startup steps the C back end's `main` does, in the
 # same order, because `vela_runtime_init` is the one that reserves the arena
 # and the persistent string region.
-def ll_entry(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_entry(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
              mem: Array[int, 3741696], vm: VM, fns: Array[int, 8192],
              midx: int) -> None {
     mut ps: Array[int, 16]
@@ -7889,7 +7889,7 @@ def ll_entry(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
 
 # ------------------------------------------------------------- the whole module
 
-def ll_program(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_program(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                flt: Array[float, 262144], src: str, path: str,
                mut mem: Array[int, 3741696], mut vm: VM,
                mut slots: Array[int, 4096], mut slotkind: Array[int, 4096],
@@ -7947,7 +7947,7 @@ def ll_program(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 262144],
     ll_entry(lg, nd, ty, mem, vm, fns, midx)
 }
 
-def ll_build(nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_build(nd: Array[int, 1310720], ty: Array[int, 1048576],
              flt: Array[float, 262144], src: str, path: str,
              mut mem: Array[int, 3741696], mut vm: VM) -> LG {
     mut lg: LG = ll_zero()
@@ -7973,7 +7973,7 @@ def ll_optimize(lg: LG) -> None {
 # `vm.exe emit-llvm FILE` -- the module's IR text on stdout, exactly the way
 # `emit-c` prints C on stdout (and for the same use: reading and diffing what
 # the back end built).  Nothing is written beside the source.
-def ll_emit_ir(nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_emit_ir(nd: Array[int, 1310720], ty: Array[int, 1048576],
                flt: Array[float, 262144], src: str, path: str,
                mut mem: Array[int, 3741696], mut vm: VM) -> None {
     lg: LG = ll_build(nd, ty, flt, src, path, mem, vm)
@@ -7998,7 +7998,7 @@ def ll_emit_ir(nd: Array[int, 1310720], ty: Array[int, 262144],
 # shim, verified, and written as a COFF object at `objpath`.  The object is the
 # caller's decision and the caller's scratch directory: this layer never picks
 # a name beside somebody's source (that is `build_scratch` in vm_main.vel).
-def ll_emit_object(nd: Array[int, 1310720], ty: Array[int, 262144],
+def ll_emit_object(nd: Array[int, 1310720], ty: Array[int, 1048576],
                    flt: Array[float, 262144], src: str, path: str,
                    mut mem: Array[int, 3741696], mut vm: VM,
                    objpath: str) -> None {

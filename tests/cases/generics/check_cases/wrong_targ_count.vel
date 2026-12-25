@@ -1,0 +1,8 @@
+# `first` takes two type parameters (A and B); one is supplied.
+def first[A, B](a: A, b: B) -> A {
+    return a
+}
+
+def main() -> None {
+    print(first[int](1, 2))
+}

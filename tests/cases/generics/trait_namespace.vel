@@ -1,0 +1,24 @@
+# Two modules both declare `Pick`, and both implement it for int.  The traits
+# are distinct module items: `a.winner` dispatches through `Pick$1`, `b.winner`
+# through `Pick$2`; neither leaks into the other's namespace, and an unimported
+# trait is not reachable by its bare spelling.
+
+import trait_same_name_a as a
+import trait_same_name_b as b
+from trait_same_name_a import Pick as PickA
+from trait_same_name_b import Pick as PickB
+
+def choose_a[T: PickA](x: T, y: T) -> T {
+    return T.pick(x, y)
+}
+
+def choose_b[T: PickB](x: T, y: T) -> T {
+    return T.pick(x, y)
+}
+
+def main() -> None {
+    print(a.winner[int](3, 9))
+    print(b.winner[int](3, 9))
+    print(choose_a[int](3, 9))
+    print(choose_b[int](3, 9))
+}

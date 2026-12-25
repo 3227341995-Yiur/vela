@@ -1,0 +1,18 @@
+# `eq` is not one of the operations the `Ordered` constraint promises.
+trait Ordered {
+    def lt(a: Self, b: Self) -> bool
+}
+
+impl Ordered for int {
+    def lt(a: int, b: int) -> bool {
+        return a < b
+    }
+}
+
+def same[T: Ordered](a: T, b: T) -> bool {
+    return T.eq(a, b)
+}
+
+def main() -> None {
+    print(same[int](1, 1))
+}

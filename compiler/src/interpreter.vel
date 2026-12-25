@@ -610,7 +610,7 @@ def elem_store(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
 # The literal that initialises a declaration: element i is stored into element i,
 # and anything the literal does not mention stays zero-filled, exactly as an
 # `Array[float, 4] = [0.0]` literal is zero-padded by the compiler.
-def fill_literal(nd: Array[int, 1310720], ty: Array[int, 262144],
+def fill_literal(nd: Array[int, 1310720], ty: Array[int, 1048576],
                  mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
                  flt: Array[float, 262144], mut ipool: Array[int, 2097152],
                  mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
@@ -638,7 +638,7 @@ def fill_literal(nd: Array[int, 1310720], ty: Array[int, 262144],
     vm.sp = mark
 }
 
-def exec_array_decl(nd: Array[int, 1310720], ty: Array[int, 262144],
+def exec_array_decl(nd: Array[int, 1310720], ty: Array[int, 1048576],
                     mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
                     flt: Array[float, 262144], mut ipool: Array[int, 2097152],
                     mut fpool: Array[float, 1048576],
@@ -976,7 +976,7 @@ def check_kinds(path: str, mut vm: VM, mut mem: Array[int, 3741696], c: int,
     }
 }
 
-def eval_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
+def eval_expr(nd: Array[int, 1310720], ty: Array[int, 1048576],
               mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
               flt: Array[float, 262144], mut ipool: Array[int, 2097152],
               mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
@@ -1794,7 +1794,7 @@ def field_cell(mem: Array[int, 3741696], path: str, mut vm: VM, recv: int,
     return mem[recv * 4 + 1] + idx
 }
 
-def exec_construct(nd: Array[int, 1310720], ty: Array[int, 262144],
+def exec_construct(nd: Array[int, 1310720], ty: Array[int, 1048576],
                    mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
                    flt: Array[float, 262144], mut ipool: Array[int, 2097152],
                    mut fpool: Array[float, 1048576],
@@ -1878,7 +1878,7 @@ def set_variant(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
     return base
 }
 
-def exec_make_variant(nd: Array[int, 1310720], ty: Array[int, 262144],
+def exec_make_variant(nd: Array[int, 1310720], ty: Array[int, 1048576],
                       mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
                       flt: Array[float, 262144], mut ipool: Array[int, 2097152],
                       mut fpool: Array[float, 1048576],
@@ -2009,7 +2009,7 @@ def pat_bind(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
 # expression reads the second time; then the tag picks the arm, one arm runs, and
 # its control code is this statement's control code (so `return` inside an arm
 # returns from the function, exactly as it would from anywhere else in the block).
-def exec_match(nd: Array[int, 1310720], ty: Array[int, 262144],
+def exec_match(nd: Array[int, 1310720], ty: Array[int, 1048576],
                mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
                flt: Array[float, 262144], mut ipool: Array[int, 2097152],
                mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
@@ -2076,7 +2076,7 @@ def exec_match(nd: Array[int, 1310720], ty: Array[int, 262144],
     return C_STOP()
 }
 
-def call_method(nd: Array[int, 1310720], ty: Array[int, 262144],
+def call_method(nd: Array[int, 1310720], ty: Array[int, 1048576],
                 mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
                 flt: Array[float, 262144], mut ipool: Array[int, 2097152],
                 mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
@@ -2152,7 +2152,7 @@ def call_method(nd: Array[int, 1310720], ty: Array[int, 262144],
     vm.sp = mark
 }
 
-def call_builtin(nd: Array[int, 1310720], ty: Array[int, 262144],
+def call_builtin(nd: Array[int, 1310720], ty: Array[int, 1048576],
                  mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
                  flt: Array[float, 262144], mut ipool: Array[int, 2097152],
                  mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
@@ -2181,7 +2181,7 @@ def call_builtin(nd: Array[int, 1310720], ty: Array[int, 262144],
     vm.sp = mark
 }
 
-def eval_call(nd: Array[int, 1310720], ty: Array[int, 262144],
+def eval_call(nd: Array[int, 1310720], ty: Array[int, 1048576],
               mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
               flt: Array[float, 262144], mut ipool: Array[int, 2097152],
               mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
@@ -2240,7 +2240,7 @@ def eval_call(nd: Array[int, 1310720], ty: Array[int, 262144],
 
 # ---------------------------------------------------------------- calls
 
-def call_user(nd: Array[int, 1310720], ty: Array[int, 262144],
+def call_user(nd: Array[int, 1310720], ty: Array[int, 1048576],
               mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
               flt: Array[float, 262144], mut ipool: Array[int, 2097152],
               mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
@@ -2281,7 +2281,7 @@ def call_user(nd: Array[int, 1310720], ty: Array[int, 262144],
 # the body, and give the frame's storage back.  A free function call and a method
 # call differ only in how they filled argbase — which is how `self` costs nothing
 # special.
-def enter_call(nd: Array[int, 1310720], ty: Array[int, 262144],
+def enter_call(nd: Array[int, 1310720], ty: Array[int, 1048576],
                mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
                flt: Array[float, 262144], mut ipool: Array[int, 2097152],
                mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
@@ -2510,7 +2510,7 @@ def place_cell(nd: Array[int, 1310720], mem: Array[int, 3741696], path: str,
     return -1
 }
 
-def store_place(nd: Array[int, 1310720], ty: Array[int, 262144],
+def store_place(nd: Array[int, 1310720], ty: Array[int, 1048576],
                 mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
                 flt: Array[float, 262144], mut ipool: Array[int, 2097152],
                 mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
@@ -2579,7 +2579,7 @@ def store_place(nd: Array[int, 1310720], ty: Array[int, 262144],
     selflimit("this assignment target is not supported yet")
 }
 
-def run_body(nd: Array[int, 1310720], ty: Array[int, 262144],
+def run_body(nd: Array[int, 1310720], ty: Array[int, 1048576],
              mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
              flt: Array[float, 262144], mut ipool: Array[int, 2097152],
              mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
@@ -2605,7 +2605,7 @@ def run_body(nd: Array[int, 1310720], ty: Array[int, 262144],
     return C_NEXT()
 }
 
-def exec_for(nd: Array[int, 1310720], ty: Array[int, 262144],
+def exec_for(nd: Array[int, 1310720], ty: Array[int, 1048576],
              mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
              flt: Array[float, 262144], mut ipool: Array[int, 2097152],
              mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
@@ -2691,7 +2691,7 @@ def exec_for(nd: Array[int, 1310720], ty: Array[int, 262144],
 # Call a method on a receiver cell that is already a value.  `call_method` reads
 # its receiver off a call node; the `for x in expr` loop has no call node to read,
 # so this is the same call with the receiver handed in directly.
-def call_method_cell(nd: Array[int, 1310720], ty: Array[int, 262144],
+def call_method_cell(nd: Array[int, 1310720], ty: Array[int, 1048576],
                      mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
                      flt: Array[float, 262144], mut ipool: Array[int, 2097152],
                      mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
@@ -2733,7 +2733,7 @@ def call_method_cell(nd: Array[int, 1310720], ty: Array[int, 262144],
 # single-payload variant carries the next value.  The protocol is the same one
 # the resolver used to type the loop variable (`iter_elem_packed`), so the
 # interpreter cannot run a loop the checker typed differently.
-def exec_forin(nd: Array[int, 1310720], ty: Array[int, 262144],
+def exec_forin(nd: Array[int, 1310720], ty: Array[int, 1048576],
                mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
                flt: Array[float, 262144], mut ipool: Array[int, 2097152],
                mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
@@ -2865,7 +2865,7 @@ def exec_forin(nd: Array[int, 1310720], ty: Array[int, 262144],
     return C_NEXT()
 }
 
-def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
+def exec_stmt(nd: Array[int, 1310720], ty: Array[int, 1048576],
               mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
               flt: Array[float, 262144], mut ipool: Array[int, 2097152],
               mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
@@ -4068,7 +4068,7 @@ def dbg_start(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
 # and looks it up in the table it already has.  The five parameters are the
 # interpreter's own calling convention and none of them is read here — the event
 # is a constant, and the run's own exit status is the process's, not this line's.
-def dbg_exit(nd: Array[int, 1310720], ty: Array[int, 262144],
+def dbg_exit(nd: Array[int, 1310720], ty: Array[int, 1048576],
              mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
              flt: Array[float, 262144], mut ipool: Array[int, 2097152],
              mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
@@ -4094,7 +4094,7 @@ def find_main(mut mem: Array[int, 3741696], mut vm: VM,
     return -1
 }
 
-def run_main(nd: Array[int, 1310720], ty: Array[int, 262144],
+def run_main(nd: Array[int, 1310720], ty: Array[int, 1048576],
              mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
              flt: Array[float, 262144], mut ipool: Array[int, 2097152],
              mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
@@ -4137,7 +4137,7 @@ def run_main(nd: Array[int, 1310720], ty: Array[int, 262144],
 # Calling a function by the number the driver filed, with no arguments: the
 # debugger's own exit event is the only use, and the interpreter has no other
 # way to reach one — this is what `vm.after_main` buys.
-def dbg_call_name(nd: Array[int, 1310720], ty: Array[int, 262144],
+def dbg_call_name(nd: Array[int, 1310720], ty: Array[int, 1048576],
                   mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
                   flt: Array[float, 262144], mut ipool: Array[int, 2097152],
                   mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],

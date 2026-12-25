@@ -83,6 +83,7 @@ redesign at [docs/REDESIGN.zh-CN.md](docs/REDESIGN.zh-CN.md).
 - [Language redesign (RFC)](docs/REDESIGN.md) · [中文](docs/REDESIGN.zh-CN.md)
 - [Convenience syntax: comparison chains and conditional expressions](docs/CONVENIENCE_SYNTAX.md) · [中文](docs/CONVENIENCE_SYNTAX.zh-CN.md)
 - [Full language design audit (Chinese)](docs/LANGUAGE_AUDIT.zh-CN.md)
+- [Generics and trait constraints, first slice (Chinese)](docs/GENERICS.zh-CN.md)
 - [Standard-library maturity audit (Chinese)](docs/STD_AUDIT.zh-CN.md)
 - [Runtime self-hosting audit (Chinese)](docs/RUNTIME_SELFHOST.zh-CN.md)
 - [Performance and memory-safety baseline (2026-12-25)](docs/PERFORMANCE_SAFETY_BASELINE.md) — measured numbers, raw data, unsupported guarantees
