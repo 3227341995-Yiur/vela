@@ -1,0 +1,2 @@
+vela: type error: an `async def` parameter is captured by value when its task starts, so `mut` is not allowed here
+  at tests/cases/core/check_cases/async_mut_param.vel:3

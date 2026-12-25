@@ -2608,26 +2608,9 @@ def ck_expr(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         return
     }
     if k == 44 {
-        # `await e`: `e` must be a *future* -- the value a call to an `async def`
-        # answers -- and its packed kind is the only place that says so.
-        inner: int = nd[e * 10 + 1]
-        ck_expr(nd, mem, path, vm, inner)
-        # ck_arg_kind answers a bare kind (K_FUTURE, no payload), which is all the
-        # question needs: is this a future at all.
-        mut ak: int = ck_arg_kind(nd, mem, vm, inner)
-        if ak == K_FUTURE() {
-            ak = K_FUTURE()
-        }
-        if ak == K_INT() {
-            ak = K_INT()
-        }
-        # K_BAD is "this pass cannot name it": a name's kind is only known for the
-        # shapes `ck_arg_kind` answers, and a future handle is an `int` on the machine in
-        # every case this slice allows -- so unknown is not an error here.
-        if ak != K_FUTURE() and ak != K_INT() and ak != K_BAD() {
-            ck_type(path, nd_line(nd, e),
-                    "`await` needs a future: a call to an `async def`, or the `int` handle one was bound to")
-        }
+        # The operand walk is all this older pass does; the typed async pass
+        # below knows Future[T]'s payload and refuses a non-future here.
+        ck_expr(nd, mem, path, vm, nd[e * 10 + 1])
         return
     }
     if k == 26 {
@@ -3964,6 +3947,15 @@ def ck_builtin_kind(b: int) -> int {
     if b == B_UNESCAPE() { return K_STR() }
     if b == B_TO_STR() { return K_STR() }
     if b == B_ENV() { return K_STR() }
+    if b == B_THEN() { return K_FUTURE() }
+    if b == B_MAP() { return K_FUTURE() }
+    if b == B_FLAT_MAP() { return K_FUTURE() }
+    if b == B_RECOVER() { return K_FUTURE() }
+    if b == B_BLOCK_ON() { return K_BAD() }
+    if b == B_FAIL() { return K_NONE() }
+    if b == B_ERROR_KIND() { return K_INT() }
+    if b == B_ERROR_LINE() { return K_INT() }
+    if b == B_ERROR_MESSAGE() { return K_STR() }
     if b == B_READ_TEXT() { return K_STR() }
     if b == B_WRITE_TEXT() { return K_BOOL() }
     return K_BAD()
@@ -4610,28 +4602,37 @@ def ck_function(nd: Array[int, 1310720], ty: Array[int, 1048576],
     d: int = ft_get(mem, f, FT_DEF())
     retp: int = type_packed(ty, ft_get(mem, f, FT_RETTY()), mem, vm)
     if (nd[d * 10 + 6] & 16) == 16 {
-        # An `async def` is carried by a C trampoline of the shape `int64_t
-        # (*)(int64_t)`, so in this slice it takes exactly one `int` and answers an
-        # `int`.  Anything else is refused here, by name, rather than compiled into a
-        # call with the wrong ABI -- which is the one failure a thread would turn from a
-        # wrong answer into a crash somewhere else.
-        # `None` is allowed too: `async def main() -> None` is how a program starts its
-        # asynchronous work, and the entry point blocks on that future.
-        if unpack_kind(retp) != K_INT() and unpack_kind(retp) != K_NONE() {
+        # An `async def` answers Future[T] where T is the declared result type.
+        # The ordinary single-thread scheduler boxes T's bytes, so T and every
+        # parameter must be a concrete value with a fixed machine layout.  Arrays,
+        # function types and nested futures are refused by name; async methods and
+        # `mut` parameters are the two gaps this slice does not pretend about.
+        if ft_get(mem, f, FT_OWNER()) >= 0 {
             ck_type(path, nd_line(nd, d),
-                    "an `async def` answers an `int` (or `None`) in this slice: its value comes back through the runtime's trampoline")
+                    "an `async def` method is not implemented yet: write a free async function that takes the receiver's fields by value")
             return
         }
-        # Any number of `int` parameters: the call site packs them into one heap record
-        # (`vela_args1`..`vela_args4`) and the wrapper the back end generates unpacks
-        # them, so the runtime's one-word trampoline is no longer a limit on the count.
-        # A parameter of another type would have to be packed as well -- that is the
-        # next slice, and it is refused here by name rather than half-packed.
+        if ft_get(mem, f, FT_BODY()) < 0 {
+            ck_type(path, nd_line(nd, d),
+                    "an `async def` needs a body; a foreign function cannot be async")
+            return
+        }
+        if not as_concrete_kind(unpack_kind(retp)) {
+            ck_type(path, nd_line(nd, d),
+                    f"{"an `async def` answers Future[T] where T is a concrete scalar, str, struct or enum; this result is "}{ck_spell_ck(retp)}")
+            return
+        }
         mut pp: int = ft_get(mem, f, FT_PARAM())
         while pp > 0 {
-            if unpack_kind(param_packed(nd, ty, mem, vm, pp)) != K_INT() {
+            pk: int = param_packed(nd, ty, mem, vm, pp)
+            if (nd[pp * 10 + 6] & 1) == 1 {
                 ck_type(path, nd_line(nd, d),
-                        "an `async def`'s parameters are `int`s in this slice: every argument is one word in the runtime's record")
+                        "an `async def` parameter is captured by value when its task starts, so `mut` is not allowed here")
+                return
+            }
+            if not as_concrete_kind(unpack_kind(pk)) or unpack_kind(pk) == K_NONE() {
+                ck_type(path, nd_line(nd, d),
+                        f"{"an `async def` parameter must be a concrete scalar, str, struct or enum; this one is "}{ck_spell_ck(pk)}")
                 return
             }
             pp = nd_nx(nd, pp)
@@ -4857,5 +4858,757 @@ def ck_module(nd: Array[int, 1310720], ty: Array[int, 1048576],
         ck_function(nd, ty, mem, path, vm, i)
         i += 1
     }
+    # The ordinary rules above predate the type pool in this pass.  Anything
+    # whose result type depends on a callback signature (Future combinators) or
+    # on a future's payload (`await`, `block_on`) is judged here, with `ty` in
+    # hand, and the packed result is filed on the call node for both executors.
+    ck_async_module(nd, ty, mem, path, vm)
     ck_check_main(nd, ty, mem, path, vm)
+}
+
+# ------------------------------------------------------- typed async checks
+#
+# `await` and the Future combinators need the type pool to say what T and U are.
+# The older checker rules deliberately carried only bare kinds.  This pass is
+# still a front-end rule: it runs once, before either back end, and writes the
+# derived packed type into NT_TY on each combinator/block_on call node so that
+# `expr_packed` and the two executors read one verdict rather than guessing.
+
+def as_concrete_kind(k: int) -> bool {
+    if k == K_INT() { return True }
+    if k == K_FLT() { return True }
+    if k == K_BOOL() { return True }
+    if k == K_STR() { return True }
+    if k == K_U8() { return True }
+    if k == K_I32() { return True }
+    if k == K_ST() { return True }
+    if k == K_ENUM() { return True }
+    if k == K_NONE() { return True }
+    return False
+}
+
+def as_type_name(ty: Array[int, 1048576], mem: Array[int, 3741696], vm: VM,
+                 t: int) -> str {
+    if t < 0 {
+        return "<none>"
+    }
+    k: int = type_kind(ty, t, mem, vm)
+    if k == K_FUTURE() {
+        return f"{"Future["}{as_type_name(ty, mem, vm, ty_elem(ty, t))}{"]"}"
+    }
+    if k == K_ERROR() {
+        return "Error"
+    }
+    if k == K_FN() {
+        return "fn"
+    }
+    if k == K_ST() {
+        s: int = struct_of_type(ty, t, mem, vm)
+        if s >= 0 {
+            return interned(stb_get(mem, s, STB_NAME()))
+        }
+    }
+    if k == K_ENUM() {
+        e: int = enum_of_type(ty, t, mem, vm)
+        if e >= 0 {
+            return interned(enb_get(mem, e, ENB_NAME()))
+        }
+    }
+    return interned(ty_base(ty, t))
+}
+
+def as_same_type(ty: Array[int, 1048576], mem: Array[int, 3741696], vm: VM,
+                 a: int, b: int) -> bool {
+    if a == b {
+        return True
+    }
+    if a < 0 or b < 0 {
+        return False
+    }
+    ka: int = type_kind(ty, a, mem, vm)
+    kb: int = type_kind(ty, b, mem, vm)
+    if ka != kb {
+        return False
+    }
+    if ka == K_FN() {
+        na: int = ty_farity(ty, a)
+        if na != ty_farity(ty, b) {
+            return False
+        }
+        if not as_same_type(ty, mem, vm, ty_fret(ty, a), ty_fret(ty, b)) {
+            return False
+        }
+        mut i: int = 0
+        while i < na {
+            if not as_same_type(ty, mem, vm, ty_fparam(ty, a, i),
+                                ty_fparam(ty, b, i)) {
+                return False
+            }
+            i += 1
+        }
+        return True
+    }
+    if ka == K_FUTURE() {
+        return as_same_type(ty, mem, vm, ty_elem(ty, a), ty_elem(ty, b))
+    }
+    if ka == K_ST() {
+        return struct_of_type(ty, a, mem, vm) == struct_of_type(ty, b, mem, vm)
+    }
+    if ka == K_ENUM() {
+        return enum_of_type(ty, a, mem, vm) == enum_of_type(ty, b, mem, vm)
+    }
+    if ka == K_ERROR() {
+        return True
+    }
+    return interned(ty_base(ty, a)) == interned(ty_base(ty, b))
+}
+
+def as_cb_ret(nd: Array[int, 1310720], ty: Array[int, 1048576],
+              mut mem: Array[int, 3741696], path: str, vm: VM, cb: int,
+              exp: int, is_error: int, line: int, what: str) -> int {
+    # Returns the callback's declared result type index, or -1 after reporting.
+    # A callback is an ordinary Vela function value: a lambda, a local/param of
+    # function type, or a named `def`.  `is_error` asks for the `(Error) -> U`
+    # shape; otherwise the single parameter must be exactly `exp` (T).
+    mut pt: int = -1
+    mut rt: int = -1
+    mut known: bool = False
+    k: int = nd_kind(nd, cb)
+    if k == 48 {
+        sig: int = lam_sigty(nd, cb)
+        if ty_farity(ty, sig) != 1 {
+            ck_type(path, line, f"{what}{" callback must take exactly one parameter"}")
+            return -1
+        }
+        pt = ty_fparam(ty, sig, 0)
+        rt = ty_fret(ty, sig)
+        known = True
+    } else if k == 25 {
+        sk: int = nt_get(mem, cb, NT_SYM())
+        if sk == SYM_FUNC() {
+            f: int = nt_get(mem, cb, NT_VAL())
+            if is_async_fn(nd, mem, f) {
+                ck_type(path, line,
+                        f"{what}{" callback cannot be an `async def`: an async call returns a Future, not the callback value; write a lambda that awaits or returns the Future"}")
+                return -1
+            }
+            if ft_get(mem, f, FT_NPARAM()) != 1 {
+                ck_type(path, line,
+                        f"{what}{" callback must take exactly one parameter; '"}{interned(nd[ft_get(mem, f, FT_DEF()) * 10 + 1])}{"' takes "}{ft_get(mem, f, FT_NPARAM())}")
+                return -1
+            }
+            pn: int = ft_get(mem, f, FT_PARAM())
+            pt = nd[pn * 10 + 2]
+            rt = ft_get(mem, f, FT_RETTY())
+            known = True
+        } else if sk == SYM_LOCAL() {
+            lit: int = nt_get(mem, cb, NT_LIT())
+            if unpack_kind(lit) == K_FN() {
+                sig: int = unpack_len(lit)
+                if ty_farity(ty, sig) != 1 {
+                    ck_type(path, line,
+                            f"{what}{" callback must take exactly one parameter; this function value takes "}{ty_farity(ty, sig)}")
+                    return -1
+                }
+                pt = ty_fparam(ty, sig, 0)
+                rt = ty_fret(ty, sig)
+                known = True
+            }
+        }
+    }
+    if not known {
+        ck_type(path, line,
+                f"{what}{" callback must be a lambda, a typed function parameter/local, or a named def"}")
+        return -1
+    }
+    if is_error == 1 {
+        if type_kind(ty, pt, mem, vm) != K_ERROR() {
+            ck_type(path, line,
+                    f"{what}{" callback must take (Error) -> U; its parameter is "}{as_type_name(ty, mem, vm, pt)}")
+            return -1
+        }
+    } else {
+        if not as_same_type(ty, mem, vm, pt, exp) {
+            ck_type(path, line,
+                    f"{what}{" callback parameter has type "}{as_type_name(ty, mem, vm, pt)}{", but the future carries "}{as_type_name(ty, mem, vm, exp)}")
+            return -1
+        }
+    }
+    return rt
+}
+
+def as_packed_ok(ty: Array[int, 1048576], mem: Array[int, 3741696], vm: VM,
+                 ap: int, pp: int) -> bool {
+    if ap <= 0 or pp <= 0 {
+        return True
+    }
+    ak: int = unpack_kind(ap)
+    pk: int = unpack_kind(pp)
+    if ak == K_BAD() or pk == K_BAD() {
+        return True
+    }
+    if ak == K_FUTURE() or pk == K_FUTURE() {
+        return ak == pk and as_same_type(ty, mem, vm, unpack_len(ap), unpack_len(pp))
+    }
+    if ak == K_ERROR() or pk == K_ERROR() {
+        return ak == pk
+    }
+    if ak == K_FN() or pk == K_FN() {
+        return ak == pk and as_same_type(ty, mem, vm, unpack_len(ap), unpack_len(pp))
+    }
+    if ak == K_ST() or pk == K_ST() or ak == K_ENUM() or pk == K_ENUM() {
+        return ak == pk and unpack_len(ap) == unpack_len(pp)
+    }
+    if ak == pk {
+        return True
+    }
+    if ck_is_num_kind(ak) and ck_is_num_kind(pk) {
+        return True
+    }
+    return False
+}
+
+def as_check_bind(ty: Array[int, 1048576], mem: Array[int, 3741696], vm: VM,
+                  path: str, line: int, vp: int, dck: int, what: str,
+                  strict: int) -> None {
+    if vp <= 0 or dck <= 0 {
+        return
+    }
+    vk: int = unpack_kind(vp)
+    dk: int = unpack_kind(dck)
+    if strict == 0 and vk != K_FUTURE() and dk != K_FUTURE() and vk != K_ERROR() and dk != K_ERROR() and vk != K_FN() and dk != K_FN() {
+        return
+    }
+    if as_packed_ok(ty, mem, vm, vp, dck) {
+        return
+    }
+    mut vt: str = ck_spell_ck(vp)
+    if vk == K_FUTURE() {
+        vt = as_type_name(ty, mem, vm, unpack_len(vp))
+    }
+    mut dt: str = ck_spell_ck(dck)
+    if dk == K_FUTURE() {
+        dt = as_type_name(ty, mem, vm, unpack_len(dck))
+    }
+    ck_type(path, line,
+            f"{what}{" has type "}{vt}{", but "}{dt}{" is expected here"}")
+}
+
+def as_builtin_call(nd: Array[int, 1310720], ty: Array[int, 1048576],
+                    mut mem: Array[int, 3741696], path: str, vm: VM, e: int,
+                    b: int, inasync: int, line: int) -> int {
+    # zero-argument calls store -1 in their first-argument word; nd_nx on -1 is
+    # an out-of-range read, so every chain step in this pass is guarded.
+    a1: int = nd[e * 10 + 2]
+    mut a2: int = -1
+    mut a3: int = -1
+    if a1 > 0 {
+        a2 = nd_nx(nd, a1)
+    }
+    if a2 > 0 {
+        a3 = nd_nx(nd, a2)
+    }
+    if b == B_THEN() {
+        pp: int = expr_packed(nd, ty, mem, vm, a1)
+        if unpack_kind(pp) != K_FUTURE() {
+            ck_type(path, line, "`then` expects a Future[T] as its first argument")
+            return 0
+        }
+        ti: int = unpack_len(pp)
+        if not as_concrete_kind(type_kind(ty, ti, mem, vm)) {
+            ck_type(path, line,
+                    f"{"`then` needs Future[T] with a concrete T; this future carries "}{as_type_name(ty, mem, vm, ti)}")
+            return 0
+        }
+        okr: int = as_cb_ret(nd, ty, mem, path, vm, a2, ti, 0, line, "then on_ok")
+        errr: int = as_cb_ret(nd, ty, mem, path, vm, a3, 0, 1, line, "then on_err")
+        if okr < 0 or errr < 0 {
+            return 0
+        }
+        if not as_same_type(ty, mem, vm, okr, errr) {
+            ck_type(path, line,
+                    f"{"then's on_ok returns "}{as_type_name(ty, mem, vm, okr)}{" but on_err returns "}{as_type_name(ty, mem, vm, errr)}{"; both must answer the same U"}")
+            return 0
+        }
+        if not as_concrete_kind(type_kind(ty, okr, mem, vm)) {
+            ck_type(path, line,
+                    f"{"then's U must be a concrete value type; this callback returns "}{as_type_name(ty, mem, vm, okr)}")
+            return 0
+        }
+        pk: int = pack_kind(K_FUTURE(), okr)
+        nt_put(mem, e, NT_TY(), pk)
+        return pk
+    }
+    if b == B_MAP() {
+        pp: int = expr_packed(nd, ty, mem, vm, a1)
+        if unpack_kind(pp) != K_FUTURE() {
+            ck_type(path, line, "`map` expects a Future[T] as its first argument")
+            return 0
+        }
+        ti: int = unpack_len(pp)
+        if not as_concrete_kind(type_kind(ty, ti, mem, vm)) {
+            ck_type(path, line,
+                    f"{"`map` needs Future[T] with a concrete T; this future carries "}{as_type_name(ty, mem, vm, ti)}")
+            return 0
+        }
+        r: int = as_cb_ret(nd, ty, mem, path, vm, a2, ti, 0, line, "map")
+        if r < 0 {
+            return 0
+        }
+        if not as_concrete_kind(type_kind(ty, r, mem, vm)) {
+            ck_type(path, line,
+                    f"{"map's callback must return a concrete U; this returns "}{as_type_name(ty, mem, vm, r)}")
+            return 0
+        }
+        pk: int = pack_kind(K_FUTURE(), r)
+        nt_put(mem, e, NT_TY(), pk)
+        return pk
+    }
+    if b == B_FLAT_MAP() {
+        pp: int = expr_packed(nd, ty, mem, vm, a1)
+        if unpack_kind(pp) != K_FUTURE() {
+            ck_type(path, line, "`flat_map` expects a Future[T] as its first argument")
+            return 0
+        }
+        ti: int = unpack_len(pp)
+        if not as_concrete_kind(type_kind(ty, ti, mem, vm)) {
+            ck_type(path, line,
+                    f"{"`flat_map` needs Future[T] with a concrete T; this future carries "}{as_type_name(ty, mem, vm, ti)}")
+            return 0
+        }
+        r: int = as_cb_ret(nd, ty, mem, path, vm, a2, ti, 0, line, "flat_map")
+        if r < 0 {
+            return 0
+        }
+        if type_kind(ty, r, mem, vm) != K_FUTURE() {
+            ck_type(path, line,
+                    f"{"flat_map's callback must return Future[U], not "}{as_type_name(ty, mem, vm, r)}")
+            return 0
+        }
+        u: int = ty_elem(ty, r)
+        if not as_concrete_kind(type_kind(ty, u, mem, vm)) {
+            ck_type(path, line,
+                    f"{"flat_map's future carries a non-concrete "}{as_type_name(ty, mem, vm, u)}")
+            return 0
+        }
+        pk: int = pack_kind(K_FUTURE(), u)
+        nt_put(mem, e, NT_TY(), pk)
+        return pk
+    }
+    if b == B_RECOVER() {
+        pp: int = expr_packed(nd, ty, mem, vm, a1)
+        if unpack_kind(pp) != K_FUTURE() {
+            ck_type(path, line, "`recover` expects a Future[T] as its first argument")
+            return 0
+        }
+        ti: int = unpack_len(pp)
+        if not as_concrete_kind(type_kind(ty, ti, mem, vm)) {
+            ck_type(path, line,
+                    f"{"`recover` needs Future[T] with a concrete T; this future carries "}{as_type_name(ty, mem, vm, ti)}")
+            return 0
+        }
+        r: int = as_cb_ret(nd, ty, mem, path, vm, a2, 0, 1, line, "recover")
+        if r < 0 {
+            return 0
+        }
+        if not as_same_type(ty, mem, vm, r, ti) {
+            ck_type(path, line,
+                    f"{"recover's callback must return T ("}{as_type_name(ty, mem, vm, ti)}{"), but returns "}{as_type_name(ty, mem, vm, r)}")
+            return 0
+        }
+        pk: int = pack_kind(K_FUTURE(), ti)
+        nt_put(mem, e, NT_TY(), pk)
+        return pk
+    }
+    if b == B_BLOCK_ON() {
+        if inasync != 0 {
+            ck_type(path, line,
+                    "`block_on` cannot be used inside an `async def`: it is the explicit synchronous boundary outside async tasks; await inside the task or return the Future to the caller")
+            return 0
+        }
+        pp: int = expr_packed(nd, ty, mem, vm, a1)
+        if unpack_kind(pp) != K_FUTURE() {
+            ck_type(path, line, "`block_on` expects a Future[T]")
+            return 0
+        }
+        ti: int = unpack_len(pp)
+        if not as_concrete_kind(type_kind(ty, ti, mem, vm)) {
+            ck_type(path, line,
+                    f"{"block_on needs Future[T] with a concrete T; this future carries "}{as_type_name(ty, mem, vm, ti)}")
+            return 0
+        }
+        pk: int = type_packed(ty, ti, mem, vm)
+        nt_put(mem, e, NT_TY(), pk)
+        return pk
+    }
+    if b == B_FAIL() {
+        if inasync == 0 {
+            ck_type(path, line,
+                    "`fail` is only allowed inside the body of an `async def`: it rejects that task's Promise with an Error")
+            return 0
+        }
+        ap: int = expr_packed(nd, ty, mem, vm, a1)
+        if unpack_kind(ap) != K_STR() {
+            ck_type(path, line, "`fail` takes a str message")
+            return 0
+        }
+        pk: int = pack_kind(K_NONE(), 0)
+        nt_put(mem, e, NT_TY(), pk)
+        return pk
+    }
+    if b == B_ERROR_KIND() or b == B_ERROR_LINE() or b == B_ERROR_MESSAGE() {
+        ap: int = expr_packed(nd, ty, mem, vm, a1)
+        if unpack_kind(ap) != K_ERROR() {
+            ck_type(path, line,
+                    "the error_* builtins take an Error value from an on_err/recover callback")
+            return 0
+        }
+        if b == B_ERROR_MESSAGE() {
+            nt_put(mem, e, NT_TY(), K_STR())
+            return K_STR()
+        }
+        nt_put(mem, e, NT_TY(), K_INT())
+        return K_INT()
+    }
+    return builtin_kind(b)
+}
+
+def aw_call(nd: Array[int, 1310720], ty: Array[int, 1048576],
+            mut mem: Array[int, 3741696], path: str, vm: VM, e: int,
+            inasync: int) -> int {
+    callee: int = nd[e * 10 + 1]
+    ck: int = nd_kind(nd, callee)
+    if ck == 32 {
+        aw_expr(nd, ty, mem, path, vm, nd[callee * 10 + 1], inasync)
+        mut a: int = nd[e * 10 + 2]
+        while a > 0 {
+            aw_expr(nd, ty, mem, path, vm, a, inasync)
+            a = nd_nx(nd, a)
+        }
+        return 0
+    }
+    if ck != 25 {
+        mut a: int = nd[e * 10 + 2]
+        while a > 0 {
+            aw_expr(nd, ty, mem, path, vm, a, inasync)
+            a = nd_nx(nd, a)
+        }
+        return 0
+    }
+    # Walk arguments first so an inner await/combinator reports at its own line
+    # and files its own result before this call asks for it.
+    mut a: int = nd[e * 10 + 2]
+    while a > 0 {
+        aw_expr(nd, ty, mem, path, vm, a, inasync)
+        a = nd_nx(nd, a)
+    }
+    sk: int = nt_get(mem, callee, NT_SYM())
+    sv: int = nt_get(mem, callee, NT_VAL())
+    if sk == SYM_BUILTIN() {
+        return as_builtin_call(nd, ty, mem, path, vm, e, sv, inasync,
+                               nd_line(nd, e))
+    }
+    if sk == SYM_FUNC() {
+        rt: int = ft_get(mem, sv, FT_RETTY())
+        mut p: int = ft_get(mem, sv, FT_PARAM())
+        mut ag: int = nd[e * 10 + 2]
+        while ag > 0 and p > 0 {
+            apo: int = expr_packed(nd, ty, mem, vm, ag)
+            ppo: int = param_packed(nd, ty, mem, vm, p)
+            if is_async_fn(nd, mem, sv) {
+                if not as_packed_ok(ty, mem, vm, apo, ppo) {
+                    mut apn: str = ck_spell_ck(apo)
+                    if unpack_kind(apo) == K_FUTURE() {
+                        apn = as_type_name(ty, mem, vm, unpack_len(apo))
+                    }
+                    ck_type(path, nd_line(nd, e),
+                            f"{"argument to `async def "}{interned(nd[ft_get(mem, sv, FT_DEF()) * 10 + 1])}{"` has type "}{apn}{", but the parameter expects "}{ck_spell_ck(ppo)}")
+                }
+            } else if unpack_kind(apo) == K_FUTURE() or unpack_kind(ppo) == K_FUTURE() or unpack_kind(apo) == K_ERROR() or unpack_kind(ppo) == K_ERROR() {
+                if not as_packed_ok(ty, mem, vm, apo, ppo) {
+                    ck_type(path, nd_line(nd, e),
+                            f"{"argument to '"}{interned(nd[callee * 10 + 1])}{"' has a different type from its parameter "}{interned(nd[p * 10 + 1])}")
+                }
+            }
+            p = nd_nx(nd, p)
+            ag = nd_nx(nd, ag)
+        }
+        if is_async_fn(nd, mem, sv) {
+            if not as_concrete_kind(unpack_kind(type_packed(ty, rt, mem, vm))) {
+                ck_type(path, nd_line(nd, e),
+                        "this `async def` has no concrete Future payload")
+            }
+            return pack_kind(K_FUTURE(), rt)
+        }
+        return type_packed(ty, rt, mem, vm)
+    }
+    if sk == SYM_LOCAL() {
+        lit: int = nt_get(mem, callee, NT_LIT())
+        if unpack_kind(lit) == K_FN() {
+            sig: int = unpack_len(lit)
+            return type_packed(ty, ty_fret(ty, sig), mem, vm)
+        }
+        return 0
+    }
+    if sk == SYM_STRUCT() {
+        return pack_kind(K_ST(), sv)
+    }
+    if sk == SYM_VARIANT() {
+        return pack_kind(K_ENUM(),
+                         enb_get(mem, vrb_get(mem, sv, VRB_ENUM()), ENB_SID()))
+    }
+    return 0
+}
+
+def aw_expr(nd: Array[int, 1310720], ty: Array[int, 1048576],
+            mut mem: Array[int, 3741696], path: str, vm: VM, e: int,
+            inasync: int) -> int {
+    if e <= 0 {
+        return 0
+    }
+    k: int = nd_kind(nd, e)
+    if k == 20 { return K_INT() }
+    if k == 21 { return K_FLT() }
+    if k == 22 { return K_STR() }
+    if k == 23 { return K_BOOL() }
+    if k == 24 { return K_NONE() }
+    if k == 48 {
+        # the lambda body is its own function record and is walked from the
+        # function loop, so this expression is just its checked signature
+        return pack_kind(K_FN(), lam_sigty(nd, e))
+    }
+    if k == 44 {
+        inner: int = nd[e * 10 + 1]
+        ip: int = aw_expr(nd, ty, mem, path, vm, inner, inasync)
+        if unpack_kind(ip) != K_FUTURE() {
+            ck_type(path, nd_line(nd, e),
+                    "`await` needs Future[T]: call an `async def`, or await a binding declared Future[T]")
+            return 0
+        }
+        ti: int = unpack_len(ip)
+        if not as_concrete_kind(type_kind(ty, ti, mem, vm)) {
+            ck_type(path, nd_line(nd, e),
+                    f"{"`await` cannot unwrap "}{as_type_name(ty, mem, vm, ti)}{": only concrete scalar/str/struct/enum payloads are implemented"}")
+            return 0
+        }
+        return type_packed(ty, ti, mem, vm)
+    }
+    if k == 25 {
+        lit: int = nt_get(mem, e, NT_LIT())
+        if lit != 0 {
+            return lit
+        }
+        return 0
+    }
+    if k == 26 {
+        if nt_get(mem, e, NT_TY()) > 0 {
+            return nt_get(mem, e, NT_TY())
+        }
+        return aw_call(nd, ty, mem, path, vm, e, inasync)
+    }
+    if k == 27 {
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], inasync)
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 3], inasync)
+        return 0
+    }
+    if k == 28 {
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], inasync)
+        if nd[e * 10 + 1] == 15 { return K_BOOL() }
+        return 0
+    }
+    if k == 29 {
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], inasync)
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 3], inasync)
+        return K_BOOL()
+    }
+    if k == 30 {
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], inasync)
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 3], inasync)
+        return K_BOOL()
+    }
+    if k == 31 {
+        bp: int = aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], inasync)
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], inasync)
+        if unpack_kind(bp) == K_STR() { return K_STR() }
+        return 0
+    }
+    if k == 32 {
+        bp: int = aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], inasync)
+        if unpack_kind(bp) == K_ST() {
+            sid: int = unpack_len(bp)
+            f: int = find_field(mem, sid, nd[e * 10 + 2])
+            if f >= 0 {
+                return sfl_get(mem, stb_get(mem, sid, STB_FOFF()) + f * 2 + 1)
+            }
+        }
+        return 0
+    }
+    if k == 33 {
+        mut a: int = nd[e * 10 + 1]
+        while a > 0 {
+            aw_expr(nd, ty, mem, path, vm, a, inasync)
+            a = nd_nx(nd, a)
+        }
+        return 0
+    }
+    if k == 34 {
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], inasync)
+        mut a: int = nd[e * 10 + 2]
+        if a > 0 { aw_expr(nd, ty, mem, path, vm, a, inasync) }
+        a = nd[e * 10 + 3]
+        if a > 0 { aw_expr(nd, ty, mem, path, vm, a, inasync) }
+        return 0
+    }
+    if k == 35 or k == 36 {
+        mut a: int = nd[e * 10 + 2]
+        while a > 0 {
+            aw_expr(nd, ty, mem, path, vm, a, inasync)
+            a = nd_nx(nd, a)
+        }
+        return 0
+    }
+    if k == 51 {
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], inasync)
+        return nt_get(mem, e, NT_TY())
+    }
+    if k == 52 {
+        pt: int = aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], inasync)
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], inasync)
+        pe: int = aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 3], inasync)
+        if pt > 0 and pe > 0 and not as_packed_ok(ty, mem, vm, pt, pe) {
+            ck_type(path, nd_line(nd, e),
+                    "both arms of a conditional expression must have the same type")
+        }
+        return pt
+    }
+    if k == 53 {
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], inasync)
+        mut l: int = nd[e * 10 + 2]
+        while l > 0 {
+            aw_expr(nd, ty, mem, path, vm, nd[l * 10 + 2], inasync)
+            l = nd_nx(nd, l)
+        }
+        return K_BOOL()
+    }
+    if k == 54 {
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], inasync)
+        return 0
+    }
+    return 0
+}
+
+def aw_stmt(nd: Array[int, 1310720], ty: Array[int, 1048576],
+            mut mem: Array[int, 3741696], path: str, vm: VM, s: int,
+            inasync: int, reti: int) -> None {
+    if s <= 0 {
+        return
+    }
+    k: int = nd_kind(nd, s)
+    if k == 6 {
+        tgt: int = nd[s * 10 + 1]
+        val: int = nd[s * 10 + 2]
+        aw_expr(nd, ty, mem, path, vm, tgt, inasync)
+        vp: int = aw_expr(nd, ty, mem, path, vm, val, inasync)
+        if tgt > 0 and nd_kind(nd, tgt) == 25 {
+            mut dck: int = nt_get(mem, s, NT_LIT())
+            if dck == 0 {
+                dck = nt_get(mem, tgt, NT_LIT())
+            }
+            as_check_bind(ty, mem, vm, path, nd_line(nd, s), vp, dck,
+                          "this binding", 0)
+        }
+        return
+    }
+    if k == 7 {
+        aw_expr(nd, ty, mem, path, vm, nd[s * 10 + 1], inasync)
+        aw_expr(nd, ty, mem, path, vm, nd[s * 10 + 2], inasync)
+        return
+    }
+    if k == 8 {
+        aw_expr(nd, ty, mem, path, vm, nd[s * 10 + 1], inasync)
+        return
+    }
+    if k == 9 {
+        val: int = nd[s * 10 + 1]
+        if val > 0 {
+            vp: int = aw_expr(nd, ty, mem, path, vm, val, inasync)
+            dck: int = type_packed(ty, reti, mem, vm)
+            as_check_bind(ty, mem, vm, path, nd_line(nd, s), vp, dck,
+                          "this return value", inasync)
+        }
+        return
+    }
+    if k == 10 {
+        aw_expr(nd, ty, mem, path, vm, nd[s * 10 + 1], inasync)
+        aw_block(nd, ty, mem, path, vm, nd[s * 10 + 2], inasync, reti)
+        aw_block(nd, ty, mem, path, vm, nd[s * 10 + 4], inasync, reti)
+        return
+    }
+    if k == 11 {
+        aw_expr(nd, ty, mem, path, vm, nd[s * 10 + 1], inasync)
+        aw_block(nd, ty, mem, path, vm, nd[s * 10 + 2], inasync, reti)
+        return
+    }
+    if k == 12 {
+        mut v: int = nd[s * 10 + 2]
+        if v > 0 { aw_expr(nd, ty, mem, path, vm, v, inasync) }
+        v = nd[s * 10 + 3]
+        if v > 0 { aw_expr(nd, ty, mem, path, vm, v, inasync) }
+        v = nd[s * 10 + 4]
+        if v > 0 { aw_expr(nd, ty, mem, path, vm, v, inasync) }
+        aw_block(nd, ty, mem, path, vm, nd[s * 10 + 8], inasync, reti)
+        return
+    }
+    if k == 37 {
+        aw_expr(nd, ty, mem, path, vm, nd[s * 10 + 1], inasync)
+        mut arm: int = nd[s * 10 + 2]
+        mut n: int = nd[s * 10 + 3]
+        while arm > 0 and n > 0 {
+            g: int = nd[arm * 10 + 2]
+            if g > 0 {
+                aw_expr(nd, ty, mem, path, vm, g, inasync)
+            }
+            aw_block(nd, ty, mem, path, vm, nd[arm * 10 + 4],
+                     inasync, reti)
+            arm = nd_nx(nd, arm)
+            n -= 1
+        }
+        return
+    }
+    if k == 46 {
+        aw_expr(nd, ty, mem, path, vm, nd[s * 10 + 2], inasync)
+        return
+    }
+}
+
+def aw_block(nd: Array[int, 1310720], ty: Array[int, 1048576],
+             mut mem: Array[int, 3741696], path: str, vm: VM, head: int,
+             inasync: int, reti: int) -> None {
+    mut s: int = head
+    while s > 0 {
+        aw_stmt(nd, ty, mem, path, vm, s, inasync, reti)
+        s = nd_nx(nd, s)
+    }
+}
+
+def ck_async_module(nd: Array[int, 1310720], ty: Array[int, 1048576],
+                    mut mem: Array[int, 3741696], path: str, vm: VM) -> None {
+    mut f: int = 0
+    while f < vm.nfn {
+        if ft_get(mem, f, FT_BODY()) >= 0 {
+            d: int = ft_get(mem, f, FT_DEF())
+            body: int = ft_get(mem, f, FT_BODY())
+            reti: int = ft_get(mem, f, FT_RETTY())
+            if nd_kind(nd, d) == 48 and lam_is_expr(nd, d) {
+                aw_expr(nd, ty, mem, path, vm, body, 0)
+            } else {
+                mut ia: int = 0
+                if is_async_fn(nd, mem, f) {
+                    ia = 1
+                }
+                aw_block(nd, ty, mem, path, vm, body, ia, reti)
+            }
+        }
+        f += 1
+    }
 }

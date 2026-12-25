@@ -12,6 +12,7 @@
 #
 # `-text` on everything disables the conversion for every file, so what is
 # committed is what was written, byte for byte.  No file here needs the opposite
-# treatment: the Vela sources, the goldens, the checked-in bootstrap C
-# (`compiler/bootstrap/vela.c`), and the PowerShell tools all work as they are.
+# treatment: the Vela sources, the goldens, the checked-in native bootstrap seed
+# (`compiler/bootstrap/vela-seed.exe.gz`), and the PowerShell tools all work as
+# they are.
 * -text

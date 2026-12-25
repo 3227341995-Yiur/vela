@@ -1,2 +1,2 @@
-vela: syntax error: `await` is only allowed inside the body of an `async def`: there is no thread to join here
+vela: syntax error: `await` is only allowed inside the body of an `async def`
   at line 6

@@ -5,6 +5,13 @@
 # Fails when tracked source contains a binary/build artifact or a file larger than
 # MaxMB, when an unignored untracked file exceeds the limit, or when one of the
 # removed non-language directories sneaks back in.
+#
+# The single tracked binary exception is the bootstrap seed
+# `compiler/bootstrap/vela-seed.exe.gz`: a Vela compiler executable built by the
+# repository's own LLVM backend from Vela sources, compressed and only inflated
+# into build/vela.exe by tools/build.ps1.  It is a native compiler binary, not
+# generated C or a C code generator, and it is the one cold-start asset a clean
+# checkout needs.  It is still subject to the MaxMB size limit.
 
 param([int] $MaxMB = 5)
 
@@ -17,13 +24,20 @@ $bad = New-Object System.Collections.Generic.List[string]
 $tracked = @(& git ls-files)
 if ($LASTEXITCODE -ne 0) { Write-Host 'check-repository: not a git checkout'; exit 2 }
 
+$bootstrapAssets = @('compiler/bootstrap/vela-seed.exe.gz')
+foreach ($asset in $bootstrapAssets) {
+    if ($tracked -notcontains $asset) { $bad.Add("missing the native bootstrap seed asset: $asset") }
+}
+
 $trackedArtifact = $tracked | Where-Object {
-    $_ -match '\.(exe|dll|obj|o|lib|pdb|ilk|exp)$' -or
-    $_ -match '^(build|tests/\.work)/' -or
-    $_ -match '^(idea-plugin|ide-demo|gui)/' -or
-    $_ -match '^stdlib/' -or
-    $_ -match '^library/std/src/[^/]+\.vel$' -or
-    ($_ -match '^library/' -and $_ -match '/examples/')
+    ($bootstrapAssets -notcontains $_) -and (
+        $_ -match '\.(exe|dll|obj|o|lib|pdb|ilk|exp)$' -or
+        $_ -match '^(build|tests/\.work)/' -or
+        $_ -match '^(idea-plugin|ide-demo|gui)/' -or
+        $_ -match '^stdlib/' -or
+        $_ -match '^library/std/src/[^/]+\.vel$' -or
+        ($_ -match '^library/' -and $_ -match '/examples/')
+    )
 }
 foreach ($p in $trackedArtifact) { $bad.Add("tracked build/non-language artifact: $p") }
 

@@ -1,0 +1,54 @@
+valid True True False
+char_count ok:4 ok:0
+chars 4:41.c3a9.e282ac.f09f9880
+chars_empty 0:
+chars_nul 1:00
+join_chars 412dc3a92de282ac2df09f9880
+join_chars2 41c3a9
+lines 4:6f6e65|74776f||7468726565
+lines_crlf 2:61|62
+lines_empty 0:
+lines_blank 1:
+lines_lonecr 1:610d
+lines_crlfblank 2:61|
+split 4:61|62||63
+split_trailing 3:61|62|
+split_none 1:616263
+split_empty 1:
+split_unicode 3:61|62|63
+split_utf8_text 2:c3a9|78
+split_empty_sep err:separator must not be empty
+many 150 489 303a313a32 313439 True
+join_empty []
+lines_join a-b-c
+bytes ok:41
+bytes ok:c3a9
+bytes ok:e282ac
+bytes ok:41c3a9e282acf09f9880
+bytes_empty ok: ok:
+bytes_notboundary err:byte 2 is not a UTF-8 scalar boundary err:byte 2 is not a UTF-8 scalar boundary
+bytes_range err:invalid range [-1, 2) err:invalid range [4, 2) err:invalid range [0, 11)
+bytes_empty_input ok:
+char_slice ok:41 ok:c3a9 ok:e282ac ok:f09f9880
+char_slice2 ok:c3a9e282ac ok:41c3a9e282acf09f9880
+char_slice_empty ok: ok: ok:
+char_slice_range err:invalid range [-1, 2) err:invalid range [2, 1) err:invalid range [0, 5) err:invalid range [5, 5)
+char_at ok:41 ok:c3a9 ok:e282ac ok:f09f9880
+char_at_range err:index 4 is out of range err:index -1 is out of range
+try_ok ok:41c3a9e282ac
+try_err err:invalid range [0, 5)
+bad_lead invalid UTF-8 lead byte at byte 0 err:invalid UTF-8 lead byte at byte 0 err:invalid UTF-8 lead byte at byte 0
+bad_surrogate invalid UTF-8 continuation byte at byte 1 err:invalid UTF-8 continuation byte at byte 1
+bad_above invalid UTF-8 continuation byte at byte 1 err:invalid UTF-8 continuation byte at byte 1
+bad_trunc truncated UTF-8 sequence at byte 0 err:truncated UTF-8 sequence at byte 0
+bad_stray invalid UTF-8 lead byte at byte 0 err:invalid UTF-8 lead byte at byte 0
+bad_eof invalid UTF-8 continuation byte at byte 1 err:invalid UTF-8 continuation byte at byte 1
+split_bad_sep err:invalid UTF-8 lead byte at byte 0
+bytes_bad_precedence err:invalid UTF-8 lead byte at byte 0
+chars_bad_slice err:invalid UTF-8 lead byte at byte 1
+chars_bad_tail err:invalid UTF-8 lead byte at byte 1 err:invalid UTF-8 lead byte at byte 1
+error_text bad
+error_text index 5 is out of range
+error_text byte 2 is not a UTF-8 scalar boundary
+error_text invalid range [3, 1)
+error_text separator must not be empty

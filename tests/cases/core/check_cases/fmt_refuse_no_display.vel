@@ -1,0 +1,9 @@
+import std.fmt as fmt
+
+struct Plain {
+    x: int
+}
+
+def main() -> None {
+    print(fmt.show[Plain](Plain(1)))
+}

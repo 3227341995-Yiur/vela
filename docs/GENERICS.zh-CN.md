@@ -379,6 +379,9 @@ resolver 只沿函数体链（以及 marker 的 block）走语句，所以克隆
 - `compiler/bootstrap/vela.c` 用 `build/old-emitter.exe emit-c build/compiler.vel`
   重新生成（1,932,946 字节 C）；`tools/build.ps1` 重新走 C seed → stage2 →
   IR 不动点：**40,349,924 字节逐字节相同**，耗时约 237 秒，RESULT: ok。
+  （历史记录：该 C seed 与 old-emitter 路径已在 task-17 2026-12-26 切片中删除，
+  现在引导用 LLVM 构建的原生种子 `compiler/bootstrap/vela-seed.exe.gz`，见
+  RUNTIME_SELFHOST.zh-CN.md。）
 
 ### 2.10 与 main（patterns/lambdas/types/perf/ownership/selfhost/sugar）合并
 
@@ -407,8 +410,8 @@ resolver 只沿函数体链（以及 marker 的 block）走语句，所以克隆
   `vela_llvm_emit_int` 等 wrapper）也一并合并：该 delta 新增的 48 处
   `Array[int, 262144]` 改成 `Array[int, 1048576]`；`llvm_backend.vel` 从
   main 573d6d3 版本 + 尺寸替换得到（与旧 HEAD 的语义差异恰为 main 的 159 行
-  delta）。构建走 old-emitter C seed → stage1 → stage2，不依赖旧的 runtime
-  包装符号。
+  delta）。构建走 old-emitter C seed → stage1 → stage2（历史；该 C seed 已被
+  task-17 的原生 LLVM 构建种子取代），不依赖旧的 runtime 包装符号。
 - 类型表保持本分支的 8-word 记录：main 新增的函数签名/类型 helper 全部改为
   `Array[int, 1048576]` 并走 `ty_*` helper（`driver.rename_ty` 等也处理 app/
   arg/fn 记录）。
@@ -720,7 +723,8 @@ trait 的模块可见性原列在此处，已在合并 main 时实现并测试�
 - `library/std/src/collections/mod.vel`（新）：`Ordered`、`Box[T]`、`Pair[A,B]`、
   `max_of`、`min_of`、`identity`。
 - `tools/link-compiler.vel`：加入 `generics.vel` 为第 3 个 part（part_count 11）。
-- `compiler/bootstrap/vela.c`：用 old-emitter 重新生成的自举快照。
+- `compiler/bootstrap/vela.c`：用 old-emitter 重新生成的自举快照（历史；task-17
+  2026-12-26 切片已删除它，改为 `compiler/bootstrap/vela-seed.exe.gz`）。
 - `tests/cases/generics/*.vel`（含模块 helper）、`tests/cases/generics/check_cases/*.vel`、
   `tests/golden/generics_*.out/.err`、`tests/manifest.txt`、`tests/golden/digests.txt`。
 - `docs/GENERICS.zh-CN.md`（本文）、`docs/TYPE_SYSTEM_AUDIT.zh-CN.md`、
