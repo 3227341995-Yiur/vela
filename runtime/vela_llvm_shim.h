@@ -644,13 +644,14 @@ int32_t vshim_emit_object(int64_t module, vela_str path);
  * (691819c, patterns + lambdas) emits a 58,183,641-byte module (it fits);
  * merging main 573d6d3 (selfhost output slice) and adding the generics pass
  * (compiler/src/generics.vel and its trait-namespace/pattern/lambda-clone
- * support) brings the same module to 77,321,839 bytes, over the old cap by
- * 10,212,975 bytes.  The cap is a refusal line, not a target, so it moves with
- * the program the compiler has to build: 128 MiB is ~57.6% used by the merged
- * compiler and leaves ~56.9 MB before the next refusal.  A larger cap does not
- * hide growth -- the shim still refuses at the limit, the fixpoint size is
- * printed by every build, and the numbers are pinned in
- * docs/GENERICS.zh-CN.md (2.9). */
+ * support) brought it to 77,321,839 bytes; merging main 224bf47 (team/types:
+ * Option/Result and `expr?`) plus its generic clone/substitution support
+ * brings it to 80,261,194 bytes, over the old cap by 13,152,330.  The cap is a
+ * refusal line, not a target, so it moves with the program the compiler has to
+ * build: 128 MiB is ~59.8% used by the merged compiler and leaves ~54.0 MB
+ * before the next refusal.  A larger cap does not hide growth -- the shim
+ * still refuses at the limit, the fixpoint size is printed by every build, and
+ * the numbers are pinned in docs/GENERICS.zh-CN.md (2.9). */
 #define VSHIM_BUF_MAX ((size_t)128 * 1024 * 1024)
 
 /* Empty the buffer.  Binary-safe and cheap: the allocation is kept, so a compiler

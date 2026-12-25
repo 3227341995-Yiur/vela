@@ -262,6 +262,19 @@ def gen_ty_key(ty: Array[int, 1048576], t: int) -> str {
         }
         return s
     }
+    # `Option[T]` / `Result[T, E]` are built-in payload enums materialised by the
+    # resolver; a generic instance whose type argument names one needs a key
+    # that tells its arguments apart (they are not arrays: `len` is not a size).
+    if base == "Option" {
+        return f"{"Option$"}{gen_ty_key(ty, e)}"
+    }
+    if base == "Result" {
+        mut os: str = f"{"Result$"}{gen_ty_key(ty, e)}"
+        if ty[t * 8 + 3] >= 0 {
+            os = f"{os}{"$"}{gen_ty_key(ty, ty[t * 8 + 3])}"
+        }
+        return os
+    }
     return f"{"Array$"}{gen_ty_key(ty, e)}{"$"}{ck_int_text(ty[t * 8 + 3])}"
 }
 
@@ -300,6 +313,16 @@ def gen_ty_key_self(ty: Array[int, 1048576], t: int, key: int) -> str {
             j += 1
         }
         return s
+    }
+    if base == "Option" {
+        return f"{"Option$"}{gen_ty_key_self(ty, e, key)}"
+    }
+    if base == "Result" {
+        mut os: str = f"{"Result$"}{gen_ty_key_self(ty, e, key)}"
+        if ty[t * 8 + 3] >= 0 {
+            os = f"{os}{"$"}{gen_ty_key_self(ty, ty[t * 8 + 3], key)}"
+        }
+        return os
     }
     return f"{"Array$"}{gen_ty_key_self(ty, e, key)}{"$"}{ck_int_text(ty[t * 8 + 3])}"
 }
@@ -536,10 +559,22 @@ def gen_subst_type(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
         return r
     }
     ne = gen_subst_type(nd, ty, mem, path, cx, e, pnames, ptypes, np, tpl, line)
-    if ne == e {
+    mut nl: int = ty[t * 8 + 3]
+    mut mchanged: bool = ne != e
+    # Result[T, E] keeps its second argument in `len` (a type index, not an
+    # array size): substitute that slot too.
+    if interned(ty[t * 8 + 1]) == "Result" and nl >= 0 {
+        mut nl2: int = gen_subst_type(nd, ty, mem, path, cx, nl, pnames, ptypes,
+                                      np, tpl, line)
+        if nl2 != nl {
+            mchanged = True
+        }
+        nl = nl2
+    }
+    if not mchanged {
         return t
     }
-    return ty_add(ty, cx, ty[t * 8 + 1], ne, ty[t * 8 + 3], line)
+    return ty_add(ty, cx, ty[t * 8 + 1], ne, nl, line)
 }
 
 # ------------------------------------------------------ instantiate structs
@@ -1045,6 +1080,14 @@ def gen_clone_expr(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
         nd[nc * 10 + 1] = gen_clone_expr(nd, ty, mem, path, cx, nd[e * 10 + 1], tpl, pnames, ptypes, np)
         return nc
     }
+    if k == 51 {
+        # `expr?` (main's postfix error propagation): clone the operand; the
+        # resolver/checker fill this fresh node's annotations from the
+        # instantiated Option/Result type.  Word 1 is the operand.
+        nc = new_node(nd, cx, 51, line)
+        nd[nc * 10 + 1] = gen_clone_expr(nd, ty, mem, path, cx, nd[e * 10 + 1], tpl, pnames, ptypes, np)
+        return nc
+    }
     if k == 48 {
         # A lambda inside a generic body: its parameter/result annotations and
         # its signature type record may mention T, so substitute all three
@@ -1516,6 +1559,10 @@ def gen_mono_expr(mut nd: Array[int, 1310720], mut ty: Array[int, 1048576],
     }
     if k == 44 {
         gen_mono_expr(nd, ty, mem, path, cx, nd[e * 10 + 1])
+    }
+    if k == 51 {
+        gen_mono_expr(nd, ty, mem, path, cx, nd[e * 10 + 1])
+        return
     }
     if k == 48 {
         # A lambda in concrete code: rewrite generic applications in its

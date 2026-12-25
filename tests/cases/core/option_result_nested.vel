@@ -1,0 +1,53 @@
+# Claim: the built-in generic enums take part in the merged front end's general
+# pattern machinery -- guards, the `_` wildcard and nested enum payloads -- and
+# `?` passes through a nested `Option[Option[int]]`, identically in the
+# interpreter and the compiled program:
+#   - `Option.Some(x) if ...` guards fall through to later arms; `_` covers the rest;
+#   - `Result.Ok(v) if ...` and `Result.Err(_)` with a wildcard payload;
+#   - `Option.Some(Option.Some(v))` / `Option.Some(Option.None)` / `Option.None`
+#     is the nested payload layout the merged pattern slice taught the LLVM backend;
+#   - `a: Option[int] = o?` extracts the nested Option payload and returns the
+#     enclosing function's None when the operand is None.
+#     (Interpreter and compiled output must agree line for line.)
+
+def show(o: Option[int]) -> int {
+    match o {
+        Option.Some(x) if x > 5 { return x * 10 }
+        Option.Some(x) if x > 0 { return x }
+        _ { return 0 - 1 }
+    }
+}
+
+def rshow(r: Result[int, str]) -> int {
+    match r {
+        Result.Ok(v) if v > 0 { return v }
+        Result.Ok(v) { return 0 - v }
+        Result.Err(_) { return 100 }
+    }
+}
+
+def wrap(x: int) -> Option[Option[int]] {
+    if x > 0 { return Option.Some(Option.Some(x)) }
+    return Option.Some(Option.None)
+}
+
+def depth(o: Option[Option[int]]) -> int {
+    match o {
+        Option.Some(Option.Some(v)) { return v }
+        Option.Some(Option.None) { return 0 }
+        Option.None { return 0 - 1 }
+    }
+}
+
+def bump(o: Option[Option[int]]) -> Option[Option[int]] {
+    a: Option[int] = o?
+    return Option.Some(Option.Some(a? + 1))
+}
+
+def main() -> None {
+    print(show(Option.Some(9)), show(Option.Some(3)), show(Option.None))
+    print(rshow(Result.Ok(4)), rshow(Result.Ok(-4)), rshow(Result.Err("e")))
+    print(depth(wrap(7)), depth(wrap(0)))
+    print(depth(bump(Option.Some(Option.Some(5)))))
+    print(depth(bump(Option.Some(Option.None))))
+}

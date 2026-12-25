@@ -90,3 +90,17 @@ closures、Result/错误传播、模式完备性、所有权/生命周期等**�
 6. 最后按成熟 API 重做 stdlib 与 runtime self-host。
 
 在 1-5 的语义规则没有跨引擎一致之前，不再加玩具式 stdlib 快捷 API。
+
+## 4. 已落地的第一个切片（部分完成）
+
+见 [RESULT_OPTION_SLICE.zh-CN.md](RESULT_OPTION_SLICE.zh-CN.md)：实现了内置
+`Option[T]` / `Result[T, E]` 的按实例化物化（合成普通枚举）、限定构造器
+与模式 `Option.Some` / `Option.None` / `Result.Ok` / `Result.Err`、枚举
+穷尽性检查对这两个类型的覆盖，以及后置 `expr?` 在解释器与 LLVM 后端的
+早返回传播（成功取 payload，失败返回同族失败的变体；`Result` 要求错误
+类型相同，`Option`/`Result` 各自族内可用）。`?` 在带 `defer`/`errdefer`
+的函数里暂被拒绝，直到两种执行器都能在早返回时运行清理。
+
+这**不是**泛型的完成：用户自定义泛型 `struct`/`enum`/`def`、类型参数
+推断、约束/trait、闭包/迭代器、所有权/生命周期、异步类型化等仍未实现；
+第 2 节里其余条目继续有效。

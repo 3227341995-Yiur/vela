@@ -359,26 +359,27 @@ resolver 只沿函数体链（以及 marker 的 block）走语句，所以克隆
 - **`VSHIM_BUF_MAX` 64 → 128 MiB 的评估**（`runtime/vela_llvm_shim.h`）：
   - main 691819c 的编译器（patterns + lambdas）自举 IR 是 **58,183,641 字节**，
     低于 64 MiB = 67,108,864 字节，所以 main 自身不需要提高上限。
-  - 合并本分支（含 main 573d6d3 的 selfhost output slice）后，同一
-    `build/compiler.vel` 的 IR 是 **77,321,839 字节**（`tools/build.ps1` 的
-    fixpoint 实测），超过 64 MiB **10,212,975 字节**。只合入 main 691819c
-    时是 76,710,233 字节；再加 573d6d3 的 selfhost 输出下沉，增至
-    77,321,839。增长来自 `generics.vel`（~2000 行单态化/trait/克隆实现）被编进
-    编译器、trait 命名空间/可见性 pass，以及泛型 clone 对 main lambda/pattern
-    AST 的支持；它们都在编译器自身源码里，都会进 IR。
+  - 合并本分支后，同一 `build/compiler.vel` 的 IR 逐次实测为：只合 main
+    691819c 时 76,710,233；加 573d6d3 selfhost 输出下沉后 77,321,839；再加
+    224bf47（team/types：Option/Result、`expr?`）及泛型侧对它们的克隆/替换
+    支持后 **80,261,194 字节**（`tools/build.ps1` fixpoint），超过 64 MiB
+    **13,152,330 字节**。增长来自 generics.vel（~2100 行单态化/trait/克隆
+    实现）被编进编译器、trait 命名空间/可见性 pass，以及泛型 clone 对 main
+    lambda/pattern/Option/Result AST 的支持；都在编译器自身源码里，都会进 IR。
   - 因此 128 MiB 对当前树是**必要的**（64 MiB 会在自举 emit-llvm 时被
-    `vshim_module_ir_buf` 拒绝），不是顺手放宽。128 MiB 的 57.6% 被使用，
-    还剩约 56.9 MB；常量注释与本节记录了测量值，`VSHIM_ERR_TOO_LONG` 仍会在
+    `vshim_module_ir_buf` 拒绝），不是顺手放宽。128 MiB 的 59.8% 被使用，
+    还剩约 54.0 MB；常量注释与本节记录了测量值，`VSHIM_ERR_TOO_LONG` 仍会在
     上限处拒绝，没有静默扩容。
 - `compiler/bootstrap/vela.c` 用 `build/old-emitter.exe emit-c build/compiler.vel`
-  重新生成（1,679,793 字节 C；main 的 seed 为 1,656,193 字节）；`tools/build.ps1`
-  重新走 C seed → stage2 → IR 不动点：**77,321,839 字节逐字节相同**，
-  耗时约 253 秒，RESULT: ok。
+  重新生成（1,752,201 字节 C；573 合并时是 1,679,793；main 原 seed 1,656,193）；
+  `tools/build.ps1` 重新走 C seed → stage2 → IR 不动点：**80,261,194 字节逐字节
+  相同**，耗时约 256 秒，RESULT: ok。
 
 ### 2.10 与 main（patterns + lambdas）合并
 
-- 合并基线：main **573d6d3**（先合入 691819c 的 team/patterns、team/lambda、
-  runtime intern 迁移，再叠 573d6d3 的 selfhost 输出下沉；main 全量 326/326）。
+- 合并基线：main 先 691819c（team/patterns、team/lambda、runtime intern），
+  再 **573d6d3**（selfhost 输出下沉；其全量 326/326），再 **224bf47**
+  （team/types：Option/Result、`expr?`）。
 - main 的 AST 新节点：46 unpack、47 wildcard、48 lambda、49 pattern、50
   or-pattern；本分支的泛型节点从 47–51 改为 **56 tparam / 57 bound / 58 targ /
   59 trait / 60 impl**（`state.vel` 的 `NK_*` 常量；`generics.vel`、parser、
@@ -403,6 +404,17 @@ resolver 只沿函数体链（以及 marker 的 block）走语句，所以克隆
   body），`gen_clone_pattern` 深克隆 47/49/50 树、guard 表达式，binding 链留给
   resolver；`gen_mono_*` 遍历 lambda body/guard。新测试
   `generics_patterns_lambda` 覆盖。
+- 224bf47 的 team/types：`Option[T]`/`Result[T,E]`（resolver 的
+  `prelude_materialize` 把应用具体化成合成 enum）、`expr?`（新 AST kind 51）
+  以及 checker/interpreter/llvm_backend 的对应分支全部保留。泛型侧适配：
+  - `prelude_materialize` 的类型池扫描改成 8-word 布局，跳过 kind 2 的应用
+    记录块（`t = t + 1 + ty[t * 8 + 4]`）而不是遇到第一个非 kind-1 就停；
+  - `gen_subst_type` 对 `Result[T,E]` 同时替换 elem 和 len 两个类型槽
+    （len 不是数组长度）；`gen_ty_key`/`gen_ty_key_self` 给 Option/Result 生成
+    `Option$...`/`Result$...$...` 的唯一 key；
+  - `expr?`（kind 51）在 `gen_clone_expr`/`gen_mono_expr` 按操作数克隆/遍历；
+  - 新测试 `generics_option_result`（泛型函数返回/匹配 Option[T]、
+    `swap_res[T](Result[T,T])`、泛型体内的 `o?`），解释器与 LLVM 一致。
 - 标准库、文档、golden、seed、digest 按合并后的树重锁。
 
 ## 3. 诊断
@@ -531,9 +543,9 @@ def main() -> None {
 
 ## 6. 测试与验证
 
-`tests/manifest.txt` 末尾的 `# --- generics ---` 段，共 23 个检查：
+`tests/manifest.txt` 末尾的 `# --- generics ---` 段，共 24 个检查：
 
-- 8 个 `run`（LLVM 原生 + 解释器双跑，输出必须一致）：
+- 9 个 `run`（LLVM 原生 + 解释器双跑，输出必须一致）：
   - `generics_functions` — 约束函数、嵌套泛型调用、多类型参数、函数类型参数、
     `defer` 在泛型体中的克隆；
   - `generics_structs` — `Box[T]`/`Pair[A, B]`、`mut self` setter、工厂函数、
@@ -559,6 +571,9 @@ def main() -> None {
     guard 都每实例克隆）；返回捕获 `T` 值的 lambda、带 `T` 注解的表达式体/
     块体 lambda、把具体 lambda 传给泛型函数 `apply_twice[int]`。解释器与
     LLVM 原生输出一致。
+  - `generics_option_result` — 泛型与 team/types 的 `Option[T]`/`Result[T,E]`
+    组合：泛型函数返回并匹配 `Option[T]`、`swap_res[T](Result[T,T])` 同时替换
+    两个类型槽、泛型体内的 `o?`（kind 51）；解释器与 LLVM 一致。
 - 15 个 `refuse`（`check` 必须拒绝且诊断逐字匹配 golden）：
   `unsatisfied_bound`、`unknown_trait`、`trait_method_not_in_bound`、
   `trait_method_unconstrained`、`impl_missing_method`、`impl_extra_method`、
@@ -571,8 +586,8 @@ def main() -> None {
 
 ```
 tools\build.ps1 -Quiet                      # C seed → stage2 → IR fixpoint
-tests\run.ps1 -Filter generics -Quiet       # 23 passed, 0 failed
-tests\run.ps1 -Quiet                        # 349 passed, 0 failed (of 349 checks, 647 captures)
+tests\run.ps1 -Filter generics -Quiet       # 24 passed, 0 failed
+tests\run.ps1 -Quiet                        # 362 passed, 0 failed (of 362 checks, 668 captures)
 tests\run.ps1 -Filter lambda -Quiet         # 3 passed, 0 failed（main 特性保留）
 tests\run.ps1 -Filter pattern -Quiet        # 12 passed, 0 failed（main 特性保留）
 ```
@@ -580,8 +595,9 @@ tests\run.ps1 -Filter pattern -Quiet        # 12 passed, 0 failed（main 特性�
 `tests/golden/digests.txt` 已用 update-digests 机制重新锁定（合并 main 后
 compiler 源文件变化较大；这是对源文件的正常重锁，不是放松）。完整构建的
 IR 不动点结果见第 2.9 节；全量运行中 `selfhost_fixpoint` 也通过（generation 2
-逐字节复现 IR）。main 573d6d3 的基线是 326/326，本分支增加 23 个 generics
-检查后共 349/349。
+逐字节复现 IR）。main 573d6d3 的基线是 326/326，merge 224bf47（team/types）
+后新增 12 个检查（338/338）；本分支再增加 24 个 generics 检查后共
+362/362。
 
 ## 7. 明确的缺口（不在本次切片内）
 
