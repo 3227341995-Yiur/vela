@@ -1,0 +1,456 @@
+run_tests: C:\Users\Administrator\Downloads\vela-team-perf-clean\build\vela.exe  manifest: tests/manifest.txt
+  ok    arith_basics    (compiled + interpreted)
+  ok    array_elem_assign    (compiled + interpreted)
+  ok    array_enum_field_match    (compiled + interpreted)
+  ok    array_i32    (compiled + interpreted)
+  ok    array_loop_read    (compiled + interpreted)
+  ok    array_match_arms    (compiled + interpreted)
+  ok    array_nested_struct    (compiled + interpreted)
+  ok    array_of_enum    (compiled + interpreted)
+  ok    array_of_struct    (compiled + interpreted)
+  ok    array_of_struct_param    (compiled + interpreted)
+  ok    array_param_mut    (compiled + interpreted)
+  ok    array_parameter    (compiled + interpreted)
+  ok    array_payload_assign    (compiled + interpreted)
+  ok    array_str_param    (compiled + interpreted)
+  ok    array_struct_elem    (compiled + interpreted)
+  ok    array_two_enums    (compiled + interpreted)
+  ok    array_u8    (compiled + interpreted)
+  ok    array_zero_filled    (compiled + interpreted)
+  ok    arrays_and_len_folding    (compiled + interpreted)
+  ok    bitwise_ops    (compiled + interpreted)
+  ok    bom_first_byte    (compiled + interpreted)
+  ok    bool_logic    (compiled + interpreted)
+  ok    builtin_numeric    (compiled + interpreted)
+  ok    builtin_str_low    (compiled + interpreted)
+  ok    intern_runtime    (compiled + interpreted)
+  ok    control_flow    (compiled + interpreted)
+  ok    crlf_line_endings    (compiled + interpreted)
+  ok    defer_blocks    (compiled + interpreted)
+  ok    elif_chain    (compiled + interpreted)
+  ok    encoding_basic    (compiled + interpreted)
+  ok    encoding_demo    (compiled + interpreted)
+  ok    generics_showcase    (compiled + interpreted)
+  ok    enum_else_arm    (compiled + interpreted)
+  ok    enum_exhaustive_switch    (compiled + interpreted)
+  ok    enum_field_in_struct    (compiled + interpreted)
+  ok    enum_match_no_else    (compiled + interpreted)
+  ok    enum_payload_bind    (compiled + interpreted)
+  ok    errdefer_groups    (compiled + interpreted)
+  ok    float_and_math    (compiled + interpreted)
+  ok    float_nan_compare    (compiled + interpreted)
+  ok    float_nan_print    (compiled + interpreted)
+  ok    fn_type    (compiled + interpreted)
+  ok    fstring_basic    (compiled + interpreted)
+  ok    fstring_braces    (compiled + interpreted)
+  ok    formatting_demo    (compiled + interpreted)
+  ok    host_roundtrip    (compiled + interpreted)
+  ok    host_builtins    (compiled + interpreted)
+  ok    int_width_literals    (compiled + interpreted)
+  ok    io_module    (compiled + interpreted)
+  ok    ledger_tour    (compiled + interpreted)
+  ok    loop_shadows_local    (compiled + interpreted)
+  ok    math_library    (compiled + interpreted)
+  ok    module_dup_name    (compiled + interpreted)
+  ok    module_from_alias    (compiled + interpreted)
+  ok    module_from_import    (compiled + interpreted)
+  ok    module_from_many    (compiled + interpreted)
+  ok    module_same_name    (compiled + interpreted)
+  ok    module_str    (compiled + interpreted)
+  ok    module_struct_array    (compiled + interpreted)
+  ok    module_twin    (compiled + interpreted)
+  ok    module_two_aliases    (compiled + interpreted)
+  ok    module_two_files    (compiled + interpreted)
+  ok    module_unqualified
+  ok    mut_parameter_needs_no_mut_argument    (compiled + interpreted)
+  ok    nested_family    (compiled + interpreted)
+  ok    nested_fields    (compiled + interpreted)
+  ok    nested_module_literals    (compiled + interpreted)
+  ok    numeric_extremes    (compiled + interpreted)
+  ok    path_basic    (compiled + interpreted)
+  ok    pkg_cli    (compiled)
+  ok    python_floor_semantics    (compiled + interpreted)
+  ok    range_single_arg    (compiled + interpreted)
+  ok    range_step    (compiled + interpreted)
+  ok    forin_array    (compiled + interpreted)
+  ok    forin_str    (compiled + interpreted)
+  ok    forin_iterator    (compiled + interpreted)
+  ok    forin_interleaved    (compiled + interpreted)
+  ok    forin_stdlib_iter    (compiled + interpreted)
+  ok    recursion_fib    (compiled + interpreted)
+  ok    str_index_slice    (compiled + interpreted)
+  ok    str_substr_bounds    (compiled + interpreted)
+  ok    string_concat_append    (compiled + interpreted)
+  ok    string_concat_basic    (compiled + interpreted)
+  ok    string_concat_growth    (compiled + interpreted)
+  ok    string_escapes    (compiled + interpreted)
+  ok    strings    (compiled + interpreted)
+  ok    struct_and_methods    (compiled + interpreted)
+  ok    struct_enum_payload    (compiled + interpreted)
+  ok    struct_not_a_class    (compiled + interpreted)
+  ok    struct_value_semantics    (compiled + interpreted)
+  ok    test_library    (compiled + interpreted)
+  ok    time_library    (compiled + interpreted)
+  ok    to_str_builtin    (compiled + interpreted)
+  ok    two_arrays    (compiled + interpreted)
+  ok    unpack_assign    (compiled + interpreted)
+  ok    value_semantics_copy    (compiled + interpreted)
+  ok    while_with_narrowing    (compiled + interpreted)
+  ok    own_move_array    (compiled + interpreted)
+  ok    own_borrow_shared    (compiled + interpreted)
+  ok    own_branch_move    (compiled + interpreted)
+  ok    own_move_in_branch_reinit    (compiled + interpreted)
+  ok    own_copy_struct    (compiled + interpreted)
+  ok    own_mut_self_field_ok    (compiled + interpreted)
+  ok    own_lambda_capture_copy    (compiled + interpreted)
+  ok    own_match_pattern_ok    (compiled + interpreted)
+  ok    addr_of_element    (compiled)
+  ok    async_await    (compiled + interpreted)
+  ok    async_block_on    (compiled + interpreted)
+  ok    async_closure    (compiled + interpreted)
+  ok    async_cancel    (compiled + interpreted)
+  ok    async_group    (compiled + interpreted)
+  ok    bytes_basic    (compiled)
+  ok    bytes_buffer    (compiled)
+  ok    extern_c_probe    (compiled)
+  ok    extern_calls_as_declared    (compiled)
+  ok    extern_constant_fits_declared_kind    (compiled)
+  ok    extern_declared_after_the_call    (compiled)
+  ok    extern_declared_never_called    (compiled)
+  ok    extern_str_parameter    (compiled)
+  ok    extern_win32_api    (compiled)
+  ok    f32_vector    (compiled)
+  ok    builder_demo    (compiled)
+  ok    fs_library    (compiled)
+  ok    mem_library    (compiled)
+  ok    thread_library    (compiled)
+  ok    sync_condvar    (compiled)
+  ok    sync_channel_mpmc    (compiled)
+  ok    sync_channel_close    (compiled)
+  ok    array_of_struct    (interpreted)
+  ok    adjacent_string_literals
+  ok    array_rebind
+  ok    array_struct_field
+  ok    assign_float_to_int
+  ok    async_mut_param
+  ok    async_callback_type
+  ok    async_block_on_in_task
+  ok    await_outside_async
+  ok    group_wait_outside_async
+  ok    async_cancel_not_future
+  ok    bind_builtin_float_to_int
+  ok    bind_float_to_int
+  ok    bind_str_to_int
+  ok    chained_compare    (compiled + interpreted)
+  ok    collide_qualified    (compiled + interpreted)
+  ok    compound_float_to_int
+  ok    const_index_out_of_range
+  ok    const_index_zero_length
+  ok    defer_at_top
+  ok    defer_in_if
+  ok    defer_in_loop
+  ok    defer_with_return
+  ok    divide_float_by_literal_zero
+  ok    division_by_constant_zero
+  ok    duplicate_field
+  ok    enum_binding_arity
+  ok    enum_duplicate_arm
+  ok    enum_else_not_last
+  ok    enum_keyword_reserved
+  ok    enum_match_non_enum
+  ok    enum_missing_variant
+  ok    enum_nested_pattern    (compiled + interpreted)
+  ok    pattern_guard_or    (compiled + interpreted)
+  ok    pattern_nested_enum    (compiled + interpreted)
+  ok    pattern_wildcard_arms    (compiled + interpreted)
+  ok    pattern_dup_binding
+  ok    pattern_guard_not_cover
+  ok    pattern_guard_type
+  ok    pattern_nested_arity
+  ok    pattern_nested_missing
+  ok    pattern_or_binding_mismatch
+  ok    pattern_or_missing_binding
+  ok    pattern_unreachable_nested
+  ok    enum_self_payload
+  ok    enum_unknown_variant
+  ok    errdefer_needs_result
+  ok    extern_array_argument
+  ok    extern_call_result_argument
+  ok    extern_conflicting_prototypes
+  ok    extern_float_argument_for_i32
+  ok    extern_int_argument_for_float
+  ok    extern_int_variable_for_i32
+  ok    extern_method
+  ok    extern_non_scalar_parameter
+  ok    extern_str_argument
+  ok    extern_str_result
+  ok    extern_struct_argument
+  ok    extern_struct_parameter
+  ok    extern_u8_argument_out_of_range
+  ok    field_float_to_int
+  ok    float_to_int_variable
+  ok    fn_call_not_a_function
+  ok    fn_call_of_a_call
+  ok    fn_call_wrong_arity
+  ok    forin_bad_step
+  ok    forin_missing_next
+  ok    forin_not_iterable
+  ok    from_missing_module
+  ok    fstring_float_refused
+  ok    immutable_array_element
+  ok    immutable_rebind
+  ok    implicit_int_to_float
+  ok    literal_overflow
+  ok    member_method_arity
+  ok    member_nested_receiver
+  ok    member_non_struct_receiver
+  ok    member_write_missing_field
+  ok    missing_close_brace
+  ok    missing_open_brace
+  ok    missing_return
+  ok    missing_return_annotation
+  ok    module_cycle
+  ok    module_diag_in_import
+  ok    module_missing
+  ok    module_second_main
+  ok    mut_self_needs_mut
+  ok    mutate_loop_variable
+  ok    negative_const_index
+  ok    nested_function
+  ok    no_main
+  ok    return_own_array
+  ok    shift_out_of_range
+  ok    slice_not_implemented
+  ok    statements_need_newlines
+  ok    string_concat_immutable
+  ok    struct_requires_place
+  ok    to_str_float
+  ok    truthiness
+  ok    truthiness_string
+  ok    tuple
+  ok    unannotated_parameter
+  ok    uninitialised_scalar
+  ok    unpack_not_a_struct
+  ok    unpack_target_not_a_name
+  ok    unpack_too_many_names
+  ok    unterminated_string
+  ok    useless_expression_statement
+  ok    value_from_void_function
+  ok    own_use_after_move
+  ok    own_use_after_move_call
+  ok    own_use_after_move_branch
+  ok    own_use_after_move_loop
+  ok    own_borrow_alias
+  ok    own_borrow_alias_two_mut
+  ok    own_mut_self_field
+  ok    own_field_write_nested
+  ok    own_lambda_capture_move
+  ok    own_lambda_body_move
+  ok    own_match_arm_move
+  ok    own_move_param
+  ok    own_lambda_capture_param
+  ok    own_array_literal_reinit
+  ok    own_try_moved_use
+  ok    own_conditional_moved_use
+  ok    own_chain_moved_use
+  ok    extern_c_probe_interp    (refused by the interpreter)
+  ok    array_index_out_of_range    (compiled panic + interpreter panic)
+  ok    array_index_write_out_of_range    (compiled panic + interpreter panic)
+  ok    array_of_struct_index_out_of_range    (compiled panic + interpreter panic)
+  ok    divide_by_mutable_zero_checks_at_runtime    (compiled panic + interpreter panic)
+  ok    int_overflow_add    (compiled panic + interpreter panic)
+  ok    int_overflow_mul    (compiled panic + interpreter panic)
+  ok    str_index_out_of_range    (compiled panic + interpreter panic)
+  ok    enum_in_array
+  ok    extern_u8_argument_in_range
+  ok    extern_void_call_accepted
+  ok    run_tests_accepted
+  ok    sieve_accepted
+  ok    vela_lexer_accepted
+  ok    vm_accepted
+  ok    arith_basics
+  ok    arith_basics
+  ok    array_zero_filled
+  ok    array_zero_filled
+  ok    arrays_and_len_folding
+  ok    arrays_and_len_folding
+  ok    bool_logic
+  ok    bool_logic
+  ok    control_flow
+  ok    control_flow
+  ok    enum_exhaustive_switch
+  ok    enum_exhaustive_switch
+  ok    extern_c_probe
+  ok    extern_c_probe
+  ok    float_and_math
+  ok    float_and_math
+  ok    int_width_literals
+  ok    int_width_literals
+  ok    python_floor_semantics
+  ok    python_floor_semantics
+  ok    recursion_fib
+  ok    recursion_fib
+  ok    run_tests
+  ok    run_tests
+  ok    sieve
+  ok    sieve
+  ok    string_concat_append
+  ok    string_concat_append
+  ok    string_concat_basic
+  ok    string_concat_basic
+  ok    string_escapes
+  ok    string_escapes
+  ok    strings
+  ok    strings
+  ok    struct_and_methods
+  ok    struct_and_methods
+  ok    struct_value_semantics
+  ok    struct_value_semantics
+  ok    vela_lexer
+  ok    vela_lexer
+  ok    vm
+  ok    vm
+  ok    while_with_narrowing
+  ok    while_with_narrowing
+  ok    zero_div_runtime
+  ok    zero_div_runtime
+  ok    check
+  ok    dump
+  ok    eval
+  ok    parser
+  ok    resolve
+  ok    vm_main
+  ok    vm_state
+  ok    check
+  ok    dump
+  ok    eval
+  ok    parser
+  ok    resolve
+  ok    vm_main
+  ok    vm_state
+  ok    selfhost_fixpoint    (generation 2 reproduces the LLVM IR byte for byte)
+  ok    pow_operator    (compiled + interpreted)
+  ok    pow_negative    (compiled panic + interpreter panic)
+  ok    pow_overflow    (compiled panic + interpreter panic)
+  ok    to_str_extremes    (compiled + interpreted)
+  ok    encoding_utf8    (compiled + interpreted)
+  ok    unescape_runtime    (compiled + interpreted)
+  ok    net_tcp_loopback    (compiled)
+  ok    net_udp_loopback    (compiled)
+  ok    net_tcp_timeout    (compiled)
+  ok    net_dns_local    (compiled)
+  ok    encoding_utf16    (compiled + interpreted)
+  ok    encoding_utf8_decoder    (compiled + interpreted)
+  ok    encoding_unicode    (compiled + interpreted)
+  ok    else_block_nested_if    (compiled + interpreted)
+  ok    encoding_url    (compiled + interpreted)
+  ok    time_utc    (compiled + interpreted)
+  ok    std_module_missing
+  ok    std_private_fn
+  ok    std_private_field
+  ok    std_private_ctor
+  ok    match_call_subject    (compiled + interpreted)
+  ok    match_method_subject    (compiled + interpreted)
+  ok    panic_string    (compiled panic + interpreter panic)
+  ok    interned_out_of_range    (compiled panic + interpreter panic)
+  ok    intern_capacity_full    (compiled panic + interpreter panic)
+  ok    match_subject_shapes    (compiled + interpreted)
+  ok    match_chained_method_subject    (compiled + interpreted)
+  ok    path_normalize    (compiled + interpreted)
+  ok    encoding_utf32    (compiled + interpreted)
+  ok    net_ipv4_value    (compiled + interpreted)
+  ok    module_visibility_ok    (compiled + interpreted)
+  ok    module_visibility_private
+  ok    module_visibility_from_private
+  ok    module_visibility_type_private
+  ok    module_types_namespace_ok    (compiled + interpreted)
+  ok    module_types_from_ok    (compiled + interpreted)
+  ok    module_types_from_private
+  ok    conditional_expr    (compiled + interpreted)
+  ok    module_sugar    (compiled + interpreted)
+  ok    conditional_branch_types
+  ok    conditional_condition_type
+  ok    conditional_array_value
+  ok    sugar_syntax
+  ok    sugar_syntax
+  ok    option_result_basic    (compiled + interpreted)
+  ok    option_result_question    (compiled + interpreted)
+  ok    option_result_nested    (compiled + interpreted)
+  ok    option_result_missing_arm
+  ok    option_result_payload_type
+  ok    option_result_ctor_family
+  ok    option_question_in_result
+  ok    option_none_no_expected
+  ok    result_question_error_type
+  ok    result_question_in_none_fn
+  ok    result_question_with_defer
+  ok    result_ctor_no_expected
+  ok    lambda_basic    (compiled + interpreted)
+  ok    lambda_capture    (compiled + interpreted)
+  ok    lambda_str    (compiled + interpreted)
+  ok    bounds_negative_index_read    (compiled panic + interpreter panic)
+  ok    bounds_negative_index_write    (compiled panic + interpreter panic)
+  ok    bounds_index_at_length    (compiled panic + interpreter panic)
+  ok    overflow_sub_runtime    (compiled panic + interpreter panic)
+  ok    overflow_negate_runtime    (compiled panic + interpreter panic)
+  ok    overflow_division_min    (compiled panic + interpreter panic)
+  ok    remainder_by_zero_runtime    (compiled panic + interpreter panic)
+  ok    shift_negative_runtime    (compiled panic + interpreter panic)
+  ok    shift_64_runtime    (compiled panic + interpreter panic)
+  ok    narrow_u8_runtime    (compiled panic + interpreter panic)
+  ok    narrow_i32_runtime    (compiled panic + interpreter panic)
+  ok    abs_min_runtime    (compiled panic + interpreter panic)
+  ok    safety_checked_boundaries    (compiled + interpreted)
+  ok    safety_buffer_stress    (compiled)
+  ok    generics_functions    (compiled + interpreted)
+  ok    generics_structs    (compiled + interpreted)
+  ok    generics_constrained    (compiled + interpreted)
+  ok    generics_collections_std    (compiled + interpreted)
+  ok    generics_module_use    (compiled + interpreted)
+  ok    generics_refuse_unsatisfied_bound
+  ok    generics_refuse_unknown_trait
+  ok    generics_refuse_trait_method_not_in_bound
+  ok    generics_refuse_trait_method_unconstrained
+  ok    generics_refuse_impl_missing_method
+  ok    generics_refuse_impl_extra_method
+  ok    generics_refuse_impl_wrong_return
+  ok    generics_refuse_impl_wrong_arity
+  ok    generics_refuse_missing_call_targs
+  ok    generics_refuse_wrong_targ_count
+  ok    generics_refuse_not_generic_call
+  ok    generics_refuse_generic_type_no_args
+  ok    generics_refuse_duplicate_impl
+  ok    generics_trait_namespace    (compiled + interpreted)
+  ok    generics_trait_visibility    (compiled + interpreted)
+  ok    generics_refuse_private_trait_import
+  ok    generics_refuse_private_trait_use
+  ok    generics_patterns_lambda    (compiled + interpreted)
+  ok    generics_option_result    (compiled + interpreted)
+  ok    generics_sugar    (compiled + interpreted)
+  ok    generics_iterators    (compiled + interpreted)
+  ok    text_basic    (compiled + interpreted)
+  ok    fmt_basic    (compiled + interpreted)
+  ok    str_stream    (compiled + interpreted)
+  ok    io_stream    (compiled + interpreted)
+  ok    async_pipeline    (compiled + interpreted)
+  ok    str_library    (compiled + interpreted)
+  ok    fmt_refuse_no_display
+  ok    std_private_text
+  ok    ptr_basic    (compiled)
+  ok    ptr_safe_refuse
+  ok    ptr_mut_refuse
+  ok    ptr_value_refuse
+  ok    ptr_arith_refuse
+  ok    ptr_compare_refuse
+  ok    unsafe_block_ok    (compiled + interpreted)
+  ok    unsafe_def_ok    (compiled + interpreted)
+  ok    unsafe_ffi_ok    (compiled)
+  ok    unsafe_extern_call_outside
+  ok    unsafe_def_call_outside
+  ok    unsafe_extern_value
+  ok    unsafe_def_value
+  ok    unsafe_old_extern_decl
+  ok    unsafe_def_method
+  ok    unsafe_lambda_body
+
+453 passed, 0 failed  (of 453 checks, 853 captures)
