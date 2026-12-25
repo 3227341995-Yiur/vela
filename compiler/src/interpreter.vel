@@ -107,6 +107,15 @@ def set_str(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
     fmem[c] = 0.0
 }
 
+def set_token(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
+              c: int) -> None {
+    mem[c * 4 + 0] = K_TOKEN()
+    mem[c * 4 + 1] = 0
+    mem[c * 4 + 2] = 0
+    mem[c * 4 + 3] = 0
+    fmem[c] = 0.0
+}
+
 # A function value.  Cell A is the function's index in the function table, which is
 # this interpreter's whole notion of "which function": a call through a value is
 # `call_user` with the index the cell holds, the same entry a direct call by name
@@ -1676,6 +1685,50 @@ def do_builtin(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         ok: bool = write_text(interned(mem[argbase * 4 + 1]),
                               interned(mem[(argbase + 1) * 4 + 1]))
         set_bool(mem, fmem, dst, ok)
+        return
+    }
+    if b == B_TOKEN_NEW() {
+        set_token(mem, fmem, dst)
+        return
+    }
+    if b == B_RT_NEW() {
+        arg_cell(mem, fmem, path, vm, argbase, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 1, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 2, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 3, K_STR())
+        op: int = mem[argbase * 4 + 1]
+        a: int = mem[(argbase + 1) * 4 + 1]
+        c: int = mem[(argbase + 2) * 4 + 1]
+        text: str = interned(mem[(argbase + 3) * 4 + 1])
+        set_int(mem, fmem, dst, rt_new(op, a, c, text))
+        return
+    }
+    if b == B_RT_INT() {
+        arg_cell(mem, fmem, path, vm, argbase, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 1, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 2, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 3, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 4, K_STR())
+        op: int = mem[argbase * 4 + 1]
+        h: int = mem[(argbase + 1) * 4 + 1]
+        a: int = mem[(argbase + 2) * 4 + 1]
+        c: int = mem[(argbase + 3) * 4 + 1]
+        text: str = interned(mem[(argbase + 4) * 4 + 1])
+        set_int(mem, fmem, dst, rt_int(op, h, a, c, text))
+        return
+    }
+    if b == B_RT_TEXT() {
+        arg_cell(mem, fmem, path, vm, argbase, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 1, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 2, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 3, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 4, K_STR())
+        op: int = mem[argbase * 4 + 1]
+        h: int = mem[(argbase + 1) * 4 + 1]
+        a: int = mem[(argbase + 2) * 4 + 1]
+        c: int = mem[(argbase + 3) * 4 + 1]
+        text: str = interned(mem[(argbase + 4) * 4 + 1])
+        set_str(mem, fmem, dst, intern(rt_text(op, h, a, c, text)))
         return
     }
     if b == B_NOW() {

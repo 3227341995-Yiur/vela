@@ -1,0 +1,231 @@
+# Owned growable UTF-8 text (std.text.String/TextBuilder) on the shared
+# runtime: strict UTF-8 boundaries, growth/reallocation, clone independence,
+# finish/release resource safety, and move-only guarantee (refusal case).
+import std.encoding as encoding
+import std.str as str
+import std.text as text
+
+def b2(a: int, b: int) -> str {
+    return f"{str.byte_of(a)}{str.byte_of(b)}"
+}
+
+def b3(a: int, b: int, c: int) -> str {
+    return f"{str.byte_of(a)}{str.byte_of(b)}{str.byte_of(c)}"
+}
+
+def b4(a: int, b: int, c: int, d: int) -> str {
+    return f"{str.byte_of(a)}{str.byte_of(b)}{str.byte_of(c)}{str.byte_of(d)}"
+}
+
+def err(e: text.TextError) -> str {
+    return text.error_text(e)
+}
+
+def main() -> None {
+    eacute: str = b2(195, 169)
+    euro: str = b3(226, 130, 172)
+    face: str = b4(240, 159, 152, 128)
+
+    # TextBuilder: raw byte sink, realloc growth, strict validation at finish.
+    br: Result[text.TextBuilder, text.TextError] = text.text_builder_with_capacity(2)
+    match br {
+        Result.Ok(v) {
+            mut b: text.TextBuilder = v
+            p1: bool = b.append_byte(65)
+            ps: Result[bool, text.TextError] = b.append_scalar(eacute)
+            mut psok: bool = False
+            match ps {
+                Result.Ok(x) { psok = x }
+                Result.Err(e) { print(f"append_scalar_err {err(e)}") }
+            }
+            pre_len: int = b.byte_len()
+            pre_grow: bool = b.capacity() >= pre_len
+            b.append_byte(226)
+            b.append_byte(130)
+            b.append_byte(172)
+            b.append_str(face)
+            fin: Result[str, text.TextError] = b.finish()
+            match fin {
+                Result.Ok(s) { print(f"builder_ok {p1} {psok} {pre_len} {pre_grow} {encoding.hex_encode(s)} {len(s)}") }
+                Result.Err(e) { print(f"builder_err {err(e)}") }
+            }
+        }
+        Result.Err(e) { print(f"builder_new_err {err(e)}") }
+    }
+
+    # Empty builder is valid; invalid builders are refused at finish with the
+    # strict decoder's reason and byte offset.
+    er: Result[text.TextBuilder, text.TextError] = text.text_builder()
+    match er {
+        Result.Ok(v) {
+            mut eb: text.TextBuilder = v
+            ef: Result[str, text.TextError] = eb.finish()
+            match ef {
+                Result.Ok(s) { print(f"builder_empty [{s}]") }
+                Result.Err(e) { print(f"builder_empty_err {err(e)}") }
+            }
+        }
+        Result.Err(e) { print(f"builder_empty_new_err {err(e)}") }
+    }
+
+    # Helper to try a malformed builder: append bytes one at a time, finish.
+    bad_lead: str = text_build_finish(b2(192, 175))
+    print(f"bad_lead {bad_lead}")
+    print(f"bad_trunc {text_build_finish(b2(226, 130))}")
+    print(f"bad_stray {text_build_finish(str.byte_of(128))}")
+    print(f"bad_surrogate {text_build_finish(b3(237, 160, 128))}")
+    print(f"bad_above {text_build_finish(b4(244, 144, 128, 128))}")
+    bad_tail_src: str = f"A{b2(226, 130)}"
+    print(f"bad_tail {text_build_finish(bad_tail_src)}")
+
+    # append_text/append_scalar validate before mutating.
+    ar: Result[text.TextBuilder, text.TextError] = text.text_builder()
+    match ar {
+        Result.Ok(v) {
+            mut ab: text.TextBuilder = v
+            a1: bool = ab.append_byte(65)
+            at: Result[bool, text.TextError] = ab.append_text(b2(192, 175))
+            match at {
+                Result.Ok(x) { print("append_text_bad_ok") }
+                Result.Err(e) { print(f"append_text_bad {err(e)} {ab.byte_len()}") }
+            }
+            as1: Result[bool, text.TextError] = ab.append_scalar("ab")
+            match as1 {
+                Result.Ok(x) { print("append_scalar_many_ok") }
+                Result.Err(e) { print(f"append_scalar_many {err(e)}") }
+            }
+            ab.release()
+        }
+        Result.Err(e) { print(f"builder_new_err {err(e)}") }
+    }
+
+    # String: validated invariant, scalar count vs byte length, growth.
+    sr: Result[text.String, text.TextError] = text.string_new()
+    match sr {
+        Result.Ok(v) {
+            mut s: text.String = v
+            print(f"new_string {s.byte_len()} {s.len()} {s.is_empty()}")
+            p1: Result[bool, text.TextError] = s.push_ascii_byte(65)
+            p2: Result[bool, text.TextError] = s.push_scalar(eacute)
+            p3: Result[bool, text.TextError] = s.push_str(f"{euro}{face}")
+            print(f"push {s.byte_len()} {s.len()} {encoding.hex_encode(s.to_str())}")
+            bad: Result[bool, text.TextError] = s.push_str(b2(192, 175))
+            match bad {
+                Result.Ok(x) { print("push_bad_ok") }
+                Result.Err(e) { print(f"push_bad {err(e)} {s.byte_len()}") }
+            }
+            many: Result[bool, text.TextError] = s.push_scalar("ab")
+            match many {
+                Result.Ok(x) { print("push_many_ok") }
+                Result.Err(e) { print(f"push_many {err(e)}") }
+            }
+            high: Result[bool, text.TextError] = s.push_ascii_byte(128)
+            match high {
+                Result.Ok(x) { print("push_high_ok") }
+                Result.Err(e) { print(f"push_high {err(e)}") }
+            }
+            nul: Result[bool, text.TextError] = s.push_ascii_byte(0)
+            print(f"after_push {s.byte_len()} {s.len()} {encoding.hex_encode(s.to_str())}")
+            fin: str = s.finish()
+            print(f"finish {encoding.hex_encode(fin)} {s.byte_len()} {s.release()} {s.finish() == ""}")
+        }
+        Result.Err(e) { print(f"new_string_err {err(e)}") }
+    }
+
+    # Clone independence and UTF-8 truncation boundary.
+    cr: Result[text.String, text.TextError] = text.string_from(f"A{eacute}{euro}")
+    match cr {
+        Result.Ok(v) {
+            mut c1: text.String = v
+            cl: Result[text.String, text.TextError] = c1.clone()
+            match cl {
+                Result.Ok(v2) {
+                    mut c2: text.String = v2
+                    c2.push_ascii_byte(33)
+                    print(f"clone {encoding.hex_encode(c1.to_str())} {encoding.hex_encode(c2.to_str())}")
+                    c2.release()
+                }
+                Result.Err(e) { print(f"clone_err {err(e)}") }
+            }
+            t1: Result[bool, text.TextError] = c1.truncate_bytes(3)
+            print(f"trunc_b3 {encoding.hex_encode(c1.to_str())} {c1.len()}")
+            t2: Result[bool, text.TextError] = c1.truncate_bytes(2)
+            match t2 {
+                Result.Ok(x) { print("trunc_split_ok") }
+                Result.Err(e) { print(f"trunc_split {err(e)} {encoding.hex_encode(c1.to_str())}") }
+            }
+            t3: Result[bool, text.TextError] = c1.truncate_bytes(99)
+            match t3 {
+                Result.Ok(x) { print("trunc_oob_ok") }
+                Result.Err(e) { print(f"trunc_oob {err(e)}") }
+            }
+            t4: Result[bool, text.TextError] = c1.truncate_bytes(0)
+            print(f"trunc_zero {c1.byte_len()} {c1.len()} {c1.is_empty()}")
+            c1.finish()
+        }
+        Result.Err(e) { print(f"from_err {err(e)}") }
+    }
+
+    # Invalid from_str is rejected with the same strict diagnostics.
+    ir: Result[text.String, text.TextError] = text.string_from(f"A{b2(192, 175)}")
+    match ir {
+        Result.Ok(v) { print("invalid_from_ok") }
+        Result.Err(e) { print(f"invalid_from {err(e)}") }
+    }
+    ir2: Result[text.String, text.TextError] = text.string_from(b4(240, 128, 128, 128))
+    match ir2 {
+        Result.Ok(v) { print("overlong4_ok") }
+        Result.Err(e) { print(f"overlong4 {err(e)}") }
+    }
+
+    # Growth/reallocation: 5000 appends, capacity grows beyond initial request.
+    gr: Result[text.String, text.TextError] = text.string_with_capacity(4)
+    match gr {
+        Result.Ok(v) {
+            mut g: text.String = v
+            mut i: int = 0
+            while i < 5000 {
+                gr2: Result[bool, text.TextError] = g.push_ascii_byte(97 + i - (i // 26) * 26)
+                i += 1
+            }
+            print(f"grow {g.byte_len()} {g.len()} {g.capacity() >= 5000}")
+            rr: bool = g.reserve(9000)
+            print(f"reserve {rr} {g.capacity() >= 9000}")
+            g.clear()
+            print(f"cleared {g.byte_len()} {g.len()}")
+            g.release()
+            print(f"released {g.release()}")
+        }
+        Result.Err(e) { print(f"grow_err {err(e)}") }
+    }
+}
+
+# Build a TextBuilder from single bytes, finish and report either the hex text
+# or the validation error.  Invalid builders must free their buffer on finish.
+def text_build_finish(data: str) -> str {
+    r: Result[text.TextBuilder, text.TextError] = text.text_builder()
+    mut out: str = "new_err"
+    match r {
+        Result.Ok(v) {
+            mut b: text.TextBuilder = v
+            mut i: int = 0
+            while i < len(data) {
+                b.append_byte(bytes_at(data, i))
+                i += 1
+            }
+            f: Result[str, text.TextError] = b.finish()
+            match f {
+                Result.Ok(s) {
+                    out = f"ok:{encoding.hex_encode(s)}"
+                }
+                Result.Err(e) {
+                    out = f"err:{err(e)}"
+                }
+            }
+        }
+        Result.Err(e) {
+            out = f"new:{err(e)}"
+        }
+    }
+    return out
+}

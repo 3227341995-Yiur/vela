@@ -120,6 +120,8 @@ pub def fail(msg: str) -> None {
 pub enum IoError {
     IoReadFailed(reason: str)
     IoWriteFailed(reason: str)
+    NotFound(path: str)
+    PermissionDenied(path: str)
 }
 
 pub def error_text(e: IoError) -> str {
@@ -130,6 +132,12 @@ pub def error_text(e: IoError) -> str {
         }
         IoWriteFailed(reason) {
             out = f"write failed: {reason}"
+        }
+        NotFound(path) {
+            out = f"file not found: {path}"
+        }
+        PermissionDenied(path) {
+            out = f"permission denied: {path}"
         }
     }
     return out
@@ -354,4 +362,290 @@ pub def copy[R: Reader, W: Writer](mut r: R, mut w: W) -> Result[int, IoError] {
         }
     }
     return Result.Ok(total)
+}
+
+# ------------------------------------------------------ typed buffered files
+#
+# Runtime file handles (private): 0 read, 1 write/truncate, 2 append.  On a
+# failed open the handle is 0 and `raw_last_error` distinguishes missing (1),
+# permission (2), invalid argument (5) and other (3/6).  Reads return up to the
+# requested byte count and set `eof` only when a read reaches end of file.
+def raw_file_open(path: str, mode: int) -> int {
+    return rt_new(2, mode, 0, path)
+}
+
+def raw_file_read(h: int, max_bytes: int) -> str {
+    return rt_text(3, h, max_bytes, 0, "")
+}
+
+def raw_file_write(h: int, s: str) -> int {
+    return rt_int(13, h, 0, 0, s)
+}
+
+def raw_file_flush(h: int) -> bool {
+    return rt_int(14, h, 0, 0, "") == 1
+}
+
+def raw_file_close(h: int) -> bool {
+    return rt_int(15, h, 0, 0, "") == 1
+}
+
+def raw_file_eof(h: int) -> bool {
+    return rt_int(16, h, 0, 0, "") == 1
+}
+
+def raw_last_error() -> int {
+    return rt_int(17, 0, 0, 0, "")
+}
+
+def reason_of_code(code: int) -> str {
+    if code == 1 {
+        return "not found"
+    }
+    if code == 2 {
+        return "permission denied"
+    }
+    if code == 4 {
+        return "closed or invalid handle"
+    }
+    if code == 5 {
+        return "invalid argument"
+    }
+    if code == 6 {
+        return "out of memory"
+    }
+    return "I/O error"
+}
+
+def open_failure(path: str, writing: bool) -> IoError {
+    c: int = raw_last_error()
+    if c == 1 {
+        return NotFound(path)
+    }
+    if c == 2 {
+        return PermissionDenied(path)
+    }
+    if writing {
+        return IoWriteFailed(f"{path}: {reason_of_code(c)}")
+    }
+    return IoReadFailed(f"{path}: {reason_of_code(c)}")
+}
+
+# Buffered byte reader over a real OS file handle.  A missing file is
+# `Err(NotFound(path))`; an existing empty file opens successfully and reads as
+# zero chunks followed by StreamEnd.  Up to 8 KiB is read from the OS at a
+# time; `read(max_bytes)` serves smaller requests from that buffer without a
+# second read.  Call `close` to release the OS file handle.
+pub struct FileReader {
+    h: int
+    buffer: str
+    pos: int
+    ended: bool
+    _owned: token
+
+    pub def is_eof(self: FileReader) -> bool {
+        return self.ended and self.pos >= len(self.buffer)
+    }
+
+    pub def close(mut self: FileReader) -> bool {
+        self.buffer = ""
+        self.pos = 0
+        self.ended = True
+        return raw_file_close(self.h)
+    }
+}
+
+impl Reader for FileReader {
+    def read(mut self: FileReader, max_bytes: int) -> ReadOutcome {
+        if max_bytes <= 0 {
+            return ReadError("read size must be positive")
+        }
+        if self.pos < len(self.buffer) {
+            avail: int = len(self.buffer) - self.pos
+            mut take: int = max_bytes
+            if take > avail {
+                take = avail
+            }
+            piece: str = substr(self.buffer, self.pos, self.pos + take)
+            self.pos += take
+            return ChunkData(piece)
+        }
+        if self.ended {
+            return StreamEnd
+        }
+        chunk: str = raw_file_read(self.h, 8192)
+        if len(chunk) > 0 {
+            self.buffer = chunk
+            self.pos = 0
+            mut take2: int = max_bytes
+            if take2 > len(chunk) {
+                take2 = len(chunk)
+            }
+            first: str = substr(chunk, 0, take2)
+            self.pos = take2
+            return ChunkData(first)
+        }
+        if raw_file_eof(self.h) {
+            self.ended = True
+            return StreamEnd
+        }
+        return ReadError(reason_of_code(raw_last_error()))
+    }
+}
+
+# Buffered byte writer over a real OS file handle.  Small writes are joined in
+# `pending` and flushed when they reach 8 KiB; `flush` and `close` drain the
+# buffer.  A short OS write is an `IoWriteFailed` error rather than a silent
+# partial result.  Call `flush`/`close` and treat a later Err as the write's
+# outcome (buffered success is not a durability guarantee).
+pub struct FileWriter {
+    h: int
+    pending: str
+    _owned: token
+
+    pub def pending_bytes(self: FileWriter) -> int {
+        return len(self.pending)
+    }
+
+    def write_now(self: FileWriter, text: str) -> Result[int, IoError] {
+        n: int = raw_file_write(self.h, text)
+        if n < 0 {
+            return Result.Err(IoWriteFailed(reason_of_code(raw_last_error())))
+        }
+        if n != len(text) {
+            return Result.Err(IoWriteFailed("writer reported a short write"))
+        }
+        return Result.Ok(n)
+    }
+
+    def flush_pending(mut self: FileWriter) -> Result[bool, IoError] {
+        if len(self.pending) == 0 {
+            return Result.Ok(True)
+        }
+        n: int = raw_file_write(self.h, self.pending)
+        if n < 0 {
+            return Result.Err(IoWriteFailed(reason_of_code(raw_last_error())))
+        }
+        if n != len(self.pending) {
+            return Result.Err(IoWriteFailed("writer reported a short write"))
+        }
+        self.pending = ""
+        return Result.Ok(True)
+    }
+
+    pub def write_text(mut self: FileWriter, text: str) -> Result[int, IoError] {
+        if len(text) == 0 {
+            return Result.Ok(0)
+        }
+        if len(self.pending) == 0 and len(text) >= 8192 {
+            return self.write_now(text)
+        }
+        if len(self.pending) + len(text) >= 8192 {
+            flushed: bool = self.flush_pending()?
+            if len(text) >= 8192 {
+                return self.write_now(text)
+            }
+        }
+        self.pending = f"{self.pending}{text}"
+        return Result.Ok(len(text))
+    }
+
+    pub def flush(mut self: FileWriter) -> Result[bool, IoError] {
+        drained: bool = self.flush_pending()?
+        if not raw_file_flush(self.h) {
+            return Result.Err(IoWriteFailed(reason_of_code(raw_last_error())))
+        }
+        return Result.Ok(True)
+    }
+
+    pub def close(mut self: FileWriter) -> Result[bool, IoError] {
+        drained: bool = self.flush_pending()?
+        if not raw_file_flush(self.h) {
+            return Result.Err(IoWriteFailed(reason_of_code(raw_last_error())))
+        }
+        if not raw_file_close(self.h) {
+            return Result.Err(IoWriteFailed(reason_of_code(raw_last_error())))
+        }
+        return Result.Ok(True)
+    }
+}
+
+impl Writer for FileWriter {
+    def write_all(mut self: FileWriter, text: str) -> Result[int, IoError] {
+        return self.write_text(text)
+    }
+}
+
+pub def open_reader(path: str) -> Result[FileReader, IoError] {
+    h: int = raw_file_open(path, 0)
+    if h <= 0 {
+        return Result.Err(open_failure(path, False))
+    }
+    return Result.Ok(FileReader(h, "", 0, False, token_new()))
+}
+
+pub def create_writer(path: str) -> Result[FileWriter, IoError] {
+    h: int = raw_file_open(path, 1)
+    if h <= 0 {
+        return Result.Err(open_failure(path, True))
+    }
+    return Result.Ok(FileWriter(h, "", token_new()))
+}
+
+pub def append_writer(path: str) -> Result[FileWriter, IoError] {
+    h: int = raw_file_open(path, 2)
+    if h <= 0 {
+        return Result.Err(open_failure(path, True))
+    }
+    return Result.Ok(FileWriter(h, "", token_new()))
+}
+
+# Typed whole-file read: missing files are NotFound, empty files are Ok("").
+pub def read_entire_file(path: str) -> Result[str, IoError] {
+    op: Result[FileReader, IoError] = open_reader(path)
+    match op {
+        Result.Ok(fr0) {
+            mut fr: FileReader = fr0
+            res: Result[str, IoError] = read_all[FileReader](fr)
+            fr.close()
+            return res
+        }
+        Result.Err(e) {
+            return Result.Err(e)
+        }
+    }
+}
+
+pub def try_read_file(path: str) -> Result[str, IoError] {
+    return read_entire_file(path)
+}
+
+pub def write_entire_file(path: str, body: str) -> Result[int, IoError] {
+    op: Result[FileWriter, IoError] = create_writer(path)
+    match op {
+        Result.Ok(w0) {
+            mut w: FileWriter = w0
+            wr: Result[int, IoError] = w.write_text(body)
+            match wr {
+                Result.Ok(n) {
+                    cr: Result[bool, IoError] = w.close()
+                    match cr {
+                        Result.Ok(ok) {
+                            return Result.Ok(n)
+                        }
+                        Result.Err(e) {
+                            return Result.Err(e)
+                        }
+                    }
+                }
+                Result.Err(e) {
+                    w.close()
+                    return Result.Err(e)
+                }
+            }
+        }
+        Result.Err(e) {
+            return Result.Err(e)
+        }
+    }
 }

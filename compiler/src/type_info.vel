@@ -300,6 +300,10 @@ def builtin_kind(b: int) -> int {
     if b == B_ERROR_KIND() { return K_INT() }
     if b == B_ERROR_LINE() { return K_INT() }
     if b == B_ERROR_MESSAGE() { return K_STR() }
+    if b == B_TOKEN_NEW() { return K_TOKEN() }
+    if b == B_RT_NEW() { return K_INT() }
+    if b == B_RT_INT() { return K_INT() }
+    if b == B_RT_TEXT() { return K_STR() }
     return K_NONE()
 }
 

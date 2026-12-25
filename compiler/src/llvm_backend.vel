@@ -189,6 +189,9 @@ struct LG {
     f_substr: int     # void(ptr sret, ptr, i64, i64)
     f_readtext: int   # void(ptr sret, ptr)
     f_writetext: int  # i1(ptr, ptr)  -- the language's `bool`, the header's `int`
+    f_rtnew: int      # i64(i64, i64, i64, ptr) -- raw rt_new dispatch
+    f_rtint: int      # i64(i64, i64, i64, i64, ptr) -- raw rt_int dispatch
+    f_rttext: int     # void(ptr sret, i64, i64, i64, i64, ptr) -- raw rt_text dispatch
     f_runcmd: int     # i64(ptr)
     f_bytes: int      # i64(ptr, i64, ptr, i32) -- bytes_at carries file and line
     # The narrow-store check, appended here rather than inserted above for the
@@ -265,7 +268,7 @@ def ll_zero() -> LG {
     return LG(0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
               0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
               0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 }
 
 # The frame-slot table this back end can address.  A slot is the resolver's own
@@ -505,6 +508,7 @@ def ll_type_of_st(mut lg: LG, mem: Array[int, 3741696], vm: VM,
                   mut sty: Array[int, 132096], path: str, line: int,
                   k: int, sid: int) -> int {
     if k == K_INT() { return lg.t_i64 }
+    if k == K_TOKEN() { return lg.t_i64 }
     if k == K_FLT() { return lg.t_f64 }
     if k == K_BOOL() { return lg.t_i1 }
     if k == K_STR() { return lg.t_str }
@@ -565,6 +569,7 @@ def ll_field_cells(k: int) -> int {
     if k == K_I32() { return 1 }
     if k == K_U8() { return 1 }
     if k == K_BOOL() { return 1 }
+    if k == K_TOKEN() { return 1 }
     return -1
 }
 
@@ -714,7 +719,7 @@ def ll_type_of(lg: LG, k: int) -> int {
         # declarator syntax would have cost a second name-aware type printer.
         return lg.t_ptr
     }
-    if k == K_FUTURE() or k == K_ERROR() {
+    if k == K_FUTURE() or k == K_ERROR() or k == K_TOKEN() {
         # handles are opaque i64 words; the shared Promise runtime owns what
         # they point at
         return lg.t_i64
@@ -1122,6 +1127,8 @@ def ll_enum_put(mut lg: LG, path: str, mem: Array[int, 3741696], vm: VM,
                    vshim_build_zext(lg.m, lg.t_i64, av))
     } else if ak == K_INT() or ak == K_I32() or ak == K_U8() {
         wv = ll_wide(lg, ak, av)
+    } else if ak == K_TOKEN() {
+        wv = av
     } else {
         trap(path, line,
              "an integer payload needs a number, and this value is another kind")
@@ -1256,7 +1263,7 @@ def ll_enum_take(mut lg: LG, path: str, mem: Array[int, 3741696], vm: VM,
         ll_ckst(lg, "restoring a narrow payload", vshim_build_store(lg.m, nv, dst))
         return
     }
-    if k == K_INT() {
+    if k == K_INT() or k == K_TOKEN() {
         ll_ckst(lg, "restoring an int payload", vshim_build_store(lg.m, cv, dst))
         return
     }
@@ -1315,7 +1322,7 @@ def ll_enum_bind(mut lg: LG, path: str, mem: Array[int, 3741696], vm: VM,
         ll_ckst(lg, "binding a narrow payload", vshim_build_store(lg.m, nv, h))
         return
     }
-    if k == K_INT() {
+    if k == K_INT() or k == K_TOKEN() {
         ll_ckst(lg, "binding an int payload", vshim_build_store(lg.m, cv, h))
         return
     }
@@ -1892,6 +1899,29 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
     ps[1] = lg.t_ptr
     lg.f_writetext = ll_declare(lg, "vela_llvm_write_text", lg.t_i1, ps, 2,
                                 "declaring vela_llvm_write_text")
+    ps[0] = lg.t_i64
+    ps[1] = lg.t_i64
+    ps[2] = lg.t_i64
+    ps[3] = lg.t_ptr
+    lg.f_rtnew = ll_declare(lg, "vela_llvm_rt_new", lg.t_i64, ps, 4,
+                            "declaring vela_llvm_rt_new")
+    ps[0] = lg.t_i64
+    ps[1] = lg.t_i64
+    ps[2] = lg.t_i64
+    ps[3] = lg.t_i64
+    ps[4] = lg.t_ptr
+    lg.f_rtint = ll_declare(lg, "vela_llvm_rt_int", lg.t_i64, ps, 5,
+                            "declaring vela_llvm_rt_int")
+    ps[0] = lg.t_ptr
+    ps[1] = lg.t_i64
+    ps[2] = lg.t_i64
+    ps[3] = lg.t_i64
+    ps[4] = lg.t_i64
+    ps[5] = lg.t_ptr
+    lg.f_rttext = ll_declare(lg, "vela_llvm_rt_text", lg.t_void, ps, 6,
+                             "declaring vela_llvm_rt_text")
+    ll_ckst(lg, "the sret on vela_llvm_rt_text",
+            vshim_fn_sret_param(lg.f_rttext, 0, lg.t_str))
     ps[0] = lg.t_ptr
     lg.f_runcmd = ll_declare(lg, "vela_llvm_run_command", lg.t_i64, ps, 1,
                              "declaring vela_llvm_run_command")
@@ -5306,6 +5336,64 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1310720], ty: Array[int, 1048576],
                              ll_ck(lg, "a choice between two values",
                                    vshim_build_select(lg.m, c, x, y)))
         }
+        if b == B_TOKEN_NEW() {
+            return const_i64(lg, 0)
+        }
+        if b == B_RT_NEW() {
+            mut rargs: Array[int, 16]
+            mut rn: int = 0
+            mut ra: int = nd[e * 10 + 2]
+            while ra > 0 {
+                if rn >= 16 {
+                    trap(path, nd_line(nd, e),
+                         "the LLVM back end's argument list holds sixteen arguments")
+                }
+                rargs[rn] = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                    slotkind, lit, fns, ra)
+                rn += 1
+                ra = nd_nx(nd, ra)
+            }
+            return ll_call_n(lg, lg.f_rtnew, rargs, rn)
+        }
+        if b == B_RT_INT() {
+            mut rargs2: Array[int, 16]
+            mut rn2: int = 0
+            mut ra2: int = nd[e * 10 + 2]
+            while ra2 > 0 {
+                if rn2 >= 16 {
+                    trap(path, nd_line(nd, e),
+                         "the LLVM back end's argument list holds sixteen arguments")
+                }
+                rargs2[rn2] = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                      slotkind, lit, fns, ra2)
+                rn2 += 1
+                ra2 = nd_nx(nd, ra2)
+            }
+            return ll_call_n(lg, lg.f_rtint, rargs2, rn2)
+        }
+        if b == B_RT_TEXT() {
+            rdst: int = lit[e]
+            if rdst == 0 {
+                trap(path, nd_line(nd, e),
+                     "this call's string result was never given a slot in the entry block")
+            }
+            mut rargs3: Array[int, 16]
+            rargs3[0] = rdst
+            mut rn3: int = 1
+            mut ra3: int = nd[e * 10 + 2]
+            while ra3 > 0 {
+                if rn3 >= 16 {
+                    trap(path, nd_line(nd, e),
+                         "the LLVM back end's argument list holds sixteen arguments")
+                }
+                rargs3[rn3] = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                      slotkind, lit, fns, ra3)
+                rn3 += 1
+                ra3 = nd_nx(nd, ra3)
+            }
+            ll_call_n(lg, lg.f_rttext, rargs3, rn3)
+            return rdst
+        }
         if b == B_CONCAT() or b == B_SUBSTR() or b == B_READ_TEXT() {
             # The three that *return* a `str`, and the shape is the ABI's: the
             # caller supplies the storage as the hidden first argument, the callee
@@ -5712,7 +5800,7 @@ def ll_capture_env_word(mut lg: LG, ty: Array[int, 1048576],
     if k == K_INT() {
         return v
     }
-    if k == K_FUTURE() or k == K_ERROR() {
+    if k == K_FUTURE() or k == K_ERROR() or k == K_TOKEN() {
         return v
     }
     if k == K_FN() {
@@ -5796,7 +5884,7 @@ def ll_capture_store_slot(mut lg: LG, ty: Array[int, 1048576],
         ll_ckst(lg, "restoring an int capture", vshim_build_store(lg.m, word, h))
         return
     }
-    if k == K_FUTURE() or k == K_ERROR() {
+    if k == K_FUTURE() or k == K_ERROR() or k == K_TOKEN() {
         ll_ckst(lg, "restoring a handle capture", vshim_build_store(lg.m, word, h))
         return
     }
@@ -8112,7 +8200,7 @@ def ll_a_value_word(mut lg: LG, ty: Array[int, 1048576],
                     lit: Array[int, 132096], path: str, line: int,
                     packed: int, av: int) -> int {
     k: int = unpack_kind(packed)
-    if k == K_INT() or k == K_FUTURE() or k == K_ERROR() {
+    if k == K_INT() or k == K_FUTURE() or k == K_ERROR() or k == K_TOKEN() {
         return av
     }
     if k == K_FLT() {

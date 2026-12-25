@@ -468,3 +468,5 @@ run           io_stream                               tests/cases/core/io_stream
 run           str_library                             examples/str.vel
 refuse        fmt_refuse_no_display                   tests/cases/core/check_cases/fmt_refuse_no_display.vel
 refuse        std_private_text                        tests/cases/core/check_cases/std_private_text.vel
+run           owned_text                              tests/cases/core/owned_text.vel
+run           io_file                                 tests/cases/core/io_file.vel

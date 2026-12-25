@@ -101,6 +101,7 @@ def K_FUTURE() -> int { return 20 }
 # this kind carries an error-record id in A.  Futures and errors are handles, not
 # values that arithmetic or comparison can look inside.
 def K_ERROR() -> int { return 21 }
+def K_TOKEN() -> int { return 22 }
 
 # ------------------------------------------------------------- mem cell words
 
@@ -622,6 +623,10 @@ def B_FAIL() -> int { return 48 }
 def B_ERROR_KIND() -> int { return 49 }
 def B_ERROR_LINE() -> int { return 50 }
 def B_ERROR_MESSAGE() -> int { return 51 }
+def B_TOKEN_NEW() -> int { return 52 }
+def B_RT_NEW() -> int { return 53 }
+def B_RT_INT() -> int { return 54 }
+def B_RT_TEXT() -> int { return 55 }
 
 
 # The element kind of an Array record decides which pool holds its elements.

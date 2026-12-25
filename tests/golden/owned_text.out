@@ -1,0 +1,28 @@
+builder_ok True True 3 True 41c3a9e282acf09f9880 10
+builder_empty []
+bad_lead err:invalid UTF-8 lead byte at byte 0
+bad_trunc err:truncated UTF-8 sequence at byte 0
+bad_stray err:invalid UTF-8 lead byte at byte 0
+bad_surrogate err:invalid UTF-8 continuation byte at byte 1
+bad_above err:invalid UTF-8 continuation byte at byte 1
+bad_tail err:truncated UTF-8 sequence at byte 1
+append_text_bad invalid UTF-8 lead byte at byte 0 1
+append_scalar_many append_scalar expects exactly one Unicode scalar
+new_string 0 0 True
+push 10 4 41c3a9e282acf09f9880
+push_bad invalid UTF-8 lead byte at byte 0 10
+push_many push_scalar expects exactly one Unicode scalar
+push_high push_ascii_byte accepts 0..127; use push_scalar for non-ASCII
+after_push 11 5 41c3a9e282acf09f988000
+finish 41c3a9e282acf09f988000 -1 False True
+clone 41c3a9e282ac 41c3a9e282ac21
+trunc_b3 41c3a9 2
+trunc_split truncated UTF-8 sequence at byte 1 41c3a9
+trunc_oob index 99 is out of range
+trunc_zero 0 0 True
+invalid_from invalid UTF-8 lead byte at byte 1
+overlong4 invalid UTF-8 continuation byte at byte 1
+grow 5000 5000 True
+reserve True True
+cleared 0 0
+released False
