@@ -462,3 +462,57 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   标签，load/store 折成普通访存）。
 - `tools/check-repository.ps1`：`871 tracked files, limit 5 MB ... RESULT: ok`
   （唯一 tracked 二进制仍是原生种子）。
+
+## 类型化 raw pointer 运行时 helper 去 C 导出（task-17 再下一增量，2026-12-26）
+
+### 迁移范围
+- 合并 main `ccd86b8`（async 取消/TaskGroup、FFI unsafe 边界、typed raw pointers、
+  pkg manifest、AST 上限 139,264）得到 `933bbd6`（无冲突），baseline 重建 fixpoint
+  46,338,810 字节一致。main 的 typed raw pointers 切片在 `runtime/vela_llvm_runtime.c`
+  留下 9 个 `vela_ptr_*` 导出：`vela_ptr_alloc_int/u8/i32/float`、
+  `vela_ptr_null_int/u8/i32/float`、`vela_ptr_sum_i64`；`library/std/src/mem/mod.vel`
+  以 `unsafe extern c def` 声明前 8 个，`tests/cases/core/ptr_basic.vel` 直接声明
+  `vela_ptr_sum_i64`。
+- 本轮把这 9 个导出全部迁进 LLVM 后端生成的 internal helper：
+  - `vl$ptr_alloc_int` / `_u8` / `_i32` / `_float`（`ll_ptr_alloc_body`，scale 8/1/4/8）：
+    `n <= 0` 返回空指针（`inttoptr i64 0 to ptr`）；否则 `malloc(n * scale)` 返回 `ptr`
+    （UCRT malloc）。
+  - `vl$ptr_null`（`ll_ptr_null_body`）：返回空指针；四个 null 名字都重定向到它。
+  - `vl$ptr_sum_i64`（`ll_ptr_sum_body`）：`p == null` 或 `n <= 0` 返回 0；否则入口块
+    alloca 保存 i/s，循环 `i = 0..n-1` 累加 `p[i]`（i64 load + add），返回和。
+  - `ll_call_expr` 的 extern-c 符号名重定向扩展到这 9 个旧拼写；`ll_emit_ptr_helpers`
+    在 `ll_program` 里随其他生成 helper 一起每模块发射一次（internal）。
+  - 与旧 C 实现语义一致（负数/0 计数、空指针、普通 i64 乘法/求和，无额外检查）。
+- `runtime/vela_llvm_runtime.c` 删除 9 个 wrapper 及注释块：1101→1063 行、
+  40,760→39,710 字节。仅剩外部调用 UCRT `malloc`。`runtime/vela_runtime.h` 本轮未改
+  （1269 行 / 51,745 字节）；`vela_llvm_shim.c/.h` 3046+741=3787 行不变。
+- 其余 24 个 raw `vela_*`（thread_spawn/join、lock_* 4、cond_* 5、cpu_count = 12；
+  async_set_file、promise_new/fulfill、async_start、task_ctl、future_await、async_fail、
+  then/map/flat_map/recover/block_on = 12）与 12 个 `vela_llvm_*` 导出未动。
+
+### 导出计数（`llvm-nm --defined-only --extern-only build\vela_llvm_runtime.obj`）
+- 之前（合并 main 后实测）：`vela_llvm_*` 12，raw `vela_*` 33。
+- 之后：`vela_llvm_*` 12（未动），raw `vela_*` **24**（删 9：ptr_alloc_int/u8/i32/float、
+  ptr_null_int/u8/i32/float、ptr_sum_i64）。24 = thread/lock/condvar/cpu_count 12 +
+  async/Promise executor 12。
+- `llvm-nm` 的 obj 导出清单不再含任何 `vela_ptr_*` 符号。
+
+### 构建/测试证据
+- 实现后 `tools/build.ps1`：`RESULT: ok`，LLVM IR fixpoint **46,397,213 字节逐字节
+  相同**（旧 seed 直接通过：编译器自身不用 typed ptr helper，新增 internal helper
+  被 O2 DCE；IR 相对 baseline 的增量来自编译器源码新增的 ll_ptr_* Vela 函数本身）。
+- 版本耦合种子流程：把新 stage2 `build/compiler.exe`（7,247,360 字节，SHA256
+  `CE782C33FF2D03895EC5A942BE92E2678AE92808603571BD7306093665427BAD`）作为 interim
+  seed 写回，再 `tools/build.ps1 -RegenerateSeed`：fixpoint 46,397,213 字节一致，
+  日志 `regenerated native bootstrap seed (2390761 bytes)`；最终种子
+  `compiler/bootstrap/vela-seed.exe.gz` 2,390,761 字节，SHA256
+  `EE156F9EE97C5D75E466E4484352699F7B53B594A4A03CD680FA4CDB9F8A8C9F`。
+- 定向：`ptr_basic`（compiled）通过。
+- `tests/run.ps1 -UpdateDigests -Quiet`：摘要锁只更新 `lex vm` / `parse vm` 两行；
+  随后完整套件 **453 passed / 0 failed（453 checks，853 captures）**，含
+  `selfhost_fixpoint (generation 2 reproduces the LLVM IR byte for byte)`。
+- IR 检查：`build/vela.exe emit-llvm tests/cases/core/ptr_basic.vel` 的产物中 9 个旧
+  `vela_ptr_*` 符号出现 0 次；`vl$ptr_alloc_*` 以 O2 内联块标签出现（`vl$ptr_null`
+  折成空指针字面量，`vl$ptr_sum_i64` 循环内联），外部只剩 UCRT `malloc`（`declare`）。
+- `tools/check-repository.ps1`：`989 tracked files, limit 5 MB ... RESULT: ok`
+  （唯一 tracked 二进制仍是原生种子）。
