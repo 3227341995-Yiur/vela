@@ -66,10 +66,10 @@ def main() -> None {
     rr: net.RecvResult = net.recv_text(client, 16)
     match rr {
         RecvFailed(code) {
-            print(concat("recv timed out ", to_str(code == 10060)))
+            print(f"recv timed out {to_str(code == 10060)}")
         }
         Received(text) {
-            print(concat("unexpected data ", text))
+            print(f"unexpected data {text}")
         }
         PeerClosed {
             print("unexpected close")
@@ -78,7 +78,7 @@ def main() -> None {
     sr: net.SendResult = net.send_text(server, "after")
     match sr {
         Sent(count) {
-            print(concat("server sent ", to_str(count)))
+            print(f"server sent {to_str(count)}")
         }
         SendFailed(code) {
             print("server send failed")
@@ -87,7 +87,7 @@ def main() -> None {
     rr2: net.RecvResult = net.recv_text(client, 16)
     match rr2 {
         Received(text) {
-            print(concat("after timeout ", text))
+            print(f"after timeout {text}")
         }
         RecvFailed(code) {
             print("second receive failed")

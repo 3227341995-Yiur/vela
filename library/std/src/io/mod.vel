@@ -37,7 +37,7 @@ def write_file(path: str, body: str) -> bool {
 # only way to append with the primitives the runtime has -- and it is not atomic,
 # which matters if two programs write the same file.
 def append_file(path: str, body: str) -> bool {
-    return write_text(path, concat(read_text(path), body))
+    return write_text(path, f"{read_text(path)}{body}")
 }
 
 # A file that exists and holds at least one byte.  See the note at the top: an

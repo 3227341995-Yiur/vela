@@ -29,11 +29,11 @@ def int_text(n: int) -> str {
         if d == 7 { ch = "7" }
         if d == 8 { ch = "8" }
         if d == 9 { ch = "9" }
-        out = concat(ch, out)
+        out = f"{ch}{out}"
         v = v // 10
     }
     if neg {
-        return concat("-", out)
+        return f"-{out}"
     }
     return out
 }
@@ -73,12 +73,12 @@ def to_str_f(x: float, decimals: int) -> str {
     mut fs: str = int_text(frac)
     # left-pad to `decimals` with zeros: 0.05 must not print as 0.5
     while len(fs) < decimals {
-        fs = concat("0", fs)
+        fs = f"0{fs}"
     }
-    mut s: str = concat(int_text(whole), ".")
-    s = concat(s, fs)
+    mut s: str = f"{int_text(whole)}."
+    s = f"{s}{fs}"
     if neg {
-        return concat("-", s)
+        return f"-{s}"
     }
     return s
 }
@@ -133,11 +133,11 @@ def replace(s: str, needle: str, repl: str) -> str {
         if at < 0 {
             break
         }
-        out = concat(out, substr(s, from, from + at))
-        out = concat(out, repl)
+        out = f"{out}{substr(s, from, from + at)}"
+        out = f"{out}{repl}"
         from = from + at + len(needle)
     }
-    return concat(out, substr(s, from, len(s)))
+    return f"{out}{substr(s, from, len(s))}"
 }
 
 def is_space(b: int) -> bool {
@@ -195,12 +195,12 @@ def upper(s: str) -> str {
         b: int = bytes_at(s, i)
         if b >= 97 {
             if b <= 122 {
-                out = concat(out, byte_of(b - 32))
+                out = f"{out}{byte_of(b - 32)}"
             } else {
-                out = concat(out, substr(s, i, i + 1))
+                out = f"{out}{substr(s, i, i + 1)}"
             }
         } else {
-            out = concat(out, substr(s, i, i + 1))
+            out = f"{out}{substr(s, i, i + 1)}"
         }
         i += 1
     }
@@ -214,12 +214,12 @@ def lower(s: str) -> str {
         b: int = bytes_at(s, i)
         if b >= 65 {
             if b <= 90 {
-                out = concat(out, byte_of(b + 32))
+                out = f"{out}{byte_of(b + 32)}"
             } else {
-                out = concat(out, substr(s, i, i + 1))
+                out = f"{out}{substr(s, i, i + 1)}"
             }
         } else {
-            out = concat(out, substr(s, i, i + 1))
+            out = f"{out}{substr(s, i, i + 1)}"
         }
         i += 1
     }
@@ -289,7 +289,7 @@ def repeat(s: str, n: int) -> str {
     mut out: str = ""
     mut i: int = 0
     while i < n {
-        out = concat(out, s)
+        out = f"{out}{s}"
         i += 1
     }
     return out
@@ -298,7 +298,7 @@ def repeat(s: str, n: int) -> str {
 def pad_left(s: str, width: int, ch: str) -> str {
     mut out: str = s
     while len(out) < width {
-        out = concat(ch, out)
+        out = f"{ch}{out}"
     }
     return out
 }
@@ -332,11 +332,11 @@ def hex_of(n: int) -> str {
         if d == 13 { ch = "d" }
         if d == 14 { ch = "e" }
         if d == 15 { ch = "f" }
-        out = concat(ch, out)
+        out = f"{ch}{out}"
         v = v // 16
     }
     if neg {
-        return concat("-", out)
+        return f"-{out}"
     }
     return out
 }
@@ -411,9 +411,9 @@ def join(parts: Array[str, 64], n: int, sep: str) -> str {
     mut i: int = 0
     while i < n {
         if i > 0 {
-            out = concat(out, sep)
+            out = f"{out}{sep}"
         }
-        out = concat(out, parts[i])
+        out = f"{out}{parts[i]}"
         i += 1
     }
     return out

@@ -48,11 +48,11 @@ def main() -> None {
         }
     }
     sport: int = net.local_port(sender)
-    print(concat("ports positive ", to_str(rport > 0 and sport > 0)))
+    print(f"ports positive {to_str(rport > 0 and sport > 0)}")
     s1: net.SendResult = net.udp_send_to(sender, "ping", "127.0.0.1", rport)
     match s1 {
         Sent(count) {
-            print(concat("sender sent ", to_str(count)))
+            print(f"sender sent {to_str(count)}")
         }
         SendFailed(code) {
             print("sender send failed")
@@ -61,13 +61,13 @@ def main() -> None {
     r1: net.UdpRecvResult = net.udp_recv_from(receiver, 64)
     match r1 {
         UdpReceived(text, host, port) {
-            print(concat("receiver got ", text))
-            print(concat("source host ", host))
-            print(concat("source port matches ", to_str(port == sport)))
+            print(f"receiver got {text}")
+            print(f"source host {host}")
+            print(f"source port matches {to_str(port == sport)}")
             reply: net.SendResult = net.udp_send_to(receiver, "pong", host, port)
             match reply {
                 Sent(count) {
-                    print(concat("replied ", to_str(count)))
+                    print(f"replied {to_str(count)}")
                 }
                 SendFailed(code) {
                     print("reply send failed")
@@ -81,7 +81,7 @@ def main() -> None {
     r2: net.UdpRecvResult = net.udp_recv_from(sender, 64)
     match r2 {
         UdpReceived(text, host, port) {
-            print(concat("sender got ", text))
+            print(f"sender got {text}")
         }
         UdpReceiveFailed(code) {
             print("sender receive failed")
@@ -90,7 +90,7 @@ def main() -> None {
     z1: net.SendResult = net.udp_send_to(sender, "", "127.0.0.1", rport)
     match z1 {
         Sent(count) {
-            print(concat("zero sent ", to_str(count)))
+            print(f"zero sent {to_str(count)}")
         }
         SendFailed(code) {
             print("zero send failed")
@@ -99,7 +99,7 @@ def main() -> None {
     zr: net.UdpRecvResult = net.udp_recv_from(receiver, 16)
     match zr {
         UdpReceived(text, host, port) {
-            print(concat("zero got ", to_str(len(text))))
+            print(f"zero got {to_str(len(text))}")
         }
         UdpReceiveFailed(code) {
             print("zero receive failed")

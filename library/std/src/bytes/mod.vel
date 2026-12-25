@@ -25,10 +25,10 @@ def text_at(address: int, count: int) -> str {
         mut part: str = ""
         mut j: int = 0
         while j < 64 and i + j < count {
-            part = concat(part, str.byte_of(mem.load_byte(address, i + j)))
+            part = f"{part}{str.byte_of(mem.load_byte(address, i + j))}"
             j += 1
         }
-        out = concat(out, part)
+        out = f"{out}{part}"
         i += j
     }
     return out

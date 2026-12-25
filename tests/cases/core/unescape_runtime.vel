@@ -2,7 +2,7 @@ import std.encoding as encoding
 import std.str as str
 
 def after_slash(rest: str) -> str {
-    return encoding.hex_encode(unescape(concat(str.byte_of(92), rest)))
+    return encoding.hex_encode(unescape(f"{str.byte_of(92)}{rest}"))
 }
 
 def one_escape(ch: str) -> str {
@@ -10,29 +10,29 @@ def one_escape(ch: str) -> str {
 }
 
 def main() -> None {
-    print(concat("newline ", one_escape("n")))
-    print(concat("tab ", one_escape("t")))
-    print(concat("return ", one_escape("r")))
-    print(concat("zero ", one_escape("0")))
-    print(concat("bell ", one_escape("a")))
-    print(concat("backspace ", one_escape("b")))
-    print(concat("formfeed ", one_escape("f")))
-    print(concat("vtab ", one_escape("v")))
-    print(concat("backslash ", one_escape(str.byte_of(92))))
-    print(concat("quote ", one_escape(str.byte_of(34))))
-    print(concat("squote ", one_escape(str.byte_of(39))))
-    print(concat("unknown ", one_escape("q")))
-    print(concat("trailing ",
-                 encoding.hex_encode(unescape(concat("A", str.byte_of(92))))))
-    print(concat("hex41 ", after_slash("x41")))
-    print(concat("hex partial ", after_slash("x4z")))
-    print(concat("hex none ", after_slash("xZZ")))
-    print(concat("u ascii ", after_slash("u0041")))
-    print(concat("u euro ", after_slash("u20ac")))
-    print(concat("u cjk ", after_slash("u4e2d")))
-    print(concat("u surrogate ", after_slash("uD800")))
-    print(concat("u partial ", after_slash("u12")))
-    print(concat("u none ", after_slash("u")))
-    print(concat("double slash x ",
-                 after_slash(concat(str.byte_of(92), "x41"))))
+    print(f"newline {one_escape("n")}")
+    print(f"tab {one_escape("t")}")
+    print(f"return {one_escape("r")}")
+    print(f"zero {one_escape("0")}")
+    print(f"bell {one_escape("a")}")
+    print(f"backspace {one_escape("b")}")
+    print(f"formfeed {one_escape("f")}")
+    print(f"vtab {one_escape("v")}")
+    print(f"backslash {one_escape(str.byte_of(92))}")
+    print(f"quote {one_escape(str.byte_of(34))}")
+    print(f"squote {one_escape(str.byte_of(39))}")
+    print(f"unknown {one_escape("q")}")
+    trailing_text: str = f"A{str.byte_of(92)}"
+    print(f"trailing {encoding.hex_encode(unescape(trailing_text))}")
+    print(f"hex41 {after_slash("x41")}")
+    print(f"hex partial {after_slash("x4z")}")
+    print(f"hex none {after_slash("xZZ")}")
+    print(f"u ascii {after_slash("u0041")}")
+    print(f"u euro {after_slash("u20ac")}")
+    print(f"u cjk {after_slash("u4e2d")}")
+    print(f"u surrogate {after_slash("uD800")}")
+    print(f"u partial {after_slash("u12")}")
+    print(f"u none {after_slash("u")}")
+    double_text: str = f"{str.byte_of(92)}x41"
+    print(f"double slash x {after_slash(double_text)}")
 }

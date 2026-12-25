@@ -27,8 +27,8 @@ extern c def vela_llvm_file_rename(from: str, to: str) -> int
 # The whole listing as text, one name per line, `.` and `..` left out.
 def listing(path: str) -> str {
     scratch: str = "tests/.work/.vela_listing.txt"
-    quoted: str = concat(concat("\"", path), "\"")
-    cmd: str = concat(concat("cmd /c dir /b /a ", quoted), concat(" > ", scratch))
+    quoted: str = f"\"{path}\""
+    cmd: str = f"cmd /c dir /b /a {quoted} > {scratch}"
     code: int = io.shell(cmd)
     if code != 0 {
         return ""
@@ -73,8 +73,8 @@ def contains(dir: str, name: str) -> bool {
     if len(text) == 0 {
         return False
     }
-    hay: str = concat(concat("\n", text), "\n")
-    needle: str = concat(concat("\n", name), "\n")
+    hay: str = f"\n{text}\n"
+    needle: str = f"\n{name}\n"
     return str.index_of(hay, needle) >= 0
 }
 

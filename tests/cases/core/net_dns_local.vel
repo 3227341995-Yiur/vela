@@ -30,7 +30,7 @@ def main() -> None {
     dns: net.ResolveResult = net.resolve_ipv4("localhost")
     match dns {
         Resolved(host) {
-            print(concat("localhost ", host))
+            print(f"localhost {host}")
         }
         ResolveFailed(code) {
             print("resolve failed")

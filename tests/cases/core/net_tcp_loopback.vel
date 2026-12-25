@@ -27,7 +27,7 @@ def main() -> None {
         }
     }
     port: int = net.local_port(listener)
-    print(concat("port positive ", to_str(port > 0)))
+    print(f"port positive {to_str(port > 0)}")
     cr: net.SocketResult = net.tcp_connect("127.0.0.1", port)
     mut client: int = -1
     match cr {
@@ -58,7 +58,7 @@ def main() -> None {
     sr1: net.SendResult = net.send_text(client, "ping")
     match sr1 {
         Sent(count) {
-            print(concat("client sent ", to_str(count)))
+            print(f"client sent {to_str(count)}")
         }
         SendFailed(code) {
             print("client send failed")
@@ -67,7 +67,7 @@ def main() -> None {
     rr1: net.RecvResult = net.recv_text(server, 16)
     match rr1 {
         Received(text) {
-            print(concat("server got ", text))
+            print(f"server got {text}")
         }
         PeerClosed {
             print("server closed")
@@ -79,7 +79,7 @@ def main() -> None {
     sr2: net.SendResult = net.send_text(server, "pong")
     match sr2 {
         Sent(count) {
-            print(concat("server sent ", to_str(count)))
+            print(f"server sent {to_str(count)}")
         }
         SendFailed(code) {
             print("server send failed")
@@ -88,7 +88,7 @@ def main() -> None {
     rr2: net.RecvResult = net.recv_text(client, 16)
     match rr2 {
         Received(text) {
-            print(concat("client got ", text))
+            print(f"client got {text}")
         }
         PeerClosed {
             print("client closed")
@@ -108,12 +108,12 @@ def main() -> None {
         }
     }
     c4: int = net.close_socket(client)
-    print(concat("close client ", to_str(c4)))
+    print(f"close client {to_str(c4)}")
     c5: int = net.close_socket(server)
-    print(concat("close server ", to_str(c5)))
+    print(f"close server {to_str(c5)}")
     c6: int = net.close_socket(listener)
-    print(concat("close listener ", to_str(c6)))
+    print(f"close listener {to_str(c6)}")
     shut4: int = net.shutdown(ctx)
-    print(concat("shutdown ", to_str(shut4)))
+    print(f"shutdown {to_str(shut4)}")
     print("stopped")
 }

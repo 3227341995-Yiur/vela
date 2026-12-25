@@ -2,23 +2,22 @@ import std.encoding as encoding
 import std.str as str
 
 def bytes2(a: int, b: int) -> str {
-    return concat(str.byte_of(a), str.byte_of(b))
+    return f"{str.byte_of(a)}{str.byte_of(b)}"
 }
 
 def bytes3(a: int, b: int, c: int) -> str {
-    return concat(str.byte_of(a), concat(str.byte_of(b), str.byte_of(c)))
+    return f"{str.byte_of(a)}{str.byte_of(b)}{str.byte_of(c)}"
 }
 
 def bytes4(a: int, b: int, c: int, d: int) -> str {
-    return concat(str.byte_of(a), concat(str.byte_of(b),
-                    concat(str.byte_of(c), str.byte_of(d))))
+    return f"{str.byte_of(a)}{str.byte_of(b)}{str.byte_of(c)}{str.byte_of(d)}"
 }
 
 def enc_hex(r: encoding.DecodeResult) -> str {
     mut out: str = ""
     match r {
         Decoded(value) { out = encoding.hex_encode(value) }
-        Invalid(why) { out = concat("error: ", why) }
+        Invalid(why) { out = f"error: {why}" }
     }
     return out
 }
@@ -27,33 +26,33 @@ def main() -> None {
     euro: str = bytes3(226, 130, 172)
     face: str = bytes4(240, 159, 152, 128)
     maxcp: str = bytes4(244, 143, 191, 191)
-    print(concat("ascii valid ", to_str(encoding.utf8_valid("Vela"))))
-    print(concat("ascii count ", to_str(encoding.utf8_codepoint_count("Vela"))))
-    print(concat("euro valid ", to_str(encoding.utf8_valid(euro))))
-    print(concat("euro count ", to_str(encoding.utf8_codepoint_count(euro))))
-    print(concat("face count ", to_str(encoding.utf8_codepoint_count(face))))
-    print(concat("max valid ", to_str(encoding.utf8_valid(maxcp))))
-    nul: str = concat(str.byte_of(0), "A")
-    print(concat("nul count ", to_str(encoding.utf8_codepoint_count(nul))))
+    print(f"ascii valid {encoding.utf8_valid("Vela")}")
+    print(f"ascii count {encoding.utf8_codepoint_count("Vela")}")
+    print(f"euro valid {encoding.utf8_valid(euro)}")
+    print(f"euro count {encoding.utf8_codepoint_count(euro)}")
+    print(f"face count {encoding.utf8_codepoint_count(face)}")
+    print(f"max valid {encoding.utf8_valid(maxcp)}")
+    nul: str = f"{str.byte_of(0)}A"
+    print(f"nul count {encoding.utf8_codepoint_count(nul)}")
     overlong_bytes: str = bytes2(192, 175)
     overlong2: encoding.DecodeResult = encoding.utf8_validate(overlong_bytes)
-    print(concat("overlong2 ", encoding.error_of(overlong2)))
+    print(f"overlong2 {encoding.error_of(overlong2)}")
     overlong3: encoding.DecodeResult = encoding.utf8_validate(bytes3(224, 128, 128))
-    print(concat("overlong3 ", encoding.error_of(overlong3)))
+    print(f"overlong3 {encoding.error_of(overlong3)}")
     surrogate: encoding.DecodeResult = encoding.utf8_validate(bytes3(237, 160, 128))
-    print(concat("surrogate ", encoding.error_of(surrogate)))
+    print(f"surrogate {encoding.error_of(surrogate)}")
     above: encoding.DecodeResult = encoding.utf8_validate(bytes4(244, 144, 128, 128))
-    print(concat("above ", encoding.error_of(above)))
+    print(f"above {encoding.error_of(above)}")
     truncated: encoding.DecodeResult = encoding.utf8_validate(bytes2(226, 130))
-    print(concat("truncated ", encoding.error_of(truncated)))
+    print(f"truncated {encoding.error_of(truncated)}")
     badcont: encoding.DecodeResult = encoding.utf8_validate(bytes2(194, 65))
-    print(concat("badcont ", encoding.error_of(badcont)))
-    print(concat("invalid count ", to_str(encoding.utf8_codepoint_count(overlong_bytes))))
-    print(concat("encode A ", enc_hex(encoding.utf8_encode_codepoint(65))))
-    print(concat("encode eacute ", enc_hex(encoding.utf8_encode_codepoint(233))))
-    print(concat("encode euro ", enc_hex(encoding.utf8_encode_codepoint(8364))))
-    print(concat("encode face ", enc_hex(encoding.utf8_encode_codepoint(128512))))
-    print(concat("encode max ", enc_hex(encoding.utf8_encode_codepoint(1114111))))
-    print(concat("encode surrogate ", enc_hex(encoding.utf8_encode_codepoint(55296))))
-    print(concat("encode above ", enc_hex(encoding.utf8_encode_codepoint(1114112))))
+    print(f"badcont {encoding.error_of(badcont)}")
+    print(f"invalid count {encoding.utf8_codepoint_count(overlong_bytes)}")
+    print(f"encode A {enc_hex(encoding.utf8_encode_codepoint(65))}")
+    print(f"encode eacute {enc_hex(encoding.utf8_encode_codepoint(233))}")
+    print(f"encode euro {enc_hex(encoding.utf8_encode_codepoint(8364))}")
+    print(f"encode face {enc_hex(encoding.utf8_encode_codepoint(128512))}")
+    print(f"encode max {enc_hex(encoding.utf8_encode_codepoint(1114111))}")
+    print(f"encode surrogate {enc_hex(encoding.utf8_encode_codepoint(55296))}")
+    print(f"encode above {enc_hex(encoding.utf8_encode_codepoint(1114112))}")
 }

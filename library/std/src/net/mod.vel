@@ -346,8 +346,7 @@ def ipv4_text(p: int) -> str {
     b: str = to_str(mem.load_byte(p, 1))
     c: str = to_str(mem.load_byte(p, 2))
     d: str = to_str(mem.load_byte(p, 3))
-    return concat(concat(a, "."), concat(concat(b, "."),
-                  concat(concat(c, "."), d)))
+    return f"{a}.{b}.{c}.{d}"
 }
 
 # Receives one UDP datagram and reports the sender's dotted IPv4 and port, so a

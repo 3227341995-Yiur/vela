@@ -19,34 +19,34 @@ def hex_of(r: encoding.DecodeResult) -> str {
 }
 
 def main() -> None {
-    print(concat("le ascii ", hex_of(encoding.utf16le_encode("A"))))
-    print(concat("be ascii ", hex_of(encoding.utf16be_encode("A"))))
+    print(f"le ascii {hex_of(encoding.utf16le_encode("A"))}")
+    print(f"be ascii {hex_of(encoding.utf16be_encode("A"))}")
     euro: str = bytes_of(encoding.hex_decode("e282ac"))
     emoji: str = bytes_of(encoding.hex_decode("f09f9880"))
-    print(concat("le euro ", hex_of(encoding.utf16le_encode(euro))))
-    print(concat("be euro ", hex_of(encoding.utf16be_encode(euro))))
-    print(concat("le emoji ", hex_of(encoding.utf16le_encode(emoji))))
-    print(concat("be emoji ", hex_of(encoding.utf16be_encode(emoji))))
-    mixed: str = concat("A", concat(euro, emoji))
+    print(f"le euro {hex_of(encoding.utf16le_encode(euro))}")
+    print(f"be euro {hex_of(encoding.utf16be_encode(euro))}")
+    print(f"le emoji {hex_of(encoding.utf16le_encode(emoji))}")
+    print(f"be emoji {hex_of(encoding.utf16be_encode(emoji))}")
+    mixed: str = f"A{euro}{emoji}"
     lebytes: str = bytes_of(encoding.utf16le_encode(mixed))
     bebytes: str = bytes_of(encoding.utf16be_encode(mixed))
-    print(concat("le mixed ", encoding.hex_encode(lebytes)))
-    print(concat("be mixed ", encoding.hex_encode(bebytes)))
-    print(concat("le roundtrip ",
-                 to_str(bytes_of(encoding.utf16le_decode(lebytes)) == mixed)))
-    print(concat("be roundtrip ",
-                 to_str(bytes_of(encoding.utf16be_decode(bebytes)) == mixed)))
+    print(f"le mixed {encoding.hex_encode(lebytes)}")
+    print(f"be mixed {encoding.hex_encode(bebytes)}")
+    le_rt: bool = bytes_of(encoding.utf16le_decode(lebytes)) == mixed
+    be_rt: bool = bytes_of(encoding.utf16be_decode(bebytes)) == mixed
+    print(f"le roundtrip {le_rt}")
+    print(f"be roundtrip {be_rt}")
     odd: encoding.DecodeResult = encoding.utf16le_decode("A")
-    print(concat("odd ", encoding.error_of(odd)))
-    high_only: str = concat(str.byte_of(0), str.byte_of(216))
+    print(f"odd {encoding.error_of(odd)}")
+    high_only: str = f"{str.byte_of(0)}{str.byte_of(216)}"
     trunc: encoding.DecodeResult = encoding.utf16le_decode(high_only)
-    print(concat("trunc ", encoding.error_of(trunc)))
-    low_only: str = concat(str.byte_of(0), str.byte_of(220))
+    print(f"trunc {encoding.error_of(trunc)}")
+    low_only: str = f"{str.byte_of(0)}{str.byte_of(220)}"
     lone: encoding.DecodeResult = encoding.utf16le_decode(low_only)
-    print(concat("lone ", encoding.error_of(lone)))
-    badpair_data: str = concat(high_only, concat(str.byte_of(65), str.byte_of(0)))
+    print(f"lone {encoding.error_of(lone)}")
+    badpair_data: str = f"{high_only}{str.byte_of(65)}{str.byte_of(0)}"
     badpair: encoding.DecodeResult = encoding.utf16le_decode(badpair_data)
-    print(concat("pair ", encoding.error_of(badpair)))
+    print(f"pair {encoding.error_of(badpair)}")
     badsource: encoding.DecodeResult = encoding.utf16le_encode(str.byte_of(255))
-    print(concat("source ", encoding.error_of(badsource)))
+    print(f"source {encoding.error_of(badsource)}")
 }

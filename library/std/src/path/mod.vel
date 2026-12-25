@@ -121,7 +121,7 @@ def combine(parent: str, child: str) -> str {
         return child
     }
     if is_separator(str.char_at(parent, len(parent) - 1)) {
-        return concat(parent, child)
+        return f"{parent}{child}"
     }
-    return concat(concat(parent, "\\"), child)
+    return f"{parent}\\{child}"
 }

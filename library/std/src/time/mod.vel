@@ -37,7 +37,7 @@ def two_digits(v: int) -> str {
         return "00"
     }
     if v < 10 {
-        return concat("0", to_str(v))
+        return f"0{v}"
     }
     return to_str(v)
 }
@@ -50,8 +50,8 @@ def hms(total_seconds: int) -> str {
     h: int = s // 3600
     m: int = (s - h * 3600) // 60
     sec: int = s - h * 3600 - m * 60
-    mut out: str = concat(to_str(h), concat(":", two_digits(m)))
-    return concat(out, concat(":", two_digits(sec)))
+    mut out: str = f"{h}:{two_digits(m)}"
+    return f"{out}:{two_digits(sec)}"
 }
 
 def mss(seconds_value: int) -> str {
@@ -61,7 +61,7 @@ def mss(seconds_value: int) -> str {
     }
     m: int = s // 60
     sec: int = s - m * 60
-    return concat(concat(to_str(m), ":"), two_digits(sec))
+    return f"{m}:{two_digits(sec)}"
 }
 
 # Proleptic Gregorian calendar arithmetic, days counted from 1970-01-01 UTC.
@@ -140,13 +140,13 @@ def four_digits(v: int) -> str {
         return "0000"
     }
     if v < 10 {
-        return concat("000", to_str(v))
+        return f"000{v}"
     }
     if v < 100 {
-        return concat("00", to_str(v))
+        return f"00{v}"
     }
     if v < 1000 {
-        return concat("0", to_str(v))
+        return f"0{v}"
     }
     return to_str(v)
 }
@@ -161,13 +161,7 @@ def format_utc(seconds: int) -> UtcResult {
     hour: int = rem // 3600
     minute: int = (rem - hour * 3600) // 60
     second: int = rem - hour * 3600 - minute * 60
-    mut text: str = concat(four_digits(date.year), "-")
-    text = concat(text, concat(two_digits(date.month), "-"))
-    text = concat(text, concat(two_digits(date.day), "T"))
-    text = concat(text, concat(two_digits(hour), ":"))
-    text = concat(text, concat(two_digits(minute), ":"))
-    text = concat(text, concat(two_digits(second), "Z"))
-    return UtcText(text)
+    return UtcText(f"{four_digits(date.year)}-{two_digits(date.month)}-{two_digits(date.day)}T{two_digits(hour)}:{two_digits(minute)}:{two_digits(second)}Z")
 }
 
 def parse_digits(text: str, start: int, count: int) -> int {
