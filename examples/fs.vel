@@ -1,7 +1,8 @@
-# Filesystem housekeeping with std.fs: list entries, check names, rename and
-# remove demo files under tests/.work.  The scratch names all start with
-# fs_demo_ so the example can pick its own entries out of the shared work
-# directory and stay deterministic.  rename and remove are native only.
+# Filesystem housekeeping with std.fs: list directory names, check names,
+# rename and remove demo files under tests/.work.  The scratch names all start
+# with fs_demo_ so the listing can be filtered to just our own entries even
+# when other programs leave files in the shared work directory.  rename and
+# remove are native only.
 import std.fs as fs
 import std.io as io
 import std.str as str
@@ -26,20 +27,26 @@ def main() -> None {
     print(f"write a: {wrote_a}, write b: {wrote_b}")
     print(f"contains a: {has_a}, contains missing: {has_missing}")
 
-    mut names: Array[str, 64]
-    n: int = fs.names_of("tests/.work", names)
+    # listing returns every entry as text; filtering by our prefix keeps the
+    # output independent of whatever else lives in tests/.work.
+    listing_text: str = fs.listing("tests/.work")
+    entries: str.Lines = str.lines(listing_text)
     mut ours: Array[str, 4]
     mut count: int = 0
-    mut i: int = 0
-    while i < n {
-        name: str = names[i]
-        if str.starts_with(name, "fs_demo_") {
+    for name in entries {
+        if str.starts_with(name, "fs_demo_") and count < 4 {
             ours[count] = name
             count += 1
         }
-        i += 1
     }
     print(f"demo entries: {count} -> {ours[0]} {ours[1]}")
+
+    # names_of fills at most 64 slots and returns the total entry count, so
+    # pair it with a directory whose size is known.  The fs module's own
+    # directory holds its single source file, which makes slot 0 safe to read.
+    mut module_files: Array[str, 64]
+    module_count: int = fs.names_of("library/std/src/fs", module_files)
+    print(f"fs module entries: {module_count} -> {module_files[0]}")
 
     renamed: bool = fs.rename(a, moved)
     old_present: bool = fs.contains("tests/.work", "fs_demo_a.txt")
