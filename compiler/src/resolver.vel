@@ -170,6 +170,11 @@ def builtin_id(h: int) -> int {
     if s == "error_kind" { return B_ERROR_KIND() }
     if s == "error_line" { return B_ERROR_LINE() }
     if s == "error_message" { return B_ERROR_MESSAGE() }
+    if s == "cancel" { return B_CANCEL() }
+    if s == "group_new" { return B_GROUP_NEW() }
+    if s == "group_adopt" { return B_GROUP_ADOPT() }
+    if s == "group_cancel" { return B_GROUP_CANCEL() }
+    if s == "group_wait" { return B_GROUP_WAIT() }
     return 0
 }
 
@@ -192,6 +197,11 @@ def builtin_arity(b: int) -> int {
     if b == B_MAP() { return 2 }
     if b == B_FLAT_MAP() { return 2 }
     if b == B_RECOVER() { return 2 }
+    if b == B_CANCEL() { return 1 }
+    if b == B_GROUP_NEW() { return 0 }
+    if b == B_GROUP_ADOPT() { return 2 }
+    if b == B_GROUP_CANCEL() { return 1 }
+    if b == B_GROUP_WAIT() { return 1 }
     if b == B_SUBSTR() { return 3 }
     if b == B_WRITE_TEXT() { return 2 }
     if b == B_CONCAT() { return 2 }
@@ -318,6 +328,9 @@ def type_kind(ty: Array[int, 1048576], t: int, mem: Array[int, 3741696],
     if base0 == "Error" {
         return K_ERROR()
     }
+    if base0 == "TaskGroup" {
+        return K_GROUP()
+    }
     e: int = ty_elem(ty, t)
     if e >= 0 {
         ek: int = type_kind(ty, e, mem, vm)
@@ -399,6 +412,9 @@ def type_packed(ty: Array[int, 1048576], t: int,
     }
     if k == K_ERROR() {
         return pack_kind(K_ERROR(), 0)
+    }
+    if k == K_GROUP() {
+        return pack_kind(K_GROUP(), 0)
     }
     if k == K_ST() {
         return pack_kind(K_ST(), struct_of_type(ty, t, mem, vm))
@@ -1263,6 +1279,9 @@ def declare_local(nd: Array[int, 1310720], ty: Array[int, 1048576],
     }
     if kind == K_ERROR() {
         ck = pack_kind(K_ERROR(), 0)
+    }
+    if kind == K_GROUP() {
+        ck = pack_kind(K_GROUP(), 0)
     }
     sc_push(mem, vm, name, SYM_LOCAL(), slot, ck, sid)
     nt_put(mem, decl, NT_LIT(), ck)

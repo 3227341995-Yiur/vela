@@ -1,0 +1,6 @@
+# group_wait is a structured suspension point and only belongs to a task body.
+def main() -> None {
+    g: TaskGroup = group_new()
+    group_wait(g)
+    print("unreachable\n")
+}

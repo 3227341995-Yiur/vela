@@ -116,6 +116,8 @@ native        addr_of_element                          tests/cases/core/addr_of_
 run           async_await                              tests/cases/core/async_await.vel
 run           async_block_on                           tests/cases/core/async_block_on.vel
 run           async_closure                            tests/cases/core/async_closure.vel
+run           async_cancel                             tests/cases/core/async_cancel.vel
+run           async_group                              tests/cases/core/async_group.vel
 native        bytes_basic                              tests/cases/core/bytes_basic.vel
 native        bytes_buffer                             tests/cases/core/bytes_buffer.vel
 native        extern_c_probe                           tests/cases/core/extern/extern_c_probe.vel
@@ -147,6 +149,8 @@ refuse        async_mut_param                          tests/cases/core/check_ca
 refuse        async_callback_type                      tests/cases/core/check_cases/async_callback_type.vel
 refuse        async_block_on_in_task                   tests/cases/core/check_cases/async_block_on_in_task.vel
 refuse        await_outside_async                      tests/cases/core/check_cases/await_outside_async.vel
+refuse        group_wait_outside_async                tests/cases/core/check_cases/group_wait_outside_async.vel
+refuse        async_cancel_not_future                  tests/cases/core/check_cases/cancel_not_future.vel
 refuse        bind_builtin_float_to_int                tests/cases/core/bind_builtin_float_to_int.vel
 refuse        bind_float_to_int                        tests/cases/core/bind_float_to_int.vel
 refuse        bind_str_to_int                          tests/cases/core/bind_str_to_int.vel

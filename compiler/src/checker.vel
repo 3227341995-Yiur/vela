@@ -3956,6 +3956,11 @@ def ck_builtin_kind(b: int) -> int {
     if b == B_ERROR_KIND() { return K_INT() }
     if b == B_ERROR_LINE() { return K_INT() }
     if b == B_ERROR_MESSAGE() { return K_STR() }
+    if b == B_CANCEL() { return K_BOOL() }
+    if b == B_GROUP_NEW() { return K_GROUP() }
+    if b == B_GROUP_ADOPT() { return K_NONE() }
+    if b == B_GROUP_CANCEL() { return K_BOOL() }
+    if b == B_GROUP_WAIT() { return K_NONE() }
     if b == B_READ_TEXT() { return K_STR() }
     if b == B_WRITE_TEXT() { return K_BOOL() }
     return K_BAD()
@@ -4899,6 +4904,9 @@ def as_type_name(ty: Array[int, 1048576], mem: Array[int, 3741696], vm: VM,
     if k == K_ERROR() {
         return "Error"
     }
+    if k == K_GROUP() {
+        return "TaskGroup"
+    }
     if k == K_FN() {
         return "fn"
     }
@@ -4958,6 +4966,9 @@ def as_same_type(ty: Array[int, 1048576], mem: Array[int, 3741696], vm: VM,
         return enum_of_type(ty, a, mem, vm) == enum_of_type(ty, b, mem, vm)
     }
     if ka == K_ERROR() {
+        return True
+    }
+    if ka == K_GROUP() {
         return True
     }
     return interned(ty_base(ty, a)) == interned(ty_base(ty, b))
@@ -5053,6 +5064,9 @@ def as_packed_ok(ty: Array[int, 1048576], mem: Array[int, 3741696], vm: VM,
     if ak == K_ERROR() or pk == K_ERROR() {
         return ak == pk
     }
+    if ak == K_GROUP() or pk == K_GROUP() {
+        return ak == pk
+    }
     if ak == K_FN() or pk == K_FN() {
         return ak == pk and as_same_type(ty, mem, vm, unpack_len(ap), unpack_len(pp))
     }
@@ -5076,7 +5090,7 @@ def as_check_bind(ty: Array[int, 1048576], mem: Array[int, 3741696], vm: VM,
     }
     vk: int = unpack_kind(vp)
     dk: int = unpack_kind(dck)
-    if strict == 0 and vk != K_FUTURE() and dk != K_FUTURE() and vk != K_ERROR() and dk != K_ERROR() and vk != K_FN() and dk != K_FN() {
+    if strict == 0 and vk != K_FUTURE() and dk != K_FUTURE() and vk != K_ERROR() and dk != K_ERROR() and vk != K_GROUP() and dk != K_GROUP() and vk != K_FN() and dk != K_FN() {
         return
     }
     if as_packed_ok(ty, mem, vm, vp, dck) {
@@ -5270,6 +5284,60 @@ def as_builtin_call(nd: Array[int, 1310720], ty: Array[int, 1048576],
         nt_put(mem, e, NT_TY(), K_INT())
         return K_INT()
     }
+    if b == B_CANCEL() {
+        fp: int = expr_packed(nd, ty, mem, vm, a1)
+        if unpack_kind(fp) != K_FUTURE() {
+            ck_type(path, line, "`cancel` expects a Future[T] as its argument")
+            return 0
+        }
+        ti: int = unpack_len(fp)
+        if not as_concrete_kind(type_kind(ty, ti, mem, vm)) {
+            ck_type(path, line,
+                    f"{"`cancel` needs Future[T] with a concrete T; this future carries "}{as_type_name(ty, mem, vm, ti)}")
+            return 0
+        }
+        return K_BOOL()
+    }
+    if b == B_GROUP_NEW() {
+        return K_GROUP()
+    }
+    if b == B_GROUP_ADOPT() {
+        if unpack_kind(expr_packed(nd, ty, mem, vm, a1)) != K_GROUP() {
+            ck_type(path, line, "`group_adopt` expects a TaskGroup as its first argument")
+            return 0
+        }
+        fp: int = expr_packed(nd, ty, mem, vm, a2)
+        if unpack_kind(fp) != K_FUTURE() {
+            ck_type(path, line, "`group_adopt` expects a Future[T] as its argument")
+            return 0
+        }
+        ti: int = unpack_len(fp)
+        if not as_concrete_kind(type_kind(ty, ti, mem, vm)) {
+            ck_type(path, line,
+                    f"{"`group_adopt` needs Future[T] with a concrete T; this future carries "}{as_type_name(ty, mem, vm, ti)}")
+            return 0
+        }
+        return K_NONE()
+    }
+    if b == B_GROUP_CANCEL() {
+        if unpack_kind(expr_packed(nd, ty, mem, vm, a1)) != K_GROUP() {
+            ck_type(path, line, "`group_cancel` expects a TaskGroup argument")
+            return 0
+        }
+        return K_BOOL()
+    }
+    if b == B_GROUP_WAIT() {
+        if inasync == 0 {
+            ck_type(path, line,
+                    "`group_wait` is only allowed inside the body of an `async def`: it is a structured wait point for the current task")
+            return 0
+        }
+        if unpack_kind(expr_packed(nd, ty, mem, vm, a1)) != K_GROUP() {
+            ck_type(path, line, "`group_wait` expects a TaskGroup argument")
+            return 0
+        }
+        return K_NONE()
+    }
     return builtin_kind(b)
 }
 
@@ -5324,7 +5392,7 @@ def aw_call(nd: Array[int, 1310720], ty: Array[int, 1048576],
                     ck_type(path, nd_line(nd, e),
                             f"{"argument to `async def "}{interned(nd[ft_get(mem, sv, FT_DEF()) * 10 + 1])}{"` has type "}{apn}{", but the parameter expects "}{ck_spell_ck(ppo)}")
                 }
-            } else if unpack_kind(apo) == K_FUTURE() or unpack_kind(ppo) == K_FUTURE() or unpack_kind(apo) == K_ERROR() or unpack_kind(ppo) == K_ERROR() {
+            } else if unpack_kind(apo) == K_FUTURE() or unpack_kind(ppo) == K_FUTURE() or unpack_kind(apo) == K_ERROR() or unpack_kind(ppo) == K_ERROR() or unpack_kind(apo) == K_GROUP() or unpack_kind(ppo) == K_GROUP() {
                 if not as_packed_ok(ty, mem, vm, apo, ppo) {
                     ck_type(path, nd_line(nd, e),
                             f"{"argument to '"}{interned(nd[callee * 10 + 1])}{"' has a different type from its parameter "}{interned(nd[p * 10 + 1])}")

@@ -1,0 +1,22 @@
+fail-kind  failing-run
+
+0 
+
+queued-cancel  True 
+
+queued-again  False 
+
+queued-kind  1 
+
+mapped-kind  1 
+
+cancel-msg  cancelled 
+
+running-cancel  target-start
+
+1 
+
+running-kind  1 
+
+stress-cancelled  64 
+
