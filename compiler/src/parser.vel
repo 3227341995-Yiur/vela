@@ -76,6 +76,13 @@
 #
 # kind 46 unpack      a=first target  b=value  c=name count
 #
+# kind 48 lambda      a=synthetic name b=return type c=first param d=param count
+#                     word 6 = flags | signature type index << 6 (bit 1 = expression
+#                     body); e=body (first stmt or expr) f=stmt count (3 for an
+#                     expression body).  A lambda's function record is created by
+#                     the resolver; the node mirrors a def node's fields where the
+#                     two overlap so the checker/back ends can reuse those paths.
+#
 # A target is an ordinary kind-25 name node, with one convention: its name word is
 # 0 for `_`, which means "skip that field".  `intern` never answers 0 for a
 # non-empty spelling, so the word is a name handle everywhere it is non-zero; the
@@ -2511,6 +2518,13 @@ def parse_atom(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     }
     line: int = ti_line(tk, cx)
     k: int = ti_kind(tk, cx)
+    if at_kw(tk, cx, 29) {
+        # `lambda(x, y): expr` / `lambda(x: int) -> int { ... }`.  The keyword
+        # keeps a lambda distinct from a parenthesised expression and from a
+        # function type.  Typing is explicit like every Vela definition:
+        # parameter annotations and the result type after `->` are required.
+        return parse_lambda(src, tk, tkf, nd, ty, flt, cx)
+    }
     if k == 44 {
         return parse_fstring(src, tk, tkf, nd, ty, flt, cx)
     }
@@ -2632,6 +2646,154 @@ def parse_atom(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
     }
     perr(cx, "unexpected token in expression", line)
     return -1
+}
+
+# `lambda(x: int, y: int) -> int: x + y` and
+# `lambda(x: int) -> int { ... }`: required parameter and result annotations.
+#
+# Node kind 48 mirrors a `def` node's field layout where the two overlap:
+#
+#   0 kind=48   1 name (synthetic)   2 return type   3 first param
+#   4 param count   5 line   6 flags | signature type index << 6
+#   7 nx (always -1 for a lambda)    8 body (first stmt or expr)
+#   9 body count (block) or 3 (expression body marker, unused)
+#
+# Low flag bit 1 means an expression body.  A lambda's parameter list must carry
+# type annotations, like a `def`'s; the result type is always written, which is
+# what makes the checker's rule explicit and lets the resolver build the
+# function record before the checker runs.
+def parse_lambda(src: str, tk: Array[int, 1572864], tkf: Array[float, 262144],
+                 mut nd: Array[int, 1310720], mut ty: Array[int, 262144],
+                 mut flt: Array[float, 262144], mut cx: Ctx) -> int {
+    line: int = ti_line(tk, cx)
+    cx.ti += 1
+    if not at_op(tk, cx, 9) {
+        perr(cx, "expected '(' after 'lambda'", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    mut phead: int = -1
+    mut ptail: int = -1
+    mut pcount: int = 0
+    if not at_op(tk, cx, 10) {
+        while cx.err == 0 {
+            mut pflag: int = 0
+            if at_kw(tk, cx, 19) {
+                pflag = 1
+                cx.ti += 1
+            }
+            if not at_name(tk, cx) {
+                if kw_as_name(tk, cx, ti_line(tk, cx)) {
+                    return -1
+                }
+                perr(cx, f"{"expected a lambda parameter name, found '"}{tok_text(src, tk, cx)}{"'"}", ti_line(tk, cx))
+                return -1
+            }
+            pline: int = ti_line(tk, cx)
+            pnm: int = name_id(src, tk, cx)
+            cx.ti += 1
+            if not at_op(tk, cx, 12) {
+                perr(cx, f"{"lambda parameter '"}{interned(pnm)}{"' has no type annotation"}", pline)
+                return -1
+            }
+            cx.ti += 1
+            pt: int = parse_type(src, tk, ty, cx)
+            if cx.err != 0 {
+                return -1
+            }
+            pn: int = new_node(nd, cx, 3, pline)
+            nd[pn * 10 + 1] = pnm
+            nd[pn * 10 + 2] = pt
+            nd[pn * 10 + 6] = pflag
+            if phead < 0 {
+                phead = pn
+            } else {
+                nd[ptail * 10 + 7] = pn
+            }
+            ptail = pn
+            pcount += 1
+            if at_op(tk, cx, 11) {
+                cx.ti += 1
+                if at_op(tk, cx, 10) {
+                    break
+                }
+                continue
+            }
+            break
+        }
+    }
+    if not at_op(tk, cx, 10) {
+        perr(cx, "expected ')' to close the lambda parameter list", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    if not at_op(tk, cx, 26) {
+        perr(cx, "expected '->' and a result type after the lambda parameter list", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    rt: int = parse_type(src, tk, ty, cx)
+    if cx.err != 0 {
+        return -1
+    }
+    # the signature type record `(T1, ..., Tn) -> R`: the record first, then
+    # one type record per parameter immediately after it (`ty_fparam` reads
+    # them at `sig + 1 + j`)
+    sig: int = ty_add(ty, cx, intern("fn"), rt, pcount, line)
+    mut pp: int = phead
+    while pp > 0 {
+        ty_add(ty, cx, nd[pp * 10 + 2], -1, -1, line)
+        pp = nd_nx(nd, pp)
+    }
+    mut flags: int = 0
+    mut body: int = -1
+    mut bcount: int = 0
+    mut saved_fn: int = cx.fndef
+    mut saved_d: int = cx.dfirst
+    mut saved_e: int = cx.efirst
+    mut saved_aux: int = cx.aux
+    mut saved_in: int = cx.indef
+    cx.fndef = 0
+    cx.dfirst = -1
+    cx.efirst = -1
+    cx.aux = 0
+    cx.indef = 0
+    if at_op(tk, cx, 33) {
+        body = parse_body(src, tk, tkf, nd, ty, flt, cx)
+        bcount = cx.rslot
+    } else {
+        if not at_op(tk, cx, 12) {
+            perr(cx, "expected ':' or '{' to begin the lambda body", ti_line(tk, cx))
+            return -1
+        }
+        cx.ti += 1
+        if at_op(tk, cx, 33) {
+            body = parse_body(src, tk, tkf, nd, ty, flt, cx)
+            bcount = cx.rslot
+        } else {
+            flags = 1
+            body = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+            bcount = 3
+        }
+    }
+    cx.fndef = saved_fn
+    cx.dfirst = saved_d
+    cx.efirst = saved_e
+    cx.aux = saved_aux
+    cx.indef = saved_in
+    if cx.err != 0 {
+        return -1
+    }
+    n: int = new_node(nd, cx, 48, line)
+    nd[n * 10 + 1] = intern(f"{"lambda@"}{line}")
+    nd[n * 10 + 2] = rt
+    nd[n * 10 + 3] = phead
+    nd[n * 10 + 4] = pcount
+    nd[n * 10 + 6] = (sig * 64) + flags
+    nd[n * 10 + 7] = -1
+    nd[n * 10 + 8] = body
+    nd[n * 10 + 9] = bcount
+    return n
 }
 
 # ---------------------------------------------------------------------------

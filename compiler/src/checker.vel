@@ -2164,6 +2164,14 @@ def ck_expr(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
         return
     }
     k: int = nd_kind(nd, e)
+    if k == 48 {
+        # A lambda's body is checked as its own function record by
+        # `ck_function`; the expression itself is a function value with the
+        # signature the parser built, and has no subexpression of its own to
+        # walk here (walking the body here would check it twice and against the
+        # wrong return type).
+        return
+    }
     if k == 31 {
         ck_expr(nd, mem, path, vm, nd[e * 10 + 1])
         ck_expr(nd, mem, path, vm, nd[e * 10 + 2])
@@ -3134,11 +3142,31 @@ def ck_function(nd: Array[int, 1310720], ty: Array[int, 262144],
         p = nd_nx(nd, p)
     }
     body: int = ft_get(mem, f, FT_BODY())
+    # A lambda's captured bindings are hidden locals of its frame.  They are
+    # immutable snapshots, so the checker pushes them as non-mut locals before
+    # the body: an assignment to a captured name is refused with the ordinary
+    # "read-only" sentence, and reads know the captured kind.
+    if ft_get(mem, f, FT_OWNER()) == -2 {
+        mut lcap: int = ft_get(mem, f, FT_CAP())
+        while lcap > 0 {
+            cp: int = cap_get(mem, lcap, CAP_DSTP())
+            ck_push(mem, vm, cap_get(mem, lcap, CAP_NAME()), cp, False,
+                    row_of_packed(cp))
+            lcap = cap_get(mem, lcap, CAP_NEXT())
+        }
+    }
     if not ext {
-        ck_block(nd, mem, path, vm, body)
+        if nd_kind(nd, d) == 48 and lam_is_expr(nd, d) {
+            ck_expr(nd, mem, path, vm, body)
+        } else {
+            ck_block(nd, mem, path, vm, body)
+        }
     }
     if unpack_kind(retp) != K_NONE() and not ext {
-        if not ck_always_returns(nd, mem, vm, body) {
+        if nd_kind(nd, d) == 48 and lam_is_expr(nd, d) {
+            # an expression-bodied lambda returns its expression; there is no
+            # `return` statement in its body to find
+        } else if not ck_always_returns(nd, mem, vm, body) {
             ck_type(path, nd_line(nd, d),
                     ck_quoted("function '", nd[d * 10 + 1],
                               f"{"' may finish without returning "}{ck_spell_ck(retp)}"))

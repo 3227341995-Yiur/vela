@@ -79,6 +79,10 @@ def sc_push(mut mem: Array[int, 3741696], mut vm: VM, name: int, kind: int,
     # the wrong variant list -- a wrong answer, which is the one outcome this
     # project refuses.  `-1` is the honest answer for a scalar and for a function.
     mem[SCOPE_SHAPE() + vm.scn] = shape
+    # which frame owns this binding: 0 for a top-level function's frame, or the
+    # encoded lambda id + 1 while a lambda body is being resolved.  `bind_name`
+    # uses it to tell a lambda-local binding from one that must be captured.
+    mem[MEM_SOWN() + vm.scn] = vm.lam_cur
     vm.scn += 1
 }
 
@@ -360,6 +364,12 @@ def struct_of_type(ty: Array[int, 262144], t: int,
 def type_packed(ty: Array[int, 262144], t: int,
                 mem: Array[int, 3741696], vm: VM) -> int {
     k: int = type_kind(ty, t, mem, vm)
+    if k == K_FN() {
+        # a function type's payload is the signature type index, the same word
+        # `declare_local` and `param_packed` put in a binding -- not `ty_len`,
+        # which for a signature is its parameter count
+        return pack_kind(K_FN(), t)
+    }
     if k == K_ST() {
         return pack_kind(K_ST(), struct_of_type(ty, t, mem, vm))
     }
@@ -777,6 +787,18 @@ def bind_name(nd: Array[int, 1310720], mut mem: Array[int, 3741696], path: str,
     h: int = nd[e * 10 + 1]
     i: int = sc_find(mem, vm, h)
     if i >= 0 {
+        if vm.lam_cur != 0 and sc_kind(mem, i) == SYM_LOCAL() and sc_owner(mem, i) != vm.lam_cur {
+            # A name owned by an enclosing function or lambda: this lambda
+            # captures it by value.  The capture is a hidden local of this
+            # lambda's own frame, so the node gets that slot and kind and the
+            # same name resolution a local declaration gets.
+            ensure_lambda_binding(mem, path, vm, vm.lam_cur, h, i, nd_line(nd, e))
+            nt_put(mem, e, NT_SYM(), SYM_LOCAL())
+            nt_put(mem, e, NT_VAL(), vm.cap_slot)
+            nt_put(mem, e, NT_LIT(), vm.cap_packed)
+            nt_put(mem, e, NT_ROW(), vm.cap_shape)
+            return
+        }
         nt_put(mem, e, NT_SYM(), sc_kind(mem, i))
         nt_put(mem, e, NT_VAL(), sc_val(mem, i))
         # a name carries its own kind, so the back end can print its C type
@@ -823,6 +845,15 @@ def walk_expr(nd: Array[int, 1310720], ty: Array[int, 262144],
         return
     }
     k: int = nd_kind(nd, e)
+    if k == 48 {
+        # A lambda expression: resolve its own function record and body once,
+        # in the enclosing scope, so its captures are lexical.  marker 6 in
+        # NT_SYM is what makes the resolution idempotent.
+        if nt_get(mem, e, NT_SYM()) != 6 {
+            resolve_lambda(nd, ty, mem, path, vm, e)
+        }
+        return
+    }
     if k == 25 {
         bind_name(nd, mem, path, vm, e)
         return
@@ -1451,9 +1482,179 @@ def walk_stmt(nd: Array[int, 1310720], ty: Array[int, 262144],
 # defined below it — and a language where the order of definitions decides
 # which ones are visible is a language with a trap in it.
 
+# ------------------------------------------------ lambdas and their captures
+#
+# A lambda is a function record plus an environment of captured bindings.  The
+# resolver walks its body *inside* the enclosing scope, so a reference to an
+# enclosing local is found exactly as every other name is; because the stack
+# entry belongs to another frame (`sc_owner`), the reference becomes a hidden
+# local of the lambda's own frame and a capture record tells the creating code
+# which binding to copy into the environment by value.
+#
+# Capture chains are per function (`FT_CAP`).  A capture record is:
+#   0 next   1 name   2 source slot in the creating frame
+#   3 hidden local slot in the lambda's frame   4 source packed kind
+#   5 destination packed kind
+#
+# If a lambda nested inside another lambda refers to a binding two frames out,
+# the enclosing lambda captures it too (`ensure_lambda_binding` recurses through
+# `MEM_LPARENT`); at run time creating the inner closure reads the value from
+# the enclosing lambda's hidden slot, which its own prologue filled from its
+# environment.  That is ordinary closure conversion, not a fixed set of slots.
+
+def find_capture(mem: Array[int, 3741696], fid: int, name: int) -> int {
+    mut c: int = ft_get(mem, fid, FT_CAP())
+    while c > 0 {
+        if cap_get(mem, c, CAP_NAME()) == name {
+            return c
+        }
+        c = cap_get(mem, c, CAP_NEXT())
+    }
+    return 0
+}
+
+def add_lambda_capture(mut mem: Array[int, 3741696], path: str, line: int,
+                       mut vm: VM, fid: int, name: int, src_slot: int,
+                       dst_slot: int, dstp: int, srcp: int) -> None {
+    if vm.ncap + 1 >= CAP_MAX() {
+        fail(path, line, "this program has too many closure captures")
+    }
+    vm.ncap += 1
+    c: int = vm.ncap
+    cap_put(mem, c, CAP_NEXT(), ft_get(mem, fid, FT_CAP()))
+    cap_put(mem, c, CAP_NAME(), name)
+    cap_put(mem, c, CAP_SRC(), src_slot)
+    cap_put(mem, c, CAP_DST(), dst_slot)
+    cap_put(mem, c, CAP_SRCP(), srcp)
+    cap_put(mem, c, CAP_DSTP(), dstp)
+    ft_put(mem, fid, FT_CAP(), c)
+}
+
+# Find (or create) this lambda's binding for a name owned by an enclosing
+# frame.  The answer is written to vm.cap_slot/cap_packed/cap_shape.
+def ensure_lambda_binding(mut mem: Array[int, 3741696], path: str,
+                          mut vm: VM, lfn: int, name: int, scope_i: int,
+                          line: int) -> None {
+    if sc_owner(mem, scope_i) == lfn {
+        vm.cap_slot = sc_val(mem, scope_i)
+        vm.cap_packed = sc_ckind(mem, scope_i)
+        vm.cap_shape = sc_shape(mem, scope_i)
+        return
+    }
+    fid: int = lfn - 1
+    c: int = find_capture(mem, fid, name)
+    if c > 0 {
+        dp: int = cap_get(mem, c, CAP_DSTP())
+        vm.cap_slot = cap_get(mem, c, CAP_DST())
+        vm.cap_packed = dp
+        vm.cap_shape = row_of_packed(dp)
+        return
+    }
+    parent: int = mem[MEM_LPARENT() + lfn]
+    mut src_slot: int = -1
+    mut src_packed: int = 0
+    if parent == 0 {
+        src_slot = sc_val(mem, scope_i)
+        src_packed = sc_ckind(mem, scope_i)
+    } else {
+        ensure_lambda_binding(mem, path, vm, parent, name, scope_i, line)
+        src_slot = vm.cap_slot
+        src_packed = vm.cap_packed
+    }
+    mut dst_slot: int = 0
+    if vm.lam_cur == lfn {
+        if vm.nlocal >= CELL_STACK_MAX() {
+            fail(path, line, "this function has too many local variables")
+        }
+        dst_slot = vm.nlocal
+        vm.nlocal += 1
+    } else {
+        dst_slot = ft_get(mem, fid, FT_NLOCAL())
+        if dst_slot >= CELL_STACK_MAX() {
+            fail(path, line, "this function has too many local variables")
+        }
+        ft_put(mem, fid, FT_NLOCAL(), dst_slot + 1)
+    }
+    # A hidden local is always a value binding: the pointer bit says that a
+    # `mut` struct parameter is an alias in the compiled frame, and a capture is
+    # by value, so it does not travel into the lambda.
+    mut dstp: int = src_packed
+    if is_ptr_binding(dstp) {
+        dstp = dstp - 1099511627776
+    }
+    add_lambda_capture(mem, path, line, vm, fid, name, src_slot, dst_slot, dstp,
+                       src_packed)
+    vm.cap_slot = dst_slot
+    vm.cap_packed = dstp
+    vm.cap_shape = row_of_packed(dstp)
+}
+
+def add_lambda_function(nd: Array[int, 1310720], mut mem: Array[int, 3741696],
+                        path: str, mut vm: VM, lam: int) -> int {
+    if vm.nfn >= 4096 {
+        fail(path, nd_line(nd, lam), "too many functions")
+    }
+    fn: int = vm.nfn
+    vm.nfn += 1
+    ft_put(mem, fn, FT_DEF(), lam)
+    ft_put(mem, fn, FT_OWNER(), -2)
+    ft_put(mem, fn, FT_NPARAM(), nd[lam * 10 + 4])
+    ft_put(mem, fn, FT_RETTY(), nd[lam * 10 + 2])
+    ft_put(mem, fn, FT_PARAM(), nd[lam * 10 + 3])
+    ft_put(mem, fn, FT_BODY(), nd[lam * 10 + 8])
+    ft_put(mem, fn, FT_NLOCAL(), 0)
+    ft_put(mem, fn, FT_CAP(), 0)
+    return fn
+}
+
+def resolve_lambda(nd: Array[int, 1310720], ty: Array[int, 262144],
+                   mut mem: Array[int, 3741696], path: str, mut vm: VM,
+                   lam: int) -> None {
+    f: int = add_lambda_function(nd, mem, path, vm, lam)
+    nt_put(mem, lam, NT_SYM(), 6)
+    nt_put(mem, lam, NT_VAL(), f)
+    saved_cur: int = vm.lam_cur
+    mem[MEM_LPARENT() + (f + 1)] = saved_cur
+    saved_nlocal: int = vm.nlocal
+    if saved_cur != 0 {
+        # The enclosing lambda's slot cursor is live: captures discovered while
+        # this inner lambda is resolved may allocate hidden slots in it through
+        # FT_NLOCAL.
+        ft_put(mem, saved_cur - 1, FT_NLOCAL(), saved_nlocal)
+    }
+    mark: int = vm.scn
+    vm.lam_cur = f + 1
+    vm.nlocal = 0
+    mut p: int = nd[lam * 10 + 3]
+    while p > 0 {
+        if vm.nlocal >= CELL_STACK_MAX() {
+            fail(path, nd_line(nd, p), "too many parameters")
+        }
+        sc_push(mem, vm, nd[p * 10 + 1], SYM_LOCAL(), vm.nlocal,
+                param_packed(nd, ty, mem, vm, p),
+                shape_of_type(ty, nd[p * 10 + 2], mem, vm))
+        vm.nlocal += 1
+        p = nd_nx(nd, p)
+    }
+    if lam_is_expr(nd, lam) {
+        walk_expr(nd, ty, mem, path, vm, nd[lam * 10 + 8])
+    } else {
+        walk_body(nd, ty, mem, path, vm, nd[lam * 10 + 8])
+    }
+    ft_put(mem, f, FT_NLOCAL(), vm.nlocal)
+    vm.scn = mark
+    vm.lam_cur = saved_cur
+    if saved_cur != 0 {
+        vm.nlocal = ft_get(mem, saved_cur - 1, FT_NLOCAL())
+    } else {
+        vm.nlocal = saved_nlocal
+    }
+}
+
 def resolve_function(nd: Array[int, 1310720], ty: Array[int, 262144],
                      mut mem: Array[int, 3741696], path: str, mut vm: VM,
                      fn: int) -> None {
+    vm.lam_cur = 0
     vm.scn = vm.nglob
     vm.nlocal = 0
     mut p: int = ft_get(mem, fn, FT_PARAM())
@@ -1594,7 +1795,10 @@ def resolve_module(nd: Array[int, 1310720], ty: Array[int, 262144],
     check_variants_visible(mem, path, vm)
     mut f: int = 0
     while f < vm.nfn {
-        resolve_function(nd, ty, mem, path, vm, f)
+        # lambda function records were resolved when their expression was met
+        if ft_get(mem, f, FT_OWNER()) != -2 {
+            resolve_function(nd, ty, mem, path, vm, f)
+        }
         f += 1
     }
 }
