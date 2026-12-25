@@ -655,9 +655,22 @@ def exec_array_decl(nd: Array[int, 1310720], ty: Array[int, 262144],
         # a gap in the language, named here rather than hidden.
         # `Array[u8]` is stored in the int pool, so a declaration needs no conversion.
     }
+    v: int = nd[s * 10 + 2]
+    if v > 0 {
+        if nd_kind(nd, v) != 33 {
+            # A move: the initialiser is another array value (a name).  An array
+            # is a handle -- its cell holds the pointer and the length -- so the
+            # move copies that cell into this binding's own cell and allocates
+            # nothing.  The checker has already marked the source moved.
+            keep: int = vm.dst
+            vm.dst = dstc
+            eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, v)
+            vm.dst = keep
+            return
+        }
+    }
     sid: int = nt_get(mem, s, NT_VAL())
     alloc_array(mem, fmem, ipool, fpool, bpool, path, vm, kind, n, sid, dstc)
-    v: int = nd[s * 10 + 2]
     if v > 0 {
         fill_literal(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                      v, dstc)
@@ -2044,6 +2057,19 @@ def call_method(nd: Array[int, 1310720], ty: Array[int, 262144],
     if ft_get(mem, fn, FT_NPARAM()) != nargs + 1 {
         trap(path, vm.line, "wrong number of arguments for this method")
     }
+    # A `mut self` method writes through its receiver, so the receiver has to be
+    # the caller's *place*, not a copy of it: `o.inner.bump()` used to evaluate
+    # `o.inner` into a fresh struct and write there, while the compiled program
+    # wrote through the field.  `place_cell` walks the chain to the cell that
+    # already holds the value (the same helper a field store uses); a receiver
+    # that is not a place keeps the evaluated copy.
+    mut rcell: int = recv
+    if met_get(mem, mi, MET_MUTSELF()) == 1 {
+        pc: int = place_cell(nd, mem, path, vm, nd[callee * 10 + 1])
+        if pc >= 0 {
+            rcell = pc
+        }
+    }
     argbase: int = vm.sp
     mut r: int = 0
     while r < nargs + 1 {
@@ -2053,7 +2079,7 @@ def call_method(nd: Array[int, 1310720], ty: Array[int, 262144],
     # The receiver is argument 0 and it is the *same storage* the caller has,
     # because `mut self` is a pointer in the compiled program: that is why
     # `p.scale(2.0)` changes p and `q = p` does not share anything.
-    copy_cell(mem, fmem, argbase, recv)
+    copy_cell(mem, fmem, argbase, rcell)
     mut a: int = args
     mut i: int = 0
     while a > 0 {

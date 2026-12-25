@@ -1,0 +1,15 @@
+# Ownership: an Array is an owning handle.  Binding it to another name moves it;
+# the moved-from name is dead until a `mut` binding is given a new value by an
+# assignment (a re-initialisation, which moves the right-hand side in turn).
+#
+# Expected stdout, byte for byte:
+#     10 2 3
+#     10 2 3
+def main() -> None {
+    mut a: Array[int, 3] = [1, 2, 3]
+    mut b: Array[int, 3] = a
+    b[0] = 10
+    print(b[0], b[1], b[2])
+    a = b
+    print(a[0], a[1], a[2])
+}

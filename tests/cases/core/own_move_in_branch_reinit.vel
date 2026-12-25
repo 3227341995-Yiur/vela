@@ -1,0 +1,16 @@
+# A binding moved inside one arm and re-initialised there is live after the
+# branch: the merge takes the state each arm ends in.
+#
+# Expected stdout, byte for byte:
+#     1
+#     3
+def main() -> None {
+    mut a: Array[int, 2] = [1, 2]
+    mut c: Array[int, 2] = [3, 4]
+    if True {
+        mut b: Array[int, 2] = a
+        a = c
+        print(b[0])
+    }
+    print(a[0])
+}

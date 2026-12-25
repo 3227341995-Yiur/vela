@@ -1,0 +1,11 @@
+# Refuse-case.  The body moves `a` on the first iteration, so the second
+# iteration's use is a use after move.
+def main() -> None {
+    mut a: Array[int, 2] = [1, 2]
+    mut i: int = 0
+    while i < 2 {
+        mut b: Array[int, 2] = a
+        print(b[0])
+        i += 1
+    }
+}
