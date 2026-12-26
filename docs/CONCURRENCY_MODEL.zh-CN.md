@@ -111,20 +111,30 @@ count > 0 时从 head 取值、推进 head、减少 count 并 `wake_one(not_full
 ## 5. 本轮最小 FFI 边界
 
 通道队列、等待谓词、循环、关闭和资源清理全部在 `library/std/src/sync/mod.vel`
-的 Vela 代码里。新增的 C 侧内容只有 5 个条件变量 OS 适配符号：
+的 Vela 代码里。最初的 C 侧内容只有 Win32 条件变量 OS 适配符号；task-27
+（team/shos，2026-12-26）已把全部 12 个 OS 并发适配器（线程 spawn/join、锁 4、
+条件变量 5、cpu_count）从 `runtime/vela_llvm_runtime.c` 的 C 导出移走，改由 LLVM
+后端为每个模块生成 internal helper `vl$os_*`（`ll_emit_os_helpers`），`std` 仍声明
+`vela_thread_spawn`/`vela_lock_*`/`vela_cond_*`/`vela_cpu_count`，后端按符号名把它们
+重定向到这些 helper；C 运行时不再导出这 12 个名字：
 
-| Vela 侧声明 | 最小 C/OS 动作 |
-|---|---|
-| `vela_cond_new()` | 分配并 `InitializeConditionVariable` 一个不透明对象 |
-| `vela_cond_free(cond)` | 释放该对象（不替调用者等待/检查活跃等待者） |
-| `vela_cond_wait(cond, lock)` | `SleepConditionVariableCS`，无限等待并按 OS 语义重获临界区 |
-| `vela_cond_wake_one(cond)` | `WakeConditionVariable` |
-| `vela_cond_wake_all(cond)` | `WakeAllConditionVariable` |
+| Vela 侧声明 | 生成的 helper | 最小 OS 动作（Win32） |
+|---|---|---|
+| `vela_thread_spawn(fn, arg)` | `vl$os_spawn` + `vl$os_tbody` | `malloc(16)` 存 {fn,arg}，`CreateThread(NULL,0,tbody,rec,0,NULL)`；tbody 释放记录后以 `void(i64)` 调入口并返回 0 |
+| `vela_thread_join(h)` | `vl$os_join` | `WaitForSingleObject(h, INFINITE)`；仅 `WAIT_OBJECT_0` 才 `CloseHandle`，否则 0 |
+| `vela_lock_new()` / `vela_cond_new()` | `vl$os_new` | `malloc(8)` + 一个零字（`SRWLOCK_INIT` / `CONDITION_VARIABLE_INIT`，均无初始化入口） |
+| `vela_lock_enter/leave(h)` | `vl$os_acquire` / `vl$os_release` | `AcquireSRWLockExclusive` / `ReleaseSRWLockExclusive` |
+| `vela_lock_free(h)` / `vela_cond_free(h)` | `vl$os_free` | 零句柄→0；否则 `free(h)`→1（不替调用者等待/检查活跃等待者） |
+| `vela_cond_wait(cv, lock)` | `vl$os_wait` | `SleepConditionVariableSRW(cv, lock, INFINITE, 0)`，无限等待并按 OS 语义重获 SRW 锁 |
+| `vela_cond_wake_one(cv)` / `vela_cond_wake_all(cv)` | `vl$os_wake_one` / `vl$os_wake_all` | `WakeConditionVariable` / `WakeAllConditionVariable` |
+| `vela_cpu_count()` | `vl$os_cpu` | `GetSystemInfo` 后读 `dwNumberOfProcessors` |
 
-已有锁的四个操作同样只映射到 `EnterCriticalSection`/`LeaveCriticalSection`/
-`DeleteCriticalSection`。这些是平台同步原语适配，不在 C 中实现通道、谓词、
-队列或调度策略。句柄在当前 Windows x64 ABI 上是 64 位不透明地址，跨平台时
-应由实现内部规定，不能由普通 Vela 程序解引用。
+这些都是平台同步原语适配，不在 C 或 helper 里实现通道、谓词、队列或调度策略。
+锁对象由旧 `CRITICAL_SECTION`（可重入）换为 Win32 `SRWLOCK`（非递归）：`std.sync`
+文档一直把“non-recursive discipline”写成契约，本切片按 lead 指定沿用
+SRWLOCK/CONDITION_VARIABLE，锁所有权/互斥语义按该契约保持；其余零值失败值、
+1 成功值、wait/wake/join 返回契约与旧 wrapper 相同。句柄在当前 Windows x64 ABI 上
+是 64 位不透明地址，跨平台时应由实现内部规定，不能由普通 Vela 程序解引用。
 
 `extern c` 的既有编译器限制仍然是标量参数/返回值，`str` 仅作为输入；函数值
 传给整数参数是现有线程 trampoline 的窄口，仍不是经过审计的通用回调能力。

@@ -78,10 +78,10 @@ struct Ctx {
 #
 # The pool is a fixed array because Vela has no growable one, so its size is a
 # real limit on what this front end can compile — and the biggest program it has
-# to compile is itself.  It was 65536 tokens until the compiler's own source
-# passed that, then 131072, then 262144, and it is 393216 now: the linked `build/compiler.vel` was
-# 128 608 tokens of 131 072 — 98% full — when the enum work went in, and a ceiling
-# that is one feature away from refusing is not a ceiling.  The *node* pool has its
+# to compile is itself.  It was 65536, then 131072, then 262144, and it is 393216
+# now: with the OS-helper slice the linked source is 262 002 tokens of the old
+# 262 144, so the pool uses the same 393216-token layout team/refs raised to.
+# A ceiling that is one feature away from refusing is not a ceiling.  The *node* pool has its
 # own limit and its own comment (`new_node` in parts/parser.vel, `MEM_NT` in
 # parts/vm_state.vel); the next time either is crossed, the honest move is to size
 # it from the file rather than to guess again.
