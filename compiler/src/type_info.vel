@@ -7,12 +7,12 @@ def local_kind(mem: Array[int, 3741696], e: int) -> int {
     return nt_get(mem, e, NT_LIT())
 }
 
-def expr_kind(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def expr_kind(nd: Array[int, 1474560], ty: Array[int, 1048576],
               mem: Array[int, 3741696], vm: VM, e: int) -> int {
     return unpack_kind(expr_packed(nd, ty, mem, vm, e))
 }
 
-def is_async_fn(nd: Array[int, 1392640], mem: Array[int, 3741696], f: int) -> bool {
+def is_async_fn(nd: Array[int, 1474560], mem: Array[int, 3741696], f: int) -> bool {
     if f < 0 {
         return False
     }
@@ -23,7 +23,7 @@ def is_async_fn(nd: Array[int, 1392640], mem: Array[int, 3741696], f: int) -> bo
     return (nd[d * 10 + 6] & 16) == 16
 }
 
-def expr_packed(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def expr_packed(nd: Array[int, 1474560], ty: Array[int, 1048576],
                 mem: Array[int, 3741696], vm: VM, e: int) -> int {
     if e <= 0 {
         return K_NONE()
@@ -246,7 +246,7 @@ def expr_packed(nd: Array[int, 1392640], ty: Array[int, 1048576],
     return K_NONE()
 }
 
-def param_packed(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def param_packed(nd: Array[int, 1474560], ty: Array[int, 1048576],
                  mem: Array[int, 3741696], vm: VM, p: int) -> int {
     t: int = nd[p * 10 + 2]
     k: int = type_kind(ty, t, mem, vm)
@@ -488,7 +488,7 @@ def iter_step_ok(mem: Array[int, 3741696], vm: VM, row: int) -> bool {
 # A name carries its row from the resolver's scope (`NT_ROW`); an index carries
 # its base's row; everything else is rebuilt from the packed kind when that kind
 # is a struct or an enum.
-def expr_row_of(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def expr_row_of(nd: Array[int, 1474560], ty: Array[int, 1048576],
                 mem: Array[int, 3741696], vm: VM, e: int) -> int {
     if e <= 0 {
         return -1

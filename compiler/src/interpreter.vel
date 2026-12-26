@@ -619,9 +619,9 @@ def elem_store(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
 # The literal that initialises a declaration: element i is stored into element i,
 # and anything the literal does not mention stays zero-filled, exactly as an
 # `Array[float, 4] = [0.0]` literal is zero-padded by the compiler.
-def fill_literal(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def fill_literal(nd: Array[int, 1474560], ty: Array[int, 1048576],
                  mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-                 flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+                 flt: Array[float, 393216], mut ipool: Array[int, 2097152],
                  mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
                  src: str, path: str, mut vm: VM, lit: int, ac: int) -> None {
     if nd_kind(nd, lit) != 33 {
@@ -647,9 +647,9 @@ def fill_literal(nd: Array[int, 1392640], ty: Array[int, 1048576],
     vm.sp = mark
 }
 
-def exec_array_decl(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def exec_array_decl(nd: Array[int, 1474560], ty: Array[int, 1048576],
                     mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-                    flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+                    flt: Array[float, 393216], mut ipool: Array[int, 2097152],
                     mut fpool: Array[float, 1048576],
                     mut bpool: Array[u8, 33554432], src: str, path: str,
                     mut vm: VM, s: int, dstc: int, kind: int) -> None {
@@ -689,7 +689,7 @@ def exec_array_decl(nd: Array[int, 1392640], ty: Array[int, 1048576],
 # ------------------------------------------------------------ expressions
 
 def eval_str_lit(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-                 src: str, nd: Array[int, 1392640], e: int, dst: int) -> None {
+                 src: str, nd: Array[int, 1474560], e: int, dst: int) -> None {
     off: int = nd[e * 10 + 1]
     ln: int = nd[e * 10 + 2]
     mut raw: str = substr(src, off, off + ln)
@@ -985,9 +985,9 @@ def check_kinds(path: str, mut vm: VM, mut mem: Array[int, 3741696], c: int,
     }
 }
 
-def eval_expr(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def eval_expr(nd: Array[int, 1474560], ty: Array[int, 1048576],
               mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-              flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+              flt: Array[float, 393216], mut ipool: Array[int, 2097152],
               mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
               src: str, path: str, mut vm: VM, e: int) -> None {
     vm.line = nd[e * 10 + 5]
@@ -1510,7 +1510,7 @@ def do_len(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
     trap(path, vm.line, "len needs a string or an array")
 }
 
-def do_builtin(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def do_builtin(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
                mut fmem: Array[float, 786432], mut ipool: Array[int, 2097152],
                mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
                path: str, mut vm: VM, b: int, argbase: int, nargs: int,
@@ -1834,7 +1834,7 @@ def do_builtin(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
 # cell `2` lands in is no longer beside the first argument, while the callee
 # copies its parameters from `base + i`.  An argument list is a list, so it is
 # laid out as one.
-def reserve_args(nd: Array[int, 1392640], mut vm: VM, args: int) -> int {
+def reserve_args(nd: Array[int, 1474560], mut vm: VM, args: int) -> int {
     n: int = count_chain(nd, args)
     mut i: int = 0
     while i < n {
@@ -1891,9 +1891,9 @@ def field_cell(mem: Array[int, 3741696], path: str, mut vm: VM, recv: int,
     return mem[recv * 4 + 1] + idx
 }
 
-def exec_construct(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def exec_construct(nd: Array[int, 1474560], ty: Array[int, 1048576],
                    mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-                   flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+                   flt: Array[float, 393216], mut ipool: Array[int, 2097152],
                    mut fpool: Array[float, 1048576],
                    mut bpool: Array[u8, 33554432], src: str, path: str,
                    mut vm: VM, sid: int, args: int, dst: int) -> None {
@@ -1975,9 +1975,9 @@ def set_variant(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
     return base
 }
 
-def exec_make_variant(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def exec_make_variant(nd: Array[int, 1474560], ty: Array[int, 1048576],
                       mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-                      flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+                      flt: Array[float, 393216], mut ipool: Array[int, 2097152],
                       mut fpool: Array[float, 1048576],
                       mut bpool: Array[u8, 33554432], src: str, path: str,
                       mut vm: VM, vi: int, args: int, dst: int) -> None {
@@ -2019,7 +2019,7 @@ def exec_make_variant(nd: Array[int, 1392640], ty: Array[int, 1048576],
 # subpattern cannot leave half a binding behind.  A nested enum payload is a
 # K_ST cell of its own (`base + 1 + j`), which is why the test recurses with
 # that cell instead of a flattened offset.
-def pat_test(nd: Array[int, 1392640], mem: Array[int, 3741696], p: int,
+def pat_test(nd: Array[int, 1474560], mem: Array[int, 3741696], p: int,
              cell: int) -> int {
     k: int = nd_kind(nd, p)
     if k == 47 {
@@ -2067,7 +2067,7 @@ def pat_test(nd: Array[int, 1392640], mem: Array[int, 3741696], p: int,
 # be a struct or an enum, and the arm's local must own its cells.  The walk only
 # follows an or-alternative `pat_test` says matched, so it binds the same
 # alternative the test accepted.
-def pat_bind(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def pat_bind(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
              mut fmem: Array[float, 786432], path: str, mut vm: VM, p: int,
              cell: int) -> None {
     k: int = nd_kind(nd, p)
@@ -2106,9 +2106,9 @@ def pat_bind(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
 # expression reads the second time; then the tag picks the arm, one arm runs, and
 # its control code is this statement's control code (so `return` inside an arm
 # returns from the function, exactly as it would from anywhere else in the block).
-def exec_match(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def exec_match(nd: Array[int, 1474560], ty: Array[int, 1048576],
                mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-               flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+               flt: Array[float, 393216], mut ipool: Array[int, 2097152],
                mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
                src: str, path: str, mut vm: VM, s: int) -> int {
     mark: int = vm.sp
@@ -2173,9 +2173,9 @@ def exec_match(nd: Array[int, 1392640], ty: Array[int, 1048576],
     return C_STOP()
 }
 
-def call_method(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def call_method(nd: Array[int, 1474560], ty: Array[int, 1048576],
                 mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-                flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+                flt: Array[float, 393216], mut ipool: Array[int, 2097152],
                 mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
                 src: str, path: str, mut vm: VM, e: int) -> None {
     callee: int = nd[e * 10 + 1]
@@ -2249,9 +2249,9 @@ def call_method(nd: Array[int, 1392640], ty: Array[int, 1048576],
     vm.sp = mark
 }
 
-def call_builtin(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def call_builtin(nd: Array[int, 1474560], ty: Array[int, 1048576],
                  mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-                 flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+                 flt: Array[float, 393216], mut ipool: Array[int, 2097152],
                  mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
                  src: str, path: str, mut vm: VM, b: int, args: int,
                  dst: int) -> None {
@@ -2285,9 +2285,9 @@ def call_builtin(nd: Array[int, 1392640], ty: Array[int, 1048576],
     vm.sp = mark
 }
 
-def eval_call(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def eval_call(nd: Array[int, 1474560], ty: Array[int, 1048576],
               mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-              flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+              flt: Array[float, 393216], mut ipool: Array[int, 2097152],
               mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
               src: str, path: str, mut vm: VM, e: int) -> None {
     callee: int = nd[e * 10 + 1]
@@ -2343,9 +2343,9 @@ def eval_call(nd: Array[int, 1392640], ty: Array[int, 1048576],
 
 # ---------------------------------------------------------------- calls
 
-def call_user(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def call_user(nd: Array[int, 1474560], ty: Array[int, 1048576],
               mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-              flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+              flt: Array[float, 393216], mut ipool: Array[int, 2097152],
               mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
               src: str, path: str, mut vm: VM, fn: int, envbase: int, args: int,
               dst: int) -> None {
@@ -2384,9 +2384,9 @@ def call_user(nd: Array[int, 1392640], ty: Array[int, 1048576],
 # the body, and give the frame's storage back.  A free function call and a method
 # call differ only in how they filled argbase — which is how `self` costs nothing
 # special.
-def enter_call(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def enter_call(nd: Array[int, 1474560], ty: Array[int, 1048576],
                mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-               flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+               flt: Array[float, 393216], mut ipool: Array[int, 2097152],
                mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
                src: str, path: str, mut vm: VM, fn: int, argbase: int,
                envbase: int, dst: int) -> None {
@@ -2542,7 +2542,7 @@ def narrow_check(mem: Array[int, 3741696], path: str, vm: VM, dstp: int,
 }
 
 def store_name(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-               path: str, mut vm: VM, nd: Array[int, 1392640], tgt: int,
+               path: str, mut vm: VM, nd: Array[int, 1474560], tgt: int,
                src: int) -> None {
     if nd_kind(nd, tgt) != 25 {
         selflimit("this assignment target is not a name yet")
@@ -2564,7 +2564,7 @@ def store_name(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
 # element takes its array's element kind, a field its own declared kind.  (A target
 # that is not one of the two shapes, or a base whose kind this cannot read, answers
 # `K_BAD` and the check then leaves it alone rather than guessing.)
-def dst_packed_of(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
+def dst_packed_of(nd: Array[int, 1474560], mem: Array[int, 3741696], vm: VM,
                   tgt: int) -> int {
     if nd_kind(nd, tgt) == 31 {
         base: int = nd[tgt * 10 + 1]
@@ -2595,7 +2595,7 @@ def dst_packed_of(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
 #
 # Answers `-1` when the chain is not a place (an element, a call's result, an
 # `extern c` value), and the caller keeps the old path for those.
-def place_cell(nd: Array[int, 1392640], mem: Array[int, 3741696], path: str,
+def place_cell(nd: Array[int, 1474560], mem: Array[int, 3741696], path: str,
                mut vm: VM, tgt: int) -> int {
     if nd_kind(nd, tgt) == 25 {
         if nt_get(mem, tgt, NT_SYM()) != SYM_LOCAL() {
@@ -2613,9 +2613,9 @@ def place_cell(nd: Array[int, 1392640], mem: Array[int, 3741696], path: str,
     return -1
 }
 
-def store_place(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def store_place(nd: Array[int, 1474560], ty: Array[int, 1048576],
                 mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-                flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+                flt: Array[float, 393216], mut ipool: Array[int, 2097152],
                 mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
                 src: str, path: str, mut vm: VM, tgt: int, value: int) -> None {
     if nd_kind(nd, tgt) == 25 {
@@ -2682,9 +2682,9 @@ def store_place(nd: Array[int, 1392640], ty: Array[int, 1048576],
     selflimit("this assignment target is not supported yet")
 }
 
-def run_body(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def run_body(nd: Array[int, 1474560], ty: Array[int, 1048576],
              mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-             flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+             flt: Array[float, 393216], mut ipool: Array[int, 2097152],
              mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
              src: str, path: str, mut vm: VM, head: int) -> int {
     # vm.dst is the destination of a `return` in this frame, so a statement is
@@ -2708,9 +2708,9 @@ def run_body(nd: Array[int, 1392640], ty: Array[int, 1048576],
     return C_NEXT()
 }
 
-def exec_for(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def exec_for(nd: Array[int, 1474560], ty: Array[int, 1048576],
              mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-             flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+             flt: Array[float, 393216], mut ipool: Array[int, 2097152],
              mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
              src: str, path: str, mut vm: VM, s: int) -> int {
     mark: int = vm.sp
@@ -2794,9 +2794,9 @@ def exec_for(nd: Array[int, 1392640], ty: Array[int, 1048576],
 # Call a method on a receiver cell that is already a value.  `call_method` reads
 # its receiver off a call node; the `for x in expr` loop has no call node to read,
 # so this is the same call with the receiver handed in directly.
-def call_method_cell(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def call_method_cell(nd: Array[int, 1474560], ty: Array[int, 1048576],
                      mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-                     flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+                     flt: Array[float, 393216], mut ipool: Array[int, 2097152],
                      mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
                      src: str, path: str, mut vm: VM, recv: int, mi: int,
                      dst: int) -> None {
@@ -2836,9 +2836,9 @@ def call_method_cell(nd: Array[int, 1392640], ty: Array[int, 1048576],
 # single-payload variant carries the next value.  The protocol is the same one
 # the resolver used to type the loop variable (`iter_elem_packed`), so the
 # interpreter cannot run a loop the checker typed differently.
-def exec_forin(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def exec_forin(nd: Array[int, 1474560], ty: Array[int, 1048576],
                mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-               flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+               flt: Array[float, 393216], mut ipool: Array[int, 2097152],
                mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
                src: str, path: str, mut vm: VM, s: int) -> int {
     mark: int = vm.sp
@@ -2968,9 +2968,9 @@ def exec_forin(nd: Array[int, 1392640], ty: Array[int, 1048576],
     return C_NEXT()
 }
 
-def exec_stmt(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def exec_stmt(nd: Array[int, 1474560], ty: Array[int, 1048576],
               mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-              flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+              flt: Array[float, 393216], mut ipool: Array[int, 2097152],
               mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
               src: str, path: str, mut vm: VM, s: int) -> int {
     vm.line = nd[s * 10 + 5]
@@ -3657,7 +3657,7 @@ def dbg_bp_hit(mut mem: Array[int, 3741696], vm: VM, line: int) -> bool {
 #   next  a different line at this depth or shallower — an inner frame's
 #         statements are skipped over, which is what `next` means
 #   out   a depth shallower than the frame we asked to leave
-def dbg_step_stop(nd: Array[int, 1392640], vm: VM, s: int) -> int {
+def dbg_step_stop(nd: Array[int, 1474560], vm: VM, s: int) -> int {
     if vm.dbg_on == 0 {
         return 0
     }
@@ -3696,7 +3696,7 @@ def dbg_arm_run(mut vm: VM, mode: int) -> None {
 }
 
 def dbg_gate(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-             nd: Array[int, 1392640], path: str, mut vm: VM, s: int) -> None {
+             nd: Array[int, 1474560], path: str, mut vm: VM, s: int) -> None {
     if vm.dbg_on == 0 {
         return
     }
@@ -3797,7 +3797,7 @@ def dbg_cell_scalar(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432]
 # `str` is a handle into a fixed table; that is what lets the debugger show a
 # name without asking the table for anything new.
 def dbg_mark(mut recs: Array[int, 8192], mut n: int, decl: int, slot: int,
-             mem: Array[int, 3741696], nd: Array[int, 1392640]) -> None {
+             mem: Array[int, 3741696], nd: Array[int, 1474560]) -> None {
     if slot < 0 {
         return
     }
@@ -3823,7 +3823,7 @@ def dbg_mark(mut recs: Array[int, 8192], mut n: int, decl: int, slot: int,
 # needs to see them.  Walk the pattern tree and mark every binding node (a
 # kind-49 node that is not a variant) the way a declaration is marked.
 def dbg_walk_pat(mut recs: Array[int, 8192], mut n: int,
-                 mem: Array[int, 3741696], nd: Array[int, 1392640],
+                 mem: Array[int, 3741696], nd: Array[int, 1474560],
                  p: int) -> None {
     k: int = nd_kind(nd, p)
     if k == 50 {
@@ -3848,7 +3848,7 @@ def dbg_walk_pat(mut recs: Array[int, 8192], mut n: int,
 }
 
 def dbg_walk_body(mut recs: Array[int, 8192], mut n: int,
-                  mem: Array[int, 3741696], nd: Array[int, 1392640], head: int,
+                  mem: Array[int, 3741696], nd: Array[int, 1474560], head: int,
                   upto: int) -> None {
     mut s: int = head
     while s > 0 {
@@ -3902,7 +3902,7 @@ def dbg_walk_body(mut recs: Array[int, 8192], mut n: int,
 }
 
 def dbg_walk_decls(mut recs: Array[int, 8192], mut n: int,
-                   mem: Array[int, 3741696], nd: Array[int, 1392640], f: int,
+                   mem: Array[int, 3741696], nd: Array[int, 1474560], f: int,
                    upto: int) -> None {
     mut p: int = ft_get(mem, f, FT_PARAM())
     while p > 0 {
@@ -3924,7 +3924,7 @@ def dbg_walk_decls(mut recs: Array[int, 8192], mut n: int,
 # parameter list": the resolver lays parameters down from 0 in the order the
 # source declares them, so the p-th parameter is slot p and needs no lookup.
 def dbg_dump_vars(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-                  nd: Array[int, 1392640], path: str, mut vm: VM) -> None {
+                  nd: Array[int, 1474560], path: str, mut vm: VM) -> None {
     if vm.vdepth > vm.dbg_depth {
         # an inner frame's storage is real, but its binding names belong to a
         # body this debugger is not walking; inventing them would be the one lie
@@ -3968,7 +3968,7 @@ def dbg_dump_vars(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
 
 # Frame 0 is `main`: `run_main` calls it directly, so there is no call site to
 # record a line for and no function number in the trace to look up.
-def dbg_fn_name(mem: Array[int, 3741696], nd: Array[int, 1392640], f: int) -> str {
+def dbg_fn_name(mem: Array[int, 3741696], nd: Array[int, 1474560], f: int) -> str {
     if f < 0 {
         return "<main>"
     }
@@ -3982,7 +3982,7 @@ def dbg_fn_name(mem: Array[int, 3741696], nd: Array[int, 1392640], f: int) -> st
     return interned(nd[d * 10 + 1])
 }
 
-def dbg_dump_stack(mem: Array[int, 3741696], nd: Array[int, 1392640],
+def dbg_dump_stack(mem: Array[int, 3741696], nd: Array[int, 1474560],
                    vm: VM) -> None {
     warn_str("stack ")
     warn_int(vm.vdepth - vm.dbg_depth + 1)
@@ -4014,7 +4014,7 @@ def dbg_dump_stack(mem: Array[int, 3741696], nd: Array[int, 1392640],
 # running again", which is the whole of the state machine: `pause` loops while
 # commands keep saying 1, and returns to the interpreter the moment one says 0.
 def dbg_cmd(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-            nd: Array[int, 1392640], path: str, mut vm: VM, line: str) -> int {
+            nd: Array[int, 1474560], path: str, mut vm: VM, line: str) -> int {
     w: str = dbg_word(line)
     if w == "break" {
         if len(line) > 5 {
@@ -4099,7 +4099,7 @@ def dbg_cmd(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
 # ----------------------------------------------------------------- the pause
 
 def dbg_pause(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-              nd: Array[int, 1392640], path: str, mut vm: VM,
+              nd: Array[int, 1474560], path: str, mut vm: VM,
               reason: int) -> None {
     warn_str("stopped ")
     warn_int(vm.line)
@@ -4142,7 +4142,7 @@ def dbg_reason(reason: int) -> None {
 }
 
 def dbg_lines(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-              nd: Array[int, 1392640], path: str, mut vm: VM, text: str) -> int {
+              nd: Array[int, 1474560], path: str, mut vm: VM, text: str) -> int {
     mut pos: int = 0
     mut i: int = 0
     while i < len(text) {
@@ -4202,7 +4202,7 @@ def dbg_session(mut vm: VM, dir: str) -> None {
 # One command from the driver before the program has run at all, so that a
 # breakpoint can be set before line 1 instead of only at the first stop.
 def dbg_start(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-              nd: Array[int, 1392640], path: str, mut vm: VM) -> None {
+              nd: Array[int, 1474560], path: str, mut vm: VM) -> None {
     mut go: int = 1
     while go == 1 {
         dbg_say("ready")
@@ -4217,9 +4217,9 @@ def dbg_start(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
 # and looks it up in the table it already has.  The five parameters are the
 # interpreter's own calling convention and none of them is read here — the event
 # is a constant, and the run's own exit status is the process's, not this line's.
-def dbg_exit(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def dbg_exit(nd: Array[int, 1474560], ty: Array[int, 1048576],
              mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-             flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+             flt: Array[float, 393216], mut ipool: Array[int, 2097152],
              mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
              src: str, path: str, mut vm: VM) -> None {
     dbg_say("exited 0")
@@ -4228,7 +4228,7 @@ def dbg_exit(nd: Array[int, 1392640], ty: Array[int, 1048576],
 # ---------------------------------------------------------------- entry point
 
 def find_main(mut mem: Array[int, 3741696], mut vm: VM,
-              nd: Array[int, 1392640]) -> int {
+              nd: Array[int, 1474560]) -> int {
     m: int = intern("main")
     mut f: int = 0
     while f < vm.nfn {
@@ -4243,9 +4243,9 @@ def find_main(mut mem: Array[int, 3741696], mut vm: VM,
     return -1
 }
 
-def run_main(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def run_main(nd: Array[int, 1474560], ty: Array[int, 1048576],
              mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-             flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+             flt: Array[float, 393216], mut ipool: Array[int, 2097152],
              mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
              src: str, path: str, dir: str, mut vm: VM) -> None {
     fn: int = find_main(mem, vm, nd)
@@ -4293,9 +4293,9 @@ def run_main(nd: Array[int, 1392640], ty: Array[int, 1048576],
 # Calling a function by the number the driver filed, with no arguments: the
 # debugger's own exit event is the only use, and the interpreter has no other
 # way to reach one — this is what `vm.after_main` buys.
-def dbg_call_name(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def dbg_call_name(nd: Array[int, 1474560], ty: Array[int, 1048576],
                   mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-                  flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+                  flt: Array[float, 393216], mut ipool: Array[int, 2097152],
                   mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
                   src: str, path: str, mut vm: VM, fn: int) -> None {
     dst: int = cell_alloc(vm)
@@ -4769,9 +4769,9 @@ def af_reject(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
     af_notify(mem, vm, path, pid)
 }
 
-def af_call_cb(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def af_call_cb(nd: Array[int, 1474560], ty: Array[int, 1048576],
                mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-               flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+               flt: Array[float, 393216], mut ipool: Array[int, 2097152],
                mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
                src: str, path: str, mut vm: VM, fn: int, envbase: int,
                argcell: int, dst: int) -> int {
@@ -4790,9 +4790,9 @@ def af_call_cb(nd: Array[int, 1392640], ty: Array[int, 1048576],
     return err
 }
 
-def af_run_obs(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def af_run_obs(nd: Array[int, 1474560], ty: Array[int, 1048576],
                mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-               flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+               flt: Array[float, 393216], mut ipool: Array[int, 2097152],
                mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
                src: str, path: str, mut vm: VM, oid: int) -> None {
     mark: int = vm.sp
@@ -4869,9 +4869,9 @@ def af_run_obs(nd: Array[int, 1392640], ty: Array[int, 1048576],
     vm.sp = mark
 }
 
-def af_run_one(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def af_run_one(nd: Array[int, 1474560], ty: Array[int, 1048576],
                mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-               flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+               flt: Array[float, 393216], mut ipool: Array[int, 2097152],
                mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
                src: str, path: str, mut vm: VM) -> None {
     if vm.qcount <= 0 {
@@ -4965,9 +4965,9 @@ def af_run_one(nd: Array[int, 1392640], ty: Array[int, 1048576],
     }
 }
 
-def af_eval_async_call(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def af_eval_async_call(nd: Array[int, 1474560], ty: Array[int, 1048576],
                        mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-                       flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+                       flt: Array[float, 393216], mut ipool: Array[int, 2097152],
                        mut fpool: Array[float, 1048576],
                        mut bpool: Array[u8, 33554432], src: str, path: str,
                        mut vm: VM, fn: int, args: int) -> None {
@@ -5012,9 +5012,9 @@ def af_eval_async_call(nd: Array[int, 1392640], ty: Array[int, 1048576],
     vm.sp = mark
 }
 
-def af_drive_to_idle(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def af_drive_to_idle(nd: Array[int, 1474560], ty: Array[int, 1048576],
                      mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-                     flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+                     flt: Array[float, 393216], mut ipool: Array[int, 2097152],
                      mut fpool: Array[float, 1048576],
                      mut bpool: Array[u8, 33554432], src: str, path: str,
                      mut vm: VM) -> None {
@@ -5031,9 +5031,9 @@ def af_root_failure(mut mem: Array[int, 3741696], path: str, mut vm: VM,
     trap(path, eline, f"{"unhandled async rejection: "}{emsg}")
 }
 
-def af_do_builtin(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def af_do_builtin(nd: Array[int, 1474560], ty: Array[int, 1048576],
                   mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-                  flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+                  flt: Array[float, 393216], mut ipool: Array[int, 2097152],
                   mut fpool: Array[float, 1048576],
                   mut bpool: Array[u8, 33554432], src: str, path: str,
                   mut vm: VM, b: int, argbase: int, nargs: int, dst: int,
@@ -5217,9 +5217,9 @@ def af_do_builtin(nd: Array[int, 1392640], ty: Array[int, 1048576],
     }
 }
 
-def af_run_main(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def af_run_main(nd: Array[int, 1474560], ty: Array[int, 1048576],
                 mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
-                flt: Array[float, 262144], mut ipool: Array[int, 2097152],
+                flt: Array[float, 393216], mut ipool: Array[int, 2097152],
                 mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
                 src: str, path: str, mut vm: VM, fn: int) -> None {
     pid: int = af_new_promise(mem, vm, path)

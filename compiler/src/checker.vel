@@ -202,7 +202,7 @@ def ck_bound(mut mem: Array[int, 3741696], vm: VM, name: int) -> int {
 
 # ------------------------------------------------------------------- entries
 
-def ck_find_main(nd: Array[int, 1392640], mem: Array[int, 3741696],
+def ck_find_main(nd: Array[int, 1474560], mem: Array[int, 3741696],
                  vm: VM) -> int {
     mut i: int = 0
     while i < vm.nfn {
@@ -216,7 +216,7 @@ def ck_find_main(nd: Array[int, 1392640], mem: Array[int, 3741696],
     return -1
 }
 
-def ck_check_main(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def ck_check_main(nd: Array[int, 1474560], ty: Array[int, 1048576],
                   mem: Array[int, 3741696], path: str, vm: VM) -> None {
     f: int = ck_find_main(nd, mem, vm)
     if f < 0 {
@@ -274,7 +274,7 @@ def ck_foldable(v: int) -> bool {
     return True
 }
 
-def ck_const_int(nd: Array[int, 1392640], e: int) -> int {
+def ck_const_int(nd: Array[int, 1474560], e: int) -> int {
     if nd_kind(nd, e) == 20 {
         v: int = nd[e * 10 + 1]
         if ck_foldable(v) {
@@ -427,7 +427,7 @@ def ck_fits_kind(v: int, k: int) -> bool {
 # one link of a comparison chain, where the left operand is the previous link's
 # rhs and may be any node shape -- which is why the nodes, not a binary node,
 # are the parameters.
-def ck_adapt_expr_pair(nd: Array[int, 1392640], l: int, r: int, lt: int,
+def ck_adapt_expr_pair(nd: Array[int, 1474560], l: int, r: int, lt: int,
                        rt: int) -> bool {
     if lt == rt {
         return True
@@ -447,7 +447,7 @@ def ck_adapt_expr_pair(nd: Array[int, 1392640], l: int, r: int, lt: int,
     return False
 }
 
-def ck_adapt_pair(nd: Array[int, 1392640], e: int, lt: int, rt: int) -> bool {
+def ck_adapt_pair(nd: Array[int, 1474560], e: int, lt: int, rt: int) -> bool {
     return ck_adapt_expr_pair(nd, nd[e * 10 + 2], nd[e * 10 + 3], lt, rt)
 }
 
@@ -545,7 +545,7 @@ def ck_op_quoted(op: int) -> str {
 # `_arith_result` (checker.py:1308-1356), the table that makes "no implicit
 # conversion" a rule rather than a slogan.  Both kinds are known when this is
 # called, so every branch here is a statement about the program.
-def ck_arith(nd: Array[int, 1392640], path: str, line: int, e: int, op: int,
+def ck_arith(nd: Array[int, 1474560], path: str, line: int, e: int, op: int,
              lt: int, rt: int) -> None {
     if op == 1 {
         if lt == K_STR() and rt == K_STR() {
@@ -633,7 +633,7 @@ def ck_arith(nd: Array[int, 1392640], path: str, line: int, e: int, op: int,
             ck_op_msg(ck_op_pre(op), " is not defined for ", lt, rt))
 }
 
-def ck_etype(nd: Array[int, 1392640], mut mem: Array[int, 3741696], vm: VM,
+def ck_etype(nd: Array[int, 1474560], mut mem: Array[int, 3741696], vm: VM,
              e: int) -> int {
     if e <= 0 {
         return K_BAD()
@@ -774,7 +774,7 @@ def ck_etype(nd: Array[int, 1392640], mut mem: Array[int, 3741696], vm: VM,
     return K_BAD()
 }
 
-def ck_binop(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_binop(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
              path: str, vm: VM, e: int) -> None {
     op: int = nd[e * 10 + 1]
     lhs: int = nd[e * 10 + 2]
@@ -863,7 +863,7 @@ def ck_unop_msg(op: int, t: int) -> str {
 # Kind 28.  `not` (keyword 15) takes a bool, `~` (32) takes an integer, and `-`/`+`
 # take a number, which is what `ck_etype` already assumed when it typed these
 # nodes -- it was the *check* that was missing, not the type.
-def ck_unary(nd: Array[int, 1392640], mem: Array[int, 3741696], path: str,
+def ck_unary(nd: Array[int, 1474560], mem: Array[int, 3741696], path: str,
              vm: VM, e: int) -> None {
     op: int = nd[e * 10 + 1]
     t: int = ck_etype(nd, mem, vm, nd[e * 10 + 2])
@@ -909,7 +909,7 @@ def ck_unary(nd: Array[int, 1392640], mem: Array[int, 3741696], path: str,
 # one function, so the chain cannot accept a pair the single operator refuses:
 # the middle operand of the chain is the *same node* as both the rhs of link 1
 # and the lhs of link 2.
-def ck_compare_pair(nd: Array[int, 1392640], mem: Array[int, 3741696],
+def ck_compare_pair(nd: Array[int, 1474560], mem: Array[int, 3741696],
                     path: str, vm: VM, op: int, lhs: int, rhs: int,
                     line: int) -> None {
     lt: int = ck_etype(nd, mem, vm, lhs)
@@ -948,7 +948,7 @@ def ck_compare_pair(nd: Array[int, 1392640], mem: Array[int, 3741696],
             ck_op_msg(ck_op_pre(op), " cannot be applied to ", lt, rt))
 }
 
-def ck_compare(nd: Array[int, 1392640], mem: Array[int, 3741696], path: str,
+def ck_compare(nd: Array[int, 1474560], mem: Array[int, 3741696], path: str,
                vm: VM, e: int) -> None {
     ck_compare_pair(nd, mem, path, vm, nd[e * 10 + 1], nd[e * 10 + 2],
                     nd[e * 10 + 3], nd_line(nd, e))
@@ -1003,7 +1003,7 @@ def ck_compare(nd: Array[int, 1392640], mem: Array[int, 3741696], path: str,
 # (`eval.vel:1425`, `FT_NPARAM() != nargs + 1`): the receiver is parameter 0, so a
 # method declared with N parameters takes N - 1 arguments at the call site.
 
-def ck_recv_ck(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
+def ck_recv_ck(nd: Array[int, 1474560], mem: Array[int, 3741696], vm: VM,
                recv: int) -> int {
     # The receiver's packed kind, or 0 for "cannot tell".  0 is a safe sentinel:
     # `pack_kind` returns 0 only for `K_BAD`, which no binding ever carries.
@@ -1153,7 +1153,7 @@ def ck_same_type(a: int, b: int) -> bool {
 # answers names, fields, indices and function/method results; this adds the two
 # forms it does not know (a variant construction and the `?` node) and falls back
 # on the bare-kind rules (`ck_etype`) for literals and scalar operators.
-def ck_packed(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
+def ck_packed(nd: Array[int, 1474560], mem: Array[int, 3741696], vm: VM,
               e: int) -> int {
     if e <= 0 {
         return 0
@@ -1202,7 +1202,7 @@ def ck_payload_field(mem: Array[int, 3741696], vi: int) -> int {
 }
 
 # Resolve a prelude constructor against the expected enum and check its payload.
-def ck_resolve_ctor(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_resolve_ctor(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
                     path: str, vm: VM, e: int, callee: int, b: int,
                     expected: int) -> None {
     eid: int = enum_of_row(mem, vm, unpack_len(expected))
@@ -1266,7 +1266,7 @@ def ck_resolve_ctor(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
 # expression mentions) resolve, and what reports a mismatched `Option[int]` /
 # `Result[int, str]`.  Every other expected type keeps the checker's existing
 # (deliberately shallow) behaviour.
-def ck_expect(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_expect(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
               path: str, vm: VM, e: int, expected: int) -> None {
     if e <= 0 or expected <= 0 {
         return
@@ -1313,7 +1313,7 @@ def ck_expect(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
 # expectations: a method call's receiver is the first parameter and is already
 # the callee's base expression, so it is skipped.  -1 when the callee is not
 # something whose parameters are known here.
-def ck_call_params(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
+def ck_call_params(nd: Array[int, 1474560], mem: Array[int, 3741696], vm: VM,
                    callee: int) -> int {
     if nd_kind(nd, callee) == 25 {
         if nt_get(mem, callee, NT_SYM()) == SYM_FUNC() {
@@ -1340,7 +1340,7 @@ def ck_call_params(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
 
 # 1 when the function body has a `defer`/`errdefer`: the parser hangs the
 # cleanup chains off every `return`, so a return carrying a chain is the mark.
-def ck_body_has_defer(nd: Array[int, 1392640], head: int) -> int {
+def ck_body_has_defer(nd: Array[int, 1474560], head: int) -> int {
     mut s: int = head
     while s > 0 {
         k: int = nd_kind(nd, s)
@@ -1450,17 +1450,17 @@ def ck_struct_module(mem: Array[int, 3741696], sid: int) -> int {
 }
 
 def ck_node_module(mem: Array[int, 3741696], path: str,
-                   nd: Array[int, 1392640], node: int) -> int {
+                   nd: Array[int, 1474560], node: int) -> int {
     return loaded_before(mem, intern(path_for_line(path, nd_line(nd, node))))
 }
 
-def ck_private_field(path: str, nd: Array[int, 1392640], node: int,
+def ck_private_field(path: str, nd: Array[int, 1474560], node: int,
                      name: int) -> None {
     ck_type(path, nd_line(nd, node),
             f"private field '{interned(name)}' is not accessible outside its declaring module")
 }
 
-def ck_private_method(path: str, nd: Array[int, 1392640], node: int,
+def ck_private_method(path: str, nd: Array[int, 1474560], node: int,
                       name: int) -> None {
     ck_type(path, nd_line(nd, node),
             f"private method '{interned(name)}' is not accessible outside its declaring module")
@@ -1478,7 +1478,7 @@ def ck_struct_has_private_field(mem: Array[int, 3741696], sid: int) -> bool {
     return False
 }
 
-def ck_ctor_privacy(nd: Array[int, 1392640], mem: Array[int, 3741696],
+def ck_ctor_privacy(nd: Array[int, 1474560], mem: Array[int, 3741696],
                     path: str, e: int) -> None {
     callee: int = nd[e * 10 + 1]
     if nd_kind(nd, callee) != 25 {
@@ -1498,7 +1498,7 @@ def ck_ctor_privacy(nd: Array[int, 1392640], mem: Array[int, 3741696],
     }
 }
 
-def ck_member_read(nd: Array[int, 1392640], mem: Array[int, 3741696],
+def ck_member_read(nd: Array[int, 1474560], mem: Array[int, 3741696],
                    path: str, vm: VM, e: int) -> None {
     rc: int = ck_recv_ck(nd, mem, vm, nd[e * 10 + 1])
     if rc == 0 {
@@ -1538,7 +1538,7 @@ def ck_member_read(nd: Array[int, 1392640], mem: Array[int, 3741696],
 # `e` is the *call* node and `callee` its `attr`: the arguments hang off the call,
 # and the receiver off the attribute, so a rule that counts one and looks up the
 # other needs both.
-def ck_member_call(nd: Array[int, 1392640], mem: Array[int, 3741696],
+def ck_member_call(nd: Array[int, 1474560], mem: Array[int, 3741696],
                    path: str, vm: VM, e: int, callee: int) -> None {
     rc: int = ck_recv_ck(nd, mem, vm, nd[callee * 10 + 1])
     if rc == 0 {
@@ -1595,7 +1595,7 @@ def ck_member_call(nd: Array[int, 1392640], mem: Array[int, 3741696],
     }
 }
 
-def ck_shift_count(nd: Array[int, 1392640], path: str, line: int,
+def ck_shift_count(nd: Array[int, 1474560], path: str, line: int,
                    rhs: int) -> None {
     v: int = ck_const_int(nd, rhs)
     if v == ck_no_const() {
@@ -1620,7 +1620,7 @@ def ck_shift_count(nd: Array[int, 1392640], path: str, line: int,
 # only with an `else` whose both arms return, and `while True` counts only if its
 # body cannot `break` out.
 
-def ck_has_break(nd: Array[int, 1392640], head: int) -> bool {
+def ck_has_break(nd: Array[int, 1474560], head: int) -> bool {
     mut s: int = head
     while s > 0 {
         k: int = nd_kind(nd, s)
@@ -1647,7 +1647,7 @@ def ck_has_break(nd: Array[int, 1392640], head: int) -> bool {
     return False
 }
 
-def ck_always_returns(nd: Array[int, 1392640], mem: Array[int, 3741696],
+def ck_always_returns(nd: Array[int, 1474560], mem: Array[int, 3741696],
                       vm: VM, head: int) -> bool {
     mut s: int = head
     while s > 0 {
@@ -1698,7 +1698,7 @@ def ck_always_returns(nd: Array[int, 1392640], mem: Array[int, 3741696],
     return False
 }
 
-def ck_arms_return(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
+def ck_arms_return(nd: Array[int, 1474560], mem: Array[int, 3741696], vm: VM,
                    head: int) -> bool {
     if head <= 0 {
         return False
@@ -1719,7 +1719,7 @@ def ck_arms_return(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
 # belongs to, and the answer is the shape row the resolver wrote: a name node
 # carries the row of its binding (`NT_ROW`), and an index carries its base's row,
 # because an array's row is already the row of its elements.
-def ck_row_of(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
+def ck_row_of(nd: Array[int, 1474560], mem: Array[int, 3741696], vm: VM,
               e: int) -> int {
     if e <= 0 {
         return -1
@@ -1798,7 +1798,7 @@ def ck_row_of(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
 # small pattern-matrix algorithm (`ck_cov`) over rows of pattern columns: a
 # column whose type is an enum is split by its variants, a wildcard/binding row
 # covers whatever the other rows leave, and anything else is not covered.
-def ck_match_complete(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
+def ck_match_complete(nd: Array[int, 1474560], mem: Array[int, 3741696], vm: VM,
                       s: int) -> bool {
     eid: int = enum_of_row(mem, vm, ck_row_of(nd, mem, vm, nd[s * 10 + 1]))
     if eid < 0 {
@@ -1816,7 +1816,7 @@ def ck_match_complete(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
 # constructor is the only refutable pattern Vela has (there are no literal
 # patterns), so a column with no constructor is either covered by a wildcard
 # row or not covered at all.
-def ck_pat_wild(nd: Array[int, 1392640], mem: Array[int, 3741696],
+def ck_pat_wild(nd: Array[int, 1474560], mem: Array[int, 3741696],
                 p: int) -> bool {
     if p <= 0 {
         return True
@@ -1833,7 +1833,7 @@ def ck_pat_wild(nd: Array[int, 1392640], mem: Array[int, 3741696],
     return False
 }
 
-def ck_first_alt(nd: Array[int, 1392640], root: int) -> int {
+def ck_first_alt(nd: Array[int, 1474560], root: int) -> int {
     if nd_kind(nd, root) == 50 {
         return nd[root * 10 + 1]
     }
@@ -1842,7 +1842,7 @@ def ck_first_alt(nd: Array[int, 1392640], root: int) -> int {
 
 # The rows of a match that contribute coverage: every alternative of every
 # unguarded arm, with a wildcard/binding row written as -1.
-def ck_match_rows_build(nd: Array[int, 1392640], mem: Array[int, 3741696],
+def ck_match_rows_build(nd: Array[int, 1474560], mem: Array[int, 3741696],
                         s: int, mut rows: Array[int, 4096]) -> int {
     mut nrows: int = 0
     mut a: int = nd[s * 10 + 2]
@@ -1875,7 +1875,7 @@ def ck_match_rows_build(nd: Array[int, 1392640], mem: Array[int, 3741696],
 # column by the constructor's subpatterns, and rows with another constructor
 # drop out.  This is the standard algorithm for a single-column match over
 # algebraic data types, with wildcard/binding as the only irrefutable pattern.
-def ck_cov(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
+def ck_cov(nd: Array[int, 1474560], mem: Array[int, 3741696], vm: VM,
            rows: Array[int, 4096], nrows: int, ncols: int,
            types: Array[int, 32]) -> bool {
     mut r: int = 0
@@ -2002,7 +2002,7 @@ def ck_cov(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
 # with a constructor in some column, specialise both sides on it and recurse.
 # This is what makes `Wrap(_)` after `Wrap(A)` and `Wrap(B)` unreachable, while
 # `Wrap(A)` after `Wrap(B)` stays reachable.
-def ck_useful(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
+def ck_useful(nd: Array[int, 1474560], mem: Array[int, 3741696], vm: VM,
               rows: Array[int, 4096], nrows: int, ncols: int,
               types: Array[int, 32], q: Array[int, 32]) -> bool {
     mut pc: int = -1
@@ -2108,7 +2108,7 @@ def ck_useful(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
     return ck_useful(nd, mem, vm, rows2, nr2, nc2, types2, q2)
 }
 
-def ck_arm_names_variant(nd: Array[int, 1392640], mem: Array[int, 3741696],
+def ck_arm_names_variant(nd: Array[int, 1474560], mem: Array[int, 3741696],
                           s: int, vi: int) -> bool {
     mut a: int = nd[s * 10 + 2]
     while a > 0 {
@@ -2126,7 +2126,7 @@ def ck_arm_names_variant(nd: Array[int, 1392640], mem: Array[int, 3741696],
     return False
 }
 
-def ck_arm_irref_variant(nd: Array[int, 1392640], mem: Array[int, 3741696],
+def ck_arm_irref_variant(nd: Array[int, 1474560], mem: Array[int, 3741696],
                          p: int) -> bool {
     if nd_kind(nd, p) != 49 {
         return False
@@ -2147,7 +2147,7 @@ def ck_arm_irref_variant(nd: Array[int, 1392640], mem: Array[int, 3741696],
 # The old duplicate-arm sentence, kept for the shape it was written about: an arm
 # that is one variant pattern with nothing refutable below it, for a variant an
 # earlier unguarded arm already covers the same way.
-def ck_arm_duplicate(nd: Array[int, 1392640], mem: Array[int, 3741696],
+def ck_arm_duplicate(nd: Array[int, 1474560], mem: Array[int, 3741696],
                      s: int, a: int) -> bool {
     root: int = nd[a * 10 + 1]
     if nd_kind(nd, root) != 49 {
@@ -2179,7 +2179,7 @@ def ck_arm_duplicate(nd: Array[int, 1392640], mem: Array[int, 3741696],
 # local.  An or-pattern's alternatives may repeat a name; each repetition was
 # given the same slot, kind and row by the resolver, so pushing both is harmless
 # (the innermost lookup finds the same binding).
-def ck_push_pat_bindings(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_push_pat_bindings(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
                          mut vm: VM, p: int) -> None {
     k: int = nd_kind(nd, p)
     if k == 50 {
@@ -2208,7 +2208,7 @@ def ck_push_pat_bindings(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
 # body, the same way a declaration does; the resolver has already given each a
 # frame slot, a packed kind and a shape, because it had to -- the interpreter
 # reads the slot and the back ends read the kind.
-def ck_match_arms(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_match_arms(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
                   path: str, mut vm: VM, s: int) -> None {
     mut a: int = nd[s * 10 + 2]
     while a > 0 {
@@ -2231,7 +2231,7 @@ def ck_match_arms(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
     }
 }
 
-def ck_match(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_match(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
              path: str, mut vm: VM, s: int) -> None {
     subj: int = nd[s * 10 + 1]
     ck_expr(nd, mem, path, vm, subj)
@@ -2347,7 +2347,7 @@ def ck_match(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
 # written; anything else (a call, a field, an element) answers "unknown" and is
 # left alone.  A checker that guesses here would refuse correct programs, and a
 # false refusal is worse than a missing one.
-def ck_cond_kind(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_cond_kind(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
                  vm: VM, e: int) -> int {
     k: int = nd_kind(nd, e)
     if k == 23 {
@@ -2402,7 +2402,7 @@ def ck_cond_kind(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
     return K_BAD()
 }
 
-def ck_condition(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_condition(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
                  path: str, vm: VM, s: int, word: str) -> None {
     e: int = nd[s * 10 + 1]
     k: int = ck_cond_kind(nd, mem, vm, e)
@@ -2416,7 +2416,7 @@ def ck_condition(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
             f"{"'"}{word}{"' condition must be bool, got "}{ck_kind_name(k)}{""}")
 }
 
-def ck_index(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_index(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
              path: str, vm: VM, e: int) -> None {
     # `a[4]` where the length of `a` is a compile-time fact: a constant index
     # outside it is wrong in every run, so stage 0 refuses the program instead of
@@ -2464,7 +2464,7 @@ def ck_index(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
 # Vela array is a value with a compile-time length, so `a[1:3]` of an
 # `Array[int, 8]` has no type anybody could write down.  Refused by name instead
 # of quietly meaning something else.
-def ck_slice(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_slice(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
              path: str, vm: VM, e: int) -> None {
     bt: int = ck_etype(nd, mem, vm, nd[e * 10 + 1])
     if bt != K_STR() and bt != K_BAD() {
@@ -2484,7 +2484,7 @@ def ck_slice(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
 # A bound is a byte offset, so it is an int.  A missing bound is the -1 the parser
 # wrote and is not an expression at all -- walk_expr's `e <= 0` guard is the same
 # fact seen from resolve's side.
-def ck_slice_bound(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_slice_bound(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
                    path: str, vm: VM, b: int) -> None {
     if b <= 0 {
         return
@@ -2504,7 +2504,7 @@ def ck_slice_bound(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
 # form names its precision (`str.to_str_f(x, d)`); `to_str` would have to invent
 # one, and the interpreter would then have to reproduce printf's rounding in Vela
 # to agree with the two compiled paths about every value it printed.
-def ck_to_str(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_to_str(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
               path: str, vm: VM, e: int) -> None {
     callee: int = nd[e * 10 + 1]
     if nd_kind(nd, callee) != 25 {
@@ -2534,7 +2534,7 @@ def ck_to_str(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
 # variant the enclosing function returns at once (the interpreter's `unwind`,
 # the back end's early `ret`); on the success variant the expression is worth
 # the payload, whose packed type is filed in NT_TY for both executors.
-def ck_qtry(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_qtry(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
             path: str, vm: VM, e: int) -> None {
     opnd: int = nd[e * 10 + 1]
     opck: int = ck_packed(nd, mem, vm, opnd)
@@ -2607,7 +2607,7 @@ def ck_qtry(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
     nt_put(mem, e, NT_TY(), payload)
 }
 
-def ck_expr(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_expr(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
             path: str, vm: VM, e: int) -> None {
     # The rules that need a static type of their own still come later; what this
     # walk does is reach every subexpression, so that the rules which need only
@@ -2850,7 +2850,7 @@ def ck_expr(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
     }
 }
 
-def ck_store_name(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_store_name(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
                   path: str, mut vm: VM, s: int, tgt: int) -> None {
     name: int = nd[tgt * 10 + 1]
     i: int = ck_bound(mem, vm, name)
@@ -2913,7 +2913,7 @@ def ck_store_name(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
 # interpreter and a compiled binary print the same sentence and exit the same way).
 # A value that fits is untouched: this is not a new conversion, it is the refusal to
 # pretend one happened.
-def ck_narrow_value(nd: Array[int, 1392640], v: int) -> int {
+def ck_narrow_value(nd: Array[int, 1474560], v: int) -> int {
     if v <= 0 {
         return ck_no_const()
     }
@@ -2927,7 +2927,7 @@ def ck_narrow_value(nd: Array[int, 1392640], v: int) -> int {
 
 # The destination's packed kind, for the store rules below: a declared name, an
 # array element or a struct field.
-def ck_dst_packed(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
+def ck_dst_packed(nd: Array[int, 1474560], mem: Array[int, 3741696], vm: VM,
                   s: int, tgt: int) -> int {
     if nd_kind(nd, tgt) == 25 {
         if (nd[s * 10 + 6] & 2) == 2 {
@@ -2952,7 +2952,7 @@ def ck_dst_packed(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
     return K_BAD()
 }
 
-def ck_narrow_store(nd: Array[int, 1392640], mem: Array[int, 3741696],
+def ck_narrow_store(nd: Array[int, 1474560], mem: Array[int, 3741696],
                     path: str, vm: VM, s: int, dstp: int, v: int) -> None {
     k: int = unpack_kind(dstp)
     if k != K_U8() and k != K_I32() {
@@ -2969,7 +2969,7 @@ def ck_narrow_store(nd: Array[int, 1392640], mem: Array[int, 3741696],
             f"{ck_int_text(val)}{" does not fit in "}{ck_kind_name(k)}")
 }
 
-def ck_store(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_store(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
              path: str, mut vm: VM, s: int) -> None {
     tgt: int = nd[s * 10 + 1]
     if nd_kind(nd, s) == 6 {
@@ -3049,7 +3049,7 @@ def ck_store(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
 # (`Rule 87: {bt.name} has no field '{attr}'`), reported at the line of the
 # assignment.  Unlike a read, a *method* name does not count: a write needs a
 # field's storage, and a method has none, so `a.dot = 5` is the same mistake.
-def ck_member_write(nd: Array[int, 1392640], mem: Array[int, 3741696],
+def ck_member_write(nd: Array[int, 1474560], mem: Array[int, 3741696],
                     path: str, vm: VM, tgt: int) -> None {
     rc: int = ck_recv_ck(nd, mem, vm, nd[tgt * 10 + 1])
     if rc == 0 {
@@ -3290,7 +3290,7 @@ def ck_own_no_param_move(path: str, line: int, name: int, slot: int,
 # The binding a place expression is rooted at: `a`, `a[i]`, `s.f`, `a[i].f`
 # all answer the slot of `a` / `s`.  -1 for anything that is not a local place
 # (a call result, a literal, a global).
-def ck_own_root_slot(nd: Array[int, 1392640], mem: Array[int, 3741696],
+def ck_own_root_slot(nd: Array[int, 1474560], mem: Array[int, 3741696],
                      e: int) -> int {
     mut x: int = e
     while x > 0 {
@@ -3310,7 +3310,7 @@ def ck_own_root_slot(nd: Array[int, 1392640], mem: Array[int, 3741696],
     return -1
 }
 
-def ck_own_root_name(nd: Array[int, 1392640], e: int) -> int {
+def ck_own_root_name(nd: Array[int, 1474560], e: int) -> int {
     mut x: int = e
     while x > 0 {
         k: int = nd_kind(nd, x)
@@ -3329,7 +3329,7 @@ def ck_own_root_name(nd: Array[int, 1392640], e: int) -> int {
 # The mutability of a place is the mutability of the binding it is rooted at.
 # `ck_root_bound` is the checker's scope entry for that binding, or -1 when the
 # place is not rooted at a local (a call result, a literal, a global).
-def ck_root_bound(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
+def ck_root_bound(nd: Array[int, 1474560], mem: Array[int, 3741696], vm: VM,
                   e: int) -> int {
     mut x: int = e
     while x > 0 {
@@ -3346,7 +3346,7 @@ def ck_root_bound(nd: Array[int, 1392640], mem: Array[int, 3741696], vm: VM,
     return -1
 }
 
-def ck_root_name(nd: Array[int, 1392640], e: int) -> int {
+def ck_root_name(nd: Array[int, 1474560], e: int) -> int {
     mut x: int = e
     while x > 0 {
         k: int = nd_kind(nd, x)
@@ -3368,7 +3368,7 @@ def ck_root_name(nd: Array[int, 1392640], e: int) -> int {
 # borrow conflicts with every other borrow of the same binding in the same
 # call.  Two shared borrows of one binding are fine (`f(a, a)` with two
 # non-`mut` parameters), and a borrow ends when the call returns.
-def ck_own_alias(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def ck_own_alias(nd: Array[int, 1474560], ty: Array[int, 1048576],
                  mem: Array[int, 3741696], path: str, vm: VM, e: int,
                  callee: int) -> None {
     mut fn: int = -1
@@ -3465,7 +3465,7 @@ def ck_own_alias(nd: Array[int, 1392640], ty: Array[int, 1048576],
     }
 }
 
-def ck_own_call(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def ck_own_call(nd: Array[int, 1474560], ty: Array[int, 1048576],
                 mut mem: Array[int, 3741696], path: str, vm: VM, e: int,
                 nlocal: int) -> None {
     callee: int = nd[e * 10 + 1]
@@ -3498,7 +3498,7 @@ def ck_own_call(nd: Array[int, 1392640], ty: Array[int, 1048576],
 # move: a call, a constructor and an array literal produce a fresh value, and
 # moving out of a field or an element is refused by name rather than tracked
 # partially.
-def ck_own_expr(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def ck_own_expr(nd: Array[int, 1474560], ty: Array[int, 1048576],
                 mut mem: Array[int, 3741696], path: str, vm: VM, e: int,
                 nlocal: int, consume: int) -> None {
     if e <= 0 {
@@ -3656,7 +3656,7 @@ def ck_own_expr(nd: Array[int, 1392640], ty: Array[int, 1048576],
     # literals and the remaining leaves have nothing to move
 }
 
-def ck_own_body(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def ck_own_body(nd: Array[int, 1474560], ty: Array[int, 1048576],
                 mut mem: Array[int, 3741696], path: str, vm: VM, head: int,
                 nlocal: int) -> None {
     mut s: int = head
@@ -3670,7 +3670,7 @@ def ck_own_body(nd: Array[int, 1392640], ty: Array[int, 1048576],
 # the arm starts with each of them live.  The tree is the same one the resolver
 # gave slots to: an or-pattern (50) has alternatives, a variant pattern (49 with
 # SYM_VARIANT) has subpatterns, and any other kind-49 node is a binding.
-def ck_own_pat_bindings(nd: Array[int, 1392640], mem: Array[int, 3741696],
+def ck_own_pat_bindings(nd: Array[int, 1474560], mem: Array[int, 3741696],
                         p: int, nlocal: int) -> None {
     k: int = nd_kind(nd, p)
     if k == 50 {
@@ -3697,7 +3697,7 @@ def ck_own_pat_bindings(nd: Array[int, 1392640], mem: Array[int, 3741696],
     }
 }
 
-def ck_own_stmt(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def ck_own_stmt(nd: Array[int, 1474560], ty: Array[int, 1048576],
                 mut mem: Array[int, 3741696], path: str, vm: VM, s: int,
                 nlocal: int) -> None {
     k: int = nd_kind(nd, s)
@@ -3873,7 +3873,7 @@ def ck_own_stmt(nd: Array[int, 1392640], ty: Array[int, 1048576],
     # 13 break, 14 continue, 15 pass, 35 enum: nothing to move
 }
 
-def ck_own_function(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def ck_own_function(nd: Array[int, 1474560], ty: Array[int, 1048576],
                     mut mem: Array[int, 3741696], path: str, vm: VM,
                     f: int) -> None {
     if ft_get(mem, f, FT_BODY()) < 0 {
@@ -3905,7 +3905,7 @@ def ck_own_function(nd: Array[int, 1392640], ty: Array[int, 1048576],
 
 # ------------------------------------------------------------------- bodies
 
-def ck_body(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_body(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
             path: str, mut vm: VM, head: int) -> None {
     mark: int = vm.scn
     mut s: int = head
@@ -3916,7 +3916,7 @@ def ck_body(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
     vm.scn = mark
 }
 
-def ck_block(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_block(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
              path: str, mut vm: VM, head: int) -> None {
     if head <= 0 {
         return
@@ -4004,7 +4004,7 @@ def ck_builtin_kind(b: int) -> int {
     return K_BAD()
 }
 
-def ck_value_kind(nd: Array[int, 1392640], mem: Array[int, 3741696],
+def ck_value_kind(nd: Array[int, 1474560], mem: Array[int, 3741696],
                     vm: VM, v: int) -> int {
     # The kind an initialiser or a right-hand side has, including the builtin calls that
     # `ck_arg_kind` cannot name.  `K_BAD` means "cannot tell" and every caller treats it that
@@ -4052,13 +4052,13 @@ def ck_kind_pair(path: str, line: int, d: int, a: int) -> None {
             f"{"this binding is declared "}{ck_kind_name(d)}{" but the value given to it is "}{ck_kind_name(a)}{"; Vela converts nothing implicitly -- write to_int(...) or to_float(...)"}")
 }
 
-def ck_bind_kind(nd: Array[int, 1392640], mem: Array[int, 3741696],
+def ck_bind_kind(nd: Array[int, 1474560], mem: Array[int, 3741696],
                  path: str, vm: VM, s: int, v: int) -> None {
     ck_kind_pair(path, nd_line(nd, s), unpack_kind(nt_get(mem, s, NT_LIT())),
                  ck_value_kind(nd, mem, vm, v))
 }
 
-def ck_stmt(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_stmt(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
             path: str, mut vm: VM, s: int, mark: int) -> None {
     k: int = nd_kind(nd, s)
     if k == 6 {
@@ -4377,7 +4377,7 @@ def ck_is_extern_param(pk: int) -> bool {
 # What stays unknown �?a field read, an array literal, a method call �?is
 # `K_BAD`, and a rule that reads this stays quiet about it, which is the same
 # honesty as everywhere else in this pass.
-def ck_arg_kind(nd: Array[int, 1392640], mut mem: Array[int, 3741696], vm: VM,
+def ck_arg_kind(nd: Array[int, 1474560], mut mem: Array[int, 3741696], vm: VM,
                 e: int) -> int {
     k: int = ck_etype(nd, mem, vm, e)
     if k != K_BAD() {
@@ -4411,7 +4411,7 @@ def ck_arg_kind(nd: Array[int, 1392640], mut mem: Array[int, 3741696], vm: VM,
 # opinion".  It is what the conditional-expression rule compares, because
 # "both arms have the same type" has to see the full word -- two different
 # structs both look like K_ST and two different arrays both look like K_AX.
-def ck_packed_of(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_packed_of(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
                  vm: VM, e: int) -> int {
     if e <= 0 {
         return 0
@@ -4477,7 +4477,7 @@ def ck_ptr_elem_ok(pk: int) -> bool {
     return k == K_INT() or k == K_I32() or k == K_U8() or k == K_FLT()
 }
 
-def ck_ptr_builtin_result(nd: Array[int, 1392640], mem: Array[int, 3741696],
+def ck_ptr_builtin_result(nd: Array[int, 1474560], mem: Array[int, 3741696],
                           vm: VM, e: int, b: int) -> int {
     if b == B_PTR_LOAD() {
         return ptr_elem_pk(ck_packed_of(nd, mem, vm, nd[e * 10 + 2]))
@@ -4505,7 +4505,7 @@ def ck_ptr_builtin_result(nd: Array[int, 1392640], mem: Array[int, 3741696],
     return 0
 }
 
-def ck_ptr_builtin_call(nd: Array[int, 1392640], mem: Array[int, 3741696],
+def ck_ptr_builtin_call(nd: Array[int, 1474560], mem: Array[int, 3741696],
                         path: str, vm: VM, e: int, b: int) -> None {
     a1: int = nd[e * 10 + 2]
     a2: int = nd_nx(nd, a1)
@@ -4604,7 +4604,7 @@ def ck_ptr_builtin_call(nd: Array[int, 1392640], mem: Array[int, 3741696],
 # node's static type and until now nothing wrote it �?and a struct cannot hold a
 # pool, so a slot next to the node is the only place a call site can be told what
 # the *callee* declared.
-def ck_record_decls(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def ck_record_decls(nd: Array[int, 1474560], ty: Array[int, 1048576],
                     mut mem: Array[int, 3741696], vm: VM, f: int) -> None {
     d: int = ft_get(mem, f, FT_DEF())
     nt_put(mem, d, NT_TY(), type_packed(ty, ft_get(mem, f, FT_RETTY()), mem, vm))
@@ -4642,7 +4642,7 @@ def ck_extern_too_big(fn: int, v: int, pk: int) -> str {
 }
 
 # One argument against the parameter it is going to.
-def ck_extern_arg(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_extern_arg(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
                   path: str, vm: VM, e: int, callee: int, p: int,
                   a: int) -> None {
     pk: int = nt_get(mem, p, NT_TY())
@@ -4684,7 +4684,7 @@ def ck_extern_arg(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
 # `abs(...)` where `abs` is `extern c`.  The number of arguments is already the
 # resolver's verdict ("wrong number of arguments", with the line of the call), so
 # what is left for this rule is the type of each one.
-def ck_extern_call(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_extern_call(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
                    path: str, vm: VM, e: int) -> None {
     callee: int = nd[e * 10 + 1]
     if nd_kind(nd, callee) != 25 {
@@ -4736,7 +4736,7 @@ def ck_extern_call(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
 # `ck_is_extern_param` / `ck_is_extern_scalar` are the rest of the contract.  It
 # also does not cover the runtime builtins (`read_text`, `env`, `now`), which are
 # the language's own operations rather than a foreign capability.
-def ck_fn_is_unsafe(nd: Array[int, 1392640], mem: Array[int, 3741696],
+def ck_fn_is_unsafe(nd: Array[int, 1474560], mem: Array[int, 3741696],
                     f: int) -> bool {
     # only a `def` node (kind 2) carries the flag: a lambda's word 6 packs its
     # signature type index above the flags, so the bit cannot be read from one
@@ -4747,7 +4747,7 @@ def ck_fn_is_unsafe(nd: Array[int, 1392640], mem: Array[int, 3741696],
     return (nd[d * 10 + 6] & FLAG_UNSAFE()) != 0
 }
 
-def ck_unsafe_call(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def ck_unsafe_call(nd: Array[int, 1474560], mut mem: Array[int, 3741696],
                    path: str, vm: VM, e: int) -> None {
     if vm.unsd > 0 {
         return
@@ -4774,7 +4774,7 @@ def ck_unsafe_call(nd: Array[int, 1392640], mut mem: Array[int, 3741696],
     }
 }
 
-def ck_function(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def ck_function(nd: Array[int, 1474560], ty: Array[int, 1048576],
                 mut mem: Array[int, 3741696],
                 path: str, mut vm: VM, f: int) -> None {
     d: int = ft_get(mem, f, FT_DEF())
@@ -4960,7 +4960,7 @@ def ck_conflict_msg(name: int, first: int, second: int) -> str {
 # Only *declarations* are compared: a `def` with a body is a different question
 # (shadowing, overriding) and `resolve` already owns it, while the foreign boundary
 # is the one place where nothing else will ever look at the prototype again.
-def ck_proto_same(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def ck_proto_same(nd: Array[int, 1474560], ty: Array[int, 1048576],
                   mem: Array[int, 3741696], vm: VM, a: int, b: int) -> bool {
     ra: int = type_packed(ty, ft_get(mem, a, FT_RETTY()), mem, vm)
     rb: int = type_packed(ty, ft_get(mem, b, FT_RETTY()), mem, vm)
@@ -4987,7 +4987,7 @@ def ck_proto_same(nd: Array[int, 1392640], ty: Array[int, 1048576],
     return True
 }
 
-def ck_extern_conflicts(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def ck_extern_conflicts(nd: Array[int, 1474560], ty: Array[int, 1048576],
                         mem: Array[int, 3741696], path: str, vm: VM) -> None {
     mut i: int = 0
     while i < vm.nfn {
@@ -5013,7 +5013,7 @@ def ck_extern_conflicts(nd: Array[int, 1392640], ty: Array[int, 1048576],
     }
 }
 
-def ck_module(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def ck_module(nd: Array[int, 1474560], ty: Array[int, 1048576],
               mut mem: Array[int, 3741696], path: str, mut vm: VM) -> None {
     mut sid: int = 0
     while sid < vm.nstruct {
@@ -5149,7 +5149,7 @@ def as_same_type(ty: Array[int, 1048576], mem: Array[int, 3741696], vm: VM,
     return interned(ty_base(ty, a)) == interned(ty_base(ty, b))
 }
 
-def as_cb_ret(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def as_cb_ret(nd: Array[int, 1474560], ty: Array[int, 1048576],
               mut mem: Array[int, 3741696], path: str, vm: VM, cb: int,
               exp: int, is_error: int, line: int, what: str) -> int {
     # Returns the callback's declared result type index, or -1 after reporting.
@@ -5283,7 +5283,7 @@ def as_check_bind(ty: Array[int, 1048576], mem: Array[int, 3741696], vm: VM,
             f"{what}{" has type "}{vt}{", but "}{dt}{" is expected here"}")
 }
 
-def as_builtin_call(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def as_builtin_call(nd: Array[int, 1474560], ty: Array[int, 1048576],
                     mut mem: Array[int, 3741696], path: str, vm: VM, e: int,
                     b: int, inasync: int, line: int) -> int {
     # zero-argument calls store -1 in their first-argument word; nd_nx on -1 is
@@ -5516,7 +5516,7 @@ def as_builtin_call(nd: Array[int, 1392640], ty: Array[int, 1048576],
     return builtin_kind(b)
 }
 
-def aw_call(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def aw_call(nd: Array[int, 1474560], ty: Array[int, 1048576],
             mut mem: Array[int, 3741696], path: str, vm: VM, e: int,
             inasync: int) -> int {
     callee: int = nd[e * 10 + 1]
@@ -5603,7 +5603,7 @@ def aw_call(nd: Array[int, 1392640], ty: Array[int, 1048576],
     return 0
 }
 
-def aw_expr(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def aw_expr(nd: Array[int, 1474560], ty: Array[int, 1048576],
             mut mem: Array[int, 3741696], path: str, vm: VM, e: int,
             inasync: int) -> int {
     if e <= 0 {
@@ -5740,7 +5740,7 @@ def aw_expr(nd: Array[int, 1392640], ty: Array[int, 1048576],
     return 0
 }
 
-def aw_stmt(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def aw_stmt(nd: Array[int, 1474560], ty: Array[int, 1048576],
             mut mem: Array[int, 3741696], path: str, vm: VM, s: int,
             inasync: int, reti: int) -> None {
     if s <= 0 {
@@ -5824,7 +5824,7 @@ def aw_stmt(nd: Array[int, 1392640], ty: Array[int, 1048576],
     }
 }
 
-def aw_block(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def aw_block(nd: Array[int, 1474560], ty: Array[int, 1048576],
              mut mem: Array[int, 3741696], path: str, vm: VM, head: int,
              inasync: int, reti: int) -> None {
     mut s: int = head
@@ -5834,7 +5834,7 @@ def aw_block(nd: Array[int, 1392640], ty: Array[int, 1048576],
     }
 }
 
-def ck_async_module(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def ck_async_module(nd: Array[int, 1474560], ty: Array[int, 1048576],
                     mut mem: Array[int, 3741696], path: str, vm: VM) -> None {
     mut f: int = 0
     while f < vm.nfn {
