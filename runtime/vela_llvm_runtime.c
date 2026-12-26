@@ -164,53 +164,14 @@ void *vela_llvm_arena_alloc(int64_t n)
     return vela_arena_alloc((size_t)n);
 }
 
-/* ------------------------------------------------------------ the host surface
+/* ------------------------------------------------------ file/process IO
  *
- * `write_text`, `read_text` and `run_command` are the three builtins a test
- * runner written in Vela cannot do without, and this is the same wrapper as every
- * other function here: the header's own, under a name the emitted IR can call.
- * They were the last three names missing from this file, and the reason is worth
- * one sentence, because it is *not* that they are hard: they were listed under
- * "what is still open" here, which was true when the first program that needed
- * them (`tests/cases/probes/host_roundtrip.vel`) had no emitter support at all.
- *
- * The two shapes are the ABI's, not a choice: a function that returns a `str`
- * returns a 16-byte struct through a hidden pointer, and a function that takes one
- * takes it by reference.  `vela_llvm_str_lit` above is the same shape, and the
- * emitter declares all three the same way.
- *
- * `vela_write_text` answers an `int` in the header and a `bool` in the language
- * (`builtin_kind`, emit.vel:724), which is why the cast is here rather than at a
- * call site: the conversion from "the header's answer" to "the language's answer"
- * belongs in exactly one place. */
-vela_str vela_llvm_read_text(vela_str path)
-{
-    return vela_read_text(path);
-}
-
-bool vela_llvm_write_text(vela_str path, vela_str body)
-{
-    return (bool)vela_write_text(path, body);
-}
-
-/* The two filesystem answers `library/std/src/fs/mod.vel` declares `extern c`, under the names
- * the emitted IR calls.  Directory listing is not exported any more: it was never
- * called by the LLVM backend or by `fs.vel` (the standard library lists through a
- * host command until the runtime has a real result-returning listing primitive). */
-int64_t vela_llvm_file_remove(const char *path)
-{
-    return vela_file_remove(path);
-}
-
-int64_t vela_llvm_file_rename(const char *from, const char *to)
-{
-    return vela_file_rename(from, to);
-}
-
-int64_t vela_llvm_run_command(vela_str cmd)
-{
-    return vela_run_command(cmd);
-}
+ * `read_text`, `write_text`, `run_command`, `file_remove` and `file_rename`
+ * are no longer exported here.  The LLVM back end generates vl$read_text,
+ * vl$write_text, vl$run_command, vl$file_remove and vl$file_rename, calling the
+ * UCRT stdio (fopen/fread/fwrite/fclose/fseek/ftell/fflush/system) and the Win32
+ * RemoveDirectoryA/DeleteFileA/MoveFileExA directly.  The arena, runtime_init,
+ * rt handle table, threads/sync and the async executor remain below. */
 
 /* ------------------------------------------------------------ what is still open
  *

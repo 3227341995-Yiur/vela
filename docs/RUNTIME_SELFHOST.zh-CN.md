@@ -598,22 +598,137 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   `host_builtins.vel` 的 `vl$argc` 内联为读 `vela.host.argc`（`vela.host.argv` 由入口写入）。
 - `tools/check-repository.ps1`：`1017 tracked files, limit 5 MB ... RESULT: ok`
   （唯一 tracked 二进制仍是原生种子）。
-## OS 并发适配器（thread / lock / condvar / cpu_count）去 C 导出（task-27，2026-12-26）
+
+## file/process IO（read_text/write_text/run_command/file_remove/file_rename）去 C 导出（task-17 再下一增量，2026-12-26）
 
 ### 迁移范围
-- 基线 main `1a9e590`：实测 `vela_llvm_*` 10 + raw `vela_*` 24 = **34 导出**
-  （`runtime/vela_llvm_runtime.c` 1514 行 / 54,397 字节）；链接源码 **138,685 nodes /
-  259,103 tokens**（旧上限 139,264 / 262,144，只剩 579 nodes / 3,041 tokens）。
+- 合并 main `1a9e590`（含上一轮 host/startup 迁移与 docs 刷新）得到 `f254d7e`（无冲突；
+  除 docs/FEATURE_GAP_MATRIX.zh-CN.md 外无差异）；基线即 main 已验证的 460/460、
+  fixpoint 46,880,841、`vela_llvm_*` 10 + raw 24 = 34 个导出。
+- 本轮迁走 5 个 file/process C 导出（无 wrapper 改名）：`vela_llvm_read_text`、
+  `vela_llvm_write_text`、`vela_llvm_run_command`、`vela_llvm_file_remove`、
+  `vela_llvm_file_rename`。LLVM 后端改为生成 internal helper：`vl$read_text`、
+  `vl$write_text`、`vl$run_command`、`vl$file_remove`、`vl$file_rename`
+  （`ll_read_text_body` / `ll_write_text_body` / `ll_run_command_body` /
+  `ll_file_remove_body` / `ll_file_rename_body` + `ll_emit_io_helpers`，由 `ll_program`
+  调用）。语义逐条对齐旧 C 实现：
+  - `read_text(path)`：path.len<=0 或 >=4096 → 空串；`fopen(cstr(path), "rb")`；失败/空文件/
+    `ftell <= 0` 或 >256MB → 空串；`fseek(END)`/`fseek(SET)`；`malloc(n+1)` + `fread` 短读 →
+    `fclose` 后空串；成功返回 `str{mem, n}`（旧实现用 permanent arena，此处 malloc 同样进程级
+    不释放）。`ftell`/`fseek` 按 Windows `long` = i32 声明（offset 为 i32）。
+  - `write_text(path, body)`：path 界检查 → false；`fopen(cstr(path), "wb")` 失败 → false；
+    body.len>0 时 `fwrite != len` → `fclose` 后 false；否则返回 `fclose(f)==0`（i1）。
+  - `run_command(cmd)`：len<=0 或 >=4096 → -1；`fflush(stdout)`、`fflush(stderr)`；
+    `system(cstr(cmd))`（i32 → sext i64）；`fflush(stdout)`；返回状态。
+  - `file_remove(path)`（extern c，参数为 C 字符串指针）：null/空串 → 0；
+    `RemoveDirectoryA(path)` 成功 → 1；否则 `DeleteFileA(path)` ? 1 : 0。
+  - `file_rename(from,to)`：任一 null/空串 → 0；`MoveFileExA(from,to,0)` !=0 ? 1 : 0。
+  - 声明改为 `vl$read_text`/`vl$write_text`/`vl$run_command`（形状不变）；新增
+    `vl$file_remove`/`vl$file_rename` 字段并在 `ll_call_expr` 的 extern-c 符号重定向链里把
+    `vela_llvm_file_remove`/`vela_llvm_file_rename` 指过去；新增 UCRT `fopen`/`fread`/
+    `fclose`/`fseek`/`ftell`/`system` 与 Win32 `RemoveDirectoryA`/`DeleteFileA`/`MoveFileExA`
+    的 `ll_declare`（`fwrite`/`fflush`/`__acrt_iob_func` 复用已有）。LG 追加 11 字段
+    （f_file_remove, f_file_rename, f_fopen, f_fread, f_fclose, f_fseek, f_ftell, f_system,
+    f_rmdir_a, f_delete_a, f_movefile_a），`ll_zero` 108→119 项。
+- `runtime/vela_llvm_runtime.c` 删除 5 个导出及 host-surface 旧注释块：1514→1475 行、
+  54,397→52,906 字节。`runtime/vela_runtime.h` 删除已无调用者的死静态 helper：
+  `vela_now`、`vela_argc_static`/`vela_argv_static`/`vela_set_args`/`vela_argc`/`vela_arg`、
+  `vela_env`、`vela_run_command`、`vela_cstr`、`VELA_READ_MAX`、`vela_read_text`、
+  `vela_write_text`、`vela_list_dir`（含 Win32 `vela_find_data` 与 FindFirstFileA/FindNextFileA/
+  FindClose/RemoveDirectoryA/DeleteFileA/MoveFileExA 原型块）、文件块的非 Win32 stub、以及
+  `#ifndef VELA_NO_LLVM_WRAPPERS` 的 `vela_llvm_list_dir/file_remove/file_rename` 静态包装：
+  1294→1037 行、53,041→41,909 字节（CRLF 保留）。`vela_llvm_shim.c/.h` 3046+741=3787 行不变。
+- 外部 ABI：UCRT `fopen/fread/fwrite/fclose/fseek/ftell/fflush/system` + Win32
+  `RemoveDirectoryA/DeleteFileA/MoveFileExA`（以及已有的 malloc/free/memmove、getenv/strlen、
+  GetSystemTimePreciseAsFileTime）。`vela_llvm_rt_new/int/text`、rt 句柄表、BSS arena、
+  thread/lock/condvar、async 执行器均未动。
+
+### 容量提升（本轮新增；与 parked team/refs 布局一致）
+- 增量前主线的 linked compiler 已到 138,685/139,264 nodes、262,002/262,144 tokens，仅余几十
+  个名额；本切片在 `llvm_backend.vel` 新增约 450 行 helper 代码后直接触顶：先
+  `syntax error: too many tokens`（旧 seed 在 35,266 行处），提升 token 后
+  `syntax error: this file has too many syntax nodes`（35,008 行）。
+- 采用 parked 容量布局（与团队 refs/selfhost 分支一致，便于后续合并）：
+  - token 池 262,144 → **393,216**：`lexer.vel` 的 `cx.ntok >= 393216` 检查；
+    `Array[int, 1572864]`（tk）→ `Array[int, 2359296]`（lexer/driver/parser 全部签名）。
+  - float 池 `Array[float, 262144]` → `Array[float, 393216]`（tkf/flt 等，全部签名）。
+  - `NODE_MAX` 139,264 → **147,456**；`nd: Array[int, 1392640]` → `Array[int, 1474560]`
+    （10 个文件）；literal/struct 缓存 `140288` → **148480**（`lit`/`sty`，llvm_backend）。
+  - `MEM_LIBROOT` 1,560,000 → **1,580,000**：第二节点 bank `MEM_NT2=1,432,000` 现在
+    容纳 16,384 条记录，结束于 1,563,072，仍低于新的 MEM_LIBROOT 与 PKG_OPT(1,595,000)；
+    第一 bank `MEM_NT=1,600,000` 不变；内存数组总大小 `MEM_SIZE=3,741,696` 不变。
+- 这些是数值/容量改动，之后的不变式由 460 项用例与 fixpoint 验证（旧/新编译器对同一源码
+  输出一致）。
+
+### 引导（三段 interim seed；旧 seed 的容量上限是编译进去的）
+旧 seed（main `1a9e590`，24 行前的 token 262,144 / 节点 139,264）无法 lexer/parse 变大后的
+compiler 源，所以逐步换种子（每步仍用旧 C 运行时仅在需要旧 C 符号名的阶段）：
+1. **seed-I（提 token）**：临时把 source 换成 HEAD 版 `llvm_backend.vel`（旧 C 调名，无新 IO
+   helper）+ 只提 token 的 lexer/parser/driver/state；用旧 seed + 旧 runtime 构建 → RESULT ok，
+   fixpoint 46,880,841 identical（容量常量不出现在 post-O2 IR 里）；新 seed-I 7,326,208 字节，
+   sha256 `89C79329B6371C19505EF74A9F06FB0F44845B6D61B732ABE8DC20A3CF15F602`。
+2. **seed-I''（提 token + 节点，采用 parked 布局）**：把 NODE_MAX/nd/lit/sty/MEM_LIBROOT/flt
+   全部提到最终布局（仍用 HEAD 版 backend），用 seed-I 构建 → RESULT ok，fixpoint 46,880,841
+   identical；新 seed-I'' 7,326,208 字节，sha256
+   `68C1B711CC3E04457A74A0926B5C4C92449AAC2BA57E369AB9CB57C3D80A11CE`。
+3. **stage2（新 backend + 旧 runtime）**：恢复新 `llvm_backend.vel`（本轮 IO helper + 容量布局），
+   用 seed-I'' + 旧 runtime 构建。首次自编译暴露 `fseek` 的 `long`=i32 与 i64 实参不匹配
+   （`argument 1: the callee takes i32 but the list has i64`），把两处 `fseek` offset 改为
+   `const_i32(0)` 后通过；产出 stage2 7,350,784 字节，sha256
+   `618CD025FBDFCF7BF44661794FF07A510D4179598722BF983A75BD4CBA2665CE`；fixpoint 预期不一致
+   （bootstrap=旧 backend 的 vela_llvm_* 调名 47,010,513 vs stage2=新生成 helper 47,066,017）。
+4. **最终 RegenerateSeed**：恢复新 `runtime/vela_llvm_runtime.c` 与 `runtime/vela_runtime.h`
+   （无 5 个 IO 导出、header 已清死 helper），把 stage2 写入
+   `compiler/bootstrap/vela-seed.exe.gz`，`tools/build.ps1 -RegenerateSeed` →
+   `RESULT: ok`，LLVM IR fixpoint **47,066,017 字节 identical**，
+   `regenerated native bootstrap seed (2419323 bytes)`；最终种子 2,419,323 字节，sha256
+   `2A3FC1989852E8563C21090E5BFBF936052A0D5450592B5311A2AA1632C8905E`。
+- 提交树不包含临时源或临时代码；`build/` 下的 WIP 副本均被 gitignore。
+
+### 导出计数（`llvm-nm --defined-only --extern-only build\vela_llvm_runtime.obj`）
+- 之前（合并后实测，与 main 一致）：`vela_llvm_*` 10（arena_alloc, runtime_init, read_text,
+  write_text, run_command, file_remove, file_rename, rt_new, rt_int, rt_text）+ raw `vela_*` 24
+  = 34。
+- 之后：`vela_llvm_*` **5**（arena_alloc, runtime_init, rt_new, rt_int, rt_text）+ raw `vela_*`
+  **24**（thread_spawn/join, lock 4, cond 5, cpu_count = 12；async_set_file, promise_new/
+  fulfill, async_start, task_ctl, future_await, async_fail, then/map/flat_map/recover/block_on
+  = 12）= **29**。删除 read_text/write_text/run_command/file_remove/file_rename 5 个。
+
+### 构建/测试证据
+- 定向：`tests/run.ps1 -Filter host_`（host_roundtrip、host_builtins、selfhost_fixpoint）通过；
+  `-Filter fs_`（fs_library compiled）通过；`-Filter intern_runtime` 通过。
+- IR 探针（`build/vela.exe emit-llvm`）：旧 5 个 `vela_llvm_*` 名在 host_roundtrip/fs 产物中
+  出现 0 次；`vl$read_text`/`vl$write_text`/`vl$run_command`/`vl$file_remove`/`vl$file_rename`
+  出现（fs.vel：5/9/3/4/3 次）；外部声明恰为 fopen/fread/fwrite/fclose/fseek/ftell/fflush/system
+  与 RemoveDirectoryA/DeleteFileA/MoveFileExA（另有既有的 GetSystemTimePreciseAsFileTime）。
+- `tests/run.ps1 -UpdateDigests -Quiet`：摘要锁更新（lex/parse vm 两行）；完整套件
+  **460 passed / 0 failed（460 checks，868 captures）**，含
+  `selfhost_fixpoint (generation 2 reproduces the LLVM IR byte for byte)`。
+- `tools/check-repository.ps1`：`1017 tracked files, limit 5 MB ... RESULT: ok`
+  （唯一 tracked 二进制仍是原生种子）。
+
+## OS 并发适配器（thread / lock / condvar / cpu_count）去 C 导出（task-27，2026-12-26；合并 main 587aafd 后）
+
+### 迁移范围
+- 本切片先在 `63e71a3`（base `1a9e590`）完成并单独验证，随后合并 main `587aafd`
+  （file/process IO 迁移：5 个 `vela_llvm_*` → `vl$read_text/write_text/run_command/
+  file_remove/file_rename`，`vela_llvm_*` 10→5，raw 24 不变，总导出 29；`runtime.c`
+  1475 行、`runtime.h` 1037 行；同一套 team/refs 容量布局）。合并冲突只在
+  `llvm_backend.vel`（LG 字段表 / `ll_zero` / helper 段 / extern-c 重定向链 / `ll_program`
+  的 emit 调用）、`state.vel` 注释、文档、digests 和种子；两侧全部保留：LG 追加 11 个
+  file/process 字段 + 20 个 OS 字段（`ll_zero` 108+11+20 → 139 项），`ll_emit_io_helpers`
+  与 `ll_emit_os_helpers` 都在 `ll_program` 里调用，`ll_call_expr` 重定向链同时含
+  `vela_llvm_file_*`→`vl$file_*` 与 12 个 OS 名字→`vl$os_*`。
 - 本轮删除 12 个 raw C 导出（无 wrapper 改名、无兼容导出）：
   `vela_thread_spawn`、`vela_thread_join`、`vela_lock_new`、`vela_lock_enter`、
   `vela_lock_leave`、`vela_lock_free`、`vela_cond_new`、`vela_cond_free`、
   `vela_cond_wait`、`vela_cond_wake_one`、`vela_cond_wake_all`、`vela_cpu_count`。
-  `runtime/vela_llvm_runtime.c` 的 thread 块（12 个定义 + 旧注释）删除，改为一段
-  说明：1514→1489 行，54,397→53,709 字节。`runtime/vela_runtime.h` 本轮未改
-  （1294 行 / 53,041 字节；`vela_impl_thread_*`/`vela_impl_lock_*`/`vela_impl_cond_*`/
-  `vela_impl_cpu_count` 静态实现与 `#ifndef VELA_NO_THREAD_WRAPPERS` 仍在——只有
-  runtime.c 与 `vela_llvm_shim.h` 包含该 header，它们已无调用者，留待后续清理）；
-  `vela_llvm_shim.c/.h` 3787 行不变。
+  `runtime/vela_llvm_runtime.c` 合并后 **1450 行 / 52,218 字节**（main 的 file/process 版
+  1475 行删掉 thread 块 25 行）；`runtime/vela_runtime.h` 取 main 的 **1037 行 / 41,909 字节**
+  （main 清掉 host/file 死静态 helper；本轮 OS 迁移没改 header——`vela_impl_thread_*`/
+  `vela_impl_lock_*`/`vela_impl_cond_*`/`vela_impl_cpu_count` 静态实现与
+  `VELA_NO_THREAD_WRAPPERS` 包装仍在且已无调用者，留待后续清理）；`vela_llvm_shim.c/.h`
+  3787 行不变。
 - LLVM 后端每模块生成 internal helpers（`ll_emit_os_helpers`，`vl$os_*`），只调用
   Win32/UCRT，语义取自被删 wrapper：
   - `vl$os_new()`：`malloc(8)` 后写一个零 i64，成功返回地址（int），malloc 失败→0。
@@ -641,84 +756,67 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
     entry（命名 `def`；捕获 lambda 为 0 的既有边界不变）。
   - `vl$os_cpu()`：`GetSystemInfo` 写入 6×i64 的 SYSTEM_INFO 镜像（x86_64 48 字节），
     读 byte 32 的 `dwNumberOfProcessors`（i32）零扩展为 int。
-  - `ll_call_expr` 按旧 `vela_*` 符号名重定向到这 11 个 helper（与 mem/ptr/host 家族
+  - `ll_call_expr` 按旧 `vela_*` 符号名重定向到这 11 个 helper（与 mem/ptr/host/io 家族
     同一机制，按名字，不按模块）；`LG` 追加 20 字段（`f_os_*` 11 + `f_win_*` 9），
-    `ll_zero` 108→128 项；`ll_declare_rt` 声明 11 个 helper + 9 个 Win32 import
+    `ll_declare_rt` 声明 11 个 helper + 9 个 Win32 import
     （`CreateThread`、`WaitForSingleObject`、`CloseHandle`、`AcquireSRWLockExclusive`、
     `ReleaseSRWLockExclusive`、`SleepConditionVariableSRW`、`WakeConditionVariable`、
     `WakeAllConditionVariable`、`GetSystemInfo`）；无任何 `vela_thread/lock/cond/cpu_*`
     兼容声明保留。helper 在 `ll_emit_os_helpers` 最后生成（所有用户函数之后、
     `ll_entry` 之前，所以不保存/恢复 emitter 状态）；`ll_ok`/`ll_eq0`/`ll_imp`
     是小的 shim 包装，`ll_obegin` 负责定位+标 internal。
-  - C 侧剩余 external：UCRT `malloc`/`free`（既有）、kernel32 上述 9 个导入（去重后
-    实际引用 9 个：CreateThread/WaitForSingleObject/CloseHandle/AcquireSRWLockExclusive/
-    ReleaseSRWLockExclusive/SleepConditionVariableSRW/WakeConditionVariable/
-    WakeAllConditionVariable/GetSystemInfo）。
+- C 侧剩余 external：UCRT `malloc`/`free`（既有）、kernel32 上述 9 个导入
+  （CreateThread/WaitForSingleObject/CloseHandle/AcquireSRWLockExclusive/
+  ReleaseSRWLockExclusive/SleepConditionVariableSRW/WakeConditionVariable/
+  WakeAllConditionVariable/GetSystemInfo）。
 
-### 容量上调（与 team/refs 相同布局；lead 批准）
-- 实测旧上限下链接源码 **138,685 / 139,264 nodes**、**259,103 / 262,144 tokens**；
-  本切片约 +1.7k nodes / +2.9k tokens（+230 行代码），旧 node 只剩 579 → 不调容量
-  无法自举。按 lead 批准沿用 team/refs 的容量布局：
-  - `NODE_MAX=147456`（state.vel）；所有节点头数组 `Array[int, 1474560]`
-    （原 1392640，341 处，10 个文件）；LLVM 节点缓存 `lit`/`sty`
-    `Array[int, 148480]`（原 140288，73 处，llvm_backend.vel）；第二 node bank
-    `1432000..1563072`；`MEM_LIBROOT` 1560000→1580000（state.vel 注释同步）。
-  - token 池 393,216：`push_tok` 上限 262144→393216、`tk Array[int, 2359296]`
-    （原 1572864）、`tkf`/`flt Array[float, 393216]`（原 262144）；`HEAP0()` 仍 262144。
-  - 新链接源码实测 **140,319 nodes / 262,033 tokens**（`build/vela.exe nodes/count
-    build/compiler.vel`）：headroom **7,137 nodes / 131,183 tokens**。
-- 为何要过渡种子：旧 main seed 的二进制里烘着旧上限（NODE_MAX 139264 / token
-  262144），它解析不了新源码（140,319 nodes）。步骤（与 team/refs 的说明一致）：
-  1. 基线 backend + 仅容量上调（不改 backend 逻辑）的“过渡源码”：138,685 nodes /
-     259,103 tokens，旧 seed 仍能解析。`tools/build.ps1 -RegenerateSeed`：`RESULT: ok`，
-     LLVM IR fixpoint **46,881,195 字节 identical**（比旧 46,880,841 多 354 字节，
-     来自源码里的容量常量），`regenerated native bootstrap seed (2412350 bytes)`。
-     这个过渡编译器烘着 NODE_MAX=147456 / 393216 tokens。
-  2. 恢复 OS helper 源码（容量字面量已替换），用过渡编译器当种子 `tools/build.ps1`：
-     先被 checker 拒绝——`ll_eq0`/`ll_imp`/`ll_obegin` 体内直接调 `extern c` 的
-     `vshim_*` 却没有 `unsafe { }`，三处补上；再在 stage2 emit IR 时拒绝——
-     `ll_os_wait_body` 用 `ll_eq0`（i64 的 0）比较 `SleepConditionVariableSRW` 返回的
-     i32，改为 `vshim_build_icmp(0, r, const_i32 0)`。修正后 `build.ps1`：
-     `RESULT: ok`，fixpoint **47,041,333 字节 identical**（编译器程序自身不调用
-     `vl$os_*`，internal helper 被 O2 DCE；两个 generation 的输出因此一致），
-     stage2 被提升为 `build/vela.exe`。
-  3. `tools/build.ps1 -RegenerateSeed`：`RESULT: ok`，fixpoint **47,041,333 字节
-     identical**，`regenerated native bootstrap seed (2420854 bytes)`；最终种子
-     `compiler/bootstrap/vela-seed.exe.gz` 2,420,854 字节，sha256
-     `2FECB8C3CC3BE0CC1EF68F20C549C9D1F12373479E631220F603E1C9AAD1F1EF`；inflate 后
-     的二进制 7,352,832 字节，sha256
-     `42974EA3EA858F8AFE3F20BB7BDF2A3A9CECD3E7D21B0772DB371AFA76BF5EAC`（==
-     `-RegenerateSeed` 前的 `build/vela.exe`）。提交内容不含临时符号/临时代码；
-     `runtime/vela_llvm_runtime.obj` sha256
-     `5B2270B10156601B85497CA67C3CB37281BD7ECD358E9D4B9B8C717CD2817329`。
-- 说明：本分支把容量上调与 team/refs 用成同一组常量/布局（`147456/1474560/148480/
-  1580000`、`393216/2359296/393216`），lead 合并时若 refs 先入，这几处可原样取任一侧。
+### 容量与引导（合并 main 587aafd 后）
+- main `587aafd` 已采用 team/refs 的容量布局（NODE_MAX 147456、nd 1474560、lit/sty
+  148480、MEM_LIBROOT 1580000、token 393216、tk 2359296、tkf/flt 393216），与本分支
+  `63e71a3` 的同一套布局数值一致；合并只保留本分支的 state.vel 注释（第二 bank 结束于
+  1563072）。合并树 linked compiler 实测 **142,711 nodes / 266,263 tokens**
+  （`build/vela.exe nodes/count build/compiler.vel`）：headroom 4,745 nodes / 126,953 tokens。
+- 合并后无需再做过过渡种子：main `587aafd` 的已验证种子（2,419,323 字节，sha256
+  `2A3FC1989852E8563C21090E5BFBF936052A0D5450592B5311A2AA1632C8905E`）已烘着新容量与
+  file/process helper、没有 OS helper。直接以它为种子跑 `tools/build.ps1 -RegenerateSeed`：
+  `RESULT: ok`，LLVM IR fixpoint **47,227,645 字节 identical**（编译器自身不调用
+  `vl$os_*`，internal helper 被 O2 DCE；两代输出逐字节相同），
+  `regenerated native bootstrap seed (2426056 bytes)`；最终种子
+  `compiler/bootstrap/vela-seed.exe.gz` 2,426,056 字节，sha256
+  `C28B0262865AE6409A9E1DBF0C562FD477CB1B695EE9CD55B745C8952A233696`；inflate 后
+  `build/vela.exe` 7,375,872 字节，sha256
+  `D93D62F9531DC94BCFA3B755B53FB39413EB63C1F4B42543AE835AE0FF034E1E`。
+  在提交树上再跑一次 `tools/build.ps1 -RegenerateSeed` 同样通过（fixpoint 仍 47,227,645 identical；种子按该次产物重打包为 2,426,056 字节、sha256 `C28B0262...3696`，`build/vela.exe` sha256 `D93D62F9...4E1E`；PE 时间戳使二进制哈希与第一次构建不同，IR 相同）。提交树无临时符号/临时代码；digest 锁由合并后的 `UpdateDigests` 重算。
+- 早先单分支（base `1a9e590`）的过渡引导记录保留在 git 历史 `63e71a3` 的提交信息里：
+  过渡编译器（基线 + 容量布局）→ OS helper 源 → fixpoint 47,041,333 identical →
+  seed 2,420,854 字节。
 
 ### 导出计数（`llvm-nm --defined-only --extern-only build\vela_llvm_runtime.obj`）
-- 之前（基线 1a9e590 实测）：`vela_llvm_*` 10，raw `vela_*` 24，合计 34。
-- 之后：`vela_llvm_*` **10**（arena_alloc, runtime_init, read_text, write_text,
-  run_command, file_remove, file_rename, rt_new, rt_int, rt_text）+ raw `vela_*`
-  **12**（async/Promise：async_set_file, promise_new, promise_fulfill, async_start,
-  task_ctl, future_await, async_fail, then, map, flat_map, recover, block_on）=
-  **22**。删 12：thread_spawn, thread_join, lock_new, lock_enter, lock_leave,
-  lock_free, cond_new, cond_free, cond_wait, cond_wake_one, cond_wake_all,
-  cpu_count。未动 file/process IO、rt 表、async/Promise 家族。
+- 合并前（main `587aafd` 实测）：`vela_llvm_*` 5（arena_alloc, runtime_init, rt_new,
+  rt_int, rt_text）+ raw `vela_*` 24 = **29**。
+- 合并后：`vela_llvm_*` **5**（arena_alloc, runtime_init, rt_new, rt_int, rt_text）+
+  raw `vela_*` **12**（async/Promise：async_set_file, promise_new, promise_fulfill,
+  async_start, task_ctl, future_await, async_fail, then, map, flat_map, recover,
+  block_on）= **17**。删 12：thread_spawn, thread_join, lock_new, lock_enter, lock_leave,
+  lock_free, cond_new, cond_free, cond_wait, cond_wake_one, cond_wake_all, cpu_count。
+  未动 file/process IO、rt 表、async/Promise 家族。
 
 ### 构建/测试证据
-- `tools/build.ps1 -RegenerateSeed`（见上）：`RESULT: ok`，fixpoint 47,041,333 字节
-  identical，seed 2,420,854 字节。
-- `tests/run.ps1 -UpdateDigests -Quiet`：摘要锁更新了编译器自身源码相关的
-  `lex/parse`（vm、vela_lexer、check、dump、eval、parser、resolve、vm_main、vm_state）；
-  随后完整套件 **460 passed / 0 failed（460 checks，868 captures）**，含
+- `tools/build.ps1 -RegenerateSeed`（合并树）：`RESULT: ok`，fixpoint 47,227,645 字节
+  identical，seed 2,426,056 字节（见上）。
+- `tests/run.ps1 -UpdateDigests -Quiet`：摘要锁按合并源码重算（vm、vela_lexer、check、
+  dump、eval、parser、resolve、vm_main、vm_state 的 lex/parse）；随后完整套件
+  **460 passed / 0 failed（460 checks，868 captures）**，含
   `selfhost_fixpoint (generation 2 reproduces the LLVM IR byte for byte)`。
 - 原生并发用例（编译+运行，实际走新 helper）：`thread_library`、`sync_condvar`、
-  `sync_channel_mpmc`、`sync_channel_close` 全部 `ok`；`native` 模式只构建运行。
+  `sync_channel_mpmc`、`sync_channel_close` 全部 `ok`（`native` 模式只构建运行）。
 - IR 探针（`build/vela.exe emit-llvm`）：`examples/thread.vel` 与
-  `tests/cases/core/sync_condvar.vel` 的 IR 中旧 12 个 `vela_*` 符号出现 **0** 次，
-  `vl$os_*` 出现（thread 42 处 / sync 43 处），Win32 import 出现（70 / 79 处），
-  `declare` 只有 `CreateThread`、`WaitForSingleObject`、`CloseHandle`、
-  `AcquireSRWLockExclusive`、`ReleaseSRWLockExclusive`、`SleepConditionVariableSRW`、
-  `WakeConditionVariable`、`WakeAllConditionVariable`、`GetSystemInfo`。
+  `tests/cases/core/sync_condvar.vel` 的 IR 中旧 12 个 OS `vela_*` 符号出现 **0** 次，
+  `vl$os_*` 出现（thread 42 处 / sync 43 处），Win32 import 出现（70 / 79 处）；
+  `examples/fs.vel` 与 `host_roundtrip.vel` 中旧 5 个 `vela_llvm_*` file 符号出现 0 次，
+  `vl$read_text` 等 `vl$io`（`vl$read_text`/`vl$write_text`/`vl$run_command`/
+  `vl$file_remove`/`vl$file_rename`）与 Win32 文件 API 出现（fs 31 / host 12 处），
+  两族 helper 在同一次构建里共存。
 - `tools/check-repository.ps1`：`1017 tracked files, limit 5 MB ... RESULT: ok`
   （唯一 tracked 二进制仍是原生种子）。
 
@@ -727,8 +825,7 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   non-recursive discipline，所有测试与示例不递归加锁。这是本切片唯一有意的对象替换
   （lead 指定 SRWLOCK/CONDITION_VARIABLE）；其余句柄值、0 失败值、1 成功值、
   wait/wake/join 返回契约与旧 wrapper 相同。
-- 仍剩 10 个 `vela_llvm_*`（arena_alloc/runtime_init/read_text/write_text/
-  run_command/file_remove/file_rename/rt_new/rt_int/rt_text）+ 12 个 raw `vela_*`
-  （async/Promise）；`vela_runtime.h` 1294 行静态语义/线程旧实现仍在
-  （本分支不改 header）；`vela_llvm_shim.c/.h` 3787 行；seed 仍是预编译二进制
-  （非最小 seed）；PowerShell/LLVM/MSVC 工具链仍在；**不是完整自举**。
+- 仍剩 5 个 `vela_llvm_*`（arena_alloc/runtime_init/rt_new/rt_int/rt_text）+ 12 个 raw
+  `vela_*`（async/Promise）；`vela_runtime.h` 1037 行（main 已清 host/file 死静态；OS
+  线程/锁/条件的 static 旧实现仍在，已无调用者）；`vela_llvm_shim.c/.h` 3787 行；seed
+  仍是预编译二进制（非最小 seed）；PowerShell/LLVM/MSVC 工具链仍在；**不是完整自举**。

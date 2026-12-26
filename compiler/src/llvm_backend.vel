@@ -298,6 +298,23 @@ struct LG {
     f_timespec_get: int
     g_argc: int
     g_argv: int
+    # File/process IO family (appended; `ll_zero` counts them).  The five C runtime
+    # exports vela_llvm_read_text/write_text/run_command/file_remove/file_rename are
+    # replaced by the generated helpers vl$read_text/vl$write_text/vl$run_command/
+    # vl$file_remove/vl$file_rename; the only external calls are UCRT stdio
+    # (fopen/fread/fwrite/fclose/fseek/ftell/fflush) and system, plus the Win32
+    # RemoveDirectoryA/DeleteFileA/MoveFileExA and the existing arena/malloc.
+    f_file_remove: int
+    f_file_rename: int
+    f_fopen: int
+    f_fread: int
+    f_fclose: int
+    f_fseek: int
+    f_ftell: int
+    f_system: int
+    f_rmdir_a: int
+    f_delete_a: int
+    f_movefile_a: int
     # OS concurrency family (appended; `ll_zero` counts them).  The 12 raw C
     # runtime exports vela_thread_spawn/join, vela_lock_new/enter/leave/free,
     # vela_cond_new/free/wait/wake_one/wake_all and vela_cpu_count are replaced
@@ -329,7 +346,7 @@ struct LG {
 }
 
 def ll_zero() -> LG {
-    return LG(0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    return LG(0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 }
 
 # The frame-slot table this back end can address.  A slot is the resolver's own
@@ -1970,9 +1987,9 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
         ps[3] = lg.t_i64
         ps[0] = lg.t_ptr
         ps[1] = lg.t_ptr
-        lg.f_readtext = ll_declare(lg, "vela_llvm_read_text", lg.t_void, ps, 2,
-                                   "declaring vela_llvm_read_text")
-        ll_ckst(lg, "the sret on vela_llvm_read_text",
+        lg.f_readtext = ll_declare(lg, "vl$read_text", lg.t_void, ps, 2,
+                                   "declaring the generated file read helper")
+        ll_ckst(lg, "the sret on vl$read_text",
                 vshim_fn_sret_param(lg.f_readtext, 0, lg.t_str))
         # The shared Promise executor (runtime/vela_llvm_runtime.c).  Every type is
         # type-erased at this boundary: payloads are copied bytewise with the size
@@ -2031,8 +2048,8 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
                                  "declaring vela_task_ctl")
         ps[0] = lg.t_ptr
         ps[1] = lg.t_ptr
-        lg.f_writetext = ll_declare(lg, "vela_llvm_write_text", lg.t_i1, ps, 2,
-                                    "declaring vela_llvm_write_text")
+        lg.f_writetext = ll_declare(lg, "vl$write_text", lg.t_i1, ps, 2,
+                                    "declaring the generated file write helper")
         ps[0] = lg.t_ptr
         ps[0] = lg.t_i64
         ps[1] = lg.t_i64
@@ -2058,8 +2075,58 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
         ll_ckst(lg, "the sret on vela_llvm_rt_text",
                 vshim_fn_sret_param(lg.f_rttext, 0, lg.t_str))
         ps[0] = lg.t_ptr
-        lg.f_runcmd = ll_declare(lg, "vela_llvm_run_command", lg.t_i64, ps, 1,
-                                 "declaring vela_llvm_run_command")
+        lg.f_runcmd = ll_declare(lg, "vl$run_command", lg.t_i64, ps, 1,
+                                 "declaring the generated command helper")
+        # File/process IO family: the five C exports vela_llvm_read_text,
+        # vela_llvm_write_text, vela_llvm_run_command, vela_llvm_file_remove and
+        # vela_llvm_file_rename become the generated internal helpers vl$read_text,
+        # vl$write_text, vl$run_command, vl$file_remove, vl$file_rename.  What they
+        # call is the UCRT stdio of the old implementation (fopen/fread/fwrite/
+        # fclose/fseek/ftell/fflush/system) plus RemoveDirectoryA/DeleteFileA/
+        # MoveFileExA.  read_text allocates its returned bytes with malloc (the old
+        # helper used the permanent arena; both are process-lifetime strings).
+        ps[0] = lg.t_ptr
+        lg.f_file_remove = ll_declare(lg, "vl$file_remove", lg.t_i64, ps, 1,
+                                      "declaring the generated file removal helper")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        lg.f_file_rename = ll_declare(lg, "vl$file_rename", lg.t_i64, ps, 2,
+                                      "declaring the generated file rename helper")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        lg.f_fopen = ll_declare(lg, "fopen", lg.t_ptr, ps, 2,
+                                "declaring fopen")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        ps[2] = lg.t_i64
+        ps[3] = lg.t_ptr
+        lg.f_fread = ll_declare(lg, "fread", lg.t_i64, ps, 4,
+                                "declaring fread")
+        ps[0] = lg.t_ptr
+        lg.f_fclose = ll_declare(lg, "fclose", lg.t_i32, ps, 1,
+                                 "declaring fclose")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i32
+        ps[2] = lg.t_i32
+        lg.f_fseek = ll_declare(lg, "fseek", lg.t_i32, ps, 3,
+                                "declaring fseek")
+        ps[0] = lg.t_ptr
+        lg.f_ftell = ll_declare(lg, "ftell", lg.t_i32, ps, 1,
+                                "declaring ftell")
+        ps[0] = lg.t_ptr
+        lg.f_system = ll_declare(lg, "system", lg.t_i32, ps, 1,
+                                 "declaring system")
+        ps[0] = lg.t_ptr
+        lg.f_rmdir_a = ll_declare(lg, "RemoveDirectoryA", lg.t_i32, ps, 1,
+                                  "declaring RemoveDirectoryA")
+        ps[0] = lg.t_ptr
+        lg.f_delete_a = ll_declare(lg, "DeleteFileA", lg.t_i32, ps, 1,
+                                   "declaring DeleteFileA")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        ps[2] = lg.t_i32
+        lg.f_movefile_a = ll_declare(lg, "MoveFileExA", lg.t_i32, ps, 3,
+                                     "declaring MoveFileExA")
         # `to_str` on an int: a str result written through the hidden pointer, so the
         # declaration is the two-argument shape `concat` has minus the second string.
         ps[0] = lg.t_ptr
@@ -4811,9 +4878,10 @@ def ll_emit_host_helpers(mut lg: LG) -> None {
 #     x86_64; dwNumberOfProcessors is the DWORD at byte 32), zero-extended.
 #
 # `ll_obegin` positions the builder in a helper's function and marks it internal.
-# These helpers are emitted last (after every program function, before ll_entry,
-# which resets the little state it reads), so there is no state to save or
-# restore.  `ll_ok`, `ll_eq0` and `ll_imp` are tiny shim shorthands, there so
+# These helpers are emitted after every program function and before ll_entry
+# (which resets the little state it reads), and before the IO helpers (which
+# save and restore their own state), so there is no state to save or restore
+# here.  `ll_ok`, `ll_eq0` and `ll_imp` are tiny shim shorthands, there so
 # these bodies stay inside the compiler's token pool.
 def ll_ok(lg: LG, v: int) -> int {
     return ll_ck(lg, "a generated OS helper value", v)
@@ -5041,6 +5109,364 @@ def ll_emit_os_helpers(mut lg: LG) -> None {
     ll_os_trampoline_body(lg, lg.f_os_tbody)
     ll_os_wait_body(lg, lg.f_os_wait)
     ll_os_cpu_body(lg, lg.f_os_cpu)
+}
+
+# ------------------------------------- generated file/process IO helpers
+#
+# `vela_llvm_read_text`, `vela_llvm_write_text`, `vela_llvm_run_command`,
+# `vela_llvm_file_remove` and `vela_llvm_file_rename` are no longer C runtime
+# exports.  The LLVM back end emits the internal helpers vl$read_text,
+# vl$write_text, vl$run_command, vl$file_remove and vl$file_rename instead,
+# keeping the old C semantics: the UCRT stdio calls (fopen/fread/fwrite/fclose/
+# fseek/ftell/fflush) with `system` for commands, and the Win32
+# RemoveDirectoryA/DeleteFileA/MoveFileExA for the two filesystem questions.
+#
+# The string returns are allocated with malloc (the old read_text used the
+# permanent string arena); both live for the life of the process.  Empty or
+# oversized paths answer the empty string / false / -1 exactly like the C did.
+def ll_read_text_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_NONE(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated file read helper internal",
+                vshim_fn_set_internal(fh))
+        eb: int = ll_new(lg, "read-entry")
+        ob: int = ll_new(lg, "read-open")
+        sb: int = ll_new(lg, "read-seek")
+        tb: int = ll_new(lg, "read-tell")
+        wb: int = ll_new(lg, "read-rewind")
+        cb: int = ll_new(lg, "read-close-empty")
+        kb: int = ll_new(lg, "read-ok")
+        xb: int = ll_new(lg, "read-empty")
+        ll_at(lg, eb, "positioning the builder in the file read helper's entry block")
+        dst: int = ll_ck(lg, "the file read result slot", vshim_fn_param(fh, 0))
+        ps: int = ll_ck(lg, "the file read path slot", vshim_fn_param(fh, 1))
+        zero: int = const_i64(lg, 0)
+        lim: int = const_i64(lg, 4096)
+        plen: int = ll_str_len(lg, ps)
+        b1: int = ll_ck(lg, "an empty read path test", vshim_build_icmp(lg.m, 3, plen, zero))
+        b2: int = ll_ck(lg, "an overlong read path test", vshim_build_icmp(lg.m, 5, plen, lim))
+        bad: int = ll_ck(lg, "a refused read path test", vshim_build_or(lg.m, b1, b2))
+        ll_cbr(lg, bad, xb, ob)
+        ll_at(lg, ob, "positioning the builder in the file read helper's open block")
+        cstr: int = ll_cstr_copy(lg, ps)
+        mrbs: int = ll_const_slot(lg, "rb", 30, "the file read mode text")
+        mrb: int = ll_cstr_copy(lg, mrbs)
+        f: int = ll_call2(lg, lg.f_fopen, cstr, mrb)
+        fi: int = ll_ck(lg, "the file read handle as an integer",
+                        vshim_build_ptrtoint(lg.m, lg.t_i64, f))
+        isnull: int = ll_ck(lg, "a missing file test", vshim_build_icmp(lg.m, 0, fi, zero))
+        ll_cbr(lg, isnull, xb, sb)
+        ll_at(lg, sb, "positioning the builder in the file read helper's seek block")
+        z32: int = const_i32(lg, 0)
+        whence: int = const_i32(lg, 2)
+        sr: int = ll_call3(lg, lg.f_fseek, f, z32, whence)
+        sbad: int = ll_ck(lg, "a failed read seek test", vshim_build_icmp(lg.m, 1, sr, z32))
+        ll_cbr(lg, sbad, cb, tb)
+        ll_at(lg, tb, "positioning the builder in the file read helper's tell block")
+        n32: int = ll_ck(lg, "the file read size", ll_call1(lg, lg.f_ftell, f))
+        n: int = ll_ck(lg, "the file read size widened",
+                       vshim_build_sext(lg.m, lg.t_i64, n32))
+        t1: int = ll_ck(lg, "an empty read size test", vshim_build_icmp(lg.m, 3, n, zero))
+        big: int = const_i64(lg, 268435456)
+        t2: int = ll_ck(lg, "an overlong read size test", vshim_build_icmp(lg.m, 4, n, big))
+        tbad: int = ll_ck(lg, "a refused read size test", vshim_build_or(lg.m, t1, t2))
+        ll_cbr(lg, tbad, cb, wb)
+        ll_at(lg, wb, "positioning the builder in the file read helper's rewind block")
+        ll_call3(lg, lg.f_fseek, f, z32, z32)
+        size1: int = ll_ck(lg, "the file read allocation size",
+                           vshim_build_add(lg.m, n, const_i64(lg, 1)))
+        mem: int = ll_call1(lg, lg.f_malloc, size1)
+        one: int = const_i64(lg, 1)
+        rd: int = ll_call4(lg, lg.f_fread, mem, one, n, f)
+        short: int = ll_ck(lg, "a short file read test", vshim_build_icmp(lg.m, 1, rd, n))
+        ll_cbr(lg, short, cb, kb)
+        ll_at(lg, cb, "positioning the builder in the file read helper's close block")
+        ll_call1(lg, lg.f_fclose, f)
+        ll_br(lg, xb)
+        ll_at(lg, kb, "positioning the builder in the file read helper's ok block")
+        ll_call1(lg, lg.f_fclose, f)
+        ll_set_str_slice(lg, dst, mem, n)
+        ll_ret_void(lg)
+        ll_at(lg, xb, "positioning the builder in the file read helper's empty block")
+        np: int = ll_ck(lg, "an empty read result pointer",
+                        vshim_build_inttoptr(lg.m, lg.t_ptr, zero))
+        ll_set_str_slice(lg, dst, np, zero)
+        ll_ret_void(lg)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_write_text_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_BOOL(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated file write helper internal",
+                vshim_fn_set_internal(fh))
+        eb: int = ll_new(lg, "write-entry")
+        ob: int = ll_new(lg, "write-open")
+        wb: int = ll_new(lg, "write-body")
+        cb: int = ll_new(lg, "write-close")
+        fb: int = ll_new(lg, "write-false")
+        ub: int = ll_new(lg, "write-write")
+        ll_at(lg, eb, "positioning the builder in the file write helper's entry block")
+        ps: int = ll_ck(lg, "the file write path slot", vshim_fn_param(fh, 0))
+        bs: int = ll_ck(lg, "the file write body slot", vshim_fn_param(fh, 1))
+        zero: int = const_i64(lg, 0)
+        lim: int = const_i64(lg, 4096)
+        plen: int = ll_str_len(lg, ps)
+        b1: int = ll_ck(lg, "an empty write path test", vshim_build_icmp(lg.m, 3, plen, zero))
+        b2: int = ll_ck(lg, "an overlong write path test", vshim_build_icmp(lg.m, 5, plen, lim))
+        bad: int = ll_ck(lg, "a refused write path test", vshim_build_or(lg.m, b1, b2))
+        ll_cbr(lg, bad, fb, ob)
+        ll_at(lg, ob, "positioning the builder in the file write helper's open block")
+        cstr: int = ll_cstr_copy(lg, ps)
+        mwbs: int = ll_const_slot(lg, "wb", 31, "the file write mode text")
+        mwb: int = ll_cstr_copy(lg, mwbs)
+        f: int = ll_call2(lg, lg.f_fopen, cstr, mwb)
+        fi: int = ll_ck(lg, "the file write handle as an integer",
+                        vshim_build_ptrtoint(lg.m, lg.t_i64, f))
+        isnull: int = ll_ck(lg, "a missing write file test", vshim_build_icmp(lg.m, 0, fi, zero))
+        ll_cbr(lg, isnull, fb, wb)
+        ll_at(lg, wb, "positioning the builder in the file write helper's body block")
+        blen: int = ll_str_len(lg, bs)
+        empty: int = ll_ck(lg, "an empty write body test", vshim_build_icmp(lg.m, 3, blen, zero))
+        ll_cbr(lg, empty, cb, ub)
+        ll_at(lg, ub, "positioning the builder in the file write helper's write block")
+        bptr: int = ll_str_ptr(lg, bs)
+        one: int = const_i64(lg, 1)
+        wr: int = ll_call4(lg, lg.f_fwrite, bptr, one, blen, f)
+        short: int = ll_ck(lg, "a short file write test", vshim_build_icmp(lg.m, 1, wr, blen))
+        ll_cbr(lg, short, fb, cb)
+        ll_at(lg, cb, "positioning the builder in the file write helper's close block")
+        cr: int = ll_call1(lg, lg.f_fclose, f)
+        z32: int = const_i32(lg, 0)
+        ok: int = ll_ck(lg, "the file write close result", vshim_build_icmp(lg.m, 0, cr, z32))
+        ll_ret(lg, ok)
+        ll_at(lg, fb, "positioning the builder in the file write helper's false block")
+        nope: int = ll_ck(lg, "the false file write result", vshim_const_bool(lg.m, False))
+        ll_ret(lg, nope)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_run_command_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_INT(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated command helper internal",
+                vshim_fn_set_internal(fh))
+        eb: int = ll_new(lg, "run-entry")
+        rb: int = ll_new(lg, "run-run")
+        mb: int = ll_new(lg, "run-minus-one")
+        ll_at(lg, eb, "positioning the builder in the command helper's entry block")
+        cs: int = ll_ck(lg, "the command text slot", vshim_fn_param(fh, 0))
+        zero: int = const_i64(lg, 0)
+        lim: int = const_i64(lg, 4096)
+        clen: int = ll_str_len(lg, cs)
+        b1: int = ll_ck(lg, "an empty command test", vshim_build_icmp(lg.m, 3, clen, zero))
+        b2: int = ll_ck(lg, "an overlong command test", vshim_build_icmp(lg.m, 5, clen, lim))
+        bad: int = ll_ck(lg, "a refused command test", vshim_build_or(lg.m, b1, b2))
+        ll_cbr(lg, bad, mb, rb)
+        ll_at(lg, rb, "positioning the builder in the command helper's run block")
+        cstr: int = ll_cstr_copy(lg, cs)
+        one32: int = const_i32(lg, 1)
+        two32: int = const_i32(lg, 2)
+        out: int = ll_call1(lg, lg.f_iob, one32)
+        err: int = ll_call1(lg, lg.f_iob, two32)
+        ll_call1(lg, lg.f_fflush, out)
+        ll_call1(lg, lg.f_fflush, err)
+        rc32: int = ll_call1(lg, lg.f_system, cstr)
+        ll_call1(lg, lg.f_fflush, out)
+        rc: int = ll_ck(lg, "the command status widened",
+                        vshim_build_sext(lg.m, lg.t_i64, rc32))
+        ll_ret(lg, rc)
+        ll_at(lg, mb, "positioning the builder in the command helper's refused block")
+        m1: int = const_i64(lg, -1)
+        ll_ret(lg, m1)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_file_remove_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_INT(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated file removal helper internal",
+                vshim_fn_set_internal(fh))
+        eb: int = ll_new(lg, "rm-entry")
+        cb: int = ll_new(lg, "rm-check")
+        db: int = ll_new(lg, "rm-delete")
+        yb: int = ll_new(lg, "rm-one")
+        nb: int = ll_new(lg, "rm-zero")
+        rb2: int = ll_new(lg, "rm-delete-file")
+        ll_at(lg, eb, "positioning the builder in the file removal helper's entry block")
+        p: int = ll_ck(lg, "the removal path", vshim_fn_param(fh, 0))
+        zero: int = const_i64(lg, 0)
+        pi: int = ll_ck(lg, "the removal path as an integer",
+                        vshim_build_ptrtoint(lg.m, lg.t_i64, p))
+        isnull: int = ll_ck(lg, "a null removal path test", vshim_build_icmp(lg.m, 0, pi, zero))
+        ll_cbr(lg, isnull, nb, cb)
+        ll_at(lg, cb, "positioning the builder in the file removal helper's check block")
+        fc: int = ll_ck(lg, "the removal path first byte", vshim_build_load(lg.m, lg.t_i8, p))
+        z8: int = ll_ck(lg, "a zero byte", vshim_const_i32(lg.m, 0))
+        # i8 compare needs an i8 zero: truncate the i32 zero
+        zbyte: int = ll_ck(lg, "a zero byte in the path type",
+                           vshim_build_trunc(lg.m, lg.t_i8, z8))
+        emptyc: int = ll_ck(lg, "an empty removal path test", vshim_build_icmp(lg.m, 0, fc, zbyte))
+        ll_cbr(lg, emptyc, nb, db)
+        ll_at(lg, db, "positioning the builder in the file removal helper's delete block")
+        rr: int = ll_call1(lg, lg.f_rmdir_a, p)
+        rok: int = ll_ck(lg, "a removed directory test", vshim_build_icmp(lg.m, 1, rr, const_i32(lg, 0)))
+        ll_cbr(lg, rok, yb, rb2)
+        ll_at(lg, rb2, "positioning the builder in the file removal helper's delete-file block")
+        dr: int = ll_call1(lg, lg.f_delete_a, p)
+        dok: int = ll_ck(lg, "a deleted file test", vshim_build_icmp(lg.m, 1, dr, const_i32(lg, 0)))
+        ll_cbr(lg, dok, yb, nb)
+        ll_at(lg, yb, "positioning the builder in the file removal helper's one block")
+        one: int = const_i64(lg, 1)
+        ll_ret(lg, one)
+        ll_at(lg, nb, "positioning the builder in the file removal helper's zero block")
+        ll_ret(lg, zero)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_file_rename_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_INT(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated file rename helper internal",
+                vshim_fn_set_internal(fh))
+        eb: int = ll_new(lg, "mv-entry")
+        c1: int = ll_new(lg, "mv-from-check")
+        c2: int = ll_new(lg, "mv-to-check")
+        db: int = ll_new(lg, "mv-do")
+        yb: int = ll_new(lg, "mv-one")
+        nb: int = ll_new(lg, "mv-zero")
+        ll_at(lg, eb, "positioning the builder in the file rename helper's entry block")
+        from: int = ll_ck(lg, "the rename source path", vshim_fn_param(fh, 0))
+        to: int = ll_ck(lg, "the rename target path", vshim_fn_param(fh, 1))
+        zero: int = const_i64(lg, 0)
+        fi: int = ll_ck(lg, "the rename source as an integer",
+                        vshim_build_ptrtoint(lg.m, lg.t_i64, from))
+        ti: int = ll_ck(lg, "the rename target as an integer",
+                        vshim_build_ptrtoint(lg.m, lg.t_i64, to))
+        fnull: int = ll_ck(lg, "a null rename source test", vshim_build_icmp(lg.m, 0, fi, zero))
+        tnull: int = ll_ck(lg, "a null rename target test", vshim_build_icmp(lg.m, 0, ti, zero))
+        anynull: int = ll_ck(lg, "a null rename path test", vshim_build_or(lg.m, fnull, tnull))
+        ll_cbr(lg, anynull, nb, c1)
+        ll_at(lg, c1, "positioning the builder in the file rename helper's source check block")
+        fc: int = ll_ck(lg, "the rename source first byte", vshim_build_load(lg.m, lg.t_i8, from))
+        zbyte: int = ll_ck(lg, "a zero byte in the source path type",
+                           vshim_build_trunc(lg.m, lg.t_i8, vshim_const_i32(lg.m, 0)))
+        fempty: int = ll_ck(lg, "an empty rename source test", vshim_build_icmp(lg.m, 0, fc, zbyte))
+        ll_cbr(lg, fempty, nb, c2)
+        ll_at(lg, c2, "positioning the builder in the file rename helper's target check block")
+        tc: int = ll_ck(lg, "the rename target first byte", vshim_build_load(lg.m, lg.t_i8, to))
+        zbyte2: int = ll_ck(lg, "a zero byte in the target path type",
+                            vshim_build_trunc(lg.m, lg.t_i8, vshim_const_i32(lg.m, 0)))
+        tempty: int = ll_ck(lg, "an empty rename target test", vshim_build_icmp(lg.m, 0, tc, zbyte2))
+        ll_cbr(lg, tempty, nb, db)
+        ll_at(lg, db, "positioning the builder in the file rename helper's move block")
+        z32: int = const_i32(lg, 0)
+        mr: int = ll_call3(lg, lg.f_movefile_a, from, to, z32)
+        ok: int = ll_ck(lg, "a moved file test", vshim_build_icmp(lg.m, 1, mr, const_i32(lg, 0)))
+        ll_cbr(lg, ok, yb, nb)
+        ll_at(lg, yb, "positioning the builder in the file rename helper's one block")
+        ll_ret(lg, const_i64(lg, 1))
+        ll_at(lg, nb, "positioning the builder in the file rename helper's zero block")
+        ll_ret(lg, zero)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_emit_io_helpers(mut lg: LG) -> None {
+    ll_read_text_body(lg, lg.f_readtext)
+    ll_write_text_body(lg, lg.f_writetext)
+    ll_run_command_body(lg, lg.f_runcmd)
+    ll_file_remove_body(lg, lg.f_file_remove)
+    ll_file_rename_body(lg, lg.f_file_rename)
 }
 
 def ll_raw_byte_load(mut lg: LG, data: int, i: int) -> int {
@@ -7050,6 +7476,10 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
                 callfn = lg.f_os_wake_all
             } else if sym == "vela_cpu_count" {
                 callfn = lg.f_os_cpu
+            } else if sym == "vela_llvm_file_remove" {
+                callfn = lg.f_file_remove
+            } else if sym == "vela_llvm_file_rename" {
+                callfn = lg.f_file_rename
             }
         }
         if is_async_fn(nd, mem, f) {
@@ -9540,6 +9970,7 @@ def ll_program(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
     ll_emit_ptr_helpers(lg)
     ll_emit_host_helpers(lg)
     ll_emit_os_helpers(lg)
+    ll_emit_io_helpers(lg)
     midx: int = find_main(mem, vm, nd)
     if midx < 0 {
         fail(path, 1, "this program has no `def main() -> None` to compile")
