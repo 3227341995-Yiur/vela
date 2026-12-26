@@ -72,22 +72,22 @@ struct Ctx {
 #   0 kind   1 offset   2 length   3 value (int / op code / keyword id)
 #   4 line   5 flag (1 = the literal contains a backslash escape)
 #
-# capacity: 262144 tokens, i.e. Array[int, 262144 * 6] = 1 572 864 words; a bigger
+# capacity: 393216 tokens, i.e. Array[int, 393216 * 6] = 2 359 296 words; a bigger
 # file is refused with a diagnostic rather than silently truncated.  (The parser,
 # the interpreter and this lexer are one programme, so they share the pool.)
 #
 # The pool is a fixed array because Vela has no growable one, so its size is a
 # real limit on what this front end can compile — and the biggest program it has
-# to compile is itself.  It was 65536 tokens until the compiler's own source
-# passed that, then 131072, and it is 262144 now: the linked `build/compiler.vel` was
-# 128 608 tokens of 131 072 — 98% full — when the enum work went in, and a ceiling
-# that is one feature away from refusing is not a ceiling.  The *node* pool has its
+# to compile is itself.  It was 65536, then 131072, then 262144, and it is 393216
+# now: with the OS-helper slice the linked source is 262 002 tokens of the old
+# 262 144, so the pool uses the same 393216-token layout team/refs raised to.
+# A ceiling that is one feature away from refusing is not a ceiling.  The *node* pool has its
 # own limit and its own comment (`new_node` in parts/parser.vel, `MEM_NT` in
 # parts/vm_state.vel); the next time either is crossed, the honest move is to size
 # it from the file rather than to guess again.
 #
 # **The float table `tkf` is indexed by token number, not by "how many floats"**,
-# so it is `Array[float, 262144]` -- one slot per token -- and that number is the
+# so it is `Array[float, 393216]` -- one slot per token -- and that number is the
 # token ceiling above rather than a pool limit.  It was 65536, which made any float
 # literal past the 65536th token of a file panic the compiler that was lexing it;
 # measured on this very source, whose own `0.0` sat at token 85263
@@ -112,27 +112,27 @@ struct Ctx {
 # which is the kind of stale comment that makes a reader distrust the file it is in.  It is
 # the table's own numbers now, and 26 is one more: see the note above 24-26 below.
 
-def tk_kind(tk: Array[int, 1572864], i: int) -> int {
+def tk_kind(tk: Array[int, 2359296], i: int) -> int {
     return tk[i * 6]
 }
 
-def tk_off(tk: Array[int, 1572864], i: int) -> int {
+def tk_off(tk: Array[int, 2359296], i: int) -> int {
     return tk[i * 6 + 1]
 }
 
-def tk_len(tk: Array[int, 1572864], i: int) -> int {
+def tk_len(tk: Array[int, 2359296], i: int) -> int {
     return tk[i * 6 + 2]
 }
 
-def tk_ival(tk: Array[int, 1572864], i: int) -> int {
+def tk_ival(tk: Array[int, 2359296], i: int) -> int {
     return tk[i * 6 + 3]
 }
 
-def tk_line(tk: Array[int, 1572864], i: int) -> int {
+def tk_line(tk: Array[int, 2359296], i: int) -> int {
     return tk[i * 6 + 4]
 }
 
-def tk_flag(tk: Array[int, 1572864], i: int) -> int {
+def tk_flag(tk: Array[int, 2359296], i: int) -> int {
     return tk[i * 6 + 5]
 }
 
@@ -415,9 +415,9 @@ def report(mut cx: Ctx, msg: str) -> None {
     report_kind(cx, "syntax error", msg)
 }
 
-def push_tok(mut tk: Array[int, 1572864], mut cx: Ctx, kind: int, off: int,
+def push_tok(mut tk: Array[int, 2359296], mut cx: Ctx, kind: int, off: int,
              ln: int, ival: int, flag: int) -> None {
-    if cx.ntok >= 262144 {
+    if cx.ntok >= 393216 {
         report(cx, "too many tokens")
         return
     }
@@ -434,7 +434,7 @@ def push_tok(mut tk: Array[int, 1572864], mut cx: Ctx, kind: int, off: int,
 # ---------------------------------------------------------------------------
 # scanners
 
-def scan_number(src: str, mut tk: Array[int, 1572864], mut tkf: Array[float, 262144],
+def scan_number(src: str, mut tk: Array[int, 2359296], mut tkf: Array[float, 393216],
                 mut cx: Ctx) -> None {
     n: int = len(src)
     start: int = cx.pos
@@ -572,7 +572,7 @@ def scan_number(src: str, mut tk: Array[int, 1572864], mut tkf: Array[float, 262
     push_tok(tk, cx, 2, start, cx.pos - start, iv, 0)
 }
 
-def scan_name(src: str, mut tk: Array[int, 1572864], mut cx: Ctx) -> None {
+def scan_name(src: str, mut tk: Array[int, 2359296], mut cx: Ctx) -> None {
     n: int = len(src)
     start: int = cx.pos
     while cx.pos < n and is_alnum(bytes_at(src, cx.pos)) {
@@ -582,7 +582,7 @@ def scan_name(src: str, mut tk: Array[int, 1572864], mut cx: Ctx) -> None {
     push_tok(tk, cx, 1, start, ln, keyword_id(src, start, ln), 0)
 }
 
-def scan_string(src: str, mut tk: Array[int, 1572864], mut cx: Ctx) -> None {
+def scan_string(src: str, mut tk: Array[int, 2359296], mut cx: Ctx) -> None {
     n: int = len(src)
     quote: int = bytes_at(src, cx.pos)
     cx.pos += 1
@@ -634,8 +634,8 @@ def scan_string(src: str, mut tk: Array[int, 1572864], mut cx: Ctx) -> None {
 # Doubled braces are literal braces, Python-style: the lexer emits a one-byte
 # literal chunk for one brace of the pair and skips both.  The surrounding chunks
 # are assembled by the existing lowering, so no unescape or backend case is needed.
-def scan_interp_expr(src: str, mut tk: Array[int, 1572864],
-                     mut tkf: Array[float, 262144], mut cx: Ctx) -> None {
+def scan_interp_expr(src: str, mut tk: Array[int, 2359296],
+                     mut tkf: Array[float, 393216], mut cx: Ctx) -> None {
     n: int = len(src)
     mut depth: int = 0
     while cx.pos < n and cx.err == 0 {
@@ -673,8 +673,8 @@ def scan_interp_expr(src: str, mut tk: Array[int, 1572864],
     report(cx, "unterminated interpolated expression")
 }
 
-def scan_fstring(src: str, mut tk: Array[int, 1572864],
-                 mut tkf: Array[float, 262144], mut cx: Ctx) -> None {
+def scan_fstring(src: str, mut tk: Array[int, 2359296],
+                 mut tkf: Array[float, 393216], mut cx: Ctx) -> None {
     n: int = len(src)
     quote: int = bytes_at(src, cx.pos + 1)
     push_tok(tk, cx, 44, cx.pos, 0, 0, 0)
@@ -728,7 +728,7 @@ def scan_fstring(src: str, mut tk: Array[int, 1572864],
     push_tok(tk, cx, 47, cx.pos, 0, 0, 0)
 }
 
-def scan_op(src: str, mut tk: Array[int, 1572864], mut cx: Ctx) -> None {
+def scan_op(src: str, mut tk: Array[int, 2359296], mut cx: Ctx) -> None {
     n: int = len(src)
     c: int = bytes_at(src, cx.pos)
     mut c2: int = 0
@@ -829,7 +829,7 @@ def scan_op(src: str, mut tk: Array[int, 1572864], mut cx: Ctx) -> None {
 # ---------------------------------------------------------------------------
 # the lexer
 
-def lex(src: str, mut tk: Array[int, 1572864], mut tkf: Array[float, 262144],
+def lex(src: str, mut tk: Array[int, 2359296], mut tkf: Array[float, 393216],
         mut cx: Ctx) -> None {
     n: int = len(src)
     # A byte-order mark is a writing artefact, not part of the program: several
@@ -919,7 +919,7 @@ def lex(src: str, mut tk: Array[int, 1572864], mut tkf: Array[float, 262144],
 # ---------------------------------------------------------------------------
 # driver
 
-def dump_tokens(tk: Array[int, 1572864], mut cx: Ctx) -> None {
+def dump_tokens(tk: Array[int, 2359296], mut cx: Ctx) -> None {
     mut i: int = 0
     while i < cx.ntok {
         emit_int(tk_kind(tk, i))
@@ -951,8 +951,8 @@ def main() -> None {
         warn_nl()
         return
     }
-    mut tk: Array[int, 1572864]
-    mut tkf: Array[float, 262144]
+    mut tk: Array[int, 2359296]
+    mut tkf: Array[float, 393216]
     mut cx: Ctx = Ctx(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0)
     lex(src, tk, tkf, cx)
     if cx.err == 1 {
