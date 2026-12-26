@@ -186,6 +186,19 @@ async def main() -> None {
   （等待自有 group/首错传播后才结算）；`vela_task_ctl` 的 op 0..4 依次为
   cancel/group_new/group_adopt/group_cancel/group_wait。源文件诊断位置设置
   `vela_async_set_file` 不属于 Promise 执行器导出。
+- team/shasync（2026-12-26）把执行器前端 8 个 C 导出迁入 LLVM 生成码：
+  `vela_async_set_file`、`vela_promise_new`、`vela_async_start`、`vela_async_fail`、
+  `vela_then`、`vela_map`、`vela_flat_map`、`vela_recover` 不再由
+  `runtime/vela_llvm_runtime.c` 导出，改为每模块生成的 internal helper `vl$...`
+  （`ll_emit_async_helpers`）；队列头尾/活动 frame/深度/源文件名/当前 task 改为生成
+  模块的 6 个 external `vl$async_*` globals（`ll_async_globals`），C 半边 extern
+  引用。C 只保留等待/完成半边：`vela_promise_fulfill`、`vela_future_await`、
+  `vela_block_on`、`vela_task_ctl`。生成的 `vl$async_raise` 把错误写到
+  `frame->pending`（word 33）后 `longjmp` 进入 C `va_run_job` 的 `_setjmp`；无 frame
+  时打印同样的 unhandled async rejection panic 并 exit(2)。raw async 导出 12→4，
+  总 C 导出 17→9（`vela_llvm_*` 仍 5）；记录布局、handler FIFO 不内联、取消/
+  TaskGroup、Error kind/line/message 语义不变；详见 `RUNTIME_SELFHOST.zh-CN.md` 的
+  team/shasync 节。
 - task-18 同时合并 main `4a968b7` 的 selfhost/FFI 切片：7 个 raw memory 导出
   （alloc/release/load/store/copy）迁入 LLVM 生成的 `vl$mem_*`，raw 33→26、
   `vela_runtime.h` 1556→1269 行、`vela_llvm_runtime.c` 764→718 行；在其之上

@@ -829,3 +829,80 @@ compiler 源，所以逐步换种子（每步仍用旧 C 运行时仅在需要�
   `vela_*`（async/Promise）；`vela_runtime.h` 1037 行（main 已清 host/file 死静态；OS
   线程/锁/条件的 static 旧实现仍在，已无调用者）；`vela_llvm_shim.c/.h` 3787 行；seed
   仍是预编译二进制（非最小 seed）；PowerShell/LLVM/MSVC 工具链仍在；**不是完整自举**。
+
+## 异步/Promise 执行器前迁移入 LLVM 生成码（team/shasync，2026-12-26）
+
+### 迁移范围与语义
+- `runtime/vela_llvm_runtime.c` 删除 8 个 raw async/Promise 导出：
+  `vela_async_set_file`、`vela_promise_new`、`vela_async_start`、`vela_async_fail`、
+  `vela_then`、`vela_map`、`vela_flat_map`、`vela_recover`；没有 wrapper 改名、没有
+  兼容导出。LLVM 后端为每个模块生成 `vl$` internal helper
+  （`ll_emit_async_helpers`）：`vl$async_set_file`、`vl$promise_new`、`vl$async_start`、
+  `vl$async_fail`、`vl$then`、`vl$map`、`vl$flat_map`、`vl$recover`，以及它们共用的
+  `vl$async_oom` / `vl$async_enqueue_job` / `vl$async_enqueue_handler` /
+  `vl$async_error_new` / `vl$async_fatal` / `vl$async_raise` / `vl$async_expect_future` /
+  `vl$async_observe`。调用点仍是类型擦除的 `i64`/`ptr` 边界；记录布局逐字对齐原 C：
+  Promise 64、observer 80、task 64、job 56、error 32、frame 272 字节（`jmp_buf` 256 +
+  prev + pending）；`int` 字段按字节偏移 32 位读写（`task.state@40`、
+  `task.cancel_requested@44`、Promise/observer kind 在字 0）。语义逐条对齐原 C：
+  `then/map/flat_map/recover` 的 observer kind 0/1/2/3 与回调字段；handler 永远入 FIFO
+  队列、不在注册点内联；`flat_map` 的 Future adopt 与 `recover` 的 Error 回调仍由 C 的
+  observer runner 执行；`async_fail` 建 kind=0 消息 Error；`async_start` 的 task 树父子
+  链接、取消父任务下建立已拒绝 Promise、缓存 cancel Error、按 observer 逐个入队 handler
+  job、START job 仍入队（C drainer 对已拒绝 Promise 跳过 body）；`promise_new` 的
+  zeroed 记录与 expect 字段。
+- 执行器共享状态从 C 的 static 全局改为生成模块里 6 个 external linkage 的 globals：
+  `vl$async_job_head`、`vl$async_job_tail`、`vl$async_frame`、`vl$async_dept`、
+  `vl$async_file`、`vl$async_task`（`ll_async_globals`，以新增的 LLVM-C shim
+  `vshim_global_ext(_buf)` 定义；`vela_llvm_shim.h/.c` +10/+54 行，重生成
+  `compiler/src/llvm_shim.vel` 2 个声明，声明 98→100）。C 半边改为 extern 引用这些
+  符号。`va_run_job` 的 `_setjmp` frame 仍是唯一 unwind 目标：生成 `vl$async_raise`
+  把错误写进 `frame->pending`（word 33，字节偏移 264）后调用 UCRT
+  `longjmp(frame, 1)`；无 frame 时走生成 stderr sink 打印与旧 C 相同的
+  `"\nvela: panic: unhandled async rejection: "` + 消息 + `"\n  at <file>:<line>\n"`
+  并 `exit(2)`（未 set 过 file 时回退 `<async>`）。`vl$async_error_new` 对 len<0 归零、
+  对 >0 且源非空的字节 `memcpy` 并 NUL 结尾。
+- 保留在 C 的 4 个 raw async 导出：`vela_promise_fulfill`（任务结构化完成钩子：等自有
+  group/首错传播后结算）、`vela_future_await`、`vela_block_on`、`vela_task_ctl`
+  （op 0..4：cancel/group_new/group_adopt/group_cancel/group_wait），连同 observer
+  runner、取消级联和 TaskGroup 记账。生成的 handler/start job 与 C 的
+  `va_notify`/`va_observe` 共用同一对队列头尾，由 C 的 await/block_on 循环 drain。
+  单线程 FIFO、类型化 Promise/Future、cooperative cancel/TaskGroup、Error kind/line/
+  message、async_set_file、block_on、closure/result/payload 拷贝与记录生命周期
+  （arena-like，不回收）保持原状；本切片不声称 async 零 C 债务或内存安全证明。
+
+### 容量实测
+- 未升容量：当前共享布局 NODE_MAX=147456 / 393216 tokens；链接后的
+  `build/compiler.vel` 实测 **146,474 nodes / 273,028 tokens**（`build/vela.exe nodes`
+  + `count build/compiler.vel`），相对 NODE_MAX 剩 **982 nodes**、相对 token 池剩
+  **120,188 tokens**。本次新后端代码约用掉 3.7k nodes（上一合并树 142,711 nodes /
+  266,263 tokens），未越界，故未改 state.vel 布局或 `Array[int, 1474560]` 等字面量；
+  下一次真实源码增量前必须先按现有 two-bank 风格抬 NODE_MAX（或把第三 bank 放进
+  MEM_NT 上方 gap）——本轮没有做。
+
+### 引导、导出与测试证据
+- 引导记录：旧种子（team/shos 合并树，2,426,056 字节）生成的程序没有 `vl$async_*`
+  globals、main 还调用旧 `vela_async_set_file`，用最终 runtime 链接失败；用过渡 C
+  定义（6 个 globals + 旧 setter，仅引导用，不入库）让旧种子编出新编译器，fixpoint
+  如预期不等（bootstrap 47,558,123 vs stage2 47,558,517 字节）；把该 stage-2 打包成
+  中间种子、恢复最终仅 extern 的 runtime.c 后，`tools/build.ps1 -RegenerateSeed`：
+  `RESULT: ok`，**LLVM IR fixpoint 47,558,517 bytes identical**，seed 2,442,041 字节
+  （sha256 `1CE3FFA3650E4068D0228D649A7F24850497CEA5FBC4C09ADE7429A6ECAD5C84`），
+  inflate 后 `build/vela.exe` 7,427,584 字节（sha256
+  `103DEACA781E69A8B6BE9096A0ED2894B13D7DC9124B02373A3505C5E37A9E81`）。提交树无
+  过渡符号/临时 C 定义。
+- 导出面（`llvm-nm --defined-only --extern-only build\vela_llvm_runtime.obj`）：
+  `vela_llvm_*` 5（arena_alloc, runtime_init, rt_new, rt_int, rt_text）+ raw `vela_*`
+  4（promise_fulfill, task_ctl, future_await, block_on）= **9**（上一提交 17）。
+  `runtime/vela_llvm_runtime.c` 1450→**1347 行**；`vela_runtime.h` 1037 行未动；
+  `vela_llvm_shim.c/.h` 3787→3851 行。
+- IR 探针（`build/vela.exe emit-llvm tests\cases\core\async_await.vel > build\async_await.ll`）：
+  `vl$then`/`vl$map`/`vl$async_start`/`vl$async_oom`/`vl$async_raise` 等为
+  `define internal`；`@"vl$async_job_head"` 等 6 个 globals 存在且 external；
+  旧 8 个 `vela_*` async 符号 0 处；只剩 `vela_promise_fulfill`/`vela_future_await`/
+  `vela_block_on` 的声明与调用（该用例不用 `vela_task_ctl`）。
+- 测试：`tests/run.ps1 -UpdateDigests -Filter async`（vm lex/parse digest 锁随源码
+  刷新）async 12/12；随后 `tests/run.ps1` 完整套件 **460 passed / 0 failed
+  （460 checks，868 captures）**，含 `selfhost_fixpoint (generation 2 reproduces the
+  LLVM IR byte for byte)`；`tools/check-repository.ps1`：
+  `1017 tracked files, limit 5 MB ... RESULT: ok`（唯一 tracked 二进制仍是原生种子）。

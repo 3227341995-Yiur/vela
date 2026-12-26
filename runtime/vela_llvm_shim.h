@@ -363,6 +363,13 @@ int64_t vshim_string_global(int64_t module, vela_str name, vela_str bytes);
  * storage means and when it is read or written. */
 int64_t vshim_global_zero(int64_t module, vela_str name, int64_t element_type, int64_t count);
 
+/* The same mutable zero-initialised global with *external* linkage.  State that
+ * the generated code and a linked C object both read and write (the shared
+ * async executor's queue and frame pointers) is defined by the generated
+ * module, so its symbol has to be visible to the linker; this is that global.
+ * The name is therefore the symbol name, not only a debugging aid. */
+int64_t vshim_global_ext(int64_t module, vela_str name, int64_t element_type, int64_t count);
+
 /* ================================================= basic blocks, flow, body ===
  *
  * The builder sits at the end of a block that `vshim_pos_at_end` chose; every build
@@ -707,6 +714,9 @@ int64_t vshim_string_global_buf(int64_t module, int64_t index);
 
 /* `vshim_global_zero(module, buffer as the global's name, element_type, count)`. */
 int64_t vshim_global_zero_buf(int64_t module, int64_t element_type, int64_t count);
+
+/* `vshim_global_ext(module, buffer as the symbol name, element_type, count)`. */
+int64_t vshim_global_ext_buf(int64_t module, int64_t element_type, int64_t count);
 
 /* The same, for a constant the *emitter itself* needs (not an AST literal):
  * the bytes are the buffer and the name suffix is `.t<id>`.  The `.t` prefix
