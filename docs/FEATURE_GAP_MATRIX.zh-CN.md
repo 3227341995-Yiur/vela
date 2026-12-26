@@ -1,9 +1,15 @@
 # Vela 特性缺口矩阵（持续更新）
 
-状态基线：`team/async` task-18 集成分支（合并 main `4a968b7` 的 selfhost raw-memory +
-FFI unsafe 边界；实现提交 `262a310`/`b08474c`/`9c7e58c`，待 lead 合入 main），
-构建成功，LLVM IR fixpoint 45,379,506 bytes identical（seed 2,341,257 字节）；
-完整测试 444 passed / 0 failed（444 checks，839 captures，含 `selfhost_fixpoint`）。
+状态基线：当前 main 已合入 selfhost raw-memory 与 typed-pointer helpers 迁移、
+host/startup args/env/now 迁移、FFI unsafe 边界、async cancel/TaskGroup、examples
+现代化、typed raw pointers、pkg manifest/workspace/lock、BSS 默认 arena 性能、
+owned String/TextBuilder/growable List/Map/缓冲文件 IO 与 runtime 句柄表；构建成功，
+LLVM IR fixpoint **46,880,841 bytes identical**（seed 2,412,252 字节）；完整测试
+**460 passed / 0 failed**（460 checks，868 captures，含 `selfhost_fixpoint`）。
+最新实测 C 运行时仍有 **10 个 `vela_llvm_*` + 24 个 raw `vela_*` = 34 个导出**
+（`vela_llvm_runtime.c` 1514 行、`vela_runtime.h` 1294 行、`vela_llvm_shim.c/.h`
+3787 行）；`vela_rt_*` 8 个 helper 是 `static`，不算导出。原生 seed 仍为预编译
+二进制，PowerShell/LLVM/MSVC 工具链仍在；**仍不是完整自举，也不是完整内存模型**。
 本表按 Python 语言参考/PEP（async/await、数据模型、迭代/生成器、
 模式匹配、typing 与错误传播）、Rust Reference/async book（泛型、traits、
 所有权/借用、Future）、Go/C 标准等权威规范的语义要求审计当前代码；
@@ -45,13 +51,18 @@ FFI unsafe 边界；实现提交 `262a310`/`b08474c`/`9c7e58c`，待 lead 合入
   （`9416b3e`/`ff93491`）、task-17 原生 seed/selfhost 切片（`e8c1c54`/`be771ce` +
   `e6d4748` 重生成；`f758522`/`0f64f31` 把 7 个 raw memory 导出迁入 LLVM、
   raw 33→26；C seed 已删但运行时/工具链债仍在）。
-- **本集成分支（待 lead 合入 main）**：task-18 async 下一阶段（`262a310` 协作
-  取消/TaskGroup parity，`b08474c` C 导出 18→11/legacy helper 清理/docs，
-  `9c7e58c` 原生 seed + digests，随后合并 main `4a968b7` 并重建 seed/验证
-  fixpoint 45,379,506 identical；async 取消/TaskGroup、unsafe 边界与 selfhost
-  raw-memory 同最终 seed 通过全量）。
-- **进行中**：task-17 完整自举收口（仍剩 10 个 `vela_llvm_*` + 24 raw `vela_*`，
-  不是完整自举）。
+- **新增已完成并合入 main 的切片**：task-18 async 取消/TaskGroup（`0c8b412`/`a8005f8`）、
+  task-20 pkg manifest/workspace/lock CLI（`a717e83`/`ccd86b8`，68 个 pkg 检查）、
+  task-21 owned text/collections/文件 IO（`61187e7`/`5667c3a`）、task-22 BSS arena
+  性能（`8a8666a`/`bb4c471`；配对 21/41 轮 matmul 中位数约快 37–38%，sieve 持平，
+  报告 `PERFORMANCE_ARENA_BASELINE.md`）、task-23 typed raw pointers（`0c3465d`/
+  `5f21551`）、task-24 examples 现代化 + README（`71286fb`/`9f66d98`，14 个示例）、
+  task-17 host/startup/now 迁移（`1b2983f`；5 个 `vela_llvm_*` 导出迁为 LLVM
+  `vl$argc/vl$arg/vl$env/vl$now` + globals，导出 39→34）。
+- **进行中**：task-17 完整自举收口（仍剩 10 个 `vela_llvm_*` + 24 raw `vela_*` = 34：
+  arena_alloc/runtime_init、file/process IO 5、rt_new/rt_int/rt_text 3；OS 线程/锁/
+  条件变量 12；async/Promise 12；不是完整自举）；task-25 安全 `&T`/`&mut T` 借用
+  引用/生命周期（ref2-dev 在 team/refs 推进；raw pointers 不算完整内存模型）。
 - **待认领**：task-15 内建清理/错误诊断统一/语法补全 backlog。
 
 ## 从既有审计补记、尚未开始的 backlog（不冒充在开发）
