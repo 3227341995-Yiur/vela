@@ -1,14 +1,15 @@
 # Vela 特性缺口矩阵（持续更新）
 
-状态基线：当前 main `5667c3a` 已合入 selfhost raw-memory 与 typed-pointer helpers
-迁移、FFI unsafe 边界、async cancel/TaskGroup、examples 现代化、typed raw pointers、
-pkg manifest/workspace/lock、BSS 默认 arena 性能、owned String/TextBuilder/
-growable List/Map/缓冲文件 IO；构建成功，LLVM IR fixpoint **46,785,482 bytes identical**
-（seed 2,407,649 字节）；完整测试 **460 passed / 0 failed**（460 checks，868 captures，
-含 `selfhost_fixpoint`）。C 运行时最新实测仍有 **15 个 `vela_llvm_*` + 32 个 raw
-`vela_*` = 47 个导出**（`vela_llvm_runtime.c` 1533 行、`vela_runtime.h` 1269 行、
-`vela_llvm_shim.c/.h` 3787 行），原生 seed 仍为预编译二进制；**仍不是完整自举，
-也不是完整内存模型**。
+状态基线：当前 main 已合入 selfhost raw-memory 与 typed-pointer helpers 迁移、
+host/startup args/env/now 迁移、FFI unsafe 边界、async cancel/TaskGroup、examples
+现代化、typed raw pointers、pkg manifest/workspace/lock、BSS 默认 arena 性能、
+owned String/TextBuilder/growable List/Map/缓冲文件 IO 与 runtime 句柄表；构建成功，
+LLVM IR fixpoint **46,880,841 bytes identical**（seed 2,412,252 字节）；完整测试
+**460 passed / 0 failed**（460 checks，868 captures，含 `selfhost_fixpoint`）。
+最新实测 C 运行时仍有 **10 个 `vela_llvm_*` + 24 个 raw `vela_*` = 34 个导出**
+（`vela_llvm_runtime.c` 1514 行、`vela_runtime.h` 1294 行、`vela_llvm_shim.c/.h`
+3787 行）；`vela_rt_*` 8 个 helper 是 `static`，不算导出。原生 seed 仍为预编译
+二进制，PowerShell/LLVM/MSVC 工具链仍在；**仍不是完整自举，也不是完整内存模型**。
 本表按 Python 语言参考/PEP（async/await、数据模型、迭代/生成器、
 模式匹配、typing 与错误传播）、Rust Reference/async book（泛型、traits、
 所有权/借用、Future）、Go/C 标准等权威规范的语义要求审计当前代码；
@@ -22,7 +23,7 @@ growable List/Map/缓冲文件 IO；构建成功，LLVM IR fixpoint **46,785,482
 | 模块系统 | 文件=模块、默认私有、显式 pub、import/from、类型/函数/成员/枚举可见性 | 集成验证，`aa10683`；模块过滤与完整套件覆盖可见性正负例 | — | 模块级重新导出/签名文件；逻辑模块身份不再依赖内部 `$file` 链接名 |
 | 并发同步原语 | 真实 mutex/condvar/有界多生产多消费通道、正确唤醒/关闭 | 集成验证，`3001a3b` + `ccfe2d1`；原生线程/通道测试 | task-6 completed | 无静态 Send/Sync、句柄可复制、消息只有 64 位 word、无超时/取消/select/poisoning；Windows-only |
 | stdlib 字节/编码/文本/IO | 可增长缓冲、严格 UTF-8/BOM、公开/私有 API 收口；无上限 split/join、文本切片、泛型 Display、类型化 Reader/Writer；**task-21** move-only `token` + runtime 句柄表 → owned 可增长 `String`/`TextBuilder`、Codec 约束泛型 `List`/`Map`、缓冲 `FileReader`/`FileWriter` 与缺失/空区分文件 Result | 集成验证：`08c212c` + `7146379`（字节/编码）；`9416b3e`/`ff93491`（`text` 严格 UTF-8 标量层、`fmt` 泛型 Display+FormatSpec、`io` Reader/Writer/Result；`str.split/lines` 惰性、`join` 无固定槽）；task-21（stdlib-dev，已验证，详见 `OWNED_TEXT_COLLECTIONS_FILEIO.zh-CN.md`）：`owned_text`、`io_file`、`collections_grow`、`runtime_handle_growth` 编译+解释逐字节一致，3 个拒绝例 | task-7 + task-14 completed；task-21 stdlib-dev slice completed | 无自动 Drop（显式 `finish`/`release`/`close`，之后再用由 runtime 拒绝）；`Map` 线性扫描无哈希/remove，非 Copy 元素不支持；无 f-string `Display`、内存 Writer、文件元数据、异步 IO、grapheme/规范化；`Buffer` 仍仅编译路径；解释器长循环后状态问题（见文档）；generic struct method 返回类型在赋值上下文有 checker 缺口 |
-| runtime 自托管 | 语言语义/runtime 从 C 迁到 Vela/LLVM 生成码，C 只剩 OS ABI | 部分：`b1bd3e6`/`6697b62`/`037aa10` 删除 intern；`cfbc4ed` 删整/布尔输出；`d24e6aa`/`4b02f09` 再删 stdout/stderr/float 输出 6 个导出，`vela_llvm_*` 18→12；task-17 切片（2026-12-26）删除 1,932,946 字节/29,851 行生成 C 编译器 `compiler/bootstrap/vela.c` 与 old-emitter→C 引导依赖，改为 LLVM 构建的原生编译器种子 `vela-seed.exe.gz` 解压引导；selfhost `f758522` 把 7 个 raw memory 导出（alloc/release/load_i64/store_i64/load_u8/store_u8/copy）改为 LLVM 后端每模块生成的 `vl$mem_*` internal helper（只调 UCRT malloc/free/memmove），raw `vela_*` 33→26，`runtime/vela_runtime.h` 删死 legacy static helper 净 -287 行（1556→1269），`runtime/vela_llvm_runtime.c` 764→718 行；FFI `e009a2f`/`531502e` 合入 main 并重生成 seed；task-18 把 Promise 执行器 C 导出 13→11（cancel/TaskGroup 5 导出合并为 `vela_task_ctl(op,a,b,c)`，Error 访问器 kind/line/message 移入 LLVM 读固定四字布局），raw 26→24；team/selfhost `e32fb52`/`4fcf168` 把 typed raw-pointer 的 9 个 `vela_ptr_*` C 导出迁为 LLVM 生成 `vl$ptr_alloc_*`/`vl$ptr_null`/`vl$ptr_sum_i64` internal helper（只调 UCRT malloc）；随后 task-21 token/句柄表新增 `vela_llvm_rt_new/rt_int/rt_text` 与 `vela_rt_alloc_slot/buf_reserve/copy_str/find/map_errno/pack/retire/set_errno` 等 C 导出；合入 main `5667c3a` 后实测 `vela_llvm_runtime.c` 1533 行，fixpoint 46,785,482（seed 2,407,649） | task-17 in_progress（不等于完成） | 仍剩 **15 个 `vela_llvm_*` + 32 个 raw `vela_*` = 47 个 C 导出**（host/startup + file/process IO；thread/lock/condvar/cpu_count；async/Promise；token/句柄表与 rt_*）；`vela_runtime.h` static 语义 helper（1269 行）与 `vela_llvm_shim.c/.h`（3787 行）仍在；seed 仍是 2.4MB 预编译二进制（非最小/可复现 seed）；PowerShell/LLVM/MSVC 工具链仍在；**不是完整自举** |
+| runtime 自托管 | 语言语义/runtime 从 C 迁到 Vela/LLVM 生成码，C 只剩 OS ABI | 部分：`b1bd3e6`/`6697b62`/`037aa10` 删除 intern；`cfbc4ed` 删整/布尔输出；`d24e6aa`/`4b02f09` 再删 stdout/stderr/float 输出 6 个导出，`vela_llvm_*` 18→12；task-17 切片（2026-12-26）删除 1,932,946 字节/29,851 行生成 C 编译器 `compiler/bootstrap/vela.c` 与 old-emitter→C 引导依赖，改为 LLVM 构建的原生编译器种子 `vela-seed.exe.gz` 解压引导；selfhost `f758522` 把 7 个 raw memory 导出（alloc/release/load_i64/store_i64/load_u8/store_u8/copy）改为 LLVM 后端每模块生成的 `vl$mem_*` internal helper（只调 UCRT malloc/free/memmove），raw `vela_*` 33→26，`runtime/vela_runtime.h` 删死 legacy static helper 净 -287 行（1556→1269），`runtime/vela_llvm_runtime.c` 764→718 行；FFI `e009a2f`/`531502e` 合入 main `4a968b7` 并重生成 seed 2,249,855 字节；task-18 在该 base 上把 Promise 执行器 C 导出 13→11（cancel/TaskGroup 5 导出合并为 `vela_task_ctl(op,a,b,c)`，Error 访问器 kind/line/message 移入 LLVM 读固定四字布局），raw 26→24，`vela_llvm_runtime.c` 1057 行；合并 FFI 后重建原生 seed 2,341,257 字节，build fixpoint 45,379,506 identical；team/selfhost 增量（合并 ccd86b8）把 typed raw-pointer 的 9 个 `vela_ptr_*` C 导出迁为 LLVM 生成 `vl$ptr_alloc_*`/`vl$ptr_null`/`vl$ptr_sum_i64` internal helper（只调 UCRT malloc），实测 raw 33→24，`vela_llvm_runtime.c` 1101→1063 行，seed 2,390,761 字节，fixpoint 46,397,213 identical；team/selfhost 再增量（合并 5667c3a / task-21 rt 表与 BSS arena）：host/startup 5 个 `vela_llvm_*` 导出（set_args/argc/arg/env/now）迁为 LLVM 生成的 `vl$argc`/`vl$arg`/`vl$env`/`vl$now` + 入口直接写 `vela.host.argc`/`argv` globals（外部仅 UCRT getenv/strlen 与 kernel32 GetSystemTimePreciseAsFileTime），实测 `vela_llvm_*` 15→10，raw 仍 24，导出 39→34，`vela_llvm_runtime.c` 1533→1514 行，seed 2,412,252 字节，fixpoint 46,880,841 identical | task-17 in_progress（不等于完成） | 仍剩 10 个 `vela_llvm_*`（arena_alloc/runtime_init/read_text/write_text/run_command/file_remove/file_rename/rt_new/rt_int/rt_text）+ 24 个 raw `vela_*` 导出（thread/lock/condvar/cpu_count 12 + async/Promise 12）；`vela_runtime.h` static 语义 helper（1294 行）与 `vela_llvm_shim.c/.h`（3787 行）仍在；种子仍是预编译二进制（非最小 seed）；PowerShell/LLVM/MSVC 工具链仍在；**不是完整自举** |
 | Lambda/闭包/函数式 | 一等函数、lambda、词法捕获、闭包作为参数/返回值/局部值 | 集成验证，`a157fa8`/`2e421a2`；lambda 正例与捕获正负例 | task-1 completed | 不可变按值捕获，无可变引用捕获、递归 lambda、async lambda；闭包环境无 GC |
 | Python 语法糖 | 链式比较（中间操作数一次求值）、条件表达式、for-in、更多复合语法 | 集成验证：`5a15abb`/`7bf1d0f` 提供链式比较（52/53/54）与条件表达式；for-in 由迭代器协议负责 | task-2 completed | 数组值条件表达式尚被检查器拒绝；默认/关键字/可变参数、解包、更多推导式未分配 |
 | 泛型/约束/traits | 真类型参数、约束/trait、静态实例化、泛型函数/类型/容器 | 集成验证，`98d7e52`/`6c25fd6`；泛型过滤 26/26，完整 419/419；节点 57 tparam/58 bound/59 targ/60 trait/61 impl（56 留给 for-in）；task-21 `Codec` 约束的泛型 `List[T]`/`Map[K,V]` 增长容器 | task-10 completed | 仅显式类型实参；无泛型 enum/method、trait objects/dyn、默认方法、supertrait、关联类型、泛型 impl/特化、const generics；单态化代码膨胀；泛型 struct 方法的返回类型在赋值上下文的 checker 检查有缺口（见 STD_AUDIT/task-21 文档）；`std.collections` 仍有 Box/Pair 值容器 |
@@ -50,21 +51,18 @@ growable List/Map/缓冲文件 IO；构建成功，LLVM IR fixpoint **46,785,482
   （`9416b3e`/`ff93491`）、task-17 原生 seed/selfhost 切片（`e8c1c54`/`be771ce` +
   `e6d4748` 重生成；`f758522`/`0f64f31` 把 7 个 raw memory 导出迁入 LLVM、
   raw 33→26；C seed 已删但运行时/工具链债仍在）。
-- **本集成分支（待 lead 合入 main）**：task-18 async 下一阶段（`262a310` 协作
-  取消/TaskGroup parity，`b08474c` C 导出 18→11/legacy helper 清理/docs，
-  `9c7e58c` 原生 seed + digests，随后合并 main `4a968b7` 并重建 seed/验证
-  fixpoint 45,379,506 identical；async 取消/TaskGroup、unsafe 边界与 selfhost
-  raw-memory 同最终 seed 通过全量）。
-- **进行中**：task-17 完整自举收口（最新 main 实测 15 个 `vela_llvm_*` + 32 raw
-  `vela_*` = 47，下一刀迁 host/startup、file/process IO、OS 线程/锁/条件变量或
-  rt_* 句柄 helper，不是完整自举）；task-25 安全借用引用 `&T`/`&mut T` + 生命周期/
-  独占别名（ref-dev 基于 main `5667c3a` 启动，typed raw pointers 仅算前置切片）。
-- **已完成新增切片**：task-20 package/manifest/workspace/lock CLI（`a717e83`/`ccd86b8`、
-  68 个 pkg 检查）、task-21 owned String/TextBuilder/growable List/Map/File IO
-  （`61187e7`/`5667c3a`）、task-22 BSS arena 性能（`8a8666a`/`bb4c471`；21/41 轮
-  配对 matmul 中位数约快 37–38%，sieve 持平，报告 `PERFORMANCE_ARENA_BASELINE.md`）、
-  task-23 typed raw pointers（`0c3465d`/`5f21551`；安全引用仍未做，转 task-25）、
-  task-24 examples 现代化与 README（`71286fb`/`9f66d98`，14 个示例）。
+- **新增已完成并合入 main 的切片**：task-18 async 取消/TaskGroup（`0c8b412`/`a8005f8`）、
+  task-20 pkg manifest/workspace/lock CLI（`a717e83`/`ccd86b8`，68 个 pkg 检查）、
+  task-21 owned text/collections/文件 IO（`61187e7`/`5667c3a`）、task-22 BSS arena
+  性能（`8a8666a`/`bb4c471`；配对 21/41 轮 matmul 中位数约快 37–38%，sieve 持平，
+  报告 `PERFORMANCE_ARENA_BASELINE.md`）、task-23 typed raw pointers（`0c3465d`/
+  `5f21551`）、task-24 examples 现代化 + README（`71286fb`/`9f66d98`，14 个示例）、
+  task-17 host/startup/now 迁移（`1b2983f`；5 个 `vela_llvm_*` 导出迁为 LLVM
+  `vl$argc/vl$arg/vl$env/vl$now` + globals，导出 39→34）。
+- **进行中**：task-17 完整自举收口（仍剩 10 个 `vela_llvm_*` + 24 raw `vela_*` = 34：
+  arena_alloc/runtime_init、file/process IO 5、rt_new/rt_int/rt_text 3；OS 线程/锁/
+  条件变量 12；async/Promise 12；不是完整自举）；task-25 安全 `&T`/`&mut T` 借用
+  引用/生命周期（ref2-dev 在 team/refs 推进；raw pointers 不算完整内存模型）。
 - **待认领**：task-15 内建清理/错误诊断统一/语法补全 backlog。
 
 ## 从既有审计补记、尚未开始的 backlog（不冒充在开发）
@@ -93,12 +91,12 @@ growable List/Map/缓冲文件 IO；构建成功，LLVM IR fixpoint **46,785,482
   `vela_ptr_alloc_*`/`vela_ptr_null_*`/`vela_ptr_sum_i64` C 导出改为 LLVM 生成 internal helper
   （`vl$ptr_alloc_*`/`vl$ptr_null`/`vl$ptr_sum_i64`，仅 UCRT malloc 外部），实测 raw 33→24，
   `vela_llvm_runtime.c` 1101→1063 行，最终 seed 2,390,761 字节，fixpoint 46,397,213 identical。
-  其后合入 task-20/21/22 到 main `5667c3a`：BSS 默认 arena 进入 `vela_runtime.h`；
-  task-21 token/运行时句柄表新增 `vela_llvm_rt_new/rt_int/rt_text` 与 8 个 `vela_rt_*` 等
-  C 导出；最新实测 **15 个 `vela_llvm_*` + 32 个 raw `vela_*` = 47 个导出**，
-  `vela_llvm_runtime.c` 1533 行，seed 2,407,649 字节，fixpoint 46,785,482（460/460）。
-  task-17 下一刀（host/startup、file/process IO、OS 同步适配器或 rt_* helper 继续迁出 C）
-  与 task-25（安全 `&T`/`&mut T` 引用/生命周期）正在推进。
+  team/selfhost 再接增量（合并 5667c3a / task-21 rt 表与 BSS arena `vela_bss_arena[256MB]`）：
+  host/startup 5 个 `vela_llvm_*` 导出（set_args/argc/arg/env/now）迁为 LLVM 生成
+  `vl$argc`/`vl$arg`/`vl$env`/`vl$now` + 入口写 `vela.host.argc`/`argv` globals（外部仅
+  UCRT getenv/strlen、kernel32 GetSystemTimePreciseAsFileTime），实测 `vela_llvm_*` 15→10、
+  raw 24 不变、总导出 39→34，`vela_llvm_runtime.c` 1533→1514 行，最终 seed 2,412,252 字节，
+  fixpoint 46,880,841 identical。
 
 当前 agent slot 已不再被早期 8 个任务占满；按依赖与明确验收顺序继续认领，
 不因用户举例才补。
