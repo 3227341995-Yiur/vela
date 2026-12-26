@@ -77,10 +77,8 @@
  * faults without it.  A native `main` that skips it dies immediately and
  * unhelpfully. */
 
-void vela_llvm_set_args(int argc, char **argv)
-{
-    vela_set_args(argc, argv);
-}
+/* `vela_llvm_set_args` is no longer exported: the generated entry point stores
+ * main's argc/argv into generated globals and vl$argc/vl$arg read them. */
 
 void vela_llvm_runtime_init(void)
 {
@@ -110,18 +108,11 @@ void vela_llvm_runtime_init(void)
  * and one exit status (SAFETY.md §3, `hole_narrowing_binding_i32`). */
 /* --------------------------------------------------------------- the host surface
  *
- * The remaining host wrappers are OS-facing primitives: clock, environment and
- * the argument-vector accessors below.  Output semantics (stdout/stderr routing,
- * flush order, NaN spelling and float formatting) have moved to generated code
- * in `compiler/src/llvm_backend.vel` and call the UCRT stream ABI directly.
- *
- * A `vela_str` parameter is written *by value* here and passed by the IR as a pointer,
- * which is not a mismatch: a 16-byte struct crosses the Microsoft ABI by reference, so
- * this file's `vela_str s` and the IR's `ptr %s` are the same argument (see
- * `vela_llvm_concat` above, where the header's comment says so at length). */
-double vela_llvm_now(void) { return vela_now(); }
-
-vela_str vela_llvm_env(vela_str name) { return vela_env(name); }
+ * `now`, `env`, `arg`, `argc` and `set_args` are no longer exported here: the
+ * LLVM back end generates vl$now/vl$env/vl$arg/vl$argc and the argc/argv globals,
+ * calling only the UCRT's timespec_get/getenv/strlen.  The entry point stores
+ * main's argc/argv itself.  What remains in this file is the memory arena,
+ * persistent strings, file/process wrappers, threads/sync and the async executor. */
 
 /* ------------------------------------------------------------------ output
  *
@@ -145,16 +136,6 @@ vela_str vela_llvm_env(vela_str name) { return vela_env(name); }
 /* `to_str` on an int: the header's spelling under a name IR can call.  Bool
  * text is emitted as control flow and literal globals by the Vela-written
  * back end, so there is no `vela_llvm_bool_text` export here any more. */
-vela_str vela_llvm_arg(int64_t i, const char *file, int line)
-{
-    return vela_arg(i, file, line);
-}
-
-int64_t vela_llvm_argc(void)
-{
-    return vela_argc();
-}
-
 /* -------------------------------------------------------------------- panic */
 
 /* ------------------------------------------------------------------ arrays

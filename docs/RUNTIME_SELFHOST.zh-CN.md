@@ -516,3 +516,85 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   折成空指针字面量，`vl$ptr_sum_i64` 循环内联），外部只剩 UCRT `malloc`（`declare`）。
 - `tools/check-repository.ps1`：`989 tracked files, limit 5 MB ... RESULT: ok`
   （唯一 tracked 二进制仍是原生种子）。
+
+## host/startup（args/env/now）去 C 导出（task-17 再下一增量，2026-12-26）
+
+### 迁移范围
+- 合并 main `5667c3a`（task-21 runtime handle table/token exports、BSS arena、std 库
+  String/TextBuilder/List/Map、typed file IO）得到 `7f681a7`（无冲突）；baseline 重建
+  实测 `vela_llvm_*` 15 + raw `vela_*` 24 = 39 个导出（`vela_llvm_runtime.c` 1533 行、
+  54,851 字节；8 个新的 `vela_rt_*` 表 helper 是 `static`，不在导出面），baseline
+  IR fixpoint 46,785,483 字节一致。
+- 本轮迁走 5 个 host/startup C 导出：`vela_llvm_set_args`、`vela_llvm_argc`、
+  `vela_llvm_arg`、`vela_llvm_env`、`vela_llvm_now`（无 wrapper 改名）。LLVM 后端改为：
+  - `ll_host_globals` 在模块里生成两个零初始化 global：`vela.host.argc`（i64）与
+    `vela.host.argv`（ptr）。`ll_entry` 不再调用 set_args，而是把 main 的 argc 零扩展成
+    i64 存入 `vela.host.argc`、argv 指针存入 `vela.host.argv`，然后照旧调
+    `vela_llvm_runtime_init`（C；BSS arena 初始化保留）。
+  - `vl$argc`（`ll_argc_body`）：读 `vela.host.argc`。
+  - `vl$arg`（`ll_arg_body`，签名不变：sret str, i64 index, ptr file, i32 line）：界检查
+    i<0 或 i>=argc → 走与数组界检查相同文案的 panic（`index <i> out of range for array
+    of length <n> (the compiler could not prove this index in range)`，路径/行号取自调用点
+    pfile/line，经 `ll_panic_at` 用 strlen+int_text 打印后 exit 2）；否则 `argv[i]` 做
+    strlen，得到指向参数字符串的 `str` 切片。
+  - `vl$env`（`ll_env_body`，sret str, ptr name slot）：name.len<=0 或 >=256 → 空串
+    `{null,0}`；否则用 `ll_cstr_copy` 取 NUL 结尾名，调 UCRT `getenv`；null → 空串；
+    非 null → `str{ptr, strlen}`。
+  - `vl$now`（`ll_now_body`）：kernel32 `GetSystemTimePreciseAsFileTime` 写入 8 字节 slot →
+    FILETIME 100ns ticks since 1601；减 `116444736000000000` 得 1970 起 ticks，`sitofp`→
+    double × 1e-7 秒。与旧 `timespec_get` 实现同为 1970 epoch 的 double 秒。
+  - 声明改为 `vl$env`/`vl$argc`/`vl$arg`/`vl$now`（helper 用 `vshim_fn_set_internal` 标
+    internal），新增 UCRT `getenv`/`strlen` 与 kernel32 `GetSystemTimePreciseAsFileTime`
+    的 `ll_declare`；LG 追加 5 字段（f_getenv、f_strlen、f_timespec_get（现声明
+    GetSystemTimePreciseAsFileTime）、g_argc、g_argv），`ll_zero` 103→108 项。调用点
+    （B_ARGC/B_ARG/B_ENV/B_NOW 及 sret 形状）完全不变。
+- `runtime/vela_llvm_runtime.c` 删除 5 个导出及旧注释：1533→1514 行，54,851→54,397 字节。
+  `runtime/vela_runtime.h` 本轮未改（1294 行 / 53,041 字节；其中 vela_now/set_args/argc/arg/env
+  静态旧 helper 已无调用者，留待后续清理）；`vela_llvm_shim.c/.h` 3046+741=3787 行不变。
+
+### 导出计数（`llvm-nm --defined-only --extern-only build\vela_llvm_runtime.obj`）
+- 之前（合并 5667c3a 后实测）：`vela_llvm_*` 15，raw `vela_*` 24，合计 39。（lead 给的
+  47 = 39 + 8 个 `static vela_rt_*` 表 helper，它们不是导出；本树实测以 nm 为准。）
+- 之后：`vela_llvm_*` **10**（arena_alloc, runtime_init, read_text, write_text,
+  run_command, file_remove, file_rename, rt_new, rt_int, rt_text），raw `vela_*` **24**
+  （thread/lock/condvar/cpu_count 12 + async/Promise 12），合计 34。删 5：set_args, argc,
+  arg, env, now。`vela_llvm_rt_new/int/text` 与 BSS arena、rt 表未动（`runtime_handle_growth` 通过）。
+- 仍剩的外部 ABI：UCRT malloc/free/memmove/getenv/strlen、kernel32
+  GetSystemTimePreciseAsFileTime（时间仅此一处；rt/线程/文件/async 仍用各自 OS API）。
+
+### 构建/测试证据
+- **引导耦合（本轮首次遇到）**：旧 seed（main 5667c3a 的种子）编译任何程序都会调用被删的
+  `vela_llvm_set_args`/`arg`/`argc`/`env`/`now` C 导出，所以旧 seed 不能直接链接新 runtime。
+  未在正式 runtime 中保留兼容导出；引导过程：
+  1. 暂把 runtime C 还原为 HEAD（旧导出仍在），旧 seed + 旧 runtime 构建：编译通过，产生新
+     stage2-a（7,326,208 字节，sha256 `95A19989C06FEA9A35EB0D639603B809836BD70DDE4872743CAA96E635CFF8E8`）；
+     IR fixpoint 预期不一致（bootstrap 46,874,231 vs stage2 46,882,849：旧种子发 `vela_llvm_*`
+     调用、新编译器发生成 helper），脚本按设计报 fixpoint failed 但留下 stage2-a。
+  2. 恢复新 runtime C（无 5 导出），gzip stage2-a 为 interim seed。stage2-a 的生成 `vl$now`
+     发 `timespec_get` 调用，但 MSVC UCRT 的 timespec_get 是 `static __inline`（time.h），不是
+     可链接符号 → 链接 stage2-b 报 `undefined symbol: timespec_get`。故把 `ll_now_body` 改为
+     kernel32 `GetSystemTimePreciseAsFileTime`（同上），并**临时**在 runtime C 加
+     `timespec_get` 兼容符号（`#define timespec_get vela_bootstrap_timespec_get_inline` 让
+     UCRT inline 改名，再 `#undef` 定义真实符号）让 stage2-a 能链接；用 stage2-a 编译新源
+     得到 stage2-b（7,326,208 字节，sha256
+     `70A8480E3D3B557C7B3D50915541890A2D41DD03F4314A406FFB4F24B50A91F6`；fixpoint 仍预期不一致：
+     46,880,937 vs 46,880,841）。
+  3. 从 runtime C 删掉临时 timespec_get shim（恢复干净新 runtime C），gzip stage2-b 为
+     interim seed，跑 `tools/build.ps1 -RegenerateSeed`：`RESULT: ok`，LLVM IR fixpoint
+     **46,880,841 字节 identical**，日志 `regenerated native bootstrap seed (2412252 bytes)`；
+     最终种子 `compiler/bootstrap/vela-seed.exe.gz` 2,412,252 字节，sha256
+     `D8DC714F62213A6B2E41AE319E57C02F32651FB5427F75B6922E14380105380E`。提交内容不含任何
+     临时代码/临时符号（runtime C 无 timespec_get/TEMP 字样）。
+- 定向：`tests/run.ps1 -Filter time_`（time_library、time_utc、runtime_handle_growth）通过；
+  `-Filter host_`（host_roundtrip、host_builtins、selfhost_fixpoint）通过（compiled + interpreted）。
+- `tests/run.ps1 -UpdateDigests -Quiet`：摘要锁只更新 `lex vm` / `parse vm` 两行
+  （lex 789816810→706955414，parse 574081676→705999254）；随后完整套件 **460 passed /
+  0 failed（460 checks，868 captures）**，含
+  `selfhost_fixpoint (generation 2 reproduces the LLVM IR byte for byte)`。
+  `tests/run_tests.vel` 自身用 `arg(1)` 取模式，整套运行即验证 `vl$arg` 的正常路径。
+- IR 探针（`build/vela.exe emit-llvm`）：`host_surface_roundtrip.vel` 中旧 5 个
+  `vela_llvm_{set_args,argc,arg,env,now}` 出现 0 次；`vl$env` 以 O2 内联块出现，`getenv`/`strlen`
+  只剩 `declare`；`time_utc.vel` 的 `vl$now` 内联为 `GetSystemTimePreciseAsFileTime` 调用；
+  `host_builtins.vel` 的 `vl$argc` 内联为读 `vela.host.argc`（`vela.host.argv` 由入口写入）。
+- `tools/check-repository.ps1`：`1017 tracked files, limit 5 MB ... RESULT: ok`
+  （唯一 tracked 二进制仍是原生种子）。

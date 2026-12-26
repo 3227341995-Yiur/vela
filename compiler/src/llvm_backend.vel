@@ -288,6 +288,16 @@ struct LG {
     f_ptr_alloc_float: int
     f_ptr_null: int
     f_ptr_sum_i64: int
+    # Host/startup family helpers (appended; `ll_zero` counts them).  The five C
+    # runtime exports vela_llvm_set_args/argc/arg/env/now are replaced by the
+    # generated helpers vl$argc/vl$arg/vl$env/vl$now plus the argc/argv globals
+    # `g_argc`/`g_argv` that the generated entry point fills from main's arguments;
+    # only the UCRT getenv/strlen/timespec_get calls remain external.
+    f_getenv: int
+    f_strlen: int
+    f_timespec_get: int
+    g_argc: int
+    g_argv: int
 }
 
 def ll_zero() -> LG {
@@ -295,7 +305,7 @@ def ll_zero() -> LG {
               0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
               0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
               0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)}
+              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)}
 
 # The frame-slot table this back end can address.  A slot is the resolver's own
 # frame slot (`NT_SLOT`, resolve.vel:502); `CELL_STACK_MAX` says a function may
@@ -1851,8 +1861,9 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
         mut ps: Array[int, 16]
         ps[0] = lg.t_i32
         ps[1] = lg.t_ptr
-        lg.f_setargs = ll_declare(lg, "vela_llvm_set_args", lg.t_void, ps, 2,
-                                  "declaring vela_llvm_set_args")
+        # `vela_llvm_set_args` is gone: the generated entry point stores main's
+        # argc/argv into the generated globals (`ll_host_globals`) and vl$argc/vl$arg
+        # read them.  The f_setargs slot is retired and stays zero.
         lg.f_init = ll_declare(lg, "vela_llvm_runtime_init", lg.t_void, ps, 0,
                                "declaring vela_llvm_runtime_init")
         # Output reaches UCRT's stream ABI directly.  The emitter generates one
@@ -2056,22 +2067,39 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
                 vshim_fn_sret_param(lg.f_inttext, 0, lg.t_str))
         ps[0] = lg.t_ptr
         ps[1] = lg.t_ptr
+        # Host/startup family: getenv/strlen/timespec_get are the UCRT calls.  The
+        # five C exports vela_llvm_set_args/argc/arg/env/now are replaced by the
+        # generated helpers vl$argc/vl$arg/vl$env/vl$now plus the generated
+        # argc/argv globals (`ll_host_globals`).  The calling shapes are unchanged.
         ps[0] = lg.t_ptr
-        lg.f_env = ll_declare(lg, "vela_llvm_env", lg.t_void, ps, 2,
-                              "declaring vela_llvm_env")
-        ll_ckst(lg, "the sret on vela_llvm_env",
+        lg.f_getenv = ll_declare(lg, "getenv", lg.t_ptr, ps, 1,
+                                 "declaring getenv")
+        ps[0] = lg.t_ptr
+        lg.f_strlen = ll_declare(lg, "strlen", lg.t_i64, ps, 1,
+                                 "declaring strlen")
+        # `GetSystemTimePreciseAsFileTime` (kernel32, already linked): Win32
+        # FILETIME is 100-ns ticks since 1601; vl$now converts to Unix seconds.
+        # timespec_get is not in LIBCMT, and the bootstrap link pulls no ucrt.lib.
+        ps[0] = lg.t_ptr
+        lg.f_timespec_get = ll_declare(lg, "GetSystemTimePreciseAsFileTime", lg.t_void, ps, 1,
+                                       "declaring GetSystemTimePreciseAsFileTime")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        lg.f_env = ll_declare(lg, "vl$env", lg.t_void, ps, 2,
+                              "declaring the generated environment helper")
+        ll_ckst(lg, "the sret on vl$env",
                 vshim_fn_sret_param(lg.f_env, 0, lg.t_str))
-        lg.f_now = ll_declare(lg, "vela_llvm_now", lg.t_f64, ps, 0,
-                              "declaring vela_llvm_now")
-        lg.f_argc = ll_declare(lg, "vela_llvm_argc", lg.t_i64, ps, 0,
-                               "declaring vela_llvm_argc")
+        lg.f_now = ll_declare(lg, "vl$now", lg.t_f64, ps, 0,
+                              "declaring the generated wall-clock helper")
+        lg.f_argc = ll_declare(lg, "vl$argc", lg.t_i64, ps, 0,
+                               "declaring the generated argc helper")
         ps[0] = lg.t_ptr
         ps[1] = lg.t_i64
         ps[2] = lg.t_ptr
         ps[3] = lg.t_i32
-        lg.f_arg = ll_declare(lg, "vela_llvm_arg", lg.t_void, ps, 4,
-                              "declaring vela_llvm_arg")
-        ll_ckst(lg, "the sret on vela_llvm_arg",
+        lg.f_arg = ll_declare(lg, "vl$arg", lg.t_void, ps, 4,
+                              "declaring the generated argument helper")
+        ll_ckst(lg, "the sret on vl$arg",
                 vshim_fn_sret_param(lg.f_arg, 0, lg.t_str))
         ps[0] = lg.t_i32
         lg.f_exit = ll_declare(lg, "exit", lg.t_void, ps, 1,
@@ -4387,6 +4415,290 @@ def ll_emit_ptr_helpers(mut lg: LG) -> None {
     ll_ptr_alloc_body(lg, lg.f_ptr_alloc_float, 8)
     ll_ptr_null_body(lg, lg.f_ptr_null)
     ll_ptr_sum_body(lg, lg.f_ptr_sum_i64)
+}
+
+# ------------------------------------------- generated host/startup helpers
+#
+# `vela_llvm_set_args`, `vela_llvm_argc`, `vela_llvm_arg`, `vela_llvm_env` and
+# `vela_llvm_now` are no longer C runtime exports.  The generated entry point
+# stores main's argc/argv into the two generated globals made by
+# `ll_host_globals`; vl$argc/vl$arg/vl$env/vl$now are internal helpers generated
+# here, with the same calling shapes the builtins already use.  The only external
+# calls are UCRT getenv/strlen/timespec_get (and the existing arena allocator).
+def ll_host_globals(mut lg: LG) -> None {
+    unsafe {
+        if not ll_buf("vela.host.argc") {
+            ll_fail(lg, "naming the generated argc slot")
+        }
+        lg.g_argc = ll_ck(lg, "the generated argc slot",
+                          vshim_global_zero_buf(lg.m, lg.t_i64, 1))
+        if not ll_buf("vela.host.argv") {
+            ll_fail(lg, "naming the generated argv slot")
+        }
+        lg.g_argv = ll_ck(lg, "the generated argv slot",
+                          vshim_global_zero_buf(lg.m, lg.t_ptr, 1))
+    }
+}
+
+# A panic at a runtime-known source path and line: the same bytes ll_panic_emit
+# prints, with the path length from strlen and the line from an i32.
+def ll_panic_at(mut lg: LG, msg: int, pfile: int, line: int) -> None {
+    unsafe {
+        loc: int = ll_str_temp(lg, "the runtime panic location path")
+        llen: int = ll_ck(lg, "the runtime panic location length",
+                          ll_call1(lg, lg.f_strlen, pfile))
+        ll_set_str_slice(lg, loc, pfile, llen)
+        prefix: int = ll_const_slot(lg, "\nvela: panic: ", 20, "the panic prefix")
+        at: int = ll_const_slot(lg, "\n  at ", 21, "the panic location prefix")
+        colon: int = ll_const_slot(lg, ":", 22, "the panic location colon")
+        ll_call1(lg, lg.f_warn_text, prefix)
+        ll_call1(lg, lg.f_warn_text, msg)
+        ll_call1(lg, lg.f_warn_text, at)
+        ll_call1(lg, lg.f_warn_text, loc)
+        ll_call1(lg, lg.f_warn_text, colon)
+        lno: int = ll_ck(lg, "the runtime panic line as an integer",
+                         vshim_build_sext(lg.m, lg.t_i64, line))
+        lnt: int = ll_int_text_value(lg, lno)
+        ll_call1(lg, lg.f_warn_text, lnt)
+        ll_call0(lg, lg.f_warn_newline)
+        ll_call1(lg, lg.f_exit, const_i32(lg, 2))
+    }
+}
+
+# `"index <i> out of range for array of length <n> (the compiler could not prove
+# this index in range)"`, the same message ll_panic_bounds builds, emitted with
+# the call site's runtime pfile/line taken from the arg helper's parameters.
+def ll_panic_bounds_at(mut lg: LG, index: int, len: int,
+                       pfile: int, line: int) -> None {
+    unsafe {
+        is: int = ll_str_temp(lg, "the bad argument index text")
+        ll_int_text_into(lg, is, index)
+        pre: int = ll_const_slot(lg, "index ", 13, "the bounds message prefix")
+        mid: int = ll_const_slot(lg, " out of range for array of length ", 14,
+                                 "the bounds message middle")
+        ls: int = ll_str_temp(lg, "the argument count text")
+        ll_int_text_into(lg, ls, len)
+        suf: int = ll_const_slot(
+            lg, " (the compiler could not prove this index in range)", 15,
+            "the bounds message suffix")
+        a: int = ll_str_temp(lg, "an argument bounds message prefix")
+        ll_concat_into(lg, a, pre, is)
+        b: int = ll_str_temp(lg, "an argument bounds message middle")
+        ll_concat_into(lg, b, a, mid)
+        c: int = ll_str_temp(lg, "an argument bounds message length")
+        ll_concat_into(lg, c, b, ls)
+        out: int = ll_str_temp(lg, "an argument bounds panic message")
+        ll_concat_into(lg, out, c, suf)
+        ll_panic_at(lg, out, pfile, line)
+    }
+}
+
+def ll_argc_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_INT(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated argc helper internal",
+                vshim_fn_set_internal(fh))
+        ll_new(lg, "argc-entry")
+        zero: int = const_i64(lg, 0)
+        slot: int = ll_ck(lg, "the generated argc slot",
+                          vshim_build_gep(lg.m, lg.t_i64, lg.g_argc, zero))
+        n: int = ll_ck(lg, "the program argument count",
+                       vshim_build_load(lg.m, lg.t_i64, slot))
+        ll_ret(lg, n)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_arg_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_NONE(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated argument helper internal",
+                vshim_fn_set_internal(fh))
+        eb: int = ll_new(lg, "arg-entry")
+        pb: int = ll_new(lg, "arg-bad")
+        ob: int = ll_new(lg, "arg-ok")
+        ll_at(lg, eb, "positioning the builder in the argument helper's entry block")
+        dst: int = ll_ck(lg, "the argument result slot", vshim_fn_param(fh, 0))
+        idx: int = ll_ck(lg, "the argument index", vshim_fn_param(fh, 1))
+        pfile: int = ll_ck(lg, "the argument call site path", vshim_fn_param(fh, 2))
+        line: int = ll_ck(lg, "the argument call site line", vshim_fn_param(fh, 3))
+        zero: int = const_i64(lg, 0)
+        aslot: int = ll_ck(lg, "the generated argc slot",
+                           vshim_build_gep(lg.m, lg.t_i64, lg.g_argc, zero))
+        argc: int = ll_ck(lg, "the program argument count",
+                          vshim_build_load(lg.m, lg.t_i64, aslot))
+        neg: int = ll_ck(lg, "a negative argument index test",
+                         vshim_build_icmp(lg.m, 2, idx, zero))
+        high: int = ll_ck(lg, "an argument index at or past argc test",
+                          vshim_build_icmp(lg.m, 5, idx, argc))
+        bad: int = ll_ck(lg, "a refused argument index test",
+                         vshim_build_or(lg.m, neg, high))
+        ll_cbr(lg, bad, pb, ob)
+        ll_at(lg, pb, "positioning the builder in the argument helper's bad block")
+        ll_panic_bounds_at(lg, idx, argc, pfile, line)
+        ll_br(lg, ob)
+        ll_at(lg, ob, "positioning the builder in the argument helper's ok block")
+        avslot: int = ll_ck(lg, "the generated argv slot",
+                            vshim_build_gep(lg.m, lg.t_ptr, lg.g_argv, zero))
+        argv: int = ll_ck(lg, "the program argument vector",
+                          vshim_build_load(lg.m, lg.t_ptr, avslot))
+        ep: int = ll_ck(lg, "the argument pointer entry",
+                        vshim_build_gep(lg.m, lg.t_ptr, argv, idx))
+        cp: int = ll_ck(lg, "the argument C string",
+                        vshim_build_load(lg.m, lg.t_ptr, ep))
+        ln: int = ll_ck(lg, "the argument length", ll_call1(lg, lg.f_strlen, cp))
+        ll_set_str_slice(lg, dst, cp, ln)
+        ll_ret_void(lg)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_env_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_NONE(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated environment helper internal",
+                vshim_fn_set_internal(fh))
+        eb: int = ll_new(lg, "env-entry")
+        zb: int = ll_new(lg, "env-empty")
+        gb: int = ll_new(lg, "env-getenv")
+        nb: int = ll_new(lg, "env-null")
+        ob: int = ll_new(lg, "env-ok")
+        ll_at(lg, eb, "positioning the builder in the environment helper's entry block")
+        dst: int = ll_ck(lg, "the environment result slot", vshim_fn_param(fh, 0))
+        nm: int = ll_ck(lg, "the environment variable name slot", vshim_fn_param(fh, 1))
+        zero: int = const_i64(lg, 0)
+        lim: int = const_i64(lg, 256)
+        ln: int = ll_str_len(lg, nm)
+        small: int = ll_ck(lg, "an empty environment name test",
+                           vshim_build_icmp(lg.m, 3, ln, zero))
+        big: int = ll_ck(lg, "an overlong environment name test",
+                         vshim_build_icmp(lg.m, 5, ln, lim))
+        bad: int = ll_ck(lg, "a refused environment name test",
+                         vshim_build_or(lg.m, small, big))
+        ll_cbr(lg, bad, zb, gb)
+        ll_at(lg, zb, "positioning the builder in the environment helper's empty block")
+        np0: int = ll_ck(lg, "the empty string data pointer",
+                         vshim_build_inttoptr(lg.m, lg.t_ptr, zero))
+        ll_set_str_slice(lg, dst, np0, zero)
+        ll_ret_void(lg)
+        ll_at(lg, gb, "positioning the builder in the environment helper's getenv block")
+        cp: int = ll_cstr_copy(lg, nm)
+        rv: int = ll_call1(lg, lg.f_getenv, cp)
+        rvi: int = ll_ck(lg, "the getenv pointer as an integer",
+                         vshim_build_ptrtoint(lg.m, lg.t_i64, rv))
+        isz: int = ll_ck(lg, "a missing environment variable test",
+                         vshim_build_icmp(lg.m, 0, rvi, zero))
+        ll_cbr(lg, isz, nb, ob)
+        ll_at(lg, nb, "positioning the builder in the environment helper's null block")
+        np1: int = ll_ck(lg, "the empty string data pointer",
+                         vshim_build_inttoptr(lg.m, lg.t_ptr, zero))
+        ll_set_str_slice(lg, dst, np1, zero)
+        ll_ret_void(lg)
+        ll_at(lg, ob, "positioning the builder in the environment helper's value block")
+        vl: int = ll_ck(lg, "the environment value length", ll_call1(lg, lg.f_strlen, rv))
+        ll_set_str_slice(lg, dst, rv, vl)
+        ll_ret_void(lg)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_now_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_FLT(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated wall-clock helper internal",
+                vshim_fn_set_internal(fh))
+        ll_new(lg, "now-entry")
+        slot: int = ll_ck(lg, "a FILETIME slot",
+                          vshim_build_alloca(lg.m, lg.t_i64, 8))
+        ll_call1(lg, lg.f_timespec_get, slot)
+        ft: int = ll_ck(lg, "the current FILETIME",
+                        vshim_build_load(lg.m, lg.t_i64, slot))
+        bias: int = ll_ck(lg, "the 1601-to-1970 epoch bias",
+                          vshim_const_i64(lg.m, 116444736000000000))
+        ticks: int = ll_ck(lg, "the ticks since 1970",
+                           vshim_build_sub(lg.m, ft, bias))
+        sl: int = ll_ck(lg, "the wall clock ticks as a float",
+                        vshim_build_sitofp(lg.m, lg.t_f64, ticks))
+        scale: int = ll_ck(lg, "the 100ns scale", vshim_const_f64(lg.m, 0.0000001))
+        res: int = ll_ck(lg, "the wall clock seconds", vshim_build_fmul(lg.m, sl, scale))
+        ll_ret(lg, res)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_emit_host_helpers(mut lg: LG) -> None {
+    ll_argc_body(lg, lg.f_argc)
+    ll_arg_body(lg, lg.f_arg)
+    ll_env_body(lg, lg.f_env)
+    ll_now_body(lg, lg.f_now)
 }
 
 def ll_raw_byte_load(mut lg: LG, data: int, i: int) -> int {
@@ -8763,7 +9075,19 @@ def ll_entry(mut lg: LG, nd: Array[int, 1392640], ty: Array[int, 1048576],
         lg.fnn = fn
         lg.retk = pack_kind(K_NONE(), 0)
         ll_new(lg, "entry")
-        ll_call2(lg, lg.f_setargs, vshim_fn_param(fn, 0), vshim_fn_param(fn, 1))
+        # The generated entry fills the generated argc/argv globals itself; the
+        # former C export vela_llvm_set_args is gone (vl$argc/vl$arg read them).
+        z0: int = const_i64(lg, 0)
+        ac64: int = ll_ck(lg, "zero-extending main's argc",
+                          vshim_build_zext(lg.m, lg.t_i64, vshim_fn_param(fn, 0)))
+        acaddr: int = ll_ck(lg, "the generated argc slot address",
+                            vshim_build_gep(lg.m, lg.t_i64, lg.g_argc, z0))
+        ll_ckst(lg, "storing the generated argc",
+                vshim_build_store(lg.m, ac64, acaddr))
+        avaddr: int = ll_ck(lg, "the generated argv slot address",
+                            vshim_build_gep(lg.m, lg.t_ptr, lg.g_argv, z0))
+        ll_ckst(lg, "storing the generated argv",
+                vshim_build_store(lg.m, vshim_fn_param(fn, 1), avaddr))
         ll_call1(lg, lg.f_async_set_file, lg.pfile)
         ll_call0(lg, lg.f_init)
         if is_async_fn(nd, mem, midx) {
@@ -8798,6 +9122,7 @@ def ll_program(mut lg: LG, nd: Array[int, 1392640], ty: Array[int, 1048576],
     lg.nstruct = vm.nstruct
     ll_declare_rt(lg, path)
     ll_intern_globals(lg)
+    ll_host_globals(lg)
     # every function is declared before any body is emitted, which is what the
     # C back end does with its prototypes and for the same reason: a call site
     # needs its callee's handle, and the caller may come first
@@ -8847,6 +9172,7 @@ def ll_program(mut lg: LG, nd: Array[int, 1392640], ty: Array[int, 1048576],
     ll_emit_output_helpers(lg)
     ll_emit_mem_helpers(lg)
     ll_emit_ptr_helpers(lg)
+    ll_emit_host_helpers(lg)
     midx: int = find_main(mem, vm, nd)
     if midx < 0 {
         fail(path, 1, "this program has no `def main() -> None` to compile")
