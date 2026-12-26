@@ -354,10 +354,44 @@ struct LG {
     f_atol: int
     f_valloc: int
     f_memset: int
+    # Runtime handle-table family (appended; `ll_zero` counts them).  The three C
+    # exports vela_llvm_rt_new/int/text and the eight static `vela_rt_*` helpers
+    # are now generated internal helpers (`ll_emit_rt_helpers`), with their state
+    # in `vela.rt.*` globals emitted by `ll_rt_globals`.
+    t_rtslot: int
+    g_rt_tab: int
+    g_rt_n: int
+    g_rt_cap: int
+    g_rt_gen: int
+    g_rt_inited: int
+    g_rt_free: int
+    g_rt_nfree: int
+    g_rt_freecap: int
+    g_rt_lock: int
+    g_rt_tls: int
+    g_rt_fb: int
+    f_rt_map: int
+    f_rt_pack: int
+    f_rt_find: int
+    f_rt_allocslot: int
+    f_rt_retire: int
+    f_rt_reserve: int
+    f_rt_copy: int
+    f_rt_ready: int
+    f_rt_errget: int
+    f_rt_errset: int
+    f_realloc: int
+    f_memchr: int
+    f_errno: int
+    f_ferror: int
+    f_feof: int
+    f_tls_alloc: int
+    f_tls_get: int
+    f_tls_set: int
 }
 
 def ll_zero() -> LG {
-    return LG(0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    return LG(0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 }
 
 # The frame-slot table this back end can address.  A slot is the resolver's own
@@ -521,7 +555,7 @@ def ll_sty_slot(sid: int) -> int {
 
 # The IR type of one struct, built on the first mention of it.
 def ll_sty_of(mut lg: LG, mem: Array[int, 3741696], vm: VM,
-              mut sty: Array[int, 148480], sid: int, path: str, line: int) -> int {
+              mut sty: Array[int, 177152], sid: int, path: str, line: int) -> int {
     unsafe {
         if sid < 0 or sid >= LL_STY_MAX() {
             trap(path, line,
@@ -602,7 +636,7 @@ def ll_addr(mut lg: LG, slots: Array[int, 4096], slotkind: Array[int, 4096],
 # kind whose spelling needs the struct table, which is why `ll_type_of_st` exists
 # and this is the no-struct-table form of it.
 def ll_type_of_st(mut lg: LG, mem: Array[int, 3741696], vm: VM,
-                  mut sty: Array[int, 148480], path: str, line: int,
+                  mut sty: Array[int, 177152], path: str, line: int,
                   k: int, sid: int) -> int {
     if k == K_INT() { return lg.t_i64 }
     if k == K_TOKEN() { return lg.t_i64 }
@@ -772,7 +806,7 @@ def ll_enum_of_var(mem: Array[int, 3741696], vi: int) -> int {
 }
 
 def ll_enum_ty(mut lg: LG, mem: Array[int, 3741696], vm: VM,
-               mut sty: Array[int, 148480], sid: int, path: str,
+               mut sty: Array[int, 177152], sid: int, path: str,
                line: int) -> int {
     unsafe {
         s: int = ll_sty_slot(sid)
@@ -835,9 +869,9 @@ def ll_type_of(lg: LG, k: int) -> int {
 #
 # `lit` here is the struct-type cache (`ll_sty_of`), which is the upper half of
 # the string-literal table.
-def ll_field_addr(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_field_addr(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                   mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-                  slotkind: Array[int, 4096], mut lit: Array[int, 148480],
+                  slotkind: Array[int, 4096], mut lit: Array[int, 177152],
                   path: str, e: int, flt: Array[float, 393216], src: str,
                   fns: Array[int, 8192]) -> int {
     unsafe {
@@ -929,10 +963,10 @@ def ll_field_kind_at(mem: Array[int, 3741696], sid: int, i: int) -> int {
 # end) and its value otherwise.  Each of the three is C's own assignment spelled out:
 # `f = (struct vl_X){...}` copies the struct, `f = s` copies the 16 bytes of a string,
 # and `f = 3` converts and stores (through the narrow-store check, `ll_fit`).
-def ll_store_into(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_store_into(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                   flt: Array[float, 393216], src: str, path: str,
                   mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-                  slotkind: Array[int, 4096], lit: Array[int, 148480],
+                  slotkind: Array[int, 4096], lit: Array[int, 177152],
                   fns: Array[int, 8192], fk: int, fa: int, v: int) -> None {
     unsafe {
         k: int = unpack_kind(fk)
@@ -983,10 +1017,10 @@ def ll_store_into(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
 # end's compound literal `(struct vl_P){ 1, 2 }` -- and what the expression is
 # worth is the *address* of the slot the reservation pass allocated for this very
 # node (`ll_reserve_expr`), which is this back end's spelling of a struct value.
-def ll_construct(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_construct(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                  flt: Array[float, 393216], src: str, path: str,
                  mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-                 slotkind: Array[int, 4096], lit: Array[int, 148480],
+                 slotkind: Array[int, 4096], lit: Array[int, 177152],
                  fns: Array[int, 8192], e: int) -> int {
     unsafe {
         line: int = nd_line(nd, e)
@@ -1025,7 +1059,7 @@ def ll_construct(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
 # the assignment path want it and a struct load has to name the same type in both
 # places or LLVM refuses the module.
 def ll_load_st(mut lg: LG, mem: Array[int, 3741696], vm: VM,
-               mut sty: Array[int, 148480],
+               mut sty: Array[int, 177152],
                sid: int, addr: int, path: str, line: int) -> int {
     unsafe {
         return ll_ck(lg, "loading a struct",
@@ -1039,7 +1073,7 @@ def ll_load_st(mut lg: LG, mem: Array[int, 3741696], vm: VM,
 # `ll_load_st` -- the type has to be named in one place or LLVM refuses the module
 # -- with the enum's own builder behind it.
 def ll_load_enum(mut lg: LG, mem: Array[int, 3741696], vm: VM,
-                 mut sty: Array[int, 148480], sid: int, addr: int, path: str,
+                 mut sty: Array[int, 177152], sid: int, addr: int, path: str,
                  line: int) -> int {
     unsafe {
         return ll_ck(lg, "loading an enum",
@@ -1082,8 +1116,8 @@ def ll_cell_store(mut lg: LG, et: int, base: int, off: int, v: int, what: str,
 }
 
 # The slot this node was given, cleared and tagged with `vi + 1`.
-def ll_variant_slot(mut lg: LG, nd: Array[int, 1474560], path: str,
-                    mem: Array[int, 3741696], vm: VM, mut lit: Array[int, 148480],
+def ll_variant_slot(mut lg: LG, nd: Array[int, 1761280], path: str,
+                    mem: Array[int, 3741696], vm: VM, mut lit: Array[int, 177152],
                     e: int, vi: int) -> int {
     line: int = nd_line(nd, e)
     eid: int = ll_enum_of_var(mem, vi)
@@ -1107,8 +1141,8 @@ def ll_variant_slot(mut lg: LG, nd: Array[int, 1474560], path: str,
 }
 
 # `Empty`: the tag and nothing else.
-def ll_variant_lit(mut lg: LG, nd: Array[int, 1474560], path: str,
-                   mem: Array[int, 3741696], vm: VM, mut lit: Array[int, 148480],
+def ll_variant_lit(mut lg: LG, nd: Array[int, 1761280], path: str,
+                   mem: Array[int, 3741696], vm: VM, mut lit: Array[int, 177152],
                    e: int) -> int {
     return ll_variant_slot(lg, nd, path, mem, vm, lit, e,
                            nt_get(mem, e, NT_VAL()))
@@ -1125,7 +1159,7 @@ def ll_variant_lit(mut lg: LG, nd: Array[int, 1474560], path: str,
 # needed eighteen (`nd`, `ty`, `flt`, `src`, `slots`, `slotkind`, `lit` and `fns` are
 # all only there to call `ll_expr`).
 def ll_enum_put(mut lg: LG, path: str, mem: Array[int, 3741696], vm: VM,
-                mut lit: Array[int, 148480], et: int, base: int, off: int,
+                mut lit: Array[int, 177152], et: int, base: int, off: int,
                 packed: int, av: int, ak: int, line: int) -> None {
     unsafe {
         fk: int = unpack_kind(packed)
@@ -1256,10 +1290,10 @@ def ll_enum_put(mut lg: LG, path: str, mem: Array[int, 3741696], vm: VM,
 # field list -- in order, so a payload field's *index inside the variant* becomes a
 # cell offset through the field widths (`str` is two cells) rather than being
 # assumed equal to it.
-def ll_variant_make(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_variant_make(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                     flt: Array[float, 393216], src: str, path: str,
                     mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-                    slotkind: Array[int, 4096], lit: Array[int, 148480],
+                    slotkind: Array[int, 4096], lit: Array[int, 177152],
                     fns: Array[int, 8192], e: int) -> int {
     line: int = nd_line(nd, e)
     callee: int = nd[e * 10 + 1]
@@ -1302,7 +1336,7 @@ def ll_variant_make(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576]
 # into the enum value, which is the value semantics `copy_value` gives the
 # interpreter and a by-value union member gives the C back end.
 def ll_enum_take(mut lg: LG, path: str, mem: Array[int, 3741696], vm: VM,
-                 mut lit: Array[int, 148480], et: int, base: int, off: int,
+                 mut lit: Array[int, 177152], et: int, base: int, off: int,
                  packed: int, dst: int, line: int) -> None {
     unsafe {
         k: int = unpack_kind(packed)
@@ -1393,9 +1427,9 @@ def ll_enum_take(mut lg: LG, path: str, mem: Array[int, 3741696], vm: VM,
 }
 
 def ll_enum_bind(mut lg: LG, path: str, mem: Array[int, 3741696], vm: VM,
-                 mut lit: Array[int, 148480], slots: Array[int, 4096],
+                 mut lit: Array[int, 177152], slots: Array[int, 4096],
                  slotkind: Array[int, 4096], et: int, base: int, vi: int, j: int,
-                 b: int, nd: Array[int, 1474560]) -> None {
+                 b: int, nd: Array[int, 1761280]) -> None {
     unsafe {
         line: int = nd_line(nd, b)
         packed: int = nt_get(mem, b, NT_LIT())
@@ -2069,24 +2103,24 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
         ps[1] = lg.t_i64
         ps[2] = lg.t_i64
         ps[3] = lg.t_ptr
-        lg.f_rtnew = ll_declare(lg, "vela_llvm_rt_new", lg.t_i64, ps, 4,
-                                "declaring vela_llvm_rt_new")
+        lg.f_rtnew = ll_declare(lg, "vl$rt_new", lg.t_i64, ps, 4,
+                                "declaring vl$rt_new")
         ps[0] = lg.t_i64
         ps[1] = lg.t_i64
         ps[2] = lg.t_i64
         ps[3] = lg.t_i64
         ps[4] = lg.t_ptr
-        lg.f_rtint = ll_declare(lg, "vela_llvm_rt_int", lg.t_i64, ps, 5,
-                                "declaring vela_llvm_rt_int")
+        lg.f_rtint = ll_declare(lg, "vl$rt_int", lg.t_i64, ps, 5,
+                                "declaring vl$rt_int")
         ps[0] = lg.t_ptr
         ps[1] = lg.t_i64
         ps[2] = lg.t_i64
         ps[3] = lg.t_i64
         ps[4] = lg.t_i64
         ps[5] = lg.t_ptr
-        lg.f_rttext = ll_declare(lg, "vela_llvm_rt_text", lg.t_void, ps, 6,
-                                 "declaring vela_llvm_rt_text")
-        ll_ckst(lg, "the sret on vela_llvm_rt_text",
+        lg.f_rttext = ll_declare(lg, "vl$rt_text", lg.t_void, ps, 6,
+                                 "declaring vl$rt_text")
+        ll_ckst(lg, "the sret on vl$rt_text",
                 vshim_fn_sret_param(lg.f_rttext, 0, lg.t_str))
         ps[0] = lg.t_ptr
         lg.f_runcmd = ll_declare(lg, "vl$run_command", lg.t_i64, ps, 1,
@@ -2316,6 +2350,45 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
         ps[1] = lg.t_i64
         lg.f_ptr_sum_i64 = ll_declare(lg, "vl$ptr_sum_i64", lg.t_i64, ps, 2,
                                       "declaring the generated typed pointer sum helper")
+        # Runtime handle-table family (`ll_emit_rt_helpers`): the former C exports
+        # vela_llvm_rt_new/vela_llvm_rt_int/vela_llvm_rt_text become the generated
+        # internal helpers vl$rt_new/vl$rt_int/vl$rt_text (same calling shapes) plus
+        # the table primitives below, with the UCRT/kernel32 entry points they call.
+        ps[0] = lg.t_i64
+        lg.f_rt_map = ll_declare(lg, "vl$rt_map_errno", lg.t_i64, ps, 1, "declaring vl$rt_map_errno")
+        lg.f_rt_pack = ll_declare(lg, "vl$rt_pack", lg.t_i64, ps, 1, "declaring vl$rt_pack")
+        lg.f_rt_allocslot = ll_declare(lg, "vl$rt_alloc_slot", lg.t_i64, ps, 1, "declaring vl$rt_alloc_slot")
+        lg.f_rt_errset = ll_declare(lg, "vl$rt_err_set", lg.t_void, ps, 1, "declaring vl$rt_err_set")
+        ps[0] = lg.t_i64
+        lg.f_rt_find = ll_declare(lg, "vl$rt_find", lg.t_ptr, ps, 1, "declaring vl$rt_find")
+        ps[0] = lg.t_ptr
+        lg.f_rt_retire = ll_declare(lg, "vl$rt_retire", lg.t_void, ps, 1, "declaring vl$rt_retire")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        lg.f_rt_reserve = ll_declare(lg, "vl$rt_buf_reserve", lg.t_i64, ps, 2, "declaring vl$rt_buf_reserve")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        ps[2] = lg.t_i64
+        lg.f_rt_copy = ll_declare(lg, "vl$rt_copy_str", lg.t_void, ps, 3, "declaring vl$rt_copy_str")
+        lg.f_rt_ready = ll_declare(lg, "vl$rt_ready", lg.t_void, ps, 0, "declaring vl$rt_ready")
+        lg.f_rt_errget = ll_declare(lg, "vl$rt_err_get", lg.t_i64, ps, 0, "declaring vl$rt_err_get")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        lg.f_realloc = ll_declare(lg, "realloc", lg.t_ptr, ps, 2, "declaring realloc")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i32
+        ps[2] = lg.t_i64
+        lg.f_memchr = ll_declare(lg, "memchr", lg.t_ptr, ps, 3, "declaring memchr")
+        ps[0] = lg.t_ptr
+        lg.f_errno = ll_declare(lg, "_errno", lg.t_ptr, ps, 0, "declaring _errno")
+        lg.f_ferror = ll_declare(lg, "ferror", lg.t_i32, ps, 1, "declaring ferror")
+        lg.f_feof = ll_declare(lg, "feof", lg.t_i32, ps, 1, "declaring feof")
+        lg.f_tls_alloc = ll_declare(lg, "TlsAlloc", lg.t_i32, ps, 0, "declaring TlsAlloc")
+        ps[0] = lg.t_i32
+        lg.f_tls_get = ll_declare(lg, "TlsGetValue", lg.t_ptr, ps, 1, "declaring TlsGetValue")
+        ps[0] = lg.t_i32
+        ps[1] = lg.t_ptr
+        lg.f_tls_set = ll_declare(lg, "TlsSetValue", lg.t_i32, ps, 2, "declaring TlsSetValue")
         lg.pfile = ll_path_global(lg, path)
     }
 }
@@ -2357,7 +2430,7 @@ def ll_pfile(mut lg: LG, path: str, line: int) -> int {
 # which is the C back end's own spelling (`emit_fn_name`, emit.vel:58) and not a
 # second convention: two back ends that invent two names for one method would
 # drift the day a method is called across the boundary.
-def ll_fn_name(nd: Array[int, 1474560], mem: Array[int, 3741696], vm: VM,
+def ll_fn_name(nd: Array[int, 1761280], mem: Array[int, 3741696], vm: VM,
                path: str, f: int) -> str {
     d: int = ft_get(mem, f, FT_DEF())
     if ft_get(mem, f, FT_BODY()) < 0 {
@@ -2394,8 +2467,8 @@ def ll_fn_name(nd: Array[int, 1474560], mem: Array[int, 3741696], vm: VM,
 # The struct case needs the type cache (`lit`, whose upper half is the struct-type
 # table; see `ll_sty_of`), which is why this takes it: the pointee type *is* the
 # named `%vl_X`, and building it twice would produce two types with one name.
-def ll_sret_of(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
-               mem: Array[int, 3741696], vm: VM, mut lit: Array[int, 148480],
+def ll_sret_of(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
+               mem: Array[int, 3741696], vm: VM, mut lit: Array[int, 177152],
                path: str, f: int) -> int {
     if ft_get(mem, f, FT_BODY()) < 0 {
         # somebody else's symbol: the C ABI is theirs, not this back end's, and a
@@ -2424,7 +2497,7 @@ def ll_sret_of(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
     return 0
 }
 
-def ll_fn_ret_type(lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_fn_ret_type(lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                    mem: Array[int, 3741696], vm: VM, path: str, f: int,
                    sret: int) -> int {
     k: int = unpack_kind(type_packed(ty, ft_get(mem, f, FT_RETTY()), mem, vm))
@@ -2476,7 +2549,7 @@ def ll_fn_ret_type(lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
     return t
 }
 
-def ll_param_type(lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_param_type(lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                   mem: Array[int, 3741696], vm: VM, path: str, p: int) -> int {
     pk: int = param_packed(nd, ty, mem, vm, p)
     k: int = unpack_kind(pk)
@@ -2530,8 +2603,8 @@ def ll_param_type(lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
     return t
 }
 
-def ll_declare_fn(lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
-                  mem: Array[int, 3741696], vm: VM, mut lit: Array[int, 148480],
+def ll_declare_fn(lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
+                  mem: Array[int, 3741696], vm: VM, mut lit: Array[int, 177152],
                   path: str, f: int) -> int {
     unsafe {
         sr: int = ll_sret_of(lg, nd, ty, mem, vm, lit, path, f)
@@ -2604,10 +2677,10 @@ def ll_declare_fn(lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
 # every string literal.  See the header: an alloca placed where a variable is
 # declared is re-executed by every iteration of an enclosing loop.
 
-def ll_reserve_expr(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_reserve_expr(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                     flt: Array[float, 393216], src: str, path: str,
                     mut mem: Array[int, 3741696], vm: VM,
-                    mut slots: Array[int, 4096], mut lit: Array[int, 148480],
+                    mut slots: Array[int, 4096], mut lit: Array[int, 177152],
                     e: int) -> None {
     unsafe {
         if e <= 0 {
@@ -2911,9 +2984,9 @@ def ll_reserve_expr(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576]
 # Every binding node in a pattern gets the entry-block slot a declaration would
 # get.  An or-pattern's alternatives share a slot (the resolver gave them the
 # same NT_SLOT), so reserving the node twice just notes the same alloca again.
-def ll_reserve_pat(mut lg: LG, nd: Array[int, 1474560], mem: Array[int, 3741696],
+def ll_reserve_pat(mut lg: LG, nd: Array[int, 1761280], mem: Array[int, 3741696],
                    vm: VM, mut slots: Array[int, 4096],
-                   mut slotkind: Array[int, 4096], mut lit: Array[int, 148480],
+                   mut slotkind: Array[int, 4096], mut lit: Array[int, 177152],
                    path: str, p: int) -> None {
     k: int = nd_kind(nd, p)
     if k == 50 {
@@ -2937,10 +3010,10 @@ def ll_reserve_pat(mut lg: LG, nd: Array[int, 1474560], mem: Array[int, 3741696]
     }
 }
 
-def ll_reserve_decl(mut lg: LG, nd: Array[int, 1474560],
+def ll_reserve_decl(mut lg: LG, nd: Array[int, 1761280],
                     mut mem: Array[int, 3741696], vm: VM,
                     mut slots: Array[int, 4096], mut slotkind: Array[int, 4096],
-                    mut lit: Array[int, 148480], path: str, s: int) -> None {
+                    mut lit: Array[int, 177152], path: str, s: int) -> None {
     unsafe {
         k: int = unpack_kind(nt_get(mem, s, NT_LIT()))
         line: int = nd_line(nd, s)
@@ -2986,11 +3059,11 @@ def ll_reserve_decl(mut lg: LG, nd: Array[int, 1474560],
     }
 }
 
-def ll_reserve_body(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_reserve_body(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                     flt: Array[float, 393216], src: str, path: str,
                     mut mem: Array[int, 3741696], vm: VM,
                     mut slots: Array[int, 4096], mut slotkind: Array[int, 4096],
-                    mut lit: Array[int, 148480], head: int) -> None {
+                    mut lit: Array[int, 177152], head: int) -> None {
     mut s: int = head
     while s > 0 {
         ll_reserve_stmt(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
@@ -2999,11 +3072,11 @@ def ll_reserve_body(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576]
     }
 }
 
-def ll_reserve_stmt(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_reserve_stmt(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                     flt: Array[float, 393216], src: str, path: str,
                     mut mem: Array[int, 3741696], vm: VM,
                     mut slots: Array[int, 4096], mut slotkind: Array[int, 4096],
-                    mut lit: Array[int, 148480], s: int) -> None {
+                    mut lit: Array[int, 177152], s: int) -> None {
     unsafe {
         k: int = nd_kind(nd, s)
         if k == 6 {
@@ -3209,7 +3282,7 @@ def ll_esize_of(ek: int, path: str, line: int) -> int {
 }
 
 # The array's address, out of the slot its binding was given.
-def ll_array_ptr(mut lg: LG, nd: Array[int, 1474560],
+def ll_array_ptr(mut lg: LG, nd: Array[int, 1761280],
                  mem: Array[int, 3741696], slots: Array[int, 4096],
                  slotkind: Array[int, 4096], path: str, base: int) -> int {
     unsafe {
@@ -3244,10 +3317,10 @@ def ll_bounds(mut lg: LG, index: int, len: int, path: str, line: int) -> None {
 # the array's pointer out of its slot (`ll_array_ptr`), the index as a value, and a GEP
 # on the element type -- which is exactly what `a[i]` does minus the load and minus the
 # runtime's bound check, because the caller asked for the address rather than the value.
-def ll_addr_of(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_addr_of(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                flt: Array[float, 393216], src: str, path: str,
                mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-               slotkind: Array[int, 4096], lit: Array[int, 148480],
+               slotkind: Array[int, 4096], lit: Array[int, 177152],
                fns: Array[int, 8192], e: int) -> int {
     unsafe {
         line: int = nd_line(nd, e)
@@ -3290,10 +3363,10 @@ def ll_addr_of(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
     }
 }
 
-def ll_index_addr(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_index_addr(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                   flt: Array[float, 393216], src: str, path: str,
                   mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-                  slotkind: Array[int, 4096], lit: Array[int, 148480],
+                  slotkind: Array[int, 4096], lit: Array[int, 177152],
                   fns: Array[int, 8192], e: int) -> int {
     unsafe {
         base: int = nd[e * 10 + 1]
@@ -3333,10 +3406,10 @@ def ll_index_addr(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
 # binding's slot, and the written elements stored one by one.  The elements the
 # literal does not mention are zeroed by the arena, which is what the C back end
 # relies on too.
-def ll_array_decl(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_array_decl(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                   flt: Array[float, 393216], src: str, path: str,
                   mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-                  slotkind: Array[int, 4096], lit: Array[int, 148480],
+                  slotkind: Array[int, 4096], lit: Array[int, 177152],
                   fns: Array[int, 8192], s: int, h: int, kp: int) -> None {
     unsafe {
         line: int = nd_line(nd, s)
@@ -3434,7 +3507,7 @@ def ll_array_decl(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
 
 # ------------------------------------------------------------ expressions
 
-def ll_slot_name(lg: LG, nd: Array[int, 1474560], mem: Array[int, 3741696],
+def ll_slot_name(lg: LG, nd: Array[int, 1761280], mem: Array[int, 3741696],
                  slots: Array[int, 4096], slotkind: Array[int, 4096],
                  path: str, e: int) -> int {
     if nt_get(mem, e, NT_SYM()) != SYM_LOCAL() {
@@ -3460,7 +3533,7 @@ def ll_slot_name(lg: LG, nd: Array[int, 1474560], mem: Array[int, 3741696],
 # where the struct lives, a `mut` one's slot *holds a pointer* to it
 # (`ll_addr`, which is the C back end's `->`/`.` rule).  Everything else is
 # loaded out of its slot.
-def ll_name(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_name(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
             mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
             slotkind: Array[int, 4096], path: str, e: int) -> int {
     unsafe {
@@ -3487,7 +3560,7 @@ def ll_name(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
 # The literal's *value*, not the text that was written: `"\n"` is one newline
 # byte and the count that goes with it is the count of the decoded text.  The C
 # back end learned this the hard way (see emit_expr) and this is the same rule.
-def ll_lit_into(mut lg: LG, dst: int, nd: Array[int, 1474560],
+def ll_lit_into(mut lg: LG, dst: int, nd: Array[int, 1761280],
                 src: str, path: str, e: int) -> None {
     unsafe {
         mut s: str = substr(src, nd[e * 10 + 1], nd[e * 10 + 1] + nd[e * 10 + 2])
@@ -5800,6 +5873,1761 @@ def ll_emit_arena_helpers(mut lg: LG) -> None {
     ll_arena_alloc_body(lg, lg.f_alloc)
 }
 
+# ------------------------------------- generated runtime handle-table helpers
+#
+# `vela_llvm_rt_new`, `vela_llvm_rt_int`, `vela_llvm_rt_text` and their eight
+# static helpers (`vela_rt_map_errno`, `vela_rt_pack`, `vela_rt_find`,
+# `vela_rt_alloc_slot`, `vela_rt_retire`, `vela_rt_buf_reserve`,
+# `vela_rt_copy_str`; the unused `vela_rt_set_errno` is dropped) are no longer
+# C runtime exports.  The same semantics are generated as internal helpers in
+# every module: `vl$rt_new`, `vl$rt_int`, `vl$rt_text` keep the old calling
+# shapes, and `vl$rt_*` below them are the table operations.
+#
+# A handle is `(slot_index + 1) << 32 | generation`; released slots are reused
+# only with a new generation, and freed buffer memory is freed.  The table and
+# the free-slot list are UCRT realloc'd (initial capacity 64 slots of 72 bytes);
+# the slot table and the free list live in private zero-initialised globals
+# (`vela.rt.*`), serialised by one Win32 SRWLOCK (one zeroed machine word, the
+# same representation the removed `SRWLOCK_INIT` static had).  The last-error
+# word is thread-local through the Win32 TLS API (TlsAlloc/TlsGetValue/
+# TlsSetValue) because the async and thread runtimes may call in from workers;
+# TlsAlloc is taken lazily under the lock on the first entry, and a failed
+# allocation falls back to a process-wide word.
+#
+# The only external calls are the UCRT's malloc/realloc/free/memcpy/memset/
+# memchr, stdio fopen/fread/fwrite/fclose/fflush/ferror/feof, `_errno`, and the
+# Win32 TLS entry points.  `rt_copy_str` allocates its process-lifetime copy
+# with malloc (the retired C copy used the permanent string arena; read_text
+# made the same move when file IO was lowered).  No wrapper, compat export or
+# C runtime implementation of the table remains.
+
+# Small checked IR-builder vocabulary shared by the generated handle-table
+# bodies below.  Every wrapper keeps the same `ll_ck` discipline as the rest of
+# the back end, so a shim failure names the helper step that produced it rather
+# than handing a null handle to the next instruction.
+
+def rt_add(lg: LG, a: int, b: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated handle-table sum", vshim_build_add(lg.m, a, b))
+    }
+}
+
+def rt_sub(lg: LG, a: int, b: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated handle-table difference", vshim_build_sub(lg.m, a, b))
+    }
+}
+
+def rt_mul(lg: LG, a: int, b: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated handle-table product", vshim_build_mul(lg.m, a, b))
+    }
+}
+
+def rt_and(lg: LG, a: int, b: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated handle-table bitwise and", vshim_build_and(lg.m, a, b))
+    }
+}
+
+def rt_or(lg: LG, a: int, b: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated handle-table bitwise or", vshim_build_or(lg.m, a, b))
+    }
+}
+
+def rt_shl(lg: LG, a: int, b: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated handle-table shift left", vshim_build_shl(lg.m, a, b))
+    }
+}
+
+def rt_ashr(lg: LG, a: int, b: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated handle-table arithmetic shift", vshim_build_ashr(lg.m, a, b))
+    }
+}
+
+def rt_sdiv(lg: LG, a: int, b: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated handle-table signed division", vshim_build_sdiv(lg.m, a, b))
+    }
+}
+
+def rt_cmp(lg: LG, pred: i32, a: int, b: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated handle-table comparison", vshim_build_icmp(lg.m, pred, a, b))
+    }
+}
+
+def rt_sel(lg: LG, c: int, a: int, b: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated handle-table choice", vshim_build_select(lg.m, c, a, b))
+    }
+}
+
+def rt_p2i(lg: LG, p: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated handle-table pointer as an integer", vshim_build_ptrtoint(lg.m, lg.t_i64, p))
+    }
+}
+
+def rt_i2p(lg: LG, v: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated handle-table integer as a pointer", vshim_build_inttoptr(lg.m, lg.t_ptr, v))
+    }
+}
+
+def rt_zx64(lg: LG, v: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated handle-table value widened", vshim_build_zext(lg.m, lg.t_i64, v))
+    }
+}
+
+def rt_trunc32(lg: LG, v: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated handle-table value narrowed", vshim_build_trunc(lg.m, lg.t_i32, v))
+    }
+}
+
+def rt_gep(lg: LG, ty: int, base: int, idx: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated handle-table element address", vshim_build_gep(lg.m, ty, base, idx))
+    }
+}
+
+# A field of the generated slot record `{i64 gen, i64 kind, i64 alive, i64 eof,
+# i64 mode, ptr data, i64 len, i64 cap, ptr fp}` (72 bytes).
+def rt_sf(lg: LG, s: int, k: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated runtime slot field", vshim_build_gep_field(lg.m, lg.t_rtslot, s, k))
+    }
+}
+
+def rt_ld64(lg: LG, p: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated handle-table word", vshim_build_load(lg.m, lg.t_i64, p))
+    }
+}
+
+def rt_st64(lg: LG, p: int, v: int) -> None {
+    unsafe {
+        ll_ckst(lg, "storing a generated handle-table word", vshim_build_store(lg.m, v, p))
+    }
+}
+
+def rt_ldp(lg: LG, s: int, k: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated runtime slot pointer field", vshim_build_load(lg.m, lg.t_ptr, rt_sf(lg, s, k)))
+    }
+}
+
+def rt_stp(lg: LG, s: int, k: int, p: int) -> None {
+    unsafe {
+        ll_ckst(lg, "storing a generated runtime slot pointer field", vshim_build_store(lg.m, p, rt_sf(lg, s, k)))
+    }
+}
+
+def rt_ld(lg: LG, s: int, k: int) -> int {
+    return rt_ld64(lg, rt_sf(lg, s, k))
+}
+
+def rt_st(lg: LG, s: int, k: int, v: int) -> None {
+    rt_st64(lg, rt_sf(lg, s, k), v)
+}
+
+def rt_ld32(lg: LG, p: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated handle-table i32", vshim_build_load(lg.m, lg.t_i32, p))
+    }
+}
+
+def rt_st32(lg: LG, p: int, v: int) -> None {
+    unsafe {
+        ll_ckst(lg, "storing a generated handle-table i32", vshim_build_store(lg.m, v, p))
+    }
+}
+
+def rt_ld8u(lg: LG, p: int) -> int {
+    unsafe {
+        b: int = ll_ck(lg, "a generated handle-table byte", vshim_build_load(lg.m, lg.t_i8, p))
+        return ll_ck(lg, "a generated handle-table byte widened", vshim_build_zext(lg.m, lg.t_i64, b))
+    }
+}
+
+def rt_st8(lg: LG, p: int, v: int) -> None {
+    unsafe {
+        z: int = const_i32(lg, 0)
+        b: int = ll_ck(lg, "a generated handle-table byte narrowed", vshim_build_trunc(lg.m, lg.t_i8, v))
+        ll_ckst(lg, "storing a generated handle-table byte", vshim_build_store(lg.m, b, p))
+    }
+}
+
+# Void-returning generated helpers start here; the i64 helpers reuse `ll_obegin`.
+def rt_vbegin(mut lg: LG, fh: int) -> None {
+    unsafe {
+        lg.fnn = fh
+        lg.retk = pack_kind(K_NONE(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making a generated runtime helper internal", vshim_fn_set_internal(fh))
+    }
+}
+
+# A scalar global (`vela.rt.*`) is an array of one i64 or one ptr; loading the
+# element type from the global's address is the same read.
+def rt_gg(lg: LG, g: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated runtime global word", vshim_build_load(lg.m, lg.t_i64, g))
+    }
+}
+
+def rt_gs(lg: LG, g: int, v: int) -> None {
+    unsafe {
+        ll_ckst(lg, "storing a generated runtime global word", vshim_build_store(lg.m, v, g))
+    }
+}
+
+def rt_gp(lg: LG, g: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated runtime global pointer", vshim_build_load(lg.m, lg.t_ptr, g))
+    }
+}
+
+def rt_gsp(lg: LG, g: int, p: int) -> None {
+    unsafe {
+        ll_ckst(lg, "storing a generated runtime global pointer", vshim_build_store(lg.m, p, g))
+    }
+}
+
+def rt_call5(lg: LG, fn: int, x0: int, x1: int, x2: int, x3: int, x4: int) -> int {
+    mut a: Array[int, 16]
+    a[0] = x0
+    a[1] = x1
+    a[2] = x2
+    a[3] = x3
+    a[4] = x4
+    return ll_call_n(lg, fn, a, 5)
+}
+
+# The UCRT `errno` as an i64: `errno` is `*_errno()`, so read the int it points
+# at.  Only read after a stdio call failed, exactly where the C old helper read
+# it, and zeroed through the same accessor before fopen/fread (`errno = 0`).
+def rt_errno(lg: LG) -> int {
+    unsafe {
+        ep: int = ll_call0(lg, lg.f_errno)
+        ev: int = rt_ld32(lg, ep)
+        return rt_zx64(lg, ev)
+    }
+}
+
+def rt_errno_code(lg: LG, e: int) -> int {
+    unsafe {
+        ez: int = rt_cmp(lg, 0, e, const_i64(lg, 0))
+        mapped: int = ll_call1(lg, lg.f_rt_map, e)
+        return rt_sel(lg, ez, const_i64(lg, 3), mapped)
+    }
+}
+
+# The process exit the old persistent-string allocator reached when its region
+# was exhausted: `rt_copy_str` has no error channel, so a failed malloc there
+# leaves with the runtime's panic status (2) instead of returning a short copy.
+def rt_oom(lg: LG) -> None {
+    unsafe {
+        ll_call1(lg, lg.f_exit, const_i32(lg, 2))
+    }
+}
+
+# The slot record type and the generated globals.  Called once per module from
+# `ll_program`, after `ll_declare_rt` and the other global emitters.
+def ll_rt_globals(mut lg: LG) -> None {
+    unsafe {
+        sty: int = ll_ck(lg, "opening the generated runtime slot type",
+                         vshim_struct_type_opaque_buf(lg.m))
+        mut fi: int = 0
+        while fi < 9 {
+            mut ft: int = lg.t_i64
+            if fi == 5 or fi == 8 {
+                ft = lg.t_ptr
+            }
+            ll_ckst(lg, "a generated runtime slot field type",
+                    vshim_struct_set_body(lg.m, sty, ft))
+            fi += 1
+        }
+        lg.t_rtslot = sty
+        if not ll_buf("vela.rt.tab") {
+            ll_fail(lg, "naming the generated runtime table global")
+        }
+        lg.g_rt_tab = ll_ck(lg, "the generated runtime table global", vshim_global_zero_buf(lg.m, lg.t_ptr, 1))
+        if not ll_buf("vela.rt.n") {
+            ll_fail(lg, "naming the generated runtime count global")
+        }
+        lg.g_rt_n = ll_ck(lg, "the generated runtime count global", vshim_global_zero_buf(lg.m, lg.t_i64, 1))
+        if not ll_buf("vela.rt.cap") {
+            ll_fail(lg, "naming the generated runtime capacity global")
+        }
+        lg.g_rt_cap = ll_ck(lg, "the generated runtime capacity global", vshim_global_zero_buf(lg.m, lg.t_i64, 1))
+        if not ll_buf("vela.rt.gen") {
+            ll_fail(lg, "naming the generated runtime generation global")
+        }
+        lg.g_rt_gen = ll_ck(lg, "the generated runtime generation global", vshim_global_zero_buf(lg.m, lg.t_i64, 1))
+        if not ll_buf("vela.rt.inited") {
+            ll_fail(lg, "naming the generated runtime init global")
+        }
+        lg.g_rt_inited = ll_ck(lg, "the generated runtime init global", vshim_global_zero_buf(lg.m, lg.t_i64, 1))
+        if not ll_buf("vela.rt.free") {
+            ll_fail(lg, "naming the generated runtime free-list global")
+        }
+        lg.g_rt_free = ll_ck(lg, "the generated runtime free-list global", vshim_global_zero_buf(lg.m, lg.t_ptr, 1))
+        if not ll_buf("vela.rt.nfree") {
+            ll_fail(lg, "naming the generated runtime free-count global")
+        }
+        lg.g_rt_nfree = ll_ck(lg, "the generated runtime free-count global", vshim_global_zero_buf(lg.m, lg.t_i64, 1))
+        if not ll_buf("vela.rt.freecap") {
+            ll_fail(lg, "naming the generated runtime free-capacity global")
+        }
+        lg.g_rt_freecap = ll_ck(lg, "the generated runtime free-capacity global", vshim_global_zero_buf(lg.m, lg.t_i64, 1))
+        if not ll_buf("vela.rt.lock") {
+            ll_fail(lg, "naming the generated runtime lock global")
+        }
+        lg.g_rt_lock = ll_ck(lg, "the generated runtime lock global", vshim_global_zero_buf(lg.m, lg.t_i64, 1))
+        if not ll_buf("vela.rt.tls") {
+            ll_fail(lg, "naming the generated runtime TLS global")
+        }
+        lg.g_rt_tls = ll_ck(lg, "the generated runtime TLS global", vshim_global_zero_buf(lg.m, lg.t_i64, 1))
+        if not ll_buf("vela.rt.fb") {
+            ll_fail(lg, "naming the generated runtime fallback-error global")
+        }
+        lg.g_rt_fb = ll_ck(lg, "the generated runtime fallback-error global", vshim_global_zero_buf(lg.m, lg.t_i64, 1))
+    }
+}
+
+# ------------------------------------ generated runtime handle-table primitives
+#
+# Each body below is the IR of one former static helper of the C runtime.  The
+# globals they read (`vela.rt.*`) are made by `ll_rt_globals`; the lock is a
+# zeroed SRWLOCK word acquired/released by the three exported entry helpers.
+
+# `vela_rt_map_errno`: UCRT errno -> Vela IO error code.  ENOENT/ENOTDIR are
+# missing(1), EACCES/EPERM permission(2), ENOMEM out-of-memory(6), the rest
+# other(3).
+def ll_rt_map_errno_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        ll_obegin(lg, fh)
+        eb: int = ll_new(lg, "rt-map-entry")
+        r1: int = ll_new(lg, "rt-map-missing")
+        b2: int = ll_new(lg, "rt-map-denied-check")
+        r2: int = ll_new(lg, "rt-map-denied")
+        b3: int = ll_new(lg, "rt-map-oom-check")
+        r6: int = ll_new(lg, "rt-map-oom")
+        r3: int = ll_new(lg, "rt-map-other")
+        ll_at(lg, eb, "positioning the builder in the runtime errno mapping helper's entry block")
+        e: int = ll_ck(lg, "the runtime errno value", vshim_fn_param(fh, 0))
+        missing: int = rt_or(lg, rt_cmp(lg, 0, e, const_i64(lg, 2)),
+                             rt_cmp(lg, 0, e, const_i64(lg, 20)))
+        ll_cbr(lg, missing, r1, b2)
+        ll_at(lg, r1, "positioning the builder in the runtime errno mapping helper's missing block")
+        ll_ret(lg, const_i64(lg, 1))
+        ll_at(lg, b2, "positioning the builder in the runtime errno mapping helper's denied-check block")
+        denied: int = rt_or(lg, rt_cmp(lg, 0, e, const_i64(lg, 13)),
+                            rt_cmp(lg, 0, e, const_i64(lg, 1)))
+        ll_cbr(lg, denied, r2, b3)
+        ll_at(lg, r2, "positioning the builder in the runtime errno mapping helper's denied block")
+        ll_ret(lg, const_i64(lg, 2))
+        ll_at(lg, b3, "positioning the builder in the runtime errno mapping helper's oom-check block")
+        oom: int = rt_cmp(lg, 0, e, const_i64(lg, 12))
+        ll_cbr(lg, oom, r6, r3)
+        ll_at(lg, r6, "positioning the builder in the runtime errno mapping helper's oom block")
+        ll_ret(lg, const_i64(lg, 6))
+        ll_at(lg, r3, "positioning the builder in the runtime errno mapping helper's other block")
+        ll_ret(lg, const_i64(lg, 3))
+    }
+}
+
+# `vela_rt_pack`: advance the 32-bit generation, store it in the slot, and
+# return `((idx + 1) << 32) | gen`.  The generation never returns 0.
+def ll_rt_pack_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        ll_obegin(lg, fh)
+        eb: int = ll_new(lg, "rt-pack-entry")
+        ll_at(lg, eb, "positioning the builder in the runtime handle packing helper's entry block")
+        idx: int = ll_ck(lg, "the runtime slot index", vshim_fn_param(fh, 0))
+        mask: int = const_i64(lg, 4294967295)
+        one: int = const_i64(lg, 1)
+        g0: int = rt_gg(lg, lg.g_rt_gen)
+        g1: int = rt_and(lg, rt_add(lg, g0, one), mask)
+        g2: int = rt_and(lg, rt_add(lg, g1, one), mask)
+        iszero: int = rt_cmp(lg, 0, g1, const_i64(lg, 0))
+        g: int = rt_sel(lg, iszero, g2, g1)
+        rt_gs(lg, lg.g_rt_gen, g)
+        tab: int = rt_gp(lg, lg.g_rt_tab)
+        s: int = rt_gep(lg, lg.t_rtslot, tab, idx)
+        rt_st(lg, s, 0, g)
+        hi: int = rt_shl(lg, rt_add(lg, idx, one), const_i64(lg, 32))
+        ll_ret(lg, rt_or(lg, hi, g))
+    }
+}
+
+# `vela_rt_find`: a handle names a live slot only when its index is in
+# [1, n], the slot is alive and its stored generation equals the low 32 bits.
+# 0, -1, stale and out-of-range handles answer null without dereferencing.
+def ll_rt_find_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        ll_obegin(lg, fh)
+        eb: int = ll_new(lg, "rt-find-entry")
+        nb: int = ll_new(lg, "rt-find-null")
+        sb: int = ll_new(lg, "rt-find-slot")
+        ob: int = ll_new(lg, "rt-find-ok")
+        ll_at(lg, eb, "positioning the builder in the runtime handle lookup helper's entry block")
+        h: int = ll_ck(lg, "the runtime handle", vshim_fn_param(fh, 0))
+        zero: int = const_i64(lg, 0)
+        one: int = const_i64(lg, 1)
+        mask: int = const_i64(lg, 4294967295)
+        # `h >> 32` in C is a uint64 logical shift; an arithmetic shift keeps the
+        # same low 32 bits after masking, so the index is identical.
+        idx1: int = rt_and(lg, rt_ashr(lg, h, const_i64(lg, 32)), mask)
+        n: int = rt_gg(lg, lg.g_rt_n)
+        c1: int = rt_cmp(lg, 0, h, zero)
+        c2: int = rt_cmp(lg, 0, idx1, zero)
+        c3: int = rt_cmp(lg, 8, idx1, n)
+        bad: int = rt_or(lg, c1, rt_or(lg, c2, c3))
+        ll_cbr(lg, bad, nb, sb)
+        ll_at(lg, nb, "positioning the builder in the runtime handle lookup helper's null block")
+        ll_ret(lg, rt_i2p(lg, zero))
+        ll_at(lg, sb, "positioning the builder in the runtime handle lookup helper's slot block")
+        tab: int = rt_gp(lg, lg.g_rt_tab)
+        s: int = rt_gep(lg, lg.t_rtslot, tab, rt_sub(lg, idx1, one))
+        alive: int = rt_ld(lg, s, 2)
+        gen: int = rt_ld(lg, s, 0)
+        low: int = rt_and(lg, h, mask)
+        c4: int = rt_cmp(lg, 0, alive, zero)
+        c5: int = rt_cmp(lg, 1, gen, low)
+        bad2: int = rt_or(lg, c4, c5)
+        ll_cbr(lg, bad2, nb, ob)
+        ll_at(lg, ob, "positioning the builder in the runtime handle lookup helper's ok block")
+        ll_ret(lg, s)
+    }
+}
+
+# `vela_rt_alloc_slot`: reuse a free-list index (LIFO, freed indices keep their
+# index order) or append a fresh one, growing the slot table (64 slots of 72
+# bytes first, then doubling) with realloc.  A failed realloc answers 0 and
+# leaves the table and counts untouched; a fresh/reused slot is zeroed and
+# stamped with the kind and alive=1.
+def ll_rt_alloc_slot_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        ll_obegin(lg, fh)
+        eb: int = ll_new(lg, "rt-alloc-entry")
+        pb: int = ll_new(lg, "rt-alloc-pop")
+        gb: int = ll_new(lg, "rt-alloc-grow")
+        db: int = ll_new(lg, "rt-alloc-dogrow")
+        rb: int = ll_new(lg, "rt-alloc-regrown")
+        sb: int = ll_new(lg, "rt-alloc-setidx")
+        cb: int = ll_new(lg, "rt-alloc-common")
+        fb: int = ll_new(lg, "rt-alloc-fail")
+        ll_at(lg, eb, "positioning the builder in the runtime slot allocation helper's entry block")
+        kind: int = ll_ck(lg, "the runtime slot kind", vshim_fn_param(fh, 0))
+        zero: int = const_i64(lg, 0)
+        one: int = const_i64(lg, 1)
+        slotsz: int = const_i64(lg, 72)
+        idxslot: int = ll_ck(lg, "the runtime slot index slot", vshim_build_entry_alloca(lg.m, lg.t_i64, 8))
+        nfree: int = rt_gg(lg, lg.g_rt_nfree)
+        hasn: int = rt_cmp(lg, 4, nfree, zero)
+        ll_cbr(lg, hasn, pb, gb)
+        ll_at(lg, pb, "positioning the builder in the runtime slot allocation helper's pop block")
+        nn: int = rt_sub(lg, nfree, one)
+        rt_gs(lg, lg.g_rt_nfree, nn)
+        freeb: int = rt_gp(lg, lg.g_rt_free)
+        idxp: int = rt_gep(lg, lg.t_i64, freeb, nn)
+        idx: int = rt_ld64(lg, idxp)
+        rt_st64(lg, idxslot, idx)
+        ll_br(lg, cb)
+        ll_at(lg, gb, "positioning the builder in the runtime slot allocation helper's grow block")
+        n: int = rt_gg(lg, lg.g_rt_n)
+        cap: int = rt_gg(lg, lg.g_rt_cap)
+        full: int = rt_cmp(lg, 5, n, cap)
+        ll_cbr(lg, full, db, sb)
+        ll_at(lg, db, "positioning the builder in the runtime slot allocation helper's realloc block")
+        isz: int = rt_cmp(lg, 0, cap, zero)
+        dbl: int = rt_mul(lg, cap, const_i64(lg, 2))
+        nc: int = rt_sel(lg, isz, const_i64(lg, 64), dbl)
+        bytes: int = rt_mul(lg, nc, slotsz)
+        tab: int = rt_gp(lg, lg.g_rt_tab)
+        nt: int = ll_call2(lg, lg.f_realloc, tab, bytes)
+        null: int = rt_cmp(lg, 0, rt_p2i(lg, nt), zero)
+        ll_cbr(lg, null, fb, rb)
+        ll_at(lg, rb, "positioning the builder in the runtime slot allocation helper's regrown block")
+        rt_gsp(lg, lg.g_rt_tab, nt)
+        rt_gs(lg, lg.g_rt_cap, nc)
+        ll_br(lg, sb)
+        ll_at(lg, sb, "positioning the builder in the runtime slot allocation helper's set-index block")
+        rt_st64(lg, idxslot, n)
+        rt_gs(lg, lg.g_rt_n, rt_add(lg, n, one))
+        ll_br(lg, cb)
+        ll_at(lg, cb, "positioning the builder in the runtime slot allocation helper's common block")
+        idx2: int = rt_ld64(lg, idxslot)
+        tab2: int = rt_gp(lg, lg.g_rt_tab)
+        s: int = rt_gep(lg, lg.t_rtslot, tab2, idx2)
+        zap: int = ll_call3(lg, lg.f_memset, s, const_i32(lg, 0), slotsz)
+        rt_st(lg, s, 1, kind)
+        rt_st(lg, s, 2, one)
+        h: int = ll_call1(lg, lg.f_rt_pack, idx2)
+        ll_ret(lg, h)
+        ll_at(lg, fb, "positioning the builder in the runtime slot allocation helper's fail block")
+        ll_ret(lg, zero)
+    }
+}
+
+# `vela_rt_retire`: mark the slot dead and push its index on the free list
+# (32 entries first, then doubling).  If the free-list growth fails the slot
+# stays dead and is simply leaked -- never reused without a new generation.
+def ll_rt_retire_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        rt_vbegin(lg, fh)
+        eb: int = ll_new(lg, "rt-retire-entry")
+        gb: int = ll_new(lg, "rt-retire-grow")
+        gd: int = ll_new(lg, "rt-retire-grown")
+        ab: int = ll_new(lg, "rt-retire-append")
+        db: int = ll_new(lg, "rt-retire-done")
+        ll_at(lg, eb, "positioning the builder in the runtime slot retirement helper's entry block")
+        s: int = ll_ck(lg, "the runtime slot to retire", vshim_fn_param(fh, 0))
+        zero: int = const_i64(lg, 0)
+        one: int = const_i64(lg, 1)
+        rt_st(lg, s, 2, zero)
+        tab: int = rt_gp(lg, lg.g_rt_tab)
+        si: int = rt_p2i(lg, s)
+        ti: int = rt_p2i(lg, tab)
+        idx: int = rt_sdiv(lg, rt_sub(lg, si, ti), const_i64(lg, 72))
+        nfree: int = rt_gg(lg, lg.g_rt_nfree)
+        freecap: int = rt_gg(lg, lg.g_rt_freecap)
+        full: int = rt_cmp(lg, 5, nfree, freecap)
+        ll_cbr(lg, full, gb, ab)
+        ll_at(lg, gb, "positioning the builder in the runtime slot retirement helper's grow block")
+        isz: int = rt_cmp(lg, 0, freecap, zero)
+        dbl: int = rt_mul(lg, freecap, const_i64(lg, 2))
+        nc: int = rt_sel(lg, isz, const_i64(lg, 32), dbl)
+        bytes: int = rt_mul(lg, nc, const_i64(lg, 8))
+        freeb: int = rt_gp(lg, lg.g_rt_free)
+        nf: int = ll_call2(lg, lg.f_realloc, freeb, bytes)
+        null: int = rt_cmp(lg, 0, rt_p2i(lg, nf), zero)
+        ll_cbr(lg, null, db, gd)
+        ll_at(lg, gd, "positioning the builder in the runtime slot retirement helper's grown block")
+        rt_gsp(lg, lg.g_rt_free, nf)
+        rt_gs(lg, lg.g_rt_freecap, nc)
+        ll_br(lg, ab)
+        ll_at(lg, ab, "positioning the builder in the runtime slot retirement helper's append block")
+        freeb2: int = rt_gp(lg, lg.g_rt_free)
+        p: int = rt_gep(lg, lg.t_i64, freeb2, nfree)
+        rt_st64(lg, p, idx)
+        rt_gs(lg, lg.g_rt_nfree, rt_add(lg, nfree, one))
+        ll_br(lg, db)
+        ll_at(lg, db, "positioning the builder in the runtime slot retirement helper's done block")
+        ll_ret_void(lg)
+    }
+}
+
+# `vela_rt_buf_reserve`: grow a byte buffer's `data` to at least `need` bytes
+# (16 first, then doubling) with realloc; returns 1 when capacity suffices and
+# 0 when realloc fails (the old allocation stays valid and `cap` unchanged).
+def ll_rt_buf_reserve_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        ll_obegin(lg, fh)
+        eb: int = ll_new(lg, "rt-reserve-entry")
+        yb: int = ll_new(lg, "rt-reserve-fit")
+        gb: int = ll_new(lg, "rt-reserve-grow")
+        lb: int = ll_new(lg, "rt-reserve-loop")
+        cb: int = ll_new(lg, "rt-reserve-check")
+        nb: int = ll_new(lg, "rt-reserve-need")
+        xb: int = ll_new(lg, "rt-reserve-double")
+        db: int = ll_new(lg, "rt-reserve-realloc")
+        okb: int = ll_new(lg, "rt-reserve-ok")
+        fb: int = ll_new(lg, "rt-reserve-fail")
+        ll_at(lg, eb, "positioning the builder in the runtime buffer reserve helper's entry block")
+        s: int = ll_ck(lg, "the runtime slot", vshim_fn_param(fh, 0))
+        need: int = ll_ck(lg, "the reserved byte count", vshim_fn_param(fh, 1))
+        zero: int = const_i64(lg, 0)
+        one: int = const_i64(lg, 1)
+        sixteen: int = const_i64(lg, 16)
+        halfmax: int = const_i64(lg, 9223372036854775807)
+        ncs: int = ll_ck(lg, "the reserved capacity slot", vshim_build_entry_alloca(lg.m, lg.t_i64, 8))
+        cap: int = rt_ld(lg, s, 7)
+        fits: int = rt_cmp(lg, 7, need, cap)
+        ll_cbr(lg, fits, yb, gb)
+        ll_at(lg, yb, "positioning the builder in the runtime buffer reserve helper's fit block")
+        ll_ret(lg, one)
+        ll_at(lg, gb, "positioning the builder in the runtime buffer reserve helper's grow block")
+        isz: int = rt_cmp(lg, 0, cap, zero)
+        nc0: int = rt_sel(lg, isz, sixteen, cap)
+        rt_st64(lg, ncs, nc0)
+        ll_br(lg, lb)
+        ll_at(lg, lb, "positioning the builder in the runtime buffer reserve helper's loop block")
+        cur: int = rt_ld64(lg, ncs)
+        more: int = rt_cmp(lg, 6, cur, need)
+        ll_cbr(lg, more, cb, db)
+        ll_at(lg, cb, "positioning the builder in the runtime buffer reserve helper's check block")
+        over: int = rt_cmp(lg, 8, cur, halfmax)
+        ll_cbr(lg, over, nb, xb)
+        ll_at(lg, nb, "positioning the builder in the runtime buffer reserve helper's need block")
+        rt_st64(lg, ncs, need)
+        ll_br(lg, db)
+        ll_at(lg, xb, "positioning the builder in the runtime buffer reserve helper's double block")
+        rt_st64(lg, ncs, rt_mul(lg, cur, const_i64(lg, 2)))
+        ll_br(lg, lb)
+        ll_at(lg, db, "positioning the builder in the runtime buffer reserve helper's realloc block")
+        nc: int = rt_ld64(lg, ncs)
+        data: int = rt_ldp(lg, s, 5)
+        nd: int = ll_call2(lg, lg.f_realloc, data, nc)
+        bad: int = rt_cmp(lg, 0, rt_p2i(lg, nd), zero)
+        ll_cbr(lg, bad, fb, okb)
+        ll_at(lg, okb, "positioning the builder in the runtime buffer reserve helper's ok block")
+        rt_stp(lg, s, 5, nd)
+        rt_st(lg, s, 7, nc)
+        ll_ret(lg, one)
+        ll_at(lg, fb, "positioning the builder in the runtime buffer reserve helper's fail block")
+        ll_ret(lg, zero)
+    }
+}
+
+# `vela_rt_copy_str`: copy `n` bytes out (a NUL after them) into process-lifetime
+# memory and write the resulting Vela `str` through the destination slot.  Zero
+# bytes answer the empty string; a failed malloc exits 2 like the retired
+# persistent allocator's exhaustion panic (this helper has no error channel).
+def ll_rt_copy_str_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        rt_vbegin(lg, fh)
+        eb: int = ll_new(lg, "rt-copy-entry")
+        zb: int = ll_new(lg, "rt-copy-empty")
+        ab: int = ll_new(lg, "rt-copy-alloc")
+        nm: int = ll_new(lg, "rt-copy-oom")
+        ob: int = ll_new(lg, "rt-copy-ok")
+        ll_at(lg, eb, "positioning the builder in the runtime text copy helper's entry block")
+        dst: int = ll_ck(lg, "the runtime text result slot", vshim_fn_param(fh, 0))
+        data: int = ll_ck(lg, "the copied byte pointer", vshim_fn_param(fh, 1))
+        n: int = ll_ck(lg, "the copied byte count", vshim_fn_param(fh, 2))
+        zero: int = const_i64(lg, 0)
+        one: int = const_i64(lg, 1)
+        empty: int = rt_cmp(lg, 0, n, zero)
+        ll_cbr(lg, empty, zb, ab)
+        ll_at(lg, zb, "positioning the builder in the runtime text copy helper's empty block")
+        ll_set_str_slice(lg, dst, rt_i2p(lg, zero), zero)
+        ll_ret_void(lg)
+        ll_at(lg, ab, "positioning the builder in the runtime text copy helper's alloc block")
+        mem: int = ll_call1(lg, lg.f_malloc, rt_add(lg, n, one))
+        null: int = rt_cmp(lg, 0, rt_p2i(lg, mem), zero)
+        ll_cbr(lg, null, nm, ob)
+        ll_at(lg, nm, "positioning the builder in the runtime text copy helper's oom block")
+        rt_oom(lg)
+        ll_ret_void(lg)
+        ll_at(lg, ob, "positioning the builder in the runtime text copy helper's ok block")
+        cp: int = ll_call3(lg, lg.f_memcpy, mem, data, n)
+        end: int = rt_gep(lg, lg.t_i8, mem, n)
+        rt_st8(lg, end, zero)
+        ll_set_str_slice(lg, dst, mem, n)
+        ll_ret_void(lg)
+    }
+}
+
+# The first entry on any thread initialises the shared generation to the old
+# `static uint32_t vela_rt_gen = 1` value and lazily takes one Win32 TLS index
+# for the thread-local last-error word (stored +1 so 0 means "not taken").
+# Called under the table lock; a failed TlsAlloc leaves the index at 0 and the
+# error helpers fall back to the process-wide word.
+def ll_rt_ready_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        rt_vbegin(lg, fh)
+        eb: int = ll_new(lg, "rt-ready-entry")
+        ib: int = ll_new(lg, "rt-ready-init")
+        tb: int = ll_new(lg, "rt-ready-tls")
+        ab: int = ll_new(lg, "rt-ready-alloc")
+        sb: int = ll_new(lg, "rt-ready-store")
+        db: int = ll_new(lg, "rt-ready-done")
+        ll_at(lg, eb, "positioning the builder in the runtime init helper's entry block")
+        zero: int = const_i64(lg, 0)
+        one: int = const_i64(lg, 1)
+        inited: int = rt_gg(lg, lg.g_rt_inited)
+        isnew: int = rt_cmp(lg, 0, inited, zero)
+        ll_cbr(lg, isnew, ib, tb)
+        ll_at(lg, ib, "positioning the builder in the runtime init helper's init block")
+        rt_gs(lg, lg.g_rt_gen, one)
+        rt_gs(lg, lg.g_rt_inited, one)
+        ll_br(lg, tb)
+        ll_at(lg, tb, "positioning the builder in the runtime init helper's tls block")
+        idx1: int = rt_gg(lg, lg.g_rt_tls)
+        have: int = rt_cmp(lg, 1, idx1, zero)
+        ll_cbr(lg, have, db, ab)
+        ll_at(lg, ab, "positioning the builder in the runtime init helper's alloc block")
+        raw32: int = ll_call0(lg, lg.f_tls_alloc)
+        raw: int = rt_zx64(lg, raw32)
+        bad: int = rt_cmp(lg, 0, raw, const_i64(lg, 4294967295))
+        ll_cbr(lg, bad, db, sb)
+        ll_at(lg, sb, "positioning the builder in the runtime init helper's store block")
+        rt_gs(lg, lg.g_rt_tls, rt_add(lg, raw, one))
+        ll_br(lg, db)
+        ll_at(lg, db, "positioning the builder in the runtime init helper's done block")
+        ll_ret_void(lg)
+    }
+}
+
+# Read the calling thread's last-error word through the TLS index; index 0 (or
+# a failed TlsAlloc) uses the process-wide fallback word.
+def ll_rt_err_get_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        ll_obegin(lg, fh)
+        eb: int = ll_new(lg, "rt-errget-entry")
+        fb: int = ll_new(lg, "rt-errget-fallback")
+        tb: int = ll_new(lg, "rt-errget-tls")
+        ll_at(lg, eb, "positioning the builder in the runtime error read helper's entry block")
+        zero: int = const_i64(lg, 0)
+        one: int = const_i64(lg, 1)
+        idx1: int = rt_gg(lg, lg.g_rt_tls)
+        none: int = rt_cmp(lg, 0, idx1, zero)
+        ll_cbr(lg, none, fb, tb)
+        ll_at(lg, fb, "positioning the builder in the runtime error read helper's fallback block")
+        ll_ret(lg, rt_gg(lg, lg.g_rt_fb))
+        ll_at(lg, tb, "positioning the builder in the runtime error read helper's tls block")
+        ix: int = rt_trunc32(lg, rt_sub(lg, idx1, one))
+        p: int = ll_call1(lg, lg.f_tls_get, ix)
+        ll_ret(lg, rt_p2i(lg, p))
+    }
+}
+
+# Store the calling thread's last-error word through the TLS index; index 0 (or
+# a failed TlsAlloc) uses the process-wide fallback word.
+def ll_rt_err_set_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        rt_vbegin(lg, fh)
+        eb: int = ll_new(lg, "rt-errset-entry")
+        fb: int = ll_new(lg, "rt-errset-fallback")
+        tb: int = ll_new(lg, "rt-errset-tls")
+        ll_at(lg, eb, "positioning the builder in the runtime error write helper's entry block")
+        v: int = ll_ck(lg, "the runtime error value", vshim_fn_param(fh, 0))
+        zero: int = const_i64(lg, 0)
+        one: int = const_i64(lg, 1)
+        idx1: int = rt_gg(lg, lg.g_rt_tls)
+        none: int = rt_cmp(lg, 0, idx1, zero)
+        ll_cbr(lg, none, fb, tb)
+        ll_at(lg, fb, "positioning the builder in the runtime error write helper's fallback block")
+        rt_gs(lg, lg.g_rt_fb, v)
+        ll_ret_void(lg)
+        ll_at(lg, tb, "positioning the builder in the runtime error write helper's tls block")
+        ix: int = rt_trunc32(lg, rt_sub(lg, idx1, one))
+        p: int = rt_i2p(lg, v)
+        rc: int = ll_call2(lg, lg.f_tls_set, ix, p)
+        ll_ret_void(lg)
+    }
+}
+
+# `vela_llvm_rt_new`: op 1 allocates a byte-buffer handle (capacity `a` bytes
+# when a > 0), op 2 opens a file handle (`a` = 0 read, 1 write/truncate, 2
+# append; `s` is the path).  Errors answer 0 and set the thread-local error:
+# 5 bad operation/mode/path, 6 allocation failure.  The lock is held for the
+# whole operation and released on every exit path; `xl` distributes the result.
+def ll_rt_new_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        ll_obegin(lg, fh)
+        eb: int = ll_new(lg, "rt-new-entry")
+        xb: int = ll_new(lg, "rt-new-exit")
+        ochk2: int = ll_new(lg, "rt-new-check2")
+        obad: int = ll_new(lg, "rt-new-op-bad")
+        o1b: int = ll_new(lg, "rt-new-buf")
+        o1chkneed: int = ll_new(lg, "rt-new-buf-need")
+        o1alloc: int = ll_new(lg, "rt-new-buf-alloc")
+        o1ok: int = ll_new(lg, "rt-new-buf-ok")
+        o1mfail: int = ll_new(lg, "rt-new-buf-malloc-fail")
+        o1fail: int = ll_new(lg, "rt-new-buf-fail")
+        o1set: int = ll_new(lg, "rt-new-buf-set")
+        o2b: int = ll_new(lg, "rt-new-file")
+        o2m2chk: int = ll_new(lg, "rt-new-file-check2")
+        o2m1: int = ll_new(lg, "rt-new-file-wb")
+        o2m2: int = ll_new(lg, "rt-new-file-ab")
+        o2m0: int = ll_new(lg, "rt-new-file-mode0")
+        o2mr: int = ll_new(lg, "rt-new-file-rb")
+        o2bad: int = ll_new(lg, "rt-new-file-bad")
+        o2ready: int = ll_new(lg, "rt-new-file-ready")
+        o2esc: int = ll_new(lg, "rt-new-file-path0")
+        o2malloc: int = ll_new(lg, "rt-new-file-malloc")
+        o2copy: int = ll_new(lg, "rt-new-file-copy")
+        o2mfail: int = ll_new(lg, "rt-new-file-malloc-fail")
+        o2openfail: int = ll_new(lg, "rt-new-file-open-fail")
+        o2opened: int = ll_new(lg, "rt-new-file-opened")
+        o2hfail: int = ll_new(lg, "rt-new-file-slot-fail")
+        o2hok: int = ll_new(lg, "rt-new-file-slot-ok")
+        ll_at(lg, eb, "positioning the builder in the runtime handle-creation helper's entry block")
+        op: int = ll_ck(lg, "the runtime creation operation", vshim_fn_param(fh, 0))
+        a: int = ll_ck(lg, "the runtime creation capacity or mode", vshim_fn_param(fh, 1))
+        sp: int = ll_ck(lg, "the runtime creation path slot", vshim_fn_param(fh, 3))
+        zero: int = const_i64(lg, 0)
+        one: int = const_i64(lg, 1)
+        two: int = const_i64(lg, 2)
+        five: int = const_i64(lg, 5)
+        six: int = const_i64(lg, 6)
+        ans: int = ll_ck(lg, "the runtime handle-creation result slot",
+                         vshim_build_entry_alloca(lg.m, lg.t_i64, 8))
+        mslot: int = ll_ck(lg, "the runtime file mode string slot",
+                           vshim_build_entry_alloca(lg.m, lg.t_i64, 8))
+        rt_st64(lg, ans, zero)
+        ll_call1(lg, lg.f_win_lock, lg.g_rt_lock)
+        ll_call0(lg, lg.f_rt_ready)
+        ll_call1(lg, lg.f_rt_errset, zero)
+        isop1: int = rt_cmp(lg, 0, op, one)
+        ll_cbr(lg, isop1, o1b, ochk2)
+        ll_at(lg, ochk2, "positioning the builder in the runtime handle-creation helper's second check block")
+        isop2: int = rt_cmp(lg, 0, op, two)
+        ll_cbr(lg, isop2, o2b, obad)
+        ll_at(lg, obad, "positioning the builder in the runtime handle-creation helper's bad-op block")
+        ll_call1(lg, lg.f_rt_errset, five)
+        rt_st64(lg, ans, zero)
+        ll_br(lg, xb)
+        ll_at(lg, o1b, "positioning the builder in the runtime handle-creation helper's buffer block")
+        k1: int = ll_call1(lg, lg.f_rt_allocslot, one)
+        k1z: int = rt_cmp(lg, 0, k1, zero)
+        ll_cbr(lg, k1z, o1fail, o1chkneed)
+        ll_at(lg, o1chkneed, "positioning the builder in the runtime handle-creation helper's buffer-need block")
+        apos: int = rt_cmp(lg, 4, a, zero)
+        need: int = rt_sel(lg, apos, a, zero)
+        needz: int = rt_cmp(lg, 0, need, zero)
+        ll_cbr(lg, needz, o1set, o1alloc)
+        ll_at(lg, o1alloc, "positioning the builder in the runtime handle-creation helper's buffer-alloc block")
+        slot1: int = ll_call1(lg, lg.f_rt_find, k1)
+        d1: int = ll_call1(lg, lg.f_malloc, need)
+        d1z: int = rt_cmp(lg, 0, rt_p2i(lg, d1), zero)
+        ll_cbr(lg, d1z, o1mfail, o1ok)
+        ll_at(lg, o1ok, "positioning the builder in the runtime handle-creation helper's buffer-ok block")
+        rt_stp(lg, slot1, 5, d1)
+        rt_st(lg, slot1, 7, need)
+        ll_br(lg, o1set)
+        ll_at(lg, o1mfail, "positioning the builder in the runtime handle-creation helper's buffer-malloc-fail block")
+        ll_call1(lg, lg.f_rt_retire, slot1)
+        ll_call1(lg, lg.f_rt_errset, six)
+        rt_st64(lg, ans, zero)
+        ll_br(lg, xb)
+        ll_at(lg, o1fail, "positioning the builder in the runtime handle-creation helper's buffer-fail block")
+        ll_call1(lg, lg.f_rt_errset, six)
+        rt_st64(lg, ans, zero)
+        ll_br(lg, xb)
+        ll_at(lg, o1set, "positioning the builder in the runtime handle-creation helper's buffer-set block")
+        rt_st64(lg, ans, k1)
+        ll_br(lg, xb)
+        ll_at(lg, o2b, "positioning the builder in the runtime handle-creation helper's file block")
+        # the C `int mode = (int)a` only the low 32 bits of the argument count
+        mode: int = rt_zx64(lg, rt_trunc32(lg, a))
+        ism1: int = rt_cmp(lg, 0, mode, one)
+        ll_cbr(lg, ism1, o2m1, o2m2chk)
+        ll_at(lg, o2m2chk, "positioning the builder in the runtime handle-creation helper's file-check2 block")
+        ism2: int = rt_cmp(lg, 0, mode, two)
+        ll_cbr(lg, ism2, o2m2, o2m0)
+        ll_at(lg, o2m1, "positioning the builder in the runtime handle-creation helper's write-mode block")
+        s1: int = ll_const_slot(lg, "wb", 31, "the runtime write-mode text")
+        c1: int = ll_cstr_copy(lg, s1)
+        rt_st64(lg, mslot, rt_p2i(lg, c1))
+        ll_br(lg, o2ready)
+        ll_at(lg, o2m2, "positioning the builder in the runtime handle-creation helper's append-mode block")
+        s2: int = ll_const_slot(lg, "ab", 32, "the runtime append-mode text")
+        c2s: int = ll_cstr_copy(lg, s2)
+        rt_st64(lg, mslot, rt_p2i(lg, c2s))
+        ll_br(lg, o2ready)
+        ll_at(lg, o2m0, "positioning the builder in the runtime handle-creation helper's read-mode-check block")
+        ism0: int = rt_cmp(lg, 0, mode, zero)
+        ll_cbr(lg, ism0, o2mr, o2bad)
+        ll_at(lg, o2mr, "positioning the builder in the runtime handle-creation helper's read-mode block")
+        s0: int = ll_const_slot(lg, "rb", 30, "the runtime read-mode text")
+        c0: int = ll_cstr_copy(lg, s0)
+        rt_st64(lg, mslot, rt_p2i(lg, c0))
+        ll_br(lg, o2ready)
+        ll_at(lg, o2bad, "positioning the builder in the runtime handle-creation helper's bad-file-mode block")
+        ll_call1(lg, lg.f_rt_errset, five)
+        rt_st64(lg, ans, zero)
+        ll_br(lg, xb)
+        ll_at(lg, o2ready, "positioning the builder in the runtime handle-creation helper's file-ready block")
+        slen: int = ll_str_len(lg, sp)
+        slenz: int = rt_cmp(lg, 3, slen, zero)
+        ll_cbr(lg, slenz, o2bad, o2esc)
+        ll_at(lg, o2esc, "positioning the builder in the runtime handle-creation helper's path-check block")
+        sdata: int = ll_str_ptr(lg, sp)
+        nulp: int = ll_call3(lg, lg.f_memchr, sdata, const_i32(lg, 0), slen)
+        hasz: int = rt_cmp(lg, 1, rt_p2i(lg, nulp), zero)
+        ll_cbr(lg, hasz, o2bad, o2malloc)
+        ll_at(lg, o2malloc, "positioning the builder in the runtime handle-creation helper's path-alloc block")
+        sz: int = rt_add(lg, slen, one)
+        pbuf: int = ll_call1(lg, lg.f_malloc, sz)
+        pz: int = rt_cmp(lg, 0, rt_p2i(lg, pbuf), zero)
+        ll_cbr(lg, pz, o2mfail, o2copy)
+        ll_at(lg, o2mfail, "positioning the builder in the runtime handle-creation helper's path-malloc-fail block")
+        ll_call1(lg, lg.f_rt_errset, six)
+        rt_st64(lg, ans, zero)
+        ll_br(lg, xb)
+        ll_at(lg, o2copy, "positioning the builder in the runtime handle-creation helper's path-copy block")
+        cp0: int = ll_call3(lg, lg.f_memcpy, pbuf, sdata, slen)
+        end0: int = rt_gep(lg, lg.t_i8, pbuf, slen)
+        rt_st8(lg, end0, zero)
+        ep0: int = ll_call0(lg, lg.f_errno)
+        rt_st32(lg, ep0, const_i32(lg, 0))
+        mstr: int = rt_i2p(lg, rt_ld64(lg, mslot))
+        fp: int = ll_call2(lg, lg.f_fopen, pbuf, mstr)
+        fpz: int = rt_cmp(lg, 0, rt_p2i(lg, fp), zero)
+        ll_cbr(lg, fpz, o2openfail, o2opened)
+        ll_at(lg, o2openfail, "positioning the builder in the runtime handle-creation helper's open-fail block")
+        eopen: int = rt_errno(lg)
+        ll_call1(lg, lg.f_free, pbuf)
+        evopen: int = rt_errno_code(lg, eopen)
+        ll_call1(lg, lg.f_rt_errset, evopen)
+        rt_st64(lg, ans, zero)
+        ll_br(lg, xb)
+        ll_at(lg, o2opened, "positioning the builder in the runtime handle-creation helper's opened block")
+        ll_call1(lg, lg.f_free, pbuf)
+        h2: int = ll_call1(lg, lg.f_rt_allocslot, two)
+        h2z: int = rt_cmp(lg, 0, h2, zero)
+        ll_cbr(lg, h2z, o2hfail, o2hok)
+        ll_at(lg, o2hfail, "positioning the builder in the runtime handle-creation helper's file-slot-fail block")
+        ll_call1(lg, lg.f_fclose, fp)
+        ll_call1(lg, lg.f_rt_errset, six)
+        rt_st64(lg, ans, zero)
+        ll_br(lg, xb)
+        ll_at(lg, o2hok, "positioning the builder in the runtime handle-creation helper's file-slot-ok block")
+        s2p: int = ll_call1(lg, lg.f_rt_find, h2)
+        rt_stp(lg, s2p, 8, fp)
+        rt_st(lg, s2p, 4, mode)
+        rt_st64(lg, ans, h2)
+        ll_br(lg, xb)
+        ll_at(lg, xb, "positioning the builder in the runtime handle-creation helper's exit block")
+        vret: int = rt_ld64(lg, ans)
+        ll_call1(lg, lg.f_win_unlock, lg.g_rt_lock)
+        ll_ret(lg, vret)
+    }
+}
+
+# `vela_llvm_rt_int`: the handle operations that answer an int.  op 1 length, 2
+# capacity, 3 append byte, 4 append text, 5 byte at, 6 set byte, 7 truncate, 8
+# clear, 9 reserve, 10 clone, 11 release, 12 overwrite at offset, 13 write
+# (file), 14 flush, 15 close, 16 at-eof, 17 read last error (does not clear it
+# and does not look at the handle).  Every other operation is 5 (bad
+# operation); a missing/stale handle is 4, and answers -1 for ops 1, 2, 5, 13
+# and 0 otherwise.  The lock is held across the lookup and the mutation so a
+# slot index cannot be reused under a live operation, and released on every
+# exit through `xb`.
+def ll_rt_int_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        ll_obegin(lg, fh)
+        eb: int = ll_new(lg, "rt-int-entry")
+        xb: int = ll_new(lg, "rt-int-exit")
+        b17: int = ll_new(lg, "rt-int-last-error")
+        bnot17: int = ll_new(lg, "rt-int-dispatch")
+        inval: int = ll_new(lg, "rt-int-invalid")
+        e4b: int = ll_new(lg, "rt-int-error4")
+        e5b: int = ll_new(lg, "rt-int-error5")
+        d1: int = ll_new(lg, "rt-int-d1")
+        d2: int = ll_new(lg, "rt-int-d2")
+        d3: int = ll_new(lg, "rt-int-d3")
+        d4: int = ll_new(lg, "rt-int-d4")
+        d5: int = ll_new(lg, "rt-int-d5")
+        d6: int = ll_new(lg, "rt-int-d6")
+        d7: int = ll_new(lg, "rt-int-d7")
+        d8: int = ll_new(lg, "rt-int-d8")
+        d9: int = ll_new(lg, "rt-int-d9")
+        d10: int = ll_new(lg, "rt-int-d10")
+        d11: int = ll_new(lg, "rt-int-d11")
+        d12: int = ll_new(lg, "rt-int-d12")
+        d13: int = ll_new(lg, "rt-int-d13")
+        d14: int = ll_new(lg, "rt-int-d14")
+        d15: int = ll_new(lg, "rt-int-d15")
+        d16: int = ll_new(lg, "rt-int-d16")
+        o1: int = ll_new(lg, "rt-int-len")
+        o2: int = ll_new(lg, "rt-int-cap")
+        o3: int = ll_new(lg, "rt-int-append-byte")
+        o3k: int = ll_new(lg, "rt-int-append-byte-check")
+        o3hi: int = ll_new(lg, "rt-int-append-byte-hi")
+        o3do: int = ll_new(lg, "rt-int-append-byte-do")
+        o3oom: int = ll_new(lg, "rt-int-append-byte-oom")
+        o3st: int = ll_new(lg, "rt-int-append-byte-store")
+        o4: int = ll_new(lg, "rt-int-append-text")
+        o4k: int = ll_new(lg, "rt-int-append-text-check")
+        o4oom: int = ll_new(lg, "rt-int-append-text-oom")
+        o4copy: int = ll_new(lg, "rt-int-append-text-copy")
+        o4do: int = ll_new(lg, "rt-int-append-text-move")
+        o4len: int = ll_new(lg, "rt-int-append-text-len")
+        o5: int = ll_new(lg, "rt-int-get-byte")
+        o5k: int = ll_new(lg, "rt-int-get-byte-check")
+        o5rng: int = ll_new(lg, "rt-int-get-byte-range")
+        o5e: int = ll_new(lg, "rt-int-get-byte-fail")
+        o5get: int = ll_new(lg, "rt-int-get-byte-load")
+        o6: int = ll_new(lg, "rt-int-set-byte")
+        o6k: int = ll_new(lg, "rt-int-set-byte-check")
+        o6rng: int = ll_new(lg, "rt-int-set-byte-range")
+        o6b: int = ll_new(lg, "rt-int-set-byte-value")
+        o6hi: int = ll_new(lg, "rt-int-set-byte-hi")
+        o6st: int = ll_new(lg, "rt-int-set-byte-store")
+        o7: int = ll_new(lg, "rt-int-truncate")
+        o7k: int = ll_new(lg, "rt-int-truncate-check")
+        o7rng: int = ll_new(lg, "rt-int-truncate-range")
+        o7st: int = ll_new(lg, "rt-int-truncate-store")
+        o8: int = ll_new(lg, "rt-int-clear")
+        o8k: int = ll_new(lg, "rt-int-clear-ok")
+        o9: int = ll_new(lg, "rt-int-reserve")
+        o9k: int = ll_new(lg, "rt-int-reserve-check")
+        o9r: int = ll_new(lg, "rt-int-reserve-call")
+        o9oom: int = ll_new(lg, "rt-int-reserve-oom")
+        o9ok: int = ll_new(lg, "rt-int-reserve-ok")
+        o10: int = ll_new(lg, "rt-int-clone")
+        o10k: int = ll_new(lg, "rt-int-clone-check")
+        o10nh0: int = ll_new(lg, "rt-int-clone-no-handle")
+        o10found: int = ll_new(lg, "rt-int-clone-found")
+        o10set: int = ll_new(lg, "rt-int-clone-set")
+        o10buf: int = ll_new(lg, "rt-int-clone-alloc")
+        o10copy: int = ll_new(lg, "rt-int-clone-copy")
+        o10bufoom: int = ll_new(lg, "rt-int-clone-oom")
+        o11: int = ll_new(lg, "rt-int-release")
+        o11k: int = ll_new(lg, "rt-int-release-kind")
+        o11buf: int = ll_new(lg, "rt-int-release-buffer")
+        o11bad: int = ll_new(lg, "rt-int-release-bad")
+        o11file: int = ll_new(lg, "rt-int-release-file")
+        o11close: int = ll_new(lg, "rt-int-release-close")
+        o11cfail: int = ll_new(lg, "rt-int-release-close-fail")
+        o11after: int = ll_new(lg, "rt-int-release-after")
+        o12: int = ll_new(lg, "rt-int-overwrite")
+        o12k: int = ll_new(lg, "rt-int-overwrite-check")
+        o12rng: int = ll_new(lg, "rt-int-overwrite-range")
+        o12rem: int = ll_new(lg, "rt-int-overwrite-rem")
+        o12pos: int = ll_new(lg, "rt-int-overwrite-pos")
+        o12copy: int = ll_new(lg, "rt-int-overwrite-copy")
+        o12set: int = ll_new(lg, "rt-int-overwrite-set")
+        o13: int = ll_new(lg, "rt-int-file-write")
+        o13mode: int = ll_new(lg, "rt-int-file-write-mode")
+        o13m2: int = ll_new(lg, "rt-int-file-write-mode2")
+        o13go: int = ll_new(lg, "rt-int-file-write-go")
+        o13zero: int = ll_new(lg, "rt-int-file-write-zero")
+        o13write: int = ll_new(lg, "rt-int-file-write-call")
+        o13ok: int = ll_new(lg, "rt-int-file-write-ok")
+        o13short: int = ll_new(lg, "rt-int-file-write-short")
+        o13ferr: int = ll_new(lg, "rt-int-file-write-ferror")
+        o13other: int = ll_new(lg, "rt-int-file-write-other")
+        o13ans: int = ll_new(lg, "rt-int-file-write-ans")
+        o13e4: int = ll_new(lg, "rt-int-file-write-e4")
+        o13e5: int = ll_new(lg, "rt-int-file-write-e5")
+        o14: int = ll_new(lg, "rt-int-flush")
+        o14mode: int = ll_new(lg, "rt-int-flush-mode")
+        o14m2: int = ll_new(lg, "rt-int-flush-mode2")
+        o14go: int = ll_new(lg, "rt-int-flush-call")
+        o14ok: int = ll_new(lg, "rt-int-flush-ok")
+        o14fail: int = ll_new(lg, "rt-int-flush-fail")
+        o15: int = ll_new(lg, "rt-int-close")
+        o15k: int = ll_new(lg, "rt-int-close-file")
+        o15after: int = ll_new(lg, "rt-int-close-after")
+        o15close: int = ll_new(lg, "rt-int-close-call")
+        o15fail: int = ll_new(lg, "rt-int-close-fail")
+        o15ret: int = ll_new(lg, "rt-int-close-ret")
+        o16: int = ll_new(lg, "rt-int-eof")
+        o16k: int = ll_new(lg, "rt-int-eof-file")
+        o16go: int = ll_new(lg, "rt-int-eof-get")
+        ll_at(lg, eb, "positioning the builder in the runtime int-operation helper's entry block")
+        op: int = ll_ck(lg, "the runtime int operation", vshim_fn_param(fh, 0))
+        h: int = ll_ck(lg, "the runtime handle", vshim_fn_param(fh, 1))
+        a: int = ll_ck(lg, "the first runtime operation argument", vshim_fn_param(fh, 2))
+        b: int = ll_ck(lg, "the second runtime operation argument", vshim_fn_param(fh, 3))
+        sp: int = ll_ck(lg, "the runtime operation text slot", vshim_fn_param(fh, 4))
+        zero: int = const_i64(lg, 0)
+        one: int = const_i64(lg, 1)
+        two: int = const_i64(lg, 2)
+        three: int = const_i64(lg, 3)
+        four: int = const_i64(lg, 4)
+        five: int = const_i64(lg, 5)
+        six: int = const_i64(lg, 6)
+        thirteen: int = const_i64(lg, 13)
+        seventeen: int = const_i64(lg, 17)
+        mone: int = const_i64(lg, 0 - 1)
+        ans: int = ll_ck(lg, "the runtime int-operation result slot",
+                         vshim_build_entry_alloca(lg.m, lg.t_i64, 8))
+        rcs: int = ll_ck(lg, "the runtime close result slot",
+                         vshim_build_entry_alloca(lg.m, lg.t_i64, 8))
+        rt_st64(lg, ans, zero)
+        rt_st64(lg, rcs, zero)
+        ll_call1(lg, lg.f_win_lock, lg.g_rt_lock)
+        ll_call0(lg, lg.f_rt_ready)
+        q17: int = rt_cmp(lg, 0, op, seventeen)
+        ll_cbr(lg, q17, b17, bnot17)
+        ll_at(lg, b17, "positioning the builder in the runtime int-operation helper's last-error block")
+        v17: int = ll_call0(lg, lg.f_rt_errget)
+        rt_st64(lg, ans, v17)
+        ll_br(lg, xb)
+        ll_at(lg, bnot17, "positioning the builder in the runtime int-operation helper's dispatch block")
+        ll_call1(lg, lg.f_rt_errset, zero)
+        slot: int = ll_call1(lg, lg.f_rt_find, h)
+        snz: int = rt_cmp(lg, 0, rt_p2i(lg, slot), zero)
+        ll_cbr(lg, snz, inval, d1)
+        ll_at(lg, inval, "positioning the builder in the runtime int-operation helper's invalid-handle block")
+        ll_call1(lg, lg.f_rt_errset, four)
+        i1: int = rt_cmp(lg, 0, op, one)
+        i2: int = rt_cmp(lg, 0, op, two)
+        i5: int = rt_cmp(lg, 0, op, five)
+        i13: int = rt_cmp(lg, 0, op, thirteen)
+        ineg: int = rt_or(lg, rt_or(lg, i1, i2), rt_or(lg, i5, i13))
+        vinv: int = rt_sel(lg, ineg, mone, zero)
+        rt_st64(lg, ans, vinv)
+        ll_br(lg, xb)
+        ll_at(lg, e4b, "positioning the builder in the runtime int-operation helper's error-4 block")
+        ll_call1(lg, lg.f_rt_errset, four)
+        ll_br(lg, xb)
+        ll_at(lg, e5b, "positioning the builder in the runtime int-operation helper's error-5 block")
+        ll_call1(lg, lg.f_rt_errset, five)
+        ll_br(lg, xb)
+        # ---- dispatch by operation number
+        ll_at(lg, d1, "positioning the builder in the runtime int-operation helper's dispatch-1 block")
+        q1: int = rt_cmp(lg, 0, op, one)
+        ll_cbr(lg, q1, o1, d2)
+        ll_at(lg, d2, "positioning the builder in the runtime int-operation helper's dispatch-2 block")
+        q2: int = rt_cmp(lg, 0, op, two)
+        ll_cbr(lg, q2, o2, d3)
+        ll_at(lg, d3, "positioning the builder in the runtime int-operation helper's dispatch-3 block")
+        q3: int = rt_cmp(lg, 0, op, three)
+        ll_cbr(lg, q3, o3, d4)
+        ll_at(lg, d4, "positioning the builder in the runtime int-operation helper's dispatch-4 block")
+        q4: int = rt_cmp(lg, 0, op, four)
+        ll_cbr(lg, q4, o4, d5)
+        ll_at(lg, d5, "positioning the builder in the runtime int-operation helper's dispatch-5 block")
+        q5: int = rt_cmp(lg, 0, op, five)
+        ll_cbr(lg, q5, o5, d6)
+        ll_at(lg, d6, "positioning the builder in the runtime int-operation helper's dispatch-6 block")
+        q6: int = rt_cmp(lg, 0, op, six)
+        ll_cbr(lg, q6, o6, d7)
+        ll_at(lg, d7, "positioning the builder in the runtime int-operation helper's dispatch-7 block")
+        q7: int = rt_cmp(lg, 0, op, const_i64(lg, 7))
+        ll_cbr(lg, q7, o7, d8)
+        ll_at(lg, d8, "positioning the builder in the runtime int-operation helper's dispatch-8 block")
+        q8: int = rt_cmp(lg, 0, op, const_i64(lg, 8))
+        ll_cbr(lg, q8, o8, d9)
+        ll_at(lg, d9, "positioning the builder in the runtime int-operation helper's dispatch-9 block")
+        q9: int = rt_cmp(lg, 0, op, const_i64(lg, 9))
+        ll_cbr(lg, q9, o9, d10)
+        ll_at(lg, d10, "positioning the builder in the runtime int-operation helper's dispatch-10 block")
+        q10: int = rt_cmp(lg, 0, op, const_i64(lg, 10))
+        ll_cbr(lg, q10, o10, d11)
+        ll_at(lg, d11, "positioning the builder in the runtime int-operation helper's dispatch-11 block")
+        q11: int = rt_cmp(lg, 0, op, const_i64(lg, 11))
+        ll_cbr(lg, q11, o11, d12)
+        ll_at(lg, d12, "positioning the builder in the runtime int-operation helper's dispatch-12 block")
+        q12: int = rt_cmp(lg, 0, op, const_i64(lg, 12))
+        ll_cbr(lg, q12, o12, d13)
+        ll_at(lg, d13, "positioning the builder in the runtime int-operation helper's dispatch-13 block")
+        q13: int = rt_cmp(lg, 0, op, thirteen)
+        ll_cbr(lg, q13, o13, d14)
+        ll_at(lg, d14, "positioning the builder in the runtime int-operation helper's dispatch-14 block")
+        q14: int = rt_cmp(lg, 0, op, const_i64(lg, 14))
+        ll_cbr(lg, q14, o14, d15)
+        ll_at(lg, d15, "positioning the builder in the runtime int-operation helper's dispatch-15 block")
+        q15: int = rt_cmp(lg, 0, op, const_i64(lg, 15))
+        ll_cbr(lg, q15, o15, d16)
+        ll_at(lg, d16, "positioning the builder in the runtime int-operation helper's dispatch-16 block")
+        q16: int = rt_cmp(lg, 0, op, const_i64(lg, 16))
+        ll_cbr(lg, q16, o16, e5b)
+        # ---- 1: buffer length (else -1)
+        ll_at(lg, o1, "positioning the builder in the runtime int-operation helper's length block")
+        k01: int = rt_ld(lg, slot, 1)
+        e01: int = rt_cmp(lg, 0, k01, one)
+        len01: int = rt_ld(lg, slot, 6)
+        v01: int = rt_sel(lg, e01, len01, mone)
+        rt_st64(lg, ans, v01)
+        ll_br(lg, xb)
+        # ---- 2: buffer capacity (else -1)
+        ll_at(lg, o2, "positioning the builder in the runtime int-operation helper's capacity block")
+        k02: int = rt_ld(lg, slot, 1)
+        e02: int = rt_cmp(lg, 0, k02, one)
+        cap02: int = rt_ld(lg, slot, 7)
+        v02: int = rt_sel(lg, e02, cap02, mone)
+        rt_st64(lg, ans, v02)
+        ll_br(lg, xb)
+        # ---- 3: append one byte (0..255)
+        ll_at(lg, o3, "positioning the builder in the runtime int-operation helper's append-byte block")
+        k03: int = rt_ld(lg, slot, 1)
+        e03: int = rt_cmp(lg, 0, k03, one)
+        ll_cbr(lg, e03, o3k, e5b)
+        ll_at(lg, o3k, "positioning the builder in the runtime int-operation helper's append-byte-check block")
+        n03: int = rt_cmp(lg, 2, a, zero)
+        ll_cbr(lg, n03, e5b, o3hi)
+        ll_at(lg, o3hi, "positioning the builder in the runtime int-operation helper's append-byte-hi block")
+        hi03: int = rt_cmp(lg, 4, a, const_i64(lg, 255))
+        ll_cbr(lg, hi03, e5b, o3do)
+        ll_at(lg, o3do, "positioning the builder in the runtime int-operation helper's append-byte-reserve block")
+        len03: int = rt_ld(lg, slot, 6)
+        need03: int = rt_add(lg, len03, one)
+        r03: int = ll_call2(lg, lg.f_rt_reserve, slot, need03)
+        rz03: int = rt_cmp(lg, 0, r03, zero)
+        ll_cbr(lg, rz03, o3oom, o3st)
+        ll_at(lg, o3oom, "positioning the builder in the runtime int-operation helper's append-byte-oom block")
+        ll_call1(lg, lg.f_rt_errset, six)
+        ll_br(lg, xb)
+        ll_at(lg, o3st, "positioning the builder in the runtime int-operation helper's append-byte-store block")
+        d03: int = rt_ldp(lg, slot, 5)
+        p03: int = rt_gep(lg, lg.t_i8, d03, len03)
+        rt_st8(lg, p03, a)
+        rt_st(lg, slot, 6, rt_add(lg, len03, one))
+        rt_st64(lg, ans, one)
+        ll_br(lg, xb)
+        # ---- 4: append a text's bytes
+        ll_at(lg, o4, "positioning the builder in the runtime int-operation helper's append-text block")
+        k04: int = rt_ld(lg, slot, 1)
+        e04: int = rt_cmp(lg, 0, k04, one)
+        ll_cbr(lg, e04, o4k, e5b)
+        ll_at(lg, o4k, "positioning the builder in the runtime int-operation helper's append-text-check block")
+        sl04: int = ll_str_len(lg, sp)
+        len04: int = rt_ld(lg, slot, 6)
+        need04: int = rt_add(lg, len04, sl04)
+        r04: int = ll_call2(lg, lg.f_rt_reserve, slot, need04)
+        rz04: int = rt_cmp(lg, 0, r04, zero)
+        ll_cbr(lg, rz04, o4oom, o4copy)
+        ll_at(lg, o4oom, "positioning the builder in the runtime int-operation helper's append-text-oom block")
+        ll_call1(lg, lg.f_rt_errset, six)
+        ll_br(lg, xb)
+        ll_at(lg, o4copy, "positioning the builder in the runtime int-operation helper's append-text-move block")
+        pos04: int = rt_cmp(lg, 4, sl04, zero)
+        ll_cbr(lg, pos04, o4do, o4len)
+        ll_at(lg, o4do, "positioning the builder in the runtime int-operation helper's append-text-copy block")
+        dp04: int = rt_ldp(lg, slot, 5)
+        dst04: int = rt_gep(lg, lg.t_i8, dp04, len04)
+        sp04: int = ll_str_ptr(lg, sp)
+        cp04: int = ll_call3(lg, lg.f_memcpy, dst04, sp04, sl04)
+        ll_br(lg, o4len)
+        ll_at(lg, o4len, "positioning the builder in the runtime int-operation helper's append-text-len block")
+        rt_st(lg, slot, 6, rt_add(lg, len04, sl04))
+        rt_st64(lg, ans, one)
+        ll_br(lg, xb)
+        # ---- 5: byte at index (else -1)
+        ll_at(lg, o5, "positioning the builder in the runtime int-operation helper's get-byte block")
+        k05: int = rt_ld(lg, slot, 1)
+        e05: int = rt_cmp(lg, 0, k05, one)
+        ll_cbr(lg, e05, o5k, o5e)
+        ll_at(lg, o5k, "positioning the builder in the runtime int-operation helper's get-byte-check block")
+        n05: int = rt_cmp(lg, 2, a, zero)
+        ll_cbr(lg, n05, o5e, o5rng)
+        ll_at(lg, o5rng, "positioning the builder in the runtime int-operation helper's get-byte-range block")
+        len05: int = rt_ld(lg, slot, 6)
+        ge05: int = rt_cmp(lg, 9, a, len05)
+        ll_cbr(lg, ge05, o5e, o5get)
+        ll_at(lg, o5get, "positioning the builder in the runtime int-operation helper's get-byte-load block")
+        d05: int = rt_ldp(lg, slot, 5)
+        p05: int = rt_gep(lg, lg.t_i8, d05, a)
+        b05: int = rt_ld8u(lg, p05)
+        rt_st64(lg, ans, b05)
+        ll_br(lg, xb)
+        ll_at(lg, o5e, "positioning the builder in the runtime int-operation helper's get-byte-fail block")
+        ll_call1(lg, lg.f_rt_errset, five)
+        rt_st64(lg, ans, mone)
+        ll_br(lg, xb)
+        # ---- 6: set byte at index
+        ll_at(lg, o6, "positioning the builder in the runtime int-operation helper's set-byte block")
+        k06: int = rt_ld(lg, slot, 1)
+        e06: int = rt_cmp(lg, 0, k06, one)
+        ll_cbr(lg, e06, o6k, e4b)
+        ll_at(lg, o6k, "positioning the builder in the runtime int-operation helper's set-byte-check block")
+        n06: int = rt_cmp(lg, 2, a, zero)
+        ll_cbr(lg, n06, e5b, o6rng)
+        ll_at(lg, o6rng, "positioning the builder in the runtime int-operation helper's set-byte-range block")
+        len06: int = rt_ld(lg, slot, 6)
+        ge06: int = rt_cmp(lg, 9, a, len06)
+        ll_cbr(lg, ge06, e5b, o6b)
+        ll_at(lg, o6b, "positioning the builder in the runtime int-operation helper's set-byte-value block")
+        nb06: int = rt_cmp(lg, 2, b, zero)
+        ll_cbr(lg, nb06, e5b, o6hi)
+        ll_at(lg, o6hi, "positioning the builder in the runtime int-operation helper's set-byte-hi block")
+        hb06: int = rt_cmp(lg, 4, b, const_i64(lg, 255))
+        ll_cbr(lg, hb06, e5b, o6st)
+        ll_at(lg, o6st, "positioning the builder in the runtime int-operation helper's set-byte-store block")
+        d06: int = rt_ldp(lg, slot, 5)
+        p06: int = rt_gep(lg, lg.t_i8, d06, a)
+        rt_st8(lg, p06, b)
+        rt_st64(lg, ans, one)
+        ll_br(lg, xb)
+        # ---- 7: truncate to a bytes
+        ll_at(lg, o7, "positioning the builder in the runtime int-operation helper's truncate block")
+        k07: int = rt_ld(lg, slot, 1)
+        e07: int = rt_cmp(lg, 0, k07, one)
+        ll_cbr(lg, e07, o7k, e4b)
+        ll_at(lg, o7k, "positioning the builder in the runtime int-operation helper's truncate-check block")
+        n07: int = rt_cmp(lg, 2, a, zero)
+        ll_cbr(lg, n07, e5b, o7rng)
+        ll_at(lg, o7rng, "positioning the builder in the runtime int-operation helper's truncate-range block")
+        len07: int = rt_ld(lg, slot, 6)
+        gt07: int = rt_cmp(lg, 8, a, len07)
+        ll_cbr(lg, gt07, e5b, o7st)
+        ll_at(lg, o7st, "positioning the builder in the runtime int-operation helper's truncate-store block")
+        rt_st(lg, slot, 6, a)
+        rt_st64(lg, ans, one)
+        ll_br(lg, xb)
+        # ---- 8: clear
+        ll_at(lg, o8, "positioning the builder in the runtime int-operation helper's clear block")
+        k08: int = rt_ld(lg, slot, 1)
+        e08: int = rt_cmp(lg, 0, k08, one)
+        ll_cbr(lg, e08, o8k, e4b)
+        ll_at(lg, o8k, "positioning the builder in the runtime int-operation helper's clear-ok block")
+        rt_st(lg, slot, 6, zero)
+        rt_st64(lg, ans, one)
+        ll_br(lg, xb)
+        # ---- 9: reserve a bytes
+        ll_at(lg, o9, "positioning the builder in the runtime int-operation helper's reserve block")
+        k09: int = rt_ld(lg, slot, 1)
+        e09: int = rt_cmp(lg, 0, k09, one)
+        ll_cbr(lg, e09, o9k, e4b)
+        ll_at(lg, o9k, "positioning the builder in the runtime int-operation helper's reserve-check block")
+        n09: int = rt_cmp(lg, 2, a, zero)
+        ll_cbr(lg, n09, e5b, o9r)
+        ll_at(lg, o9r, "positioning the builder in the runtime int-operation helper's reserve-call block")
+        r09: int = ll_call2(lg, lg.f_rt_reserve, slot, a)
+        rz09: int = rt_cmp(lg, 0, r09, zero)
+        ll_cbr(lg, rz09, o9oom, o9ok)
+        ll_at(lg, o9oom, "positioning the builder in the runtime int-operation helper's reserve-oom block")
+        ll_call1(lg, lg.f_rt_errset, six)
+        ll_br(lg, xb)
+        ll_at(lg, o9ok, "positioning the builder in the runtime int-operation helper's reserve-ok block")
+        rt_st64(lg, ans, one)
+        ll_br(lg, xb)
+        # ---- 10: clone a byte buffer
+        ll_at(lg, o10, "positioning the builder in the runtime int-operation helper's clone block")
+        k10: int = rt_ld(lg, slot, 1)
+        e10: int = rt_cmp(lg, 0, k10, one)
+        ll_cbr(lg, e10, o10k, e4b)
+        ll_at(lg, o10k, "positioning the builder in the runtime int-operation helper's clone-check block")
+        sd10: int = rt_ldp(lg, slot, 5)
+        sl10: int = rt_ld(lg, slot, 6)
+        nh10: int = ll_call1(lg, lg.f_rt_allocslot, one)
+        nhz10: int = rt_cmp(lg, 0, nh10, zero)
+        ll_cbr(lg, nhz10, o10nh0, o10found)
+        ll_at(lg, o10nh0, "positioning the builder in the runtime int-operation helper's clone-no-handle block")
+        ll_call1(lg, lg.f_rt_errset, six)
+        rt_st64(lg, ans, zero)
+        ll_br(lg, xb)
+        ll_at(lg, o10found, "positioning the builder in the runtime int-operation helper's clone-found block")
+        ns10: int = ll_call1(lg, lg.f_rt_find, nh10)
+        pos10: int = rt_cmp(lg, 4, sl10, zero)
+        ll_cbr(lg, pos10, o10buf, o10set)
+        ll_at(lg, o10set, "positioning the builder in the runtime int-operation helper's clone-set block")
+        rt_st64(lg, ans, nh10)
+        ll_br(lg, xb)
+        ll_at(lg, o10buf, "positioning the builder in the runtime int-operation helper's clone-alloc block")
+        mp10: int = ll_call1(lg, lg.f_malloc, sl10)
+        mpz10: int = rt_cmp(lg, 0, rt_p2i(lg, mp10), zero)
+        ll_cbr(lg, mpz10, o10bufoom, o10copy)
+        ll_at(lg, o10copy, "positioning the builder in the runtime int-operation helper's clone-copy block")
+        cp10: int = ll_call3(lg, lg.f_memcpy, mp10, sd10, sl10)
+        rt_stp(lg, ns10, 5, mp10)
+        rt_st(lg, ns10, 6, sl10)
+        rt_st(lg, ns10, 7, sl10)
+        rt_st64(lg, ans, nh10)
+        ll_br(lg, xb)
+        ll_at(lg, o10bufoom, "positioning the builder in the runtime int-operation helper's clone-oom block")
+        ll_call1(lg, lg.f_rt_retire, ns10)
+        ll_call1(lg, lg.f_rt_errset, six)
+        rt_st64(lg, ans, zero)
+        ll_br(lg, xb)
+        # ---- 11: release
+        ll_at(lg, o11, "positioning the builder in the runtime int-operation helper's release block")
+        k11: int = rt_ld(lg, slot, 1)
+        e11one: int = rt_cmp(lg, 0, k11, one)
+        ll_cbr(lg, e11one, o11buf, o11k)
+        ll_at(lg, o11k, "positioning the builder in the runtime int-operation helper's release-kind block")
+        e11two: int = rt_cmp(lg, 0, k11, two)
+        ll_cbr(lg, e11two, o11file, o11bad)
+        ll_at(lg, o11buf, "positioning the builder in the runtime int-operation helper's release-buffer block")
+        dat11: int = rt_ldp(lg, slot, 5)
+        ll_call1(lg, lg.f_free, dat11)
+        rt_stp(lg, slot, 5, rt_i2p(lg, zero))
+        ll_call1(lg, lg.f_rt_retire, slot)
+        rt_st64(lg, ans, one)
+        ll_br(lg, xb)
+        ll_at(lg, o11bad, "positioning the builder in the runtime int-operation helper's release-bad block")
+        ll_call1(lg, lg.f_rt_retire, slot)
+        ll_br(lg, e4b)
+        ll_at(lg, o11file, "positioning the builder in the runtime int-operation helper's release-file block")
+        rt_st64(lg, ans, one)
+        fp11: int = rt_ldp(lg, slot, 8)
+        zf11: int = rt_cmp(lg, 0, rt_p2i(lg, fp11), zero)
+        ll_cbr(lg, zf11, o11after, o11close)
+        ll_at(lg, o11close, "positioning the builder in the runtime int-operation helper's release-close block")
+        rc11: int = ll_call1(lg, lg.f_fclose, fp11)
+        nz11: int = rt_cmp(lg, 1, rc11, const_i32(lg, 0))
+        ll_cbr(lg, nz11, o11cfail, o11after)
+        ll_at(lg, o11cfail, "positioning the builder in the runtime int-operation helper's release-close-fail block")
+        e11: int = rt_errno(lg)
+        ev11: int = rt_errno_code(lg, e11)
+        ll_call1(lg, lg.f_rt_errset, ev11)
+        rt_st64(lg, ans, zero)
+        ll_br(lg, o11after)
+        ll_at(lg, o11after, "positioning the builder in the runtime int-operation helper's release-after block")
+        rt_stp(lg, slot, 8, rt_i2p(lg, zero))
+        ll_call1(lg, lg.f_rt_retire, slot)
+        ll_br(lg, xb)
+        # ---- 12: overwrite bytes at offset a with the text
+        ll_at(lg, o12, "positioning the builder in the runtime int-operation helper's overwrite block")
+        k12: int = rt_ld(lg, slot, 1)
+        e12: int = rt_cmp(lg, 0, k12, one)
+        ll_cbr(lg, e12, o12k, e4b)
+        ll_at(lg, o12k, "positioning the builder in the runtime int-operation helper's overwrite-check block")
+        n12: int = rt_cmp(lg, 2, a, zero)
+        ll_cbr(lg, n12, e5b, o12rng)
+        ll_at(lg, o12rng, "positioning the builder in the runtime int-operation helper's overwrite-range block")
+        len12: int = rt_ld(lg, slot, 6)
+        gt12: int = rt_cmp(lg, 8, a, len12)
+        ll_cbr(lg, gt12, e5b, o12rem)
+        ll_at(lg, o12rem, "positioning the builder in the runtime int-operation helper's overwrite-rem block")
+        sl12: int = ll_str_len(lg, sp)
+        rem12: int = rt_sub(lg, len12, a)
+        big12: int = rt_cmp(lg, 8, sl12, rem12)
+        ll_cbr(lg, big12, e5b, o12pos)
+        ll_at(lg, o12pos, "positioning the builder in the runtime int-operation helper's overwrite-pos block")
+        pos12: int = rt_cmp(lg, 4, sl12, zero)
+        ll_cbr(lg, pos12, o12copy, o12set)
+        ll_at(lg, o12copy, "positioning the builder in the runtime int-operation helper's overwrite-copy block")
+        dat12: int = rt_ldp(lg, slot, 5)
+        dst12: int = rt_gep(lg, lg.t_i8, dat12, a)
+        sp12: int = ll_str_ptr(lg, sp)
+        cp12: int = ll_call3(lg, lg.f_memcpy, dst12, sp12, sl12)
+        ll_br(lg, o12set)
+        ll_at(lg, o12set, "positioning the builder in the runtime int-operation helper's overwrite-set block")
+        rt_st64(lg, ans, one)
+        ll_br(lg, xb)
+        # ---- 13: write the text to a write/append file
+        ll_at(lg, o13, "positioning the builder in the runtime int-operation helper's file-write block")
+        k13: int = rt_ld(lg, slot, 1)
+        e13k: int = rt_cmp(lg, 0, k13, two)
+        ll_cbr(lg, e13k, o13mode, o13e4)
+        ll_at(lg, o13mode, "positioning the builder in the runtime int-operation helper's file-write-mode block")
+        m13: int = rt_ld(lg, slot, 4)
+        m13one: int = rt_cmp(lg, 0, m13, one)
+        ll_cbr(lg, m13one, o13go, o13m2)
+        ll_at(lg, o13m2, "positioning the builder in the runtime int-operation helper's file-write-mode2 block")
+        m13two: int = rt_cmp(lg, 0, m13, two)
+        ll_cbr(lg, m13two, o13go, o13e5)
+        ll_at(lg, o13e4, "positioning the builder in the runtime int-operation helper's file-write-e4 block")
+        ll_call1(lg, lg.f_rt_errset, four)
+        rt_st64(lg, ans, mone)
+        ll_br(lg, xb)
+        ll_at(lg, o13e5, "positioning the builder in the runtime int-operation helper's file-write-e5 block")
+        ll_call1(lg, lg.f_rt_errset, five)
+        rt_st64(lg, ans, mone)
+        ll_br(lg, xb)
+        ll_at(lg, o13go, "positioning the builder in the runtime int-operation helper's file-write-go block")
+        sl13: int = ll_str_len(lg, sp)
+        pos13: int = rt_cmp(lg, 4, sl13, zero)
+        ll_cbr(lg, pos13, o13write, o13zero)
+        ll_at(lg, o13zero, "positioning the builder in the runtime int-operation helper's file-write-zero block")
+        rt_st64(lg, ans, zero)
+        ll_br(lg, xb)
+        ll_at(lg, o13write, "positioning the builder in the runtime int-operation helper's file-write-call block")
+        sd13: int = ll_str_ptr(lg, sp)
+        fp13: int = rt_ldp(lg, slot, 8)
+        put13: int = ll_call4(lg, lg.f_fwrite, sd13, one, sl13, fp13)
+        eq13: int = rt_cmp(lg, 0, put13, sl13)
+        ll_cbr(lg, eq13, o13ok, o13short)
+        ll_at(lg, o13ok, "positioning the builder in the runtime int-operation helper's file-write-ok block")
+        rt_st64(lg, ans, put13)
+        ll_br(lg, xb)
+        ll_at(lg, o13short, "positioning the builder in the runtime int-operation helper's file-write-short block")
+        e13: int = rt_errno(lg)
+        ferr13raw: int = ll_call1(lg, lg.f_ferror, fp13)
+        ferr13: int = rt_cmp(lg, 1, ferr13raw, const_i32(lg, 0))
+        ll_cbr(lg, ferr13, o13ferr, o13other)
+        ll_at(lg, o13ferr, "positioning the builder in the runtime int-operation helper's file-write-ferror block")
+        ev13: int = rt_errno_code(lg, e13)
+        ll_call1(lg, lg.f_rt_errset, ev13)
+        ll_br(lg, o13ans)
+        ll_at(lg, o13other, "positioning the builder in the runtime int-operation helper's file-write-other block")
+        ll_call1(lg, lg.f_rt_errset, three)
+        ll_br(lg, o13ans)
+        ll_at(lg, o13ans, "positioning the builder in the runtime int-operation helper's file-write-ans block")
+        pz13: int = rt_cmp(lg, 0, put13, zero)
+        vf13: int = rt_sel(lg, pz13, mone, put13)
+        rt_st64(lg, ans, vf13)
+        ll_br(lg, xb)
+        # ---- 14: flush a write/append file
+        ll_at(lg, o14, "positioning the builder in the runtime int-operation helper's flush block")
+        k14: int = rt_ld(lg, slot, 1)
+        e14k: int = rt_cmp(lg, 0, k14, two)
+        ll_cbr(lg, e14k, o14mode, e4b)
+        ll_at(lg, o14mode, "positioning the builder in the runtime int-operation helper's flush-mode block")
+        m14: int = rt_ld(lg, slot, 4)
+        m14one: int = rt_cmp(lg, 0, m14, one)
+        ll_cbr(lg, m14one, o14go, o14m2)
+        ll_at(lg, o14m2, "positioning the builder in the runtime int-operation helper's flush-mode2 block")
+        m14two: int = rt_cmp(lg, 0, m14, two)
+        ll_cbr(lg, m14two, o14go, e4b)
+        ll_at(lg, o14go, "positioning the builder in the runtime int-operation helper's flush-call block")
+        fp14: int = rt_ldp(lg, slot, 8)
+        rc14: int = ll_call1(lg, lg.f_fflush, fp14)
+        nz14: int = rt_cmp(lg, 1, rc14, const_i32(lg, 0))
+        ll_cbr(lg, nz14, o14fail, o14ok)
+        ll_at(lg, o14fail, "positioning the builder in the runtime int-operation helper's flush-fail block")
+        e14: int = rt_errno(lg)
+        ev14: int = rt_errno_code(lg, e14)
+        ll_call1(lg, lg.f_rt_errset, ev14)
+        ll_br(lg, xb)
+        ll_at(lg, o14ok, "positioning the builder in the runtime int-operation helper's flush-ok block")
+        rt_st64(lg, ans, one)
+        ll_br(lg, xb)
+        # ---- 15: close a file handle
+        ll_at(lg, o15, "positioning the builder in the runtime int-operation helper's close block")
+        k15: int = rt_ld(lg, slot, 1)
+        e15: int = rt_cmp(lg, 0, k15, two)
+        ll_cbr(lg, e15, o15k, e4b)
+        ll_at(lg, o15k, "positioning the builder in the runtime int-operation helper's close-file block")
+        rt_st64(lg, rcs, zero)
+        fp15: int = rt_ldp(lg, slot, 8)
+        zf15: int = rt_cmp(lg, 0, rt_p2i(lg, fp15), zero)
+        ll_cbr(lg, zf15, o15after, o15close)
+        ll_at(lg, o15close, "positioning the builder in the runtime int-operation helper's close-call block")
+        rc15: int = ll_call1(lg, lg.f_fclose, fp15)
+        rt_st64(lg, rcs, rt_zx64(lg, rc15))
+        ll_br(lg, o15after)
+        ll_at(lg, o15after, "positioning the builder in the runtime int-operation helper's close-after block")
+        rt_stp(lg, slot, 8, rt_i2p(lg, zero))
+        rcv15: int = rt_ld64(lg, rcs)
+        nz15: int = rt_cmp(lg, 1, rcv15, zero)
+        ll_cbr(lg, nz15, o15fail, o15ret)
+        ll_at(lg, o15fail, "positioning the builder in the runtime int-operation helper's close-fail block")
+        e15v: int = rt_errno(lg)
+        ev15: int = rt_errno_code(lg, e15v)
+        ll_call1(lg, lg.f_rt_errset, ev15)
+        ll_br(lg, o15ret)
+        ll_at(lg, o15ret, "positioning the builder in the runtime int-operation helper's close-ret block")
+        ll_call1(lg, lg.f_rt_retire, slot)
+        isz15: int = rt_cmp(lg, 0, rcv15, zero)
+        v15: int = rt_sel(lg, isz15, one, zero)
+        rt_st64(lg, ans, v15)
+        ll_br(lg, xb)
+        # ---- 16: at end of a read-mode file
+        ll_at(lg, o16, "positioning the builder in the runtime int-operation helper's eof block")
+        k16: int = rt_ld(lg, slot, 1)
+        e16: int = rt_cmp(lg, 0, k16, two)
+        ll_cbr(lg, e16, o16k, e4b)
+        ll_at(lg, o16k, "positioning the builder in the runtime int-operation helper's eof-file block")
+        m16: int = rt_ld(lg, slot, 4)
+        mz16: int = rt_cmp(lg, 0, m16, zero)
+        ll_cbr(lg, mz16, o16go, e4b)
+        ll_at(lg, o16go, "positioning the builder in the runtime int-operation helper's eof-get block")
+        eof16: int = rt_ld(lg, slot, 3)
+        nz16: int = rt_cmp(lg, 1, eof16, zero)
+        v16: int = rt_sel(lg, nz16, one, zero)
+        rt_st64(lg, ans, v16)
+        ll_br(lg, xb)
+        # ---- exit: release the lock, answer the slot
+        ll_at(lg, xb, "positioning the builder in the runtime int-operation helper's exit block")
+        vret: int = rt_ld64(lg, ans)
+        ll_call1(lg, lg.f_win_unlock, lg.g_rt_lock)
+        ll_ret(lg, vret)
+    }
+}
+
+# `vela_llvm_rt_text`: the handle operations that answer a `str` through the
+# hidden destination slot: op 1 whole buffer, op 2 slice `[a, b)` of a buffer,
+# op 3 read at most `a` bytes (> 0) from a read-mode file (advancing it; sets
+# the slot's eof flag when a read at the end returns nothing and no error is
+# pending) and answer those bytes.  A missing/stale handle is error 4; a bad
+# buffer range is error 5 (4 for a non-buffer); a non-file or wrong-mode or
+# non-positive read size is 5 (4 for a non-file); a failed temporary malloc is
+# 6.  The result is always the dst slot, initialised empty first, and the lock
+# is released on every exit through `xb`.
+def ll_rt_text_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        rt_vbegin(lg, fh)
+        eb: int = ll_new(lg, "rt-text-entry")
+        xb: int = ll_new(lg, "rt-text-exit")
+        inval: int = ll_new(lg, "rt-text-invalid")
+        d2: int = ll_new(lg, "rt-text-d2")
+        d3: int = ll_new(lg, "rt-text-d3")
+        d3chk: int = ll_new(lg, "rt-text-d3-check")
+        dother: int = ll_new(lg, "rt-text-bad-op")
+        o1: int = ll_new(lg, "rt-text-whole")
+        o1chk: int = ll_new(lg, "rt-text-whole-check")
+        o1err: int = ll_new(lg, "rt-text-whole-bad-kind")
+        o1copy: int = ll_new(lg, "rt-text-whole-copy")
+        o2: int = ll_new(lg, "rt-text-slice")
+        o2bad: int = ll_new(lg, "rt-text-slice-bad")
+        o2err5: int = ll_new(lg, "rt-text-slice-bad-buffer")
+        o2err4: int = ll_new(lg, "rt-text-slice-bad-kind")
+        o2valid: int = ll_new(lg, "rt-text-slice-valid")
+        o2copy: int = ll_new(lg, "rt-text-slice-copy")
+        o3: int = ll_new(lg, "rt-text-read")
+        o3e4: int = ll_new(lg, "rt-text-read-e4")
+        o3kind: int = ll_new(lg, "rt-text-read-kind")
+        o3e5: int = ll_new(lg, "rt-text-read-e5")
+        o3go: int = ll_new(lg, "rt-text-read-go")
+        o3oom: int = ll_new(lg, "rt-text-read-oom")
+        o3read: int = ll_new(lg, "rt-text-read-call")
+        o3got: int = ll_new(lg, "rt-text-read-got")
+        o3goterr: int = ll_new(lg, "rt-text-read-copy-error")
+        o3none: int = ll_new(lg, "rt-text-read-none")
+        o3eof: int = ll_new(lg, "rt-text-read-eof")
+        o3noneerr: int = ll_new(lg, "rt-text-read-none-error")
+        o3nferr: int = ll_new(lg, "rt-text-read-none-ferror")
+        o3noth: int = ll_new(lg, "rt-text-read-none-other")
+        o3free: int = ll_new(lg, "rt-text-read-free")
+        ll_at(lg, eb, "positioning the builder in the runtime text-operation helper's entry block")
+        dst: int = ll_ck(lg, "the runtime text result slot", vshim_fn_param(fh, 0))
+        op: int = ll_ck(lg, "the runtime text operation", vshim_fn_param(fh, 1))
+        h: int = ll_ck(lg, "the runtime text handle", vshim_fn_param(fh, 2))
+        a: int = ll_ck(lg, "the first runtime text argument", vshim_fn_param(fh, 3))
+        b: int = ll_ck(lg, "the second runtime text argument", vshim_fn_param(fh, 4))
+        sp: int = ll_ck(lg, "the runtime text operand slot", vshim_fn_param(fh, 5))
+        zero: int = const_i64(lg, 0)
+        one: int = const_i64(lg, 1)
+        two: int = const_i64(lg, 2)
+        three: int = const_i64(lg, 3)
+        four: int = const_i64(lg, 4)
+        five: int = const_i64(lg, 5)
+        six: int = const_i64(lg, 6)
+        ll_set_str_slice(lg, dst, rt_i2p(lg, zero), zero)
+        ll_call1(lg, lg.f_win_lock, lg.g_rt_lock)
+        ll_call0(lg, lg.f_rt_ready)
+        ll_call1(lg, lg.f_rt_errset, zero)
+        slot: int = ll_call1(lg, lg.f_rt_find, h)
+        snz: int = rt_cmp(lg, 0, rt_p2i(lg, slot), zero)
+        ll_cbr(lg, snz, inval, d2)
+        ll_at(lg, inval, "positioning the builder in the runtime text-operation helper's invalid-handle block")
+        ll_call1(lg, lg.f_rt_errset, four)
+        ll_br(lg, xb)
+        ll_at(lg, d2, "positioning the builder in the runtime text-operation helper's dispatch-2 block")
+        q1: int = rt_cmp(lg, 0, op, one)
+        ll_cbr(lg, q1, o1, d3)
+        ll_at(lg, d3, "positioning the builder in the runtime text-operation helper's dispatch-3 block")
+        q2: int = rt_cmp(lg, 0, op, two)
+        ll_cbr(lg, q2, o2, d3chk)
+        ll_at(lg, d3chk, "positioning the builder in the runtime text-operation helper's dispatch-3-check block")
+        q3: int = rt_cmp(lg, 0, op, three)
+        ll_cbr(lg, q3, o3, dother)
+        ll_at(lg, dother, "positioning the builder in the runtime text-operation helper's bad-op block")
+        ll_call1(lg, lg.f_rt_errset, five)
+        ll_br(lg, xb)
+        # op 1: whole buffer
+        ll_at(lg, o1, "positioning the builder in the runtime text-operation helper's whole-buffer block")
+        k01: int = rt_ld(lg, slot, 1)
+        k01ok: int = rt_cmp(lg, 0, k01, one)
+        len01: int = rt_ld(lg, slot, 6)
+        pos01: int = rt_cmp(lg, 4, len01, zero)
+        take01: int = rt_and(lg, k01ok, pos01)
+        ll_cbr(lg, take01, o1copy, o1chk)
+        ll_at(lg, o1chk, "positioning the builder in the runtime text-operation helper's whole-buffer-check block")
+        ll_cbr(lg, k01ok, xb, o1err)
+        ll_at(lg, o1err, "positioning the builder in the runtime text-operation helper's whole-buffer-bad-kind block")
+        ll_call1(lg, lg.f_rt_errset, four)
+        ll_br(lg, xb)
+        ll_at(lg, o1copy, "positioning the builder in the runtime text-operation helper's whole-buffer-copy block")
+        d01: int = rt_ldp(lg, slot, 5)
+        cp01: int = ll_call3(lg, lg.f_rt_copy, dst, d01, len01)
+        ll_br(lg, xb)
+        # op 2: buffer slice [a, b)
+        ll_at(lg, o2, "positioning the builder in the runtime text-operation helper's slice block")
+        k02: int = rt_ld(lg, slot, 1)
+        k02one: int = rt_cmp(lg, 0, k02, one)
+        len02: int = rt_ld(lg, slot, 6)
+        a02ok: int = rt_cmp(lg, 5, a, zero)
+        b02ge: int = rt_cmp(lg, 5, b, a)
+        b02top: int = rt_cmp(lg, 7, b, len02)
+        lo02: int = rt_and(lg, a02ok, b02ge)
+        hi02: int = rt_and(lg, k02one, b02top)
+        ok02: int = rt_and(lg, k02one, rt_and(lg, lo02, hi02))
+        ll_cbr(lg, ok02, o2valid, o2bad)
+        ll_at(lg, o2bad, "positioning the builder in the runtime text-operation helper's slice-bad block")
+        ll_cbr(lg, k02one, o2err5, o2err4)
+        ll_at(lg, o2err4, "positioning the builder in the runtime text-operation helper's slice-bad-kind block")
+        ll_call1(lg, lg.f_rt_errset, four)
+        ll_br(lg, xb)
+        ll_at(lg, o2err5, "positioning the builder in the runtime text-operation helper's slice-bad-buffer block")
+        ll_call1(lg, lg.f_rt_errset, five)
+        ll_br(lg, xb)
+        ll_at(lg, o2valid, "positioning the builder in the runtime text-operation helper's slice-valid block")
+        gt02: int = rt_cmp(lg, 4, b, a)
+        ll_cbr(lg, gt02, o2copy, xb)
+        ll_at(lg, o2copy, "positioning the builder in the runtime text-operation helper's slice-copy block")
+        d02: int = rt_ldp(lg, slot, 5)
+        p02: int = rt_gep(lg, lg.t_i8, d02, a)
+        n02: int = rt_sub(lg, b, a)
+        cp02: int = ll_call3(lg, lg.f_rt_copy, dst, p02, n02)
+        ll_br(lg, xb)
+        # op 3: read from a read-mode file
+        ll_at(lg, o3, "positioning the builder in the runtime text-operation helper's read block")
+        k03: int = rt_ld(lg, slot, 1)
+        k03two: int = rt_cmp(lg, 0, k03, two)
+        ll_cbr(lg, k03two, o3kind, o3e4)
+        ll_at(lg, o3e4, "positioning the builder in the runtime text-operation helper's read-e4 block")
+        ll_call1(lg, lg.f_rt_errset, four)
+        ll_br(lg, xb)
+        ll_at(lg, o3kind, "positioning the builder in the runtime text-operation helper's read-kind block")
+        m03: int = rt_ld(lg, slot, 4)
+        m03z: int = rt_cmp(lg, 0, m03, zero)
+        a03pos: int = rt_cmp(lg, 4, a, zero)
+        ok03: int = rt_and(lg, m03z, a03pos)
+        ll_cbr(lg, ok03, o3go, o3e5)
+        ll_at(lg, o3e5, "positioning the builder in the runtime text-operation helper's read-e5 block")
+        ll_call1(lg, lg.f_rt_errset, five)
+        ll_br(lg, xb)
+        ll_at(lg, o3go, "positioning the builder in the runtime text-operation helper's read-alloc block")
+        tmp: int = ll_call1(lg, lg.f_malloc, a)
+        tmpz: int = rt_cmp(lg, 0, rt_p2i(lg, tmp), zero)
+        ll_cbr(lg, tmpz, o3oom, o3read)
+        ll_at(lg, o3oom, "positioning the builder in the runtime text-operation helper's read-oom block")
+        ll_call1(lg, lg.f_rt_errset, six)
+        ll_br(lg, xb)
+        ll_at(lg, o3read, "positioning the builder in the runtime text-operation helper's read-call block")
+        ep03: int = ll_call0(lg, lg.f_errno)
+        rt_st32(lg, ep03, const_i32(lg, 0))
+        fp03: int = rt_ldp(lg, slot, 8)
+        got03: int = ll_call4(lg, lg.f_fread, tmp, one, a, fp03)
+        pos03: int = rt_cmp(lg, 4, got03, zero)
+        ll_cbr(lg, pos03, o3got, o3none)
+        ll_at(lg, o3got, "positioning the builder in the runtime text-operation helper's read-got block")
+        cp03: int = ll_call3(lg, lg.f_rt_copy, dst, tmp, got03)
+        ferr03: int = ll_call1(lg, lg.f_ferror, fp03)
+        ferr03nz: int = rt_cmp(lg, 1, ferr03, const_i32(lg, 0))
+        ll_cbr(lg, ferr03nz, o3goterr, o3free)
+        ll_at(lg, o3goterr, "positioning the builder in the runtime text-operation helper's read-copy-error block")
+        e03g: int = rt_errno(lg)
+        ev03g: int = rt_errno_code(lg, e03g)
+        ll_call1(lg, lg.f_rt_errset, ev03g)
+        ll_br(lg, o3free)
+        ll_at(lg, o3none, "positioning the builder in the runtime text-operation helper's read-none block")
+        fp03b: int = rt_ldp(lg, slot, 8)
+        eof03: int = ll_call1(lg, lg.f_feof, fp03b)
+        eof03nz: int = rt_cmp(lg, 1, eof03, const_i32(lg, 0))
+        ll_cbr(lg, eof03nz, o3eof, o3noneerr)
+        ll_at(lg, o3eof, "positioning the builder in the runtime text-operation helper's read-eof block")
+        rt_st(lg, slot, 3, one)
+        ll_br(lg, o3free)
+        ll_at(lg, o3noneerr, "positioning the builder in the runtime text-operation helper's read-none-error block")
+        ferr03b: int = ll_call1(lg, lg.f_ferror, fp03b)
+        ferr03bnz: int = rt_cmp(lg, 1, ferr03b, const_i32(lg, 0))
+        ll_cbr(lg, ferr03bnz, o3nferr, o3noth)
+        ll_at(lg, o3nferr, "positioning the builder in the runtime text-operation helper's read-none-ferror block")
+        e03n: int = rt_errno(lg)
+        ev03n: int = rt_errno_code(lg, e03n)
+        ll_call1(lg, lg.f_rt_errset, ev03n)
+        ll_br(lg, o3free)
+        ll_at(lg, o3noth, "positioning the builder in the runtime text-operation helper's read-none-other block")
+        ll_call1(lg, lg.f_rt_errset, three)
+        ll_br(lg, o3free)
+        ll_at(lg, o3free, "positioning the builder in the runtime text-operation helper's read-free block")
+        ll_call1(lg, lg.f_free, tmp)
+        ll_br(lg, xb)
+        # exit: release the lock; the answer is already in dst
+        ll_at(lg, xb, "positioning the builder in the runtime text-operation helper's exit block")
+        ll_call1(lg, lg.f_win_unlock, lg.g_rt_lock)
+        ll_ret_void(lg)
+    }
+}
+
+# Emit every generated handle-table helper into the current module.  Called
+# from `ll_program` after `ll_declare_rt`/`ll_rt_globals` and after the user
+# functions and the other generated helper families.
+def ll_emit_rt_helpers(mut lg: LG) -> None {
+    ll_rt_map_errno_body(lg, lg.f_rt_map)
+    ll_rt_pack_body(lg, lg.f_rt_pack)
+    ll_rt_find_body(lg, lg.f_rt_find)
+    ll_rt_alloc_slot_body(lg, lg.f_rt_allocslot)
+    ll_rt_retire_body(lg, lg.f_rt_retire)
+    ll_rt_buf_reserve_body(lg, lg.f_rt_reserve)
+    ll_rt_copy_str_body(lg, lg.f_rt_copy)
+    ll_rt_ready_body(lg, lg.f_rt_ready)
+    ll_rt_err_get_body(lg, lg.f_rt_errget)
+    ll_rt_err_set_body(lg, lg.f_rt_errset)
+    ll_rt_new_body(lg, lg.f_rtnew)
+    ll_rt_int_body(lg, lg.f_rtint)
+    ll_rt_text_body(lg, lg.f_rttext)
+}
+
 def ll_raw_byte_load(mut lg: LG, data: int, i: int) -> int {
     unsafe {
         p: int = ll_ck(lg, "a raw byte address",
@@ -6558,10 +8386,10 @@ def ll_range_mul(mut lg: LG, a: int, b: int, lo: int, hi: int,
     }
 }
 
-def ll_binop(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_binop(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
              flt: Array[float, 393216], src: str, path: str,
              mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-             slotkind: Array[int, 4096], lit: Array[int, 148480],
+             slotkind: Array[int, 4096], lit: Array[int, 177152],
              fns: Array[int, 8192], e: int) -> int {
     unsafe {
         op: int = nd[e * 10 + 1]
@@ -6775,10 +8603,10 @@ def ll_cmp_vals(mut lg: LG, op: int, lk: int, a: int, rk: int, b: int,
     }
 }
 
-def ll_cmp(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_cmp(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
            flt: Array[float, 393216], src: str, path: str,
            mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-           slotkind: Array[int, 4096], lit: Array[int, 148480],
+           slotkind: Array[int, 4096], lit: Array[int, 177152],
            fns: Array[int, 8192], e: int) -> int {
     op: int = nd[e * 10 + 1]
     line: int = nd_line(nd, e)
@@ -6803,10 +8631,10 @@ def ll_cmp(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
 # only on the path that reaches it, so a false link branches straight to the
 # exit (short circuit) and the middle operand is an SSA value used by both
 # comparisons rather than a re-evaluation of its expression.
-def ll_cmp_chain(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_cmp_chain(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                  flt: Array[float, 393216], src: str, path: str,
                  mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-                 slotkind: Array[int, 4096], lit: Array[int, 148480],
+                 slotkind: Array[int, 4096], lit: Array[int, 177152],
                  fns: Array[int, 8192], e: int) -> int {
     unsafe {
         line: int = nd_line(nd, e)
@@ -6862,10 +8690,10 @@ def ll_cmp_chain(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
 # whose value is the address of its storage in this back end -- is the slot
 # itself.  The arms are required by the checker to have the same type, so the
 # slot is exactly one arm's type and a store never needs a conversion.
-def ll_ifexpr(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_ifexpr(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
               flt: Array[float, 393216], src: str, path: str,
               mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-              slotkind: Array[int, 4096], lit: Array[int, 148480],
+              slotkind: Array[int, 4096], lit: Array[int, 177152],
               fns: Array[int, 8192], e: int) -> int {
     unsafe {
         line: int = nd_line(nd, e)
@@ -6941,10 +8769,10 @@ def ll_ifexpr(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
     }
 }
 
-def ll_unary(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_unary(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
              flt: Array[float, 393216], src: str, path: str,
              mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-             slotkind: Array[int, 4096], lit: Array[int, 148480],
+             slotkind: Array[int, 4096], lit: Array[int, 177152],
              fns: Array[int, 8192], e: int) -> int {
     unsafe {
         op: int = nd[e * 10 + 1]
@@ -7008,10 +8836,10 @@ def ll_unary(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
     }
 }
 
-def ll_logic(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_logic(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
              flt: Array[float, 393216], src: str, path: str,
              mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-             slotkind: Array[int, 4096], lit: Array[int, 148480],
+             slotkind: Array[int, 4096], lit: Array[int, 177152],
              fns: Array[int, 8192], e: int) -> int {
     unsafe {
         op: int = nd[e * 10 + 1]
@@ -7104,10 +8932,10 @@ def ll_builtin_name(b: int) -> str {
     return "unnamed"
 }
 
-def ll_call_expr(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_call_expr(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                  flt: Array[float, 393216], src: str, path: str,
                  mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-                 slotkind: Array[int, 4096], lit: Array[int, 148480],
+                 slotkind: Array[int, 4096], lit: Array[int, 177152],
                  fns: Array[int, 8192], e: int) -> int {
     unsafe {
         callee: int = nd[e * 10 + 1]
@@ -7939,7 +9767,7 @@ def ll_closure_make(mut lg: LG, direct: int, closure: int, env: int) -> int {
 def ll_binding_read(mut lg: LG, ty: Array[int, 1048576],
                     mem: Array[int, 3741696], vm: VM,
                     slots: Array[int, 4096], slotkind: Array[int, 4096],
-                    lit: Array[int, 148480], path: str, line: int,
+                    lit: Array[int, 177152], path: str, line: int,
                     slot: int, packed: int) -> int {
     unsafe {
         k: int = unpack_kind(packed)
@@ -7970,7 +9798,7 @@ def ll_binding_read(mut lg: LG, ty: Array[int, 1048576],
 def ll_capture_env_word(mut lg: LG, ty: Array[int, 1048576],
                         mem: Array[int, 3741696], vm: VM,
                         slots: Array[int, 4096], slotkind: Array[int, 4096],
-                        lit: Array[int, 148480], path: str, line: int,
+                        lit: Array[int, 177152], path: str, line: int,
                         slot: int, packed: int) -> int {
     unsafe {
         k: int = unpack_kind(packed)
@@ -8032,7 +9860,7 @@ def ll_capture_env_word(mut lg: LG, ty: Array[int, 1048576],
 
 def ll_capture_slot_alloc(mut lg: LG, ty: Array[int, 1048576],
                           mem: Array[int, 3741696], vm: VM,
-                          lit: Array[int, 148480], path: str, line: int,
+                          lit: Array[int, 177152], path: str, line: int,
                           packed: int) -> int {
     unsafe {
         k: int = unpack_kind(packed)
@@ -8059,7 +9887,7 @@ def ll_capture_slot_alloc(mut lg: LG, ty: Array[int, 1048576],
 
 def ll_capture_store_slot(mut lg: LG, ty: Array[int, 1048576],
                           mem: Array[int, 3741696], vm: VM,
-                          lit: Array[int, 148480], path: str, line: int,
+                          lit: Array[int, 177152], path: str, line: int,
                           packed: int, h: int, word: int) -> None {
     unsafe {
         k: int = unpack_kind(packed)
@@ -8138,10 +9966,10 @@ def ll_closure_param_ir(lg: LG, k: int) -> int {
     return ll_type_of(lg, k)
 }
 
-def ll_lambda_make(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_lambda_make(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                    flt: Array[float, 393216], src: str, path: str,
                    mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-                   slotkind: Array[int, 4096], lit: Array[int, 148480],
+                   slotkind: Array[int, 4096], lit: Array[int, 177152],
                    fns: Array[int, 8192], e: int) -> int {
     unsafe {
         line: int = nd_line(nd, e)
@@ -8178,9 +10006,9 @@ def ll_lambda_make(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
     }
 }
 
-def ll_declare_thunk(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_declare_thunk(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                      mem: Array[int, 3741696], vm: VM,
-                     mut lit: Array[int, 148480], path: str, f: int) -> int {
+                     mut lit: Array[int, 177152], path: str, f: int) -> int {
     unsafe {
         sr: int = ll_sret_of(lg, nd, ty, mem, vm, lit, path, f)
         mut sig: int = vshim_sig_begin(lg.m, ll_fn_ret_type(lg, nd, ty, mem, vm,
@@ -8218,9 +10046,9 @@ def ll_declare_thunk(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576
     }
 }
 
-def ll_emit_thunk(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_emit_thunk(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                   mem: Array[int, 3741696], vm: VM,
-                  mut lit: Array[int, 148480], path: str,
+                  mut lit: Array[int, 177152], path: str,
                   fns: Array[int, 8192], f: int) -> None {
     unsafe {
         th: int = fns[LL_THUNK() + f]
@@ -8254,11 +10082,11 @@ def ll_emit_thunk(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
 # An expression-bodied lambda (`lambda(x: int) -> int: x * 2`) has an expression where
 # a block function has a statement chain; this writes its value through the
 # same hidden-pointer / return-slot discipline `ll_return_stmt` uses.
-def ll_emit_expr_return(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_emit_expr_return(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                         flt: Array[float, 393216], src: str, path: str,
                         mem: Array[int, 3741696], vm: VM,
                         slots: Array[int, 4096], slotkind: Array[int, 4096],
-                        lit: Array[int, 148480], fns: Array[int, 8192],
+                        lit: Array[int, 177152], fns: Array[int, 8192],
                         vnode: int, line: int) -> None {
     unsafe {
         rk: int = unpack_kind(lg.retk)
@@ -8332,10 +10160,10 @@ def ll_emit_expr_return(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048
 # pointer.  A str/struct/enum result comes back through the caller's result
 # slot, reserved by `ll_reserve_expr` for this call node; scalar results come
 # back in a register.
-def ll_call_value(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_call_value(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                   flt: Array[float, 393216], src: str, path: str,
                   mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-                  slotkind: Array[int, 4096], lit: Array[int, 148480],
+                  slotkind: Array[int, 4096], lit: Array[int, 177152],
                   fns: Array[int, 8192], e: int, callee: int) -> int {
     unsafe {
         line: int = nd_line(nd, e)
@@ -8478,10 +10306,10 @@ def ll_call_value(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
 
 # `expr?`: a tag test, an early `ret` that builds the function's result enum
 # from the failure payload, and a success path that extracts the payload.
-def ll_try_expr(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_try_expr(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                 flt: Array[float, 393216], src: str, path: str,
                 mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-                slotkind: Array[int, 4096], lit: Array[int, 148480],
+                slotkind: Array[int, 4096], lit: Array[int, 177152],
                 fns: Array[int, 8192], e: int) -> int {
     unsafe {
         line: int = nd_line(nd, e)
@@ -8556,10 +10384,10 @@ def ll_try_expr(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
     }
 }
 
-def ll_expr(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_expr(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
             flt: Array[float, 393216], src: str, path: str,
             mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-            slotkind: Array[int, 4096], lit: Array[int, 148480],
+            slotkind: Array[int, 4096], lit: Array[int, 177152],
             fns: Array[int, 8192], e: int) -> int {
     unsafe {
         k: int = nd_kind(nd, e)
@@ -8769,10 +10597,10 @@ def ll_expr(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
 
 # -------------------------------------------------------------------- print
 
-def ll_print(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_print(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
              flt: Array[float, 393216], src: str, path: str,
              mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-             slotkind: Array[int, 4096], lit: Array[int, 148480],
+             slotkind: Array[int, 4096], lit: Array[int, 177152],
              fns: Array[int, 8192], e: int) -> None {
     unsafe {
         space: int = ll_const_text_value(lg, " ", 26, "a print separator text slot")
@@ -8826,10 +10654,10 @@ def ll_print(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
 
 # ---------------------------------------------------------------- statements
 
-def ll_assign(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_assign(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
               flt: Array[float, 393216], src: str, path: str,
               mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-              slotkind: Array[int, 4096], lit: Array[int, 148480],
+              slotkind: Array[int, 4096], lit: Array[int, 177152],
               fns: Array[int, 8192], s: int) -> None {
     unsafe {
         tgt: int = nd[s * 10 + 1]
@@ -8988,10 +10816,10 @@ def ll_assign(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
 # slot rather than from a temporary of this statement's is what keeps the call made
 # once: the slot belongs to the call site and is reused where the call is emitted,
 # the way the string-literal slots are.
-def ll_unpack(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_unpack(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
               flt: Array[float, 393216], src: str, path: str,
               mut mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-              slotkind: Array[int, 4096], mut lit: Array[int, 148480],
+              slotkind: Array[int, 4096], mut lit: Array[int, 177152],
               fns: Array[int, 8192], s: int) -> None {
     unsafe {
         line: int = nd_line(nd, s)
@@ -9042,10 +10870,10 @@ def ll_unpack(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
     }
 }
 
-def ll_aug(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_aug(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
            flt: Array[float, 393216], src: str, path: str,
            mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-           slotkind: Array[int, 4096], lit: Array[int, 148480],
+           slotkind: Array[int, 4096], lit: Array[int, 177152],
            fns: Array[int, 8192], s: int) -> None {
     unsafe {
         tgt: int = nd[s * 10 + 1]
@@ -9159,10 +10987,10 @@ def ll_aug(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
 # and not four copies of five lines.  The value is already stored by the time this
 # runs -- into `rslot`, or through the hidden pointer for a `str`/struct result --
 # so a cleanup cannot change the answer, which is the rule `defer` promises.
-def ll_ret_branch(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_ret_branch(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                   flt: Array[float, 393216], src: str, path: str,
                   mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-                  slotkind: Array[int, 4096], lit: Array[int, 148480],
+                  slotkind: Array[int, 4096], lit: Array[int, 177152],
                   fns: Array[int, 8192], cl: int) -> None {
     if cl > 0 {
         ll_body(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, cl)
@@ -9170,10 +10998,10 @@ def ll_ret_branch(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
     ll_br(lg, lg.exitb)
 }
 
-def ll_return_stmt(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_return_stmt(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                    flt: Array[float, 393216], src: str, path: str,
                    mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-                   slotkind: Array[int, 4096], lit: Array[int, 148480],
+                   slotkind: Array[int, 4096], lit: Array[int, 177152],
                    fns: Array[int, 8192], s: int) -> None {
     unsafe {
         v: int = nd[s * 10 + 1]
@@ -9300,10 +11128,10 @@ def ll_return_stmt(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
     }
 }
 
-def ll_if(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_if(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
           flt: Array[float, 393216], src: str, path: str,
           mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-          slotkind: Array[int, 4096], lit: Array[int, 148480],
+          slotkind: Array[int, 4096], lit: Array[int, 177152],
           fns: Array[int, 8192], s: int) -> None {
     # Appending a block moves the builder, so the block the condition belongs to
     # is remembered first and the builder is returned to it before anything is
@@ -9340,10 +11168,10 @@ def ll_if(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
     ll_at(lg, join, "positioning the builder at the join block")
 }
 
-def ll_while(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_while(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
              flt: Array[float, 393216], src: str, path: str,
              mut mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-             slotkind: Array[int, 4096], lit: Array[int, 148480],
+             slotkind: Array[int, 4096], lit: Array[int, 177152],
              fns: Array[int, 8192], s: int) -> None {
     here: int = lg.cur
     condb: int = ll_new(lg, "cond")
@@ -9383,10 +11211,10 @@ def ll_while(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
 #
 # The increment is the *checked* add, because that is what the compiled program
 # does: a range that runs off the end of int64 must panic, not wrap.
-def ll_for(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_for(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
            flt: Array[float, 393216], src: str, path: str,
            mut mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-           slotkind: Array[int, 4096], lit: Array[int, 148480],
+           slotkind: Array[int, 4096], lit: Array[int, 177152],
            fns: Array[int, 8192], s: int) -> None {
     unsafe {
         line: int = nd_line(nd, s)
@@ -9473,10 +11301,10 @@ def ll_for(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
 # by the reserve pass, so a `for x in ...` inside another loop does not allocate
 # per iteration.  `break` leaves for the exit block and `continue` goes to the
 # increment (or, for a struct iterator, straight back to the `next()` test).
-def ll_forin(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_forin(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
              flt: Array[float, 393216], src: str, path: str,
              mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-             slotkind: Array[int, 4096], lit: Array[int, 148480],
+             slotkind: Array[int, 4096], lit: Array[int, 177152],
              fns: Array[int, 8192], s: int) -> None {
     unsafe {
         line: int = nd_line(nd, s)
@@ -9719,8 +11547,8 @@ def ll_forin(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
 # wins.  A tag of 0 (a zero-filled array element) matches no variant and reaches
 # the join, which is the interpreter's trap only when the checker let a
 # non-exhaustive match through -- which it does not.
-def ll_pat_fields(mut lg: LG, nd: Array[int, 1474560], mem: Array[int, 3741696],
-                  vm: VM, mut lit: Array[int, 148480], slots: Array[int, 4096],
+def ll_pat_fields(mut lg: LG, nd: Array[int, 1761280], mem: Array[int, 3741696],
+                  vm: VM, mut lit: Array[int, 177152], slots: Array[int, 4096],
                   slotkind: Array[int, 4096], path: str, et: int, base: int,
                   off: int, vi: int, j: int, b: int, succ: int, fail: int) -> None {
     if b <= 0 {
@@ -9746,8 +11574,8 @@ def ll_pat_fields(mut lg: LG, nd: Array[int, 1474560], mem: Array[int, 3741696],
                   vi, j + 1, nxt, succ, fail)
 }
 
-def ll_pat_test(mut lg: LG, nd: Array[int, 1474560], mem: Array[int, 3741696],
-                vm: VM, mut lit: Array[int, 148480], slots: Array[int, 4096],
+def ll_pat_test(mut lg: LG, nd: Array[int, 1761280], mem: Array[int, 3741696],
+                vm: VM, mut lit: Array[int, 177152], slots: Array[int, 4096],
                 slotkind: Array[int, 4096], path: str, et: int, base: int,
                 off: int, p: int, succ: int, fail: int) -> None {
     unsafe {
@@ -9806,10 +11634,10 @@ def ll_pat_test(mut lg: LG, nd: Array[int, 1474560], mem: Array[int, 3741696],
     }
 }
 
-def ll_match(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_match(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
              flt: Array[float, 393216], src: str, path: str,
              mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-             slotkind: Array[int, 4096], lit: Array[int, 148480],
+             slotkind: Array[int, 4096], lit: Array[int, 177152],
              fns: Array[int, 8192], s: int) -> None {
     line: int = nd_line(nd, s)
     subj: int = nd[s * 10 + 1]
@@ -9877,10 +11705,10 @@ def ll_match(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
     ll_at(lg, join, "positioning the builder after the match")
 }
 
-def ll_stmt(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_stmt(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
             flt: Array[float, 393216], src: str, path: str,
             mut mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-            slotkind: Array[int, 4096], lit: Array[int, 148480],
+            slotkind: Array[int, 4096], lit: Array[int, 177152],
             fns: Array[int, 8192], s: int) -> None {
     ll_open(lg)
     k: int = nd_kind(nd, s)
@@ -9973,10 +11801,10 @@ def ll_stmt(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
     trap(path, nd_line(nd, s), "the LLVM back end has no lowering for this statement yet")
 }
 
-def ll_body(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_body(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
             flt: Array[float, 393216], src: str, path: str,
             mut mem: Array[int, 3741696], vm: VM, slots: Array[int, 4096],
-            slotkind: Array[int, 4096], lit: Array[int, 148480],
+            slotkind: Array[int, 4096], lit: Array[int, 177152],
             fns: Array[int, 8192], head: int) -> None {
     mut s: int = head
     while s > 0 {
@@ -9987,11 +11815,11 @@ def ll_body(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
 
 # ------------------------------------------------------------ one whole function
 
-def ll_function(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_function(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                 flt: Array[float, 393216], src: str, path: str,
                 mut mem: Array[int, 3741696], vm: VM,
                 mut slots: Array[int, 4096], mut slotkind: Array[int, 4096],
-                mut lit: Array[int, 148480], fns: Array[int, 8192],
+                mut lit: Array[int, 177152], fns: Array[int, 8192],
                 f: int) -> None {
     unsafe {
         lg.fnn = fns[f]
@@ -10187,7 +12015,7 @@ def ll_function(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
 # performs the same three startup steps the C back end's `main` does, in the
 # same order, because `vela_runtime_init` is the one that reserves the arena
 # and the persistent string region.
-def ll_entry(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_entry(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
              mem: Array[int, 3741696], vm: VM, fns: Array[int, 8192],
              midx: int) -> None {
     unsafe {
@@ -10236,11 +12064,11 @@ def ll_entry(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
 
 # ------------------------------------------------------------- the whole module
 
-def ll_program(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_program(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                flt: Array[float, 393216], src: str, path: str,
                mut mem: Array[int, 3741696], mut vm: VM,
                mut slots: Array[int, 4096], mut slotkind: Array[int, 4096],
-               mut lit: Array[int, 148480], mut fns: Array[int, 8192]) -> None {
+               mut lit: Array[int, 177152], mut fns: Array[int, 8192]) -> None {
     ll_open_module(lg)
     # `nstruct` is the resolver's struct count, and it is the bound every
     # struct-id check in this back end uses (`ll_type_of_st`, `ll_field_addr`).
@@ -10251,6 +12079,7 @@ def ll_program(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
     ll_intern_globals(lg)
     ll_host_globals(lg)
     ll_arena_globals(lg)
+    ll_rt_globals(lg)
     # every function is declared before any body is emitted, which is what the
     # C back end does with its prototypes and for the same reason: a call site
     # needs its callee's handle, and the caller may come first
@@ -10304,6 +12133,7 @@ def ll_program(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
     ll_emit_os_helpers(lg)
     ll_emit_io_helpers(lg)
     ll_emit_arena_helpers(lg)
+    ll_emit_rt_helpers(lg)
     midx: int = find_main(mem, vm, nd)
     if midx < 0 {
         fail(path, 1, "this program has no `def main() -> None` to compile")
@@ -10311,14 +12141,14 @@ def ll_program(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
     ll_entry(lg, nd, ty, mem, vm, fns, midx)
 }
 
-def ll_build(nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_build(nd: Array[int, 1761280], ty: Array[int, 1048576],
              flt: Array[float, 393216], src: str, path: str,
              mut mem: Array[int, 3741696], mut vm: VM) -> LG {
     mut lg: LG = ll_zero()
     lg.tbl = ll_table()
     mut slots: Array[int, 4096]
     mut slotkind: Array[int, 4096]
-    mut lit: Array[int, 148480]
+    mut lit: Array[int, 177152]
     mut fns: Array[int, 8192]
     ll_program(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns)
     return lg
@@ -10339,7 +12169,7 @@ def ll_optimize(lg: LG) -> None {
 # `vm.exe emit-llvm FILE` -- the module's IR text on stdout, exactly the way
 # `emit-c` prints C on stdout (and for the same use: reading and diffing what
 # the back end built).  Nothing is written beside the source.
-def ll_emit_ir(nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_emit_ir(nd: Array[int, 1761280], ty: Array[int, 1048576],
                flt: Array[float, 393216], src: str, path: str,
                mut mem: Array[int, 3741696], mut vm: VM) -> None {
     unsafe {
@@ -10366,7 +12196,7 @@ def ll_emit_ir(nd: Array[int, 1474560], ty: Array[int, 1048576],
 # shim, verified, and written as a COFF object at `objpath`.  The object is the
 # caller's decision and the caller's scratch directory: this layer never picks
 # a name beside somebody's source (that is `build_scratch` in vm_main.vel).
-def ll_emit_object(nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_emit_object(nd: Array[int, 1761280], ty: Array[int, 1048576],
                    flt: Array[float, 393216], src: str, path: str,
                    mut mem: Array[int, 3741696], mut vm: VM,
                    objpath: str) -> None {
@@ -10406,7 +12236,7 @@ def ll_null_ptr(mut lg: LG) -> int {
 }
 
 def ll_a_ir_type(mut lg: LG, ty: Array[int, 1048576],
-                 mem: Array[int, 3741696], vm: VM, lit: Array[int, 148480],
+                 mem: Array[int, 3741696], vm: VM, lit: Array[int, 177152],
                  path: str, line: int, packed: int) -> int {
     k: int = unpack_kind(packed)
     if k == K_STR() {
@@ -10420,7 +12250,7 @@ def ll_a_ir_type(mut lg: LG, ty: Array[int, 1048576],
 
 def ll_a_payload_bytes(mut lg: LG, ty: Array[int, 1048576],
                        mem: Array[int, 3741696], vm: VM,
-                       lit: Array[int, 148480], path: str, line: int,
+                       lit: Array[int, 177152], path: str, line: int,
                        tidx: int) -> int {
     unsafe {
         k: int = type_kind(ty, tidx, mem, vm)
@@ -10454,7 +12284,7 @@ def ll_a_payload_bytes(mut lg: LG, ty: Array[int, 1048576],
 # frame (arguments of an async call are captured by value at the call site).
 def ll_a_value_word(mut lg: LG, ty: Array[int, 1048576],
                     mem: Array[int, 3741696], vm: VM,
-                    lit: Array[int, 148480], path: str, line: int,
+                    lit: Array[int, 177152], path: str, line: int,
                     packed: int, av: int) -> int {
     unsafe {
         k: int = unpack_kind(packed)
@@ -10499,7 +12329,7 @@ def ll_a_value_word(mut lg: LG, ty: Array[int, 1048576],
 
 def ll_a_load_packed(mut lg: LG, ty: Array[int, 1048576],
                      mem: Array[int, 3741696], vm: VM,
-                     lit: Array[int, 148480], path: str, line: int,
+                     lit: Array[int, 177152], path: str, line: int,
                      packed: int, slot: int) -> int {
     unsafe {
         k: int = unpack_kind(packed)
@@ -10516,9 +12346,9 @@ def ll_a_load_packed(mut lg: LG, ty: Array[int, 1048576],
     }
 }
 
-def ll_declare_async_runner(lg: LG, nd: Array[int, 1474560],
+def ll_declare_async_runner(lg: LG, nd: Array[int, 1761280],
                             ty: Array[int, 1048576], mem: Array[int, 3741696],
-                            vm: VM, lit: Array[int, 148480], path: str,
+                            vm: VM, lit: Array[int, 177152], path: str,
                             f: int) -> int {
     unsafe {
         mut sig: int = vshim_sig_begin(lg.m, lg.t_void)
@@ -10543,9 +12373,9 @@ def ll_declare_async_runner(lg: LG, nd: Array[int, 1474560],
     }
 }
 
-def ll_emit_async_runner(mut lg: LG, nd: Array[int, 1474560],
+def ll_emit_async_runner(mut lg: LG, nd: Array[int, 1761280],
                          ty: Array[int, 1048576], mem: Array[int, 3741696],
-                         vm: VM, mut lit: Array[int, 148480], path: str,
+                         vm: VM, mut lit: Array[int, 177152], path: str,
                          fns: Array[int, 8192], f: int) -> None {
     unsafe {
         run: int = fns[LL_THUNK() + f]
@@ -10628,11 +12458,11 @@ def ll_emit_async_runner(mut lg: LG, nd: Array[int, 1474560],
     }
 }
 
-def ll_emit_async_call(mut lg: LG, nd: Array[int, 1474560],
+def ll_emit_async_call(mut lg: LG, nd: Array[int, 1761280],
                        ty: Array[int, 1048576], flt: Array[float, 393216],
                        src: str, path: str, mem: Array[int, 3741696], vm: VM,
                        slots: Array[int, 4096], slotkind: Array[int, 4096],
-                       lit: Array[int, 148480], fns: Array[int, 8192], e: int,
+                       lit: Array[int, 177152], fns: Array[int, 8192], e: int,
                        f: int) -> int {
     unsafe {
         line: int = nd_line(nd, e)
@@ -10669,7 +12499,7 @@ def ll_emit_async_call(mut lg: LG, nd: Array[int, 1474560],
 }
 
 def ll_a_buf_for(mut lg: LG, ty: Array[int, 1048576],
-                 mem: Array[int, 3741696], vm: VM, lit: Array[int, 148480],
+                 mem: Array[int, 3741696], vm: VM, lit: Array[int, 177152],
                  path: str, line: int, ti: int) -> int {
     unsafe {
         k: int = type_kind(ty, ti, mem, vm)
@@ -10685,7 +12515,7 @@ def ll_a_buf_for(mut lg: LG, ty: Array[int, 1048576],
 }
 
 def ll_a_unpack(mut lg: LG, ty: Array[int, 1048576],
-                mem: Array[int, 3741696], vm: VM, lit: Array[int, 148480],
+                mem: Array[int, 3741696], vm: VM, lit: Array[int, 177152],
                 path: str, line: int, ti: int, buf: int) -> int {
     unsafe {
         k: int = type_kind(ty, ti, mem, vm)
@@ -10705,11 +12535,11 @@ def ll_a_unpack(mut lg: LG, ty: Array[int, 1048576],
     }
 }
 
-def ll_emit_await(mut lg: LG, nd: Array[int, 1474560],
+def ll_emit_await(mut lg: LG, nd: Array[int, 1761280],
                   ty: Array[int, 1048576], flt: Array[float, 393216],
                   src: str, path: str, mem: Array[int, 3741696], vm: VM,
                   slots: Array[int, 4096], slotkind: Array[int, 4096],
-                  lit: Array[int, 148480], fns: Array[int, 8192], e: int) -> int {
+                  lit: Array[int, 177152], fns: Array[int, 8192], e: int) -> int {
     inner: int = nd[e * 10 + 1]
     ip: int = expr_packed(nd, ty, mem, vm, inner)
     if unpack_kind(ip) != K_FUTURE() {
@@ -10729,11 +12559,11 @@ def ll_emit_await(mut lg: LG, nd: Array[int, 1474560],
     return ll_a_unpack(lg, ty, mem, vm, lit, path, nd_line(nd, e), ti, buf)
 }
 
-def ll_emit_block_on(mut lg: LG, nd: Array[int, 1474560],
+def ll_emit_block_on(mut lg: LG, nd: Array[int, 1761280],
                      ty: Array[int, 1048576], flt: Array[float, 393216],
                      src: str, path: str, mem: Array[int, 3741696], vm: VM,
                      slots: Array[int, 4096], slotkind: Array[int, 4096],
-                     lit: Array[int, 148480], fns: Array[int, 8192], e: int) -> int {
+                     lit: Array[int, 177152], fns: Array[int, 8192], e: int) -> int {
     arg: int = nd[e * 10 + 2]
     ip: int = expr_packed(nd, ty, mem, vm, arg)
     if unpack_kind(ip) != K_FUTURE() {
@@ -10764,7 +12594,7 @@ def ll_emit_block_on(mut lg: LG, nd: Array[int, 1474560],
 # error.  The callbacks are always invoked by the executor's FIFO handler job,
 # never at the combinator call site.
 
-def ll_a_cb_ret_index(nd: Array[int, 1474560], ty: Array[int, 1048576],
+def ll_a_cb_ret_index(nd: Array[int, 1761280], ty: Array[int, 1048576],
                       mem: Array[int, 3741696], vm: VM, cb: int,
                       path: str, line: int) -> int {
     k: int = nd_kind(nd, cb)
@@ -10793,9 +12623,9 @@ def ll_a_cb_ret_index(nd: Array[int, 1474560], ty: Array[int, 1048576],
     return -1
 }
 
-def ll_a_emit_tramp(mut lg: LG, nd: Array[int, 1474560],
+def ll_a_emit_tramp(mut lg: LG, nd: Array[int, 1761280],
                     ty: Array[int, 1048576], mem: Array[int, 3741696], vm: VM,
-                    lit: Array[int, 148480], path: str, line: int,
+                    lit: Array[int, 177152], path: str, line: int,
                     callnode: int, tag: int, arg_ti: int,
                     ret_ti: int) -> int {
     unsafe {
@@ -10944,11 +12774,11 @@ def ll_a_emit_tramp(mut lg: LG, nd: Array[int, 1474560],
     }
 }
 
-def ll_emit_combinator(mut lg: LG, nd: Array[int, 1474560],
+def ll_emit_combinator(mut lg: LG, nd: Array[int, 1761280],
                        ty: Array[int, 1048576], flt: Array[float, 393216],
                        src: str, path: str, mem: Array[int, 3741696], vm: VM,
                        slots: Array[int, 4096], slotkind: Array[int, 4096],
-                       lit: Array[int, 148480], fns: Array[int, 8192], e: int,
+                       lit: Array[int, 177152], fns: Array[int, 8192], e: int,
                        b: int) -> int {
     line: int = nd_line(nd, e)
     a1: int = nd[e * 10 + 2]
