@@ -187,6 +187,17 @@
  * its Promise settles; `block_on` is the explicit root boundary and drains to
  * quiescence.  `async_fail` and an awaited rejection unwind with longjmp to the
  * active task's job frame, which rejects that task's Promise.
+ *
+ * What is left here is the waiting/fulfilment half: `vela_promise_fulfill`,
+ * `vela_future_await`, `vela_block_on` and `vela_task_ctl`, plus the observer
+ * runner, cancellation and group bookkeeping they share.  The front half
+ * (`vela_async_set_file`, `vela_promise_new`, `vela_async_start`,
+ * `vela_async_fail`, `vela_then`, `vela_map`, `vela_flat_map`,
+ * `vela_recover`) is generated into the program's own LLVM module
+ * (`ll_emit_async_helpers` in compiler/src/llvm_backend.vel); those functions
+ * no longer exist as C exports.  The two halves share the record layouts and
+ * the six external `vl$async_*` globals the generated module defines
+ * (`ll_async_globals`).
  */
 
 /* Layout contract: the four 64-bit fields sit at byte offsets 0, 8, 16, 24.
@@ -269,23 +280,24 @@ typedef struct vela_async_frame {
     vela_async_error *pending;
 } vela_async_frame;
 
-static vela_async_job *g_ajob_head;
-static vela_async_job *g_ajob_tail;
-static vela_async_frame *g_aframe;
-static int g_adept;
-static const char *g_afile = "<async>";
-static vela_task *g_current_task = NULL;
+/* The scheduler's shared state is defined by the generated module
+ * (`ll_async_globals` in compiler/src/llvm_backend.vel): the six `vl$async_*`
+ * globals have external linkage there, and the generated front half of the
+ * executor (`ll_emit_async_helpers`) reads and writes them next to this C half.
+ * Queue endpoints, active job frame/depth, the diagnostic source name and the
+ * running task therefore travel by symbol, not through a second C export. */
+extern vela_async_job *vl$async_job_head;
+extern vela_async_job *vl$async_job_tail;
+extern vela_async_frame *vl$async_frame;
+extern int64_t vl$async_dept;
+extern const char *vl$async_file;
+extern vela_task *vl$async_task;
 
 static void va_drain_one(void);
 static bool va_cancel_promise(vela_promise *p, int64_t line);
 static bool va_group_cancel(vela_group *g, int64_t line);
 static void va_task_complete(vela_promise *p, vela_task *t, void *src,
                              int64_t size, vela_async_error *body_err);
-
-void vela_async_set_file(const char *p)
-{
-    if (p != NULL) g_afile = p;
-}
 
 static vela_async_error *va_error_new(int64_t kind, int64_t line,
                                       const char *msg, int64_t len)
@@ -309,7 +321,7 @@ static void va_fatal_error(vela_async_error *e, const char *prefix)
     if (prefix != NULL) fputs(prefix, stderr);
     if (e != NULL) {
         fwrite(e->msg, 1, (size_t)e->len, stderr);
-        fprintf(stderr, "\n  at %s:%lld\n", g_afile, (long long)e->line);
+        fprintf(stderr, "\n  at %s:%lld\n", vl$async_file, (long long)e->line);
     } else {
         fputc('\n', stderr);
     }
@@ -319,9 +331,9 @@ static void va_fatal_error(vela_async_error *e, const char *prefix)
 
 static void va_raise(vela_async_error *e)
 {
-    if (g_aframe != NULL && g_adept > 0) {
-        g_aframe->pending = e;
-        longjmp(g_aframe->env, 1);
+    if (vl$async_frame != NULL && vl$async_dept > 0) {
+        vl$async_frame->pending = e;
+        longjmp(vl$async_frame->env, 1);
     }
     va_fatal_error(e, "unhandled async rejection: ");
 }
@@ -329,9 +341,9 @@ static void va_raise(vela_async_error *e)
 static void va_enqueue_job(vela_async_job *j)
 {
     j->next = NULL;
-    if (g_ajob_tail != NULL) g_ajob_tail->next = j;
-    else g_ajob_head = j;
-    g_ajob_tail = j;
+    if (vl$async_job_tail != NULL) vl$async_job_tail->next = j;
+    else vl$async_job_head = j;
+    vl$async_job_tail = j;
 }
 
 static void va_enqueue_handler(vela_observer *ob)
@@ -359,14 +371,6 @@ static void va_notify(vela_promise *p)
         va_enqueue_handler(ob);
         ob = ob->next;
     }
-}
-
-int64_t vela_promise_new(int64_t expect)
-{
-    vela_promise *p = (vela_promise *)calloc(1, sizeof(vela_promise));
-    if (p == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
-    p->expect = expect;
-    return (int64_t)(intptr_t)p;
 }
 
 static void va_fulfill_value(vela_promise *p, void *src, int64_t size)
@@ -512,7 +516,7 @@ static vela_group *va_group_new_inner(void)
 {
     vela_group *g = (vela_group *)calloc(1, sizeof(vela_group));
     if (g == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
-    g->owner = g_current_task;
+    g->owner = vl$async_task;
     if (g->owner != NULL) {
         g->next_owned = g->owner->first_group;
         g->owner->first_group = g;
@@ -540,37 +544,6 @@ static void va_group_adopt_inner(vela_group *g, vela_promise *p)
     if ((g->cancel_requested || g->first_error != NULL) && p->state == 0) {
         va_cancel_promise(p, g->cancel_line);
     }
-}
-
-void vela_async_start(void *run, int64_t promise, void *env)
-{
-    vela_promise *p = (vela_promise *)(intptr_t)promise;
-    vela_task *t = (vela_task *)calloc(1, sizeof(vela_task));
-    if (t == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
-    t->promise = p;
-    t->parent = g_current_task;
-    t->state = 0;
-    if (p != NULL) p->task = t;
-    if (g_current_task != NULL) {
-        t->next_sibling = g_current_task->first_child;
-        g_current_task->first_child = t;
-    }
-    vela_async_job *j = (vela_async_job *)calloc(1, sizeof(vela_async_job));
-    if (j == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
-    j->kind = 0;
-    j->run = (void (*)(int64_t, void *))run;
-    j->promise = p;
-    j->env = env;
-    j->task = t;
-    if (g_current_task != NULL && g_current_task->cancel_requested) {
-        int64_t line = g_current_task->cancel_error != NULL
-                     ? g_current_task->cancel_error->line : 0;
-        t->cancel_requested = 1;
-        t->state = 2;
-        vela_async_error *e = va_task_cancel_error(t, line);
-        va_reject(p, e);
-    }
-    va_enqueue_job(j);
 }
 
 static void va_adopt(vela_promise *dest, vela_promise *src);
@@ -646,13 +619,13 @@ static void va_run_job(vela_async_job *j)
             return;
         }
         vela_async_frame frame;
-        frame.prev = g_aframe;
+        frame.prev = vl$async_frame;
         frame.pending = NULL;
-        g_aframe = &frame;
-        vela_task *prev_task = g_current_task;
-        g_current_task = t;
+        vl$async_frame = &frame;
+        vela_task *prev_task = vl$async_task;
+        vl$async_task = t;
         if (t != NULL) t->state = 1;
-        g_adept++;
+        vl$async_dept++;
         if (setjmp(frame.env) == 0) {
             j->run((int64_t)(intptr_t)j->promise, j->env);
         } else {
@@ -662,26 +635,26 @@ static void va_run_job(vela_async_job *j)
                the task Promise is rejected with the body error. */
             va_task_complete(j->promise, t, NULL, 0, e);
         }
-        g_adept--;
-        g_current_task = prev_task;
-        g_aframe = frame.prev;
+        vl$async_dept--;
+        vl$async_task = prev_task;
+        vl$async_frame = frame.prev;
         free(j->env);
         free(j);
     } else {
         vela_observer *ob = j->obs;
-        g_adept++;
+        vl$async_dept++;
         va_run_observer(ob);
-        g_adept--;
+        vl$async_dept--;
         free(j);
     }
 }
 
 static void va_drain_one(void)
 {
-    if (g_ajob_head == NULL) return;
-    vela_async_job *j = g_ajob_head;
-    g_ajob_head = j->next;
-    if (g_ajob_head == NULL) g_ajob_tail = NULL;
+    if (vl$async_job_head == NULL) return;
+    vela_async_job *j = vl$async_job_head;
+    vl$async_job_head = j->next;
+    if (vl$async_job_head == NULL) vl$async_job_tail = NULL;
     va_run_job(j);
 }
 
@@ -708,7 +681,7 @@ static void va_task_complete(vela_promise *p, vela_task *t, void *src,
         }
     }
     while (va_task_groups_pending(t)) {
-        if (g_ajob_head == NULL) {
+        if (vl$async_job_head == NULL) {
             if (err == NULL) {
                 const char *msg = "a task's TaskGroup cannot complete: the job queue is empty";
                 err = va_error_new(0, 0, msg, (int64_t)strlen(msg));
@@ -742,7 +715,7 @@ static void va_group_wait_inner(vela_group *g)
         return;
     }
     while (g->pending > 0) {
-        if (g_ajob_head == NULL) {
+        if (vl$async_job_head == NULL) {
             const char *msg = "`group_wait` cannot return: the group is pending and the job queue is empty";
             va_raise(va_error_new(0, 0, msg, (int64_t)strlen(msg)));
             return;
@@ -753,9 +726,9 @@ static void va_group_wait_inner(vela_group *g)
         va_raise(g->first_error);
         return;
     }
-    if (g_current_task != NULL && g_current_task->cancel_requested) {
-        vela_async_error *e = g_current_task->cancel_error;
-        if (e == NULL) e = va_task_cancel_error(g_current_task, 0);
+    if (vl$async_task != NULL && vl$async_task->cancel_requested) {
+        vela_async_error *e = vl$async_task->cancel_error;
+        if (e == NULL) e = va_task_cancel_error(vl$async_task, 0);
         va_raise(e);
         return;
     }
@@ -809,7 +782,7 @@ static vela_promise *va_expect_future(int64_t ph)
 void vela_future_await(int64_t ph, void *out)
 {
     vela_promise *p = va_expect_future(ph);
-    vela_task *self = g_current_task;
+    vela_task *self = vl$async_task;
     if (self != NULL && self->cancel_requested) {
         vela_async_error *e = self->cancel_error;
         if (e == NULL) e = va_task_cancel_error(self, 0);
@@ -817,7 +790,7 @@ void vela_future_await(int64_t ph, void *out)
         return;
     }
     while (p->state == 0) {
-        if (g_ajob_head == NULL) {
+        if (vl$async_job_head == NULL) {
             va_raise(va_error_new(0, 0,
                 "`await` cannot return: the future is pending and the job queue is empty", 77));
         }
@@ -842,82 +815,6 @@ void vela_future_await(int64_t ph, void *out)
     va_raise(p->err);
 }
 
-void vela_async_fail(void *strp, int64_t line)
-{
-    vela_str *s = (vela_str *)strp;
-    const char *data = "";
-    int64_t len = 0;
-    if (s != NULL) {
-        data = (const char *)s->data;
-        len = s->len;
-    }
-    vela_async_error *e = va_error_new(0, line, data, len);
-    va_raise(e);
-}
-
-int64_t vela_then(int64_t sph, int64_t okc, void *okt,
-                  int64_t errc, void *errt, int64_t out_size)
-{
-    vela_promise *src = va_expect_future(sph);
-    vela_promise *dest = (vela_promise *)(intptr_t)vela_promise_new(out_size);
-    vela_observer *ob = (vela_observer *)calloc(1, sizeof(vela_observer));
-    if (ob == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
-    ob->kind = 0;
-    ob->src = src;
-    ob->dest = dest;
-    ob->okc = okc;
-    ob->okt = (vela_async_cb)okt;
-    ob->errc = errc;
-    ob->errt = (vela_async_cb)errt;
-    va_observe(src, ob);
-    return (int64_t)(intptr_t)dest;
-}
-
-int64_t vela_map(int64_t sph, int64_t c, void *t, int64_t out_size)
-{
-    vela_promise *src = va_expect_future(sph);
-    vela_promise *dest = (vela_promise *)(intptr_t)vela_promise_new(out_size);
-    vela_observer *ob = (vela_observer *)calloc(1, sizeof(vela_observer));
-    if (ob == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
-    ob->kind = 1;
-    ob->src = src;
-    ob->dest = dest;
-    ob->okc = c;
-    ob->okt = (vela_async_cb)t;
-    va_observe(src, ob);
-    return (int64_t)(intptr_t)dest;
-}
-
-int64_t vela_flat_map(int64_t sph, int64_t c, void *t, int64_t out_size)
-{
-    vela_promise *src = va_expect_future(sph);
-    vela_promise *dest = (vela_promise *)(intptr_t)vela_promise_new(out_size);
-    vela_observer *ob = (vela_observer *)calloc(1, sizeof(vela_observer));
-    if (ob == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
-    ob->kind = 2;
-    ob->src = src;
-    ob->dest = dest;
-    ob->okc = c;
-    ob->okt = (vela_async_cb)t;
-    va_observe(src, ob);
-    return (int64_t)(intptr_t)dest;
-}
-
-int64_t vela_recover(int64_t sph, int64_t c, void *t, int64_t out_size)
-{
-    vela_promise *src = va_expect_future(sph);
-    vela_promise *dest = (vela_promise *)(intptr_t)vela_promise_new(out_size);
-    vela_observer *ob = (vela_observer *)calloc(1, sizeof(vela_observer));
-    if (ob == NULL) { fputs("vela: runtime: out of memory\n", stderr); exit(2); }
-    ob->kind = 3;
-    ob->src = src;
-    ob->dest = dest;
-    ob->errc = c;
-    ob->errt = (vela_async_cb)t;
-    va_observe(src, ob);
-    return (int64_t)(intptr_t)dest;
-}
-
 static void va_adopt(vela_promise *dest, vela_promise *src)
 {
     vela_observer *ob = (vela_observer *)calloc(1, sizeof(vela_observer));
@@ -930,12 +827,12 @@ static void va_adopt(vela_promise *dest, vela_promise *src)
 
 void vela_block_on(int64_t sph, void *out)
 {
-    if (g_adept > 0) {
+    if (vl$async_dept > 0) {
         va_fatal_error(va_error_new(0, 0,
             "`block_on` cannot be used inside an async task or callback", 57), "");
     }
     vela_promise *p = va_expect_future(sph);
-    while (g_ajob_head != NULL) va_drain_one();
+    while (vl$async_job_head != NULL) va_drain_one();
     if (p->state == 0) {
         va_fatal_error(va_error_new(0, 0,
             "`block_on` cannot return: the future is pending and the job queue is empty", 77), "");

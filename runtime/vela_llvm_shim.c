@@ -1396,6 +1396,55 @@ int64_t vshim_global_zero(int64_t module, vela_str name, int64_t element_type, i
     return h;
 }
 
+int64_t vshim_global_ext(int64_t module, vela_str name, int64_t element_type, int64_t count)
+{
+    char buf[VSHIM_NAME_CAP];
+    shim_module *m, *owner = NULL;
+    LLVMTypeRef elem, arr;
+    LLVMValueRef glob, init;
+    int64_t h;
+
+    clear_error();
+    m = module_of(module);
+    if (!m) return 0;
+    elem = (LLVMTypeRef)lookup(element_type, SHIM_KIND_TYPE, &owner);
+    if (!elem) return 0;
+    if (owner != m) {
+        fail("the global's element type belongs to another module");
+        return 0;
+    }
+    if (count <= 0) {
+        fail("a zero-initialised global needs at least one element, not %lld", (long long)count);
+        return 0;
+    }
+    if (copy_cstr(name, buf, sizeof buf, "the global's name") != VSHIM_OK) return 0;
+    if (!buf[0]) {
+        fail("a zero-initialised global needs a name");
+        return 0;
+    }
+    arr = LLVMArrayType2(elem, (uint64_t)count);
+    if (!arr) {
+        fail("LLVMArrayType2(\"%s\", %lld) returned NULL", buf, (long long)count);
+        return 0;
+    }
+    init = LLVMConstNull(arr);
+    if (!init) {
+        fail("LLVMConstNull() returned NULL for the global \"%s\"", buf);
+        return 0;
+    }
+    glob = LLVMAddGlobal(m->mod, arr, buf);
+    if (!glob) {
+        fail("LLVMAddGlobal(\"%s\") returned NULL", buf);
+        return 0;
+    }
+    LLVMSetInitializer(glob, init);
+    LLVMSetGlobalConstant(glob, 0);
+    LLVMSetLinkage(glob, LLVMExternalLinkage);
+    h = slot_add(m, glob, SHIM_KIND_VALUE);
+    if (!h) return 0;
+    return h;
+}
+
 /* ================================================== blocks, flow, and bodies */
 
 int64_t vshim_block_append(int64_t module, int64_t function, vela_str name)
@@ -2912,6 +2961,11 @@ int64_t vshim_string_global_buf(int64_t module, int64_t index)
 int64_t vshim_global_zero_buf(int64_t module, int64_t element_type, int64_t count)
 {
     return vshim_global_zero(module, buffer_as_str(), element_type, count);
+}
+
+int64_t vshim_global_ext_buf(int64_t module, int64_t element_type, int64_t count)
+{
+    return vshim_global_ext(module, buffer_as_str(), element_type, count);
 }
 
 int64_t vshim_string_constant_buf(int64_t module, int64_t id)

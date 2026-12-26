@@ -21,10 +21,10 @@
 #                                          MEM_FT) when the node pool doubled to
 #                                          131072 nodes, because the region's size
 #                                          is the pool's size times eight.
-#                                          Nodes 131072..139263 overflow into
-#                                          MEM_NT2 (1432000..1563072), in the
-#                                          unused gap above the package context
-#                                          and below the original table.
+#                                          Nodes 131072..176127 overflow into
+#                                          MEM_NT2 (3309568..3670016), in the
+#                                          free gap between the lambda-capture
+#                                          tables and MEM_FT.
 #              [MEM_FT, MEM_STB)       function table, stride 8
 #              [MEM_STB, MEM_SFLD)     struct table, stride 6
 #              [MEM_SFLD, MEM_MET)     field name handles, per struct
@@ -132,14 +132,15 @@ def CELL_HEAP_MAX() -> int { return 786432 }
 
 def MEM_CELLS() -> int { return 0 }
 def MEM_NT() -> int { return 1600000 }         # node table, stride 8 (first bank)
-# Node capacity is split over two banks because the arena above MEM_NT is
-# packed.  Only nt_get/nt_put address the table.  176128 nodes leave headroom
-# over the compiler's 142.7k nodes plus the generated runtime handle-table
-# helpers the LLVM back end emits: the first 131072 records stay at MEM_NT
-# (1600000..2648576, 8 words each); the remaining 45056 records (360448 words)
-# live at MEM_NT2 = 3309568..3670016, the free arena tail between MEM_LPARENT
-# (3300000, 8192 words) and MEM_FT (3670016).  The old low gap at 1432000 is
-# released; MEM_LIBROOT (1580000) and PKG_OPT (1595000) are unchanged.
+# Node capacity is split over two banks because every region above MEM_NT is
+# packed: the first 131072 records stay at MEM_NT, the rest live in the second
+# bank [3309568, 3670016) just below MEM_FT (the lambda-parent table at
+# 3300000 ends at 3308192; loader tables end at 1358192; the package context
+# ends at 1431296).  Only nt_get/nt_put address the table. 176128 nodes leave
+# headroom for the generated arena and async helpers on top of the merged
+# compiler: the second bank is 45056 records (360448 words) at
+# 3309568..3670016, the raised layout team/shrt2 adopted.  MEM_LIBROOT stays
+# at 1580000 and PKG_OPT at 1595000 (both below MEM_NT).
 def NODE_FIRST() -> int { return 131072 }
 def NODE_MAX() -> int { return 176128 }
 def MEM_NT2() -> int { return 3309568 }
@@ -214,7 +215,7 @@ def MEM_SRCS() -> int { return 1300000 }
 # Set by the driver for `check --lib-root`: the root module is a package
 # library, so it has no `main` and `ck_module` skips the entry-point check.
 # It sits below PKG_OPT (1595000, package-tool only) and outside both node
-# banks (the second ends at 1563072 for NODE_MAX).
+# banks (the second ends at 3670016 for NODE_MAX).
 def MEM_LIBROOT() -> int { return 1580000 }
 def MEM_LDECL() -> int { return 1310000 }
 def MEM_LSTK() -> int { return 1320000 }

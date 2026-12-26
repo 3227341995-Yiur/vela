@@ -7,12 +7,18 @@ pkg manifest/workspace/lock、BSS 默认 arena 性能、owned String/TextBuilder
 growable List/Map/缓冲文件 IO 与 runtime 句柄表；并合并 team/shos 的 OS 并发适配器、team/selfhost 的 file/process IO、team/shrt 的 arena/runtime_init 与 team/shrt-rest 的 rt 句柄表迁移：OS 并发
 适配器（thread/lock/condvar/cpu_count）12 raw 导出、5 个 IO 导出、2 个 arena 导出与 3 个 rt 导出改由 LLVM 生成
 `vl$os_*`/`vl$read_text` 等/`vl$runtime_init`/`vl$arena_alloc`/`vl$rt_*` internal helper（沿用各自 UCRT/Win32 边界），四族在合并树共存。
-容量采用 NODE_MAX=176128、393216 tokens（nd 1761280、lit/sty 177152、第二 node bank 3309568）；构建成功，LLVM IR fixpoint
-**48,758,119 bytes identical**（seed 2,462,344 字节）；完整测试
+team/shasync 再把 async/Promise 执行器前端的 8 个 raw C 导出迁为 LLVM 生成 `vl$...`
+internal helper（`ll_emit_async_helpers`），共享状态改为生成模块的 6 个 external
+`vl$async_*` globals（`ll_async_globals`）+ 新增 shim `vshim_global_ext(_buf)`，并与
+team/shrt2 的 176128 容量布局对齐。构建成功，LLVM IR fixpoint
+**49,139,526 bytes identical**（seed 2,479,391 字节）；完整测试
 **460 passed / 0 failed**（460 checks，868 captures，含 `selfhost_fixpoint`）。
-最新实测 C 运行时仍有 **0 个 `vela_llvm_*` + 12 个 raw `vela_*` = 12 个导出**
-（`vela_llvm_runtime.c` 959 行、`vela_runtime.h` 956 行、`vela_llvm_shim.c/.h`
-3787 行）；rt 句柄表 3 个导出与 8 个 static helper 已迁为 `vl$rt_*` internal helper。原生 seed 仍为预编译
+最新实测 C 运行时仍有 **0 个 `vela_llvm_*` + 4 个 raw `vela_*` = 4 个导出**
+（`vela_llvm_runtime.c` 856 行、`vela_runtime.h` 956 行、`vela_llvm_shim.c/.h`
+3851 行）；rt 句柄表 3 个导出与 8 个 static helper 已迁为 `vl$rt_*` internal helper，
+async 8 个导出迁为 `vl$async_*`/`vl$then` 等 internal helper（仅余 4 个 raw async：
+promise_fulfill、task_ctl、future_await、block_on）。链接源码 158,244 nodes / 293,988
+tokens。原生 seed 仍为预编译
 二进制，PowerShell/LLVM/MSVC 工具链仍在；**仍不是完整自举，也不是完整内存模型**。
 本表按 Python 语言参考/PEP（async/await、数据模型、迭代/生成器、
 模式匹配、typing 与错误传播）、Rust Reference/async book（泛型、traits、
@@ -72,8 +78,22 @@ growable List/Map/缓冲文件 IO 与 runtime 句柄表；并合并 team/shos �
   `lit/sty Array[int, 148480]`、MEM_LIBROOT 1580000）、token 262144→393216（tk 2359296、
   tkf/flt 393216），新链接源码 140,319 nodes / 262,033 tokens；过渡编译器引导后
   fixpoint 47,041,333 identical，seed 2,420,854 字节。
-- **进行中**：task-17 完整自举收口（main 12f24e3 合并 rt 句柄表迁移后，`vela_llvm_*` 已 15→0；
-  现剩 12 个 raw `vela_*` async/Promise 导出 + 预编译 seed/工具链，不是完整自举）；task-25 安全 `&T`/`&mut T` 借用
+  team/shasync（2026-12-26）合并 main 3e3971b 后的 async/Promise 增量：把执行器前端 8 个
+  raw 导出（async_set_file、promise_new、async_start、async_fail、then、map、flat_map、
+  recover）迁为 LLVM 生成的 `vl$` internal helper（`ll_emit_async_helpers`）；执行器
+  队列头尾/frame/深度/源文件名/当前 task 改为生成模块的 6 个 external `vl$async_*`
+  globals（`ll_async_globals`，新增 shim `vshim_global_ext(_buf)`），C 半边 extern
+  引用；生成 `vl$async_raise` 写 `frame->pending` 后 `longjmp` 进 C `va_run_job` 的
+  `_setjmp`。保留 C 的 4 个 async 导出：promise_fulfill、task_ctl、future_await、
+  block_on。合并后导出 **0 个 `vela_llvm_*` + 4 个 raw async = 4**（main 12）；
+  `vela_llvm_runtime.c` 856 行、`vela_runtime.h` 956 行、`vela_llvm_shim.c/.h` 3851 行、
+  `llvm_backend.vel` 13623 行 / LG 189 字段；容量沿用 shrt2 raised layout（176128 /
+  1761280 / 177152 / MEM_NT2 3309568..3670016 / MEM_LIBROOT 1580000 / 393216），链接源
+  158,244 nodes / 293,988 tokens；过渡种子引导后 fixpoint **49,139,526 identical**，
+  seed 2,479,391 字节。
+- **进行中**：task-17 完整自举收口（team/shasync 合并 main 3e3971b 后 `vela_llvm_*` 为 0，
+  仅剩 4 个 raw `vela_*` async/Promise 导出（promise_fulfill、task_ctl、future_await、
+  block_on）+ 预编译 seed/工具链，不是完整自举）；task-25 安全 `&T`/`&mut T` 借用
   引用/生命周期（ref2-dev 在 team/refs 推进；raw pointers 不算完整内存模型）。
 - **待认领**：task-15 内建清理/错误诊断统一/语法补全 backlog。
 

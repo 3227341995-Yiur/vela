@@ -1119,3 +1119,45 @@ compiler 源，所以逐步换种子（每步仍用旧 C 运行时仅在需要�
 - 合并冲突由手工重建解决（main 的 arena/IO/OS helper 与本切片的 rt helper/容量共用
   `f_memset` 字段与同一个 `memset` 声明）；`llvm_backend.vel` 的 LG 字段/声明/发射 hook
   是两族唯一交汇处，无重复声明或漏调用。
+
+### 合并 main 3e3971b（rt 句柄表生成 helper）之后的最终 async 状态（team/shasync）
+
+- 合并 main `3e3971b`（team/shrt-rest：`vela_llvm_rt_new`/`rt_int`/`rt_text` 三个导出与
+  8 个 `vela_rt_*` static helper 改为 LLVM 生成 `vl$rt_new`/`vl$rt_int`/`vl$rt_text` 与
+  表 helpers（`ll_emit_rt_helpers`/`ll_rt_globals`，rt 状态 `vela.rt.*`；LG +30 字段 →
+  main 174 字段）；`runtime/vela_llvm_runtime.c` 959 行、`vela_runtime.h` 956 行）之上，
+  本分支的 async 前端生成码与 6 个 extern `vl$async_*` globals 仍并存：`LG` **189 字段**
+  / `ll_zero` 189 参数（main 174 + 本分支 15 async），`ll_declare_rt` 声明
+  arena/IO/OS/rt 与 async 族，`ll_program` 依次 `ll_async_globals` →
+  `ll_arena_globals` → `ll_rt_globals`，并调用 `ll_emit_os_helpers` →
+  `ll_emit_io_helpers` → `ll_emit_arena_helpers` → `ll_emit_rt_helpers` →
+  `ll_emit_async_helpers`。`runtime/vela_llvm_runtime.c` 合并后 **856 行**（main 的 rt
+  表块删除 + 本分支 async 8 导出/旧实现删除），`runtime/vela_runtime.h` 956 行、
+  `vela_llvm_shim.c/.h` 3100+751=**3851** 行、`compiler/src/llvm_backend.vel` 13623 行。
+  容量沿用同一个 shrt2 raised layout（176128 / nd 1761280 / lit,sty 177152 / MEM_NT2
+  3309568..3670016 / MEM_LIBROOT 1580000 / tokens 393216 + tk 2359296）；合并源实测
+  **158,244 nodes / 293,988 tokens**（NODE_MAX 余 17,884、token 余 99,228）。
+- 导出面（`llvm-nm --defined-only --extern-only build\vela_llvm_runtime.obj`）：
+  **0 个 `vela_llvm_*` + 4 个 raw `vela_*` = 4**，且这 4 个都是 async/Promise：
+  `vela_block_on`、`vela_future_await`、`vela_promise_fulfill`、`vela_task_ctl`。
+  （`vela_promise_fulfill` 是任务结构化完成钩子；`vela_task_ctl` 的 op 0..4 为
+  cancel/group_new/group_adopt/group_cancel/group_wait；await/block_on 驱动 FIFO 队列。）
+  async 的 8 个前端导出（async_set_file、promise_new、async_start、async_fail、then、
+  map、flat_map、recover）仍是 LLVM 生成 `vl$async_*`/`vl$then` 等 internal helper，无
+  wrapper/兼容导出；rt 表 3 个导出改为 `vl$rt_*`（main 的 shrt-rest）。**不是零 async
+  C 导出**：等待/完成半边、取消级联与 TaskGroup 记账仍在 C。
+- 引导（staged，无临时符号入库）：当前种子（12f24e3 + async + 176128 的 stage2，
+  2,449,203 字节）编 3e3971b 合并源时其生成的程序仍调用旧 `vela_llvm_rt_*`，故先用
+  12f24e3 的 runtime.c（含 rt 导出；不入库）完成过渡构建，预期 IR mismatch：
+  bootstrap 49,056,856 vs stage2 49,139,526；把 stage2 包成 interim seed（2,478,816
+  字节）、恢复合并后的干净 runtime（0 `vela_llvm_*`、4 raw async + extern globals），
+  `tools/build.ps1 -RegenerateSeed` → **RESULT: ok，LLVM IR fixpoint 49,139,526 字节
+  逐字节一致**，最终 seed **2,479,391 字节**（sha256
+  `20212C0CAA9FB8351633D0EF96F556B025C1E153F77F20EEEE636DFEA8755D99`），
+  `build/vela.exe` 7,645,696 字节（sha256
+  `A828CCE995D0958F88AF99678BB0271038CAF654B7F156650429611F1B8C4B44`）；提交树无
+  临时 runtime / 临时导出 / 旧 `BOOTSTRAP`。
+- 测试：`tests/run.ps1 -UpdateDigests -Filter async` → async 12/12；完整套件
+  **460 passed / 0 failed（460 checks，868 captures）**，含
+  `selfhost_fixpoint (generation 2 reproduces the LLVM IR byte for byte)`；
+  `tools/check-repository.ps1`：`1017 tracked files, limit 5 MB ... RESULT: ok`。
