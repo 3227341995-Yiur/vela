@@ -136,10 +136,12 @@ def MEM_NT() -> int { return 1600000 }         # node table, stride 8 (first ban
 # packed: the first 131072 records stay at MEM_NT, the rest live in the free
 # gap [1432000, 1600000) above the module/public/package tables (loader tables
 # end at 1358192; the package context ends at 1431296).
-# Only nt_get/nt_put address the table. 139264 nodes leave headroom over the
-# merged compiler's ~133.3k nodes without moving any other table.
+# Only nt_get/nt_put address the table. 147456 nodes leave headroom over the
+# merged compiler's ~133.3k nodes without moving any other table; the second
+# bank holds 16384 records (131072 ints) and ends at 1563071, before MEM_LIBROOT.
+# (MEM_LIBROOT is 1580000, below PKG_OPT at 1595000.)
 def NODE_FIRST() -> int { return 131072 }
-def NODE_MAX() -> int { return 139264 }
+def NODE_MAX() -> int { return 147456 }
 def MEM_NT2() -> int { return 1432000 }
 def MEM_FT() -> int { return 3670016 }
 def MEM_STB() -> int { return 3702784 }
@@ -183,11 +185,11 @@ def sc_owner(mem: Array[int, 3741696], i: int) -> int {
     return mem[MEM_SOWN() + i]
 }
 
-def lam_sigty(nd: Array[int, 1392640], e: int) -> int {
+def lam_sigty(nd: Array[int, 1474560], e: int) -> int {
     return nd[e * 10 + 6] >> 6
 }
 
-def lam_is_expr(nd: Array[int, 1392640], e: int) -> bool {
+def lam_is_expr(nd: Array[int, 1474560], e: int) -> bool {
     return (nd[e * 10 + 6] & 1) == 1
 }
 
@@ -212,8 +214,8 @@ def MEM_SRCS() -> int { return 1300000 }
 # Set by the driver for `check --lib-root`: the root module is a package
 # library, so it has no `main` and `ck_module` skips the entry-point check.
 # It sits below PKG_OPT (1595000, package-tool only) and outside both node
-# banks (the second ends at 1497536 for NODE_MAX).
-def MEM_LIBROOT() -> int { return 1560000 }
+# banks (the second ends at 1563071 for NODE_MAX; MEM_LIBROOT is 1580000).
+def MEM_LIBROOT() -> int { return 1580000 }
 def MEM_LDECL() -> int { return 1310000 }
 def MEM_LSTK() -> int { return 1320000 }
 def MEM_LPUB() -> int { return 1330000 }
@@ -948,19 +950,19 @@ def vfl_put(mut mem: Array[int, 3741696], i: int, v: int) -> None {
 # e, f.  Word 4 (`d`) is dead in the parser and is the for-loop's step for a
 # `for` node, so nothing here reads it.
 
-def nd_kind(nd: Array[int, 1392640], n: int) -> int {
+def nd_kind(nd: Array[int, 1474560], n: int) -> int {
     return nd[n * 10 + 0]
 }
 
-def nd_w(nd: Array[int, 1392640], n: int, k: int) -> int {
+def nd_w(nd: Array[int, 1474560], n: int, k: int) -> int {
     return nd[n * 10 + k]
 }
 
-def nd_line(nd: Array[int, 1392640], n: int) -> int {
+def nd_line(nd: Array[int, 1474560], n: int) -> int {
     return nd[n * 10 + 5]
 }
 
-def nd_nx(nd: Array[int, 1392640], n: int) -> int {
+def nd_nx(nd: Array[int, 1474560], n: int) -> int {
     return nd[n * 10 + 7]
 }
 

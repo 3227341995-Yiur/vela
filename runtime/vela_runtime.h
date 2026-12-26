@@ -131,89 +131,14 @@ static int vela_arena_commit(vela_arena *a, size_t need)
 #endif
 }
 
-#if defined(VELA_LAZY_REGIONS)
-/* The default arena is backed by the image's own BSS (256 MB, demand-zero)
- * instead of a fresh VirtualAlloc reservation.  Both cost only the pages a
- * program touches, but they do not perform alike on Windows: the C++ twins in
- * benchmarks/ use static arrays, which live in BSS.  With the arena in BSS the
- * same benchmark sources run measurably faster in paired, interleaved rounds
- * (see docs/PERFORMANCE_ARENA_BASELINE.md); a request above this region
- * (VELA_ARENA_MB > 256) still takes the lazily committed reservation below.
- * Nothing about the arena's contract changes: 16-byte alignment, zeroed
- * storage, bounds/exhaustion panics and VELA_ARENA_MB all still apply. */
-#define VELA_BSS_ARENA_BYTES ((size_t)256 << 20)
-static uint8_t vela_bss_arena[VELA_BSS_ARENA_BYTES];
-#endif
-
-static vela_arena vela_global_arena;
-static int        vela_arena_ready = 0;
-
-static void vela_arena_init(size_t cap)
-{
-    if (vela_arena_ready) return;
-    if (cap == 0) {
-        const char *e = getenv("VELA_ARENA_MB");
-        long mb = e ? atol(e) : 256;
-        if (mb <= 0) mb = 256;
-        cap = (size_t)mb << 20;
-    }
-#if defined(VELA_LAZY_REGIONS)
-    if (cap <= sizeof vela_bss_arena) {
-        /* The loader maps the image's BSS as demand-zero pages, so nothing
-         * below `cap` needs reserving or committing and `vela_arena_commit`
-         * has no work to do. */
-        vela_global_arena.base = vela_bss_arena;
-        vela_global_arena.cap = cap;
-        vela_global_arena.used = 0;
-        vela_global_arena.committed = cap;
-        vela_arena_ready = 1;
-        return;
-    }
-    vela_global_arena.base = (uint8_t *)VirtualAlloc(NULL, cap, MEM_RESERVE,
-                                                     PAGE_NOACCESS);
-#else
-    vela_global_arena.base = (uint8_t *)malloc(cap);
-#endif
-    if (!vela_global_arena.base)
-        vela_panic("could not reserve the arena", "<runtime>", 0);
-    vela_global_arena.cap  = cap;
-    vela_global_arena.used = 0;
-    vela_global_arena.committed = 0;
-    vela_arena_ready = 1;
-}
-
-/* Always 16-byte aligned and always zeroed: "allocated but undefined" does not
- * exist in Vela, which is why a bare array declaration is safe. */
-static void *vela_arena_alloc(size_t n)
-{
-    size_t off = (vela_global_arena.used + 15u) & ~(size_t)15u;
-    if (off + n > vela_global_arena.cap) {
-        char buf[160];
-        snprintf(buf, sizeof buf,
-                 "arena exhausted (asked for %llu bytes, %llu of %llu used); "
-                 "raise it with VELA_ARENA_MB",
-                 (unsigned long long)n,
-                 (unsigned long long)vela_global_arena.used,
-                 (unsigned long long)vela_global_arena.cap);
-        vela_panic(buf, "<runtime>", 0);
-    }
-    if (!vela_arena_commit(&vela_global_arena, off + n))
-        vela_panic("could not commit the arena", "<runtime>", 0);
-    void *p = vela_global_arena.base + off;
-    memset(p, 0, n);
-    vela_global_arena.used = off + n;
-    return p;
-}
-
-static size_t vela_arena_mark(void)
-{
-    return vela_global_arena.used;
-}
-
-static void vela_arena_release(size_t mark)
-{
-    if (mark <= vela_global_arena.used) vela_global_arena.used = mark;
-}
+/* The default per-program arena -- a 256 MB demand-zero BSS region, the
+ * VELA_ARENA_MB override, the VirtualAlloc reservation for larger caps, the
+ * 1 MB commit steps, 16-byte alignment, zeroed storage and the exhaustion /
+ * reservation panics -- is no longer defined here: the LLVM back end generates
+ * `vl$runtime_init` / `vl$arena_alloc` and their private `vela.arena.bss` /
+ * `vela.arena.state` globals once per module (`ll_emit_arena_helpers`).  This
+ * header keeps `vela_arena_commit` because the persistent string region below
+ * is still the C runtime's own lazy allocation. */
 
 /* --------------------------------------------------- checked integer math
  *
@@ -546,16 +471,6 @@ static int vela_str_eq(vela_str a, vela_str b)
     return memcmp(a.data, b.data, (size_t)a.len) == 0;
 }
 
-/* Wall-clock seconds, so a Vela program can time itself the way a C++ program
- * uses <chrono>.  Uses timespec_get, which is C11 and needs no platform
- * headers, so the runtime stays portable. */
-static double vela_now(void)
-{
-    struct timespec ts;
-    timespec_get(&ts, TIME_UTC);
-    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
-}
-
 static inline vela_str vela_str_lit(const char *p, int64_t n)
 {
     vela_str s; s.data = (const uint8_t *)p; s.len = n; return s;
@@ -619,21 +534,6 @@ static void *vela_persist_alloc(size_t n)
 static vela_str vela_str_empty(void)
 {
     vela_str s; s.data = NULL; s.len = 0; return s;
-}
-
-static int    vela_argc_static = 0;
-static char **vela_argv_static = NULL;
-
-static void vela_set_args(int argc, char **argv)
-{ vela_argc_static = argc; vela_argv_static = argv; }
-
-static int64_t vela_argc(void) { return (int64_t)vela_argc_static; }
-
-static vela_str vela_arg(int64_t i, const char *file, int line)
-{
-    if (i < 0 || i >= (int64_t)vela_argc_static)
-        vela_bounds_fail(i, (int64_t)vela_argc_static, file, line);
-    return vela_str_lit(vela_argv_static[i], (int64_t)strlen(vela_argv_static[i]));
 }
 
 static int64_t vela_bytes_at(vela_str s, int64_t i, const char *file, int line)
@@ -899,26 +799,6 @@ static int64_t vela_llvm_file_rename(const char *from, const char *to)
 { return vela_file_rename(from, to); }
 #endif
 
-/* One host question: what is this named environment variable set to, if
- * anything?  A build driver has to know which host it is on and which C
- * compiler the user wants, and the answer to both is in the environment.
- * Unset and empty are the same answer here — the empty string — because Vela
- * has no `None` to give back and a false "it was set to nothing" distinction
- * would be worse than losing it. */
-static vela_str vela_env(vela_str name)
-{
-    char buf[256];
-    const char *v;
-    if (name.len <= 0 || name.len >= (int64_t)sizeof buf) return vela_str_empty();
-    memcpy(buf, name.data, (size_t)name.len);
-    buf[name.len] = '\0';
-    v = getenv(buf);
-    if (!v) return vela_str_empty();
-    /* the environment block outlives every call, so this is permanent memory
-     * in the same sense a literal is: nothing here can dangle */
-    return vela_str_lit(v, (int64_t)strlen(v));
-}
-
 /* The one host capability that is not about data: run a command and report
  * whether it worked.  It exists for exactly one reason — a self-hosting
  * compiler that has just written C has to be able to hand that C to a C
@@ -1063,13 +943,6 @@ static void vela_panic_str(vela_str msg)
     fputc('\n', stderr);
     fflush(stderr);
     exit(VELA_PANIC_STATUS);
-}
-
-/* --------------------------------------------------------------- bootstrap */
-
-static void vela_runtime_init(void)
-{
-    vela_arena_init(0);
 }
 
 /* ------------------------------------------------------------- threads */

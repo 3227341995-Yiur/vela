@@ -89,7 +89,7 @@ def op_name(op: int) -> str {
     return ">>"
 }
 
-def d_flag(nd: Array[int, 1392640], n: int, bit: int) -> None {
+def d_flag(nd: Array[int, 1474560], n: int, bit: int) -> None {
     if (nd[n * 10 + 6] & bit) != 0 {
         emit_int(1)
     } else {
@@ -171,7 +171,7 @@ def d_str(src: str, off: int, ln: int, flag: int) -> None {
     }
 }
 
-def d_name(nd: Array[int, 1392640], n: int) -> None {
+def d_name(nd: Array[int, 1474560], n: int) -> None {
     emit_str(interned(nd[n * 10 + 1]))
 }
 
@@ -180,8 +180,8 @@ def d_name(nd: Array[int, 1392640], n: int) -> None {
 
 # A statement list is a linked chain, so walking one is a loop and never an
 # index computation.
-def d_body(src: str, nd: Array[int, 1392640], ty: Array[int, 1048576],
-           flt: Array[float, 262144], first: int, depth: int) -> None {
+def d_body(src: str, nd: Array[int, 1474560], ty: Array[int, 1048576],
+           flt: Array[float, 393216], first: int, depth: int) -> None {
     d_indent(depth)
     emit_str("block")
     emit_nl()
@@ -192,8 +192,8 @@ def d_body(src: str, nd: Array[int, 1392640], ty: Array[int, 1048576],
     }
 }
 
-def d_chain(src: str, nd: Array[int, 1392640], ty: Array[int, 1048576],
-            flt: Array[float, 262144], first: int, depth: int) -> None {
+def d_chain(src: str, nd: Array[int, 1474560], ty: Array[int, 1048576],
+            flt: Array[float, 393216], first: int, depth: int) -> None {
     mut c: int = first
     while c >= 0 {
         d_node(src, nd, ty, flt, c, depth)
@@ -203,7 +203,7 @@ def d_chain(src: str, nd: Array[int, 1392640], ty: Array[int, 1048576],
 
 # A struct field reaches the parser as an ordinary `name: T` declaration; the
 # dump prints it the way the Python parser's StructField does.
-def d_field(nd: Array[int, 1392640], ty: Array[int, 1048576], n: int,
+def d_field(nd: Array[int, 1474560], ty: Array[int, 1048576], n: int,
             depth: int) -> None {
     d_indent(depth)
     emit_str("field name=")
@@ -219,7 +219,7 @@ def d_field(nd: Array[int, 1392640], ty: Array[int, 1048576], n: int,
 # The pattern tree of a match arm.  The resolver's later annotations (which name
 # became a variant, which a binding, and the frame slot of each) are not syntax
 # and are not printed: this is the parser's dump, taken before resolve.
-def d_pattern(src: str, nd: Array[int, 1392640], p: int, depth: int) -> None {
+def d_pattern(src: str, nd: Array[int, 1474560], p: int, depth: int) -> None {
     if p < 0 {
         d_indent(depth)
         emit_str("pattern none")
@@ -280,7 +280,7 @@ def d_pattern(src: str, nd: Array[int, 1392640], p: int, depth: int) -> None {
 # through word 7; each one owns a chain of kind-58 bound nodes).  `vela parse`
 # is a syntax dump and generic declarations are syntax; the generic pass is not
 # run in parse mode, so these nodes are still in the tree the dumper walks.
-def d_tparams(nd: Array[int, 1392640], p: int, depth: int) -> None {
+def d_tparams(nd: Array[int, 1474560], p: int, depth: int) -> None {
     mut q: int = p
     while q > 0 {
         d_indent(depth)
@@ -301,8 +301,8 @@ def d_tparams(nd: Array[int, 1392640], p: int, depth: int) -> None {
     }
 }
 
-def d_node(src: str, nd: Array[int, 1392640], ty: Array[int, 1048576],
-           flt: Array[float, 262144], n: int, depth: int) -> None {
+def d_node(src: str, nd: Array[int, 1474560], ty: Array[int, 1048576],
+           flt: Array[float, 393216], n: int, depth: int) -> None {
     k: int = nd[n * 10]
     if k == 1 {
         d_indent(depth)
@@ -932,7 +932,7 @@ def d_node(src: str, nd: Array[int, 1392640], ty: Array[int, 1048576],
     emit_nl()
 }
 
-def dump_module(src: str, nd: Array[int, 1392640], ty: Array[int, 1048576],
-                flt: Array[float, 262144]) -> None {
+def dump_module(src: str, nd: Array[int, 1474560], ty: Array[int, 1048576],
+                flt: Array[float, 393216]) -> None {
     d_node(src, nd, ty, flt, 0, 0)
 }

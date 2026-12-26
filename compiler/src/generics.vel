@@ -73,7 +73,7 @@ def gen_any_template(mem: Array[int, 3741696], name: int) -> bool {
     return False
 }
 
-def gen_add_template(mut mem: Array[int, 3741696], nd: Array[int, 1392640],
+def gen_add_template(mut mem: Array[int, 3741696], nd: Array[int, 1474560],
                      d: int, kind: int, path: str) -> None {
     name: int = nd[d * 10 + 1]
     if gen_any_template(mem, name) {
@@ -122,7 +122,7 @@ def gen_trait_index(mem: Array[int, 3741696], name: int) -> int {
     return -1
 }
 
-def gen_trait_method(mem: Array[int, 3741696], nd: Array[int, 1392640],
+def gen_trait_method(mem: Array[int, 3741696], nd: Array[int, 1474560],
                      ti: int, mname: int) -> int {
     mut m: int = gen_trait_entry(mem, ti, 1)
     while m > 0 {
@@ -343,7 +343,7 @@ def gen_inst_name(name: int, ty: Array[int, 1048576],
 
 # ------------------------------------------------------------- chain helpers
 
-def gen_count_chain(nd: Array[int, 1392640], head: int) -> int {
+def gen_count_chain(nd: Array[int, 1474560], head: int) -> int {
     mut n: int = 0
     mut x: int = head
     while x > 0 {
@@ -355,7 +355,7 @@ def gen_count_chain(nd: Array[int, 1392640], head: int) -> int {
 
 # Where a generic declaration keeps its tparam chain: word 9 of a `def` (the
 # body-count slot, which nothing reads) or word 4 of a `struct`.
-def gen_tpl_tp(nd: Array[int, 1392640], d: int) -> int {
+def gen_tpl_tp(nd: Array[int, 1474560], d: int) -> int {
     if nd_kind(nd, d) == 2 {
         return nd[d * 10 + 9]
     }
@@ -374,7 +374,7 @@ def gen_param_index(pnames: Array[int, 16], np: int, name: int) -> int {
 }
 
 # Append a finished clone to the end of the top-level chain and move the tail.
-def gen_append_top(mut nd: Array[int, 1392640],
+def gen_append_top(mut nd: Array[int, 1474560],
                    mut mem: Array[int, 3741696], n: int) -> None {
     nd[n * 10 + 7] = -1
     t: int = mem[MEM_GTOPK()]
@@ -392,7 +392,7 @@ def gen_append_top(mut nd: Array[int, 1392640],
 
 # Which bound trait of type parameter `pname` declares `mname`?  The trait index
 # or -1.  Used for `T.lt(a, b)` in a generic body.
-def gen_bound_trait_with_method(nd: Array[int, 1392640],
+def gen_bound_trait_with_method(nd: Array[int, 1474560],
                                 mem: Array[int, 3741696], tpl: int,
                                 pname: int, mname: int) -> int {
     mut tp: int = gen_tpl_tp(nd, tpl)
@@ -418,7 +418,7 @@ def gen_bound_trait_with_method(nd: Array[int, 1392640],
 
 # -------------------------------------------------------------- bounds check
 
-def gen_check_bounds(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def gen_check_bounds(nd: Array[int, 1474560], ty: Array[int, 1048576],
                      mem: Array[int, 3741696], path: str, tpl: int,
                      pnames: Array[int, 16], ptypes: Array[int, 16], np: int,
                      line: int) -> None {
@@ -447,7 +447,7 @@ def gen_check_bounds(nd: Array[int, 1392640], ty: Array[int, 1048576],
 
 # Every template's bounds must name real traits even if it is never used: an
 # unknown constraint is a mistake in the declaration itself.
-def gen_validate_templates(nd: Array[int, 1392640],
+def gen_validate_templates(nd: Array[int, 1474560],
                            mem: Array[int, 3741696], path: str) -> None {
     mut i: int = 0
     mut n: int = gen_templates(mem)
@@ -486,7 +486,7 @@ def gen_new_named(ty: Array[int, 1048576], mut cx: Ctx, name: int,
 # `Inner[T]` becomes the named type `Inner$int`, and `Inner$int` is cloned
 # before the surrounding clone is appended, which keeps a dependency ahead of
 # its user for the resolver.
-def gen_subst_type(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
+def gen_subst_type(mut nd: Array[int, 1474560], mut ty: Array[int, 1048576],
                    mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
                    t: int, pnames: Array[int, 16], ptypes: Array[int, 16],
                    np: int, tpl: int, line: int) -> int {
@@ -580,7 +580,7 @@ def gen_subst_type(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
 
 # ------------------------------------------------------ instantiate structs
 
-def gen_fill_params(nd: Array[int, 1392640], tpl: int,
+def gen_fill_params(nd: Array[int, 1474560], tpl: int,
                     argtys: Array[int, 16], n: int,
                     mut pnames: Array[int, 16],
                     mut ptypes: Array[int, 16]) -> None {
@@ -594,7 +594,7 @@ def gen_fill_params(nd: Array[int, 1392640], tpl: int,
     }
 }
 
-def gen_clone_field(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
+def gen_clone_field(mut nd: Array[int, 1474560], mut ty: Array[int, 1048576],
                     mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
                     f: int, tpl: int, pnames: Array[int, 16],
                     ptypes: Array[int, 16], np: int) -> int {
@@ -614,7 +614,7 @@ def gen_clone_field(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
     return n
 }
 
-def gen_clone_param(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
+def gen_clone_param(mut nd: Array[int, 1474560], mut ty: Array[int, 1048576],
                     mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
                     p: int, tpl: int, pnames: Array[int, 16],
                     ptypes: Array[int, 16], np: int) -> int {
@@ -628,7 +628,7 @@ def gen_clone_param(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
 
 # Clone a `def` (the body of a generic function, or one method of a generic
 # struct) under the substitution pnames[j] -> ptypes[j].
-def gen_clone_def(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
+def gen_clone_def(mut nd: Array[int, 1474560], mut ty: Array[int, 1048576],
                   mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
                   d: int, tpl: int, pnames: Array[int, 16],
                   ptypes: Array[int, 16], np: int, newname: int) -> int {
@@ -670,7 +670,7 @@ def gen_clone_def(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
     return n
 }
 
-def gen_clone_struct(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
+def gen_clone_struct(mut nd: Array[int, 1474560], mut ty: Array[int, 1048576],
                      mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
                      ti: int, key: int, pnames: Array[int, 16],
                      ptypes: Array[int, 16], np: int) -> int {
@@ -737,7 +737,7 @@ def gen_record_clone(mut mem: Array[int, 3741696], ti: int, key: int,
     decl_record(mem, key, own, kind, 0)
 }
 
-def gen_inst_struct(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
+def gen_inst_struct(mut nd: Array[int, 1474560], mut ty: Array[int, 1048576],
                     mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
                     ti: int, argtys: Array[int, 16], n: int,
                     line: int) -> int {
@@ -768,7 +768,7 @@ def gen_inst_struct(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
 }
 
 # Instantiate generic function `ti` at `argtys[0..n)`.  Returns its clone name.
-def gen_inst_function(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
+def gen_inst_function(mut nd: Array[int, 1474560], mut ty: Array[int, 1048576],
                       mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
                       ti: int, argtys: Array[int, 16], n: int,
                       line: int) -> int {
@@ -801,7 +801,7 @@ def gen_inst_function(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
 
 # --------------------------------------------------------- cloning exprs
 
-def gen_clone_leaf(mut nd: Array[int, 1392640], mut cx: Ctx, e: int) -> int {
+def gen_clone_leaf(mut nd: Array[int, 1474560], mut cx: Ctx, e: int) -> int {
     k: int = nd_kind(nd, e)
     n: int = new_node(nd, cx, k, nd_line(nd, e))
     nd[n * 10 + 1] = nd[e * 10 + 1]
@@ -812,7 +812,7 @@ def gen_clone_leaf(mut nd: Array[int, 1392640], mut cx: Ctx, e: int) -> int {
     return n
 }
 
-def gen_clone_expr_chain(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
+def gen_clone_expr_chain(mut nd: Array[int, 1474560], mut ty: Array[int, 1048576],
                          mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
                          first: int, tpl: int, pnames: Array[int, 16],
                          ptypes: Array[int, 16], np: int) -> int {
@@ -835,7 +835,7 @@ def gen_clone_expr_chain(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576
 }
 
 # Clone the binding-name chain of a match arm (kind-25 leaf names).
-def gen_clone_names(mut nd: Array[int, 1392640], mut cx: Ctx, first: int) -> int {
+def gen_clone_names(mut nd: Array[int, 1474560], mut cx: Ctx, first: int) -> int {
     mut head: int = -1
     mut tail: int = -1
     mut b: int = first
@@ -857,7 +857,7 @@ def gen_clone_names(mut nd: Array[int, 1392640], mut cx: Ctx, first: int) -> int
 # Patterns name no types, so only the nodes are fresh; subpatterns and the
 # alternatives of an or-pattern are sibling chains linked through word 7, and
 # they must be cloned node by node rather than shared with the template.
-def gen_clone_pattern(mut nd: Array[int, 1392640], mut cx: Ctx,
+def gen_clone_pattern(mut nd: Array[int, 1474560], mut cx: Ctx,
                       p: int) -> int {
     if p <= 0 {
         return p
@@ -924,7 +924,7 @@ def gen_clone_pattern(mut nd: Array[int, 1392640], mut cx: Ctx,
 # generic body is the static dispatch form: T must be one of `pnames` and `lt`
 # must be declared by one of T's bound traits, and the call becomes a plain
 # call to the concrete impl's function for `ptypes[that parameter]`.
-def gen_clone_expr(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
+def gen_clone_expr(mut nd: Array[int, 1474560], mut ty: Array[int, 1048576],
                    mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
                    e: int, tpl: int, pnames: Array[int, 16],
                    ptypes: Array[int, 16], np: int) -> int {
@@ -1184,7 +1184,7 @@ def gen_clone_expr(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
 
 # --------------------------------------------------------- cloning stmts
 
-def gen_clone_stmt(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
+def gen_clone_stmt(mut nd: Array[int, 1474560], mut ty: Array[int, 1048576],
                    mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
                    s: int, tpl: int, pnames: Array[int, 16],
                    ptypes: Array[int, 16], np: int) -> int {
@@ -1370,7 +1370,7 @@ def gen_clone_stmt(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
     return -1
 }
 
-def gen_clone_body(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
+def gen_clone_body(mut nd: Array[int, 1474560], mut ty: Array[int, 1048576],
                    mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
                    first: int, tpl: int, pnames: Array[int, 16],
                    ptypes: Array[int, 16], np: int) -> int {
@@ -1401,7 +1401,7 @@ def gen_clone_body(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
 # will walk -- so `gen_clone_stmt` parks the original chain heads in words 2/3
 # and the helpers below translate them once the cloned body exists.
 
-def gen_body_pos(nd: Array[int, 1392640], head: int, target: int) -> int {
+def gen_body_pos(nd: Array[int, 1474560], head: int, target: int) -> int {
     mut i: int = 0
     mut s: int = head
     while s > 0 {
@@ -1414,7 +1414,7 @@ def gen_body_pos(nd: Array[int, 1392640], head: int, target: int) -> int {
     return -1
 }
 
-def gen_body_at(nd: Array[int, 1392640], head: int, idx: int) -> int {
+def gen_body_at(nd: Array[int, 1474560], head: int, idx: int) -> int {
     mut i: int = 0
     mut s: int = head
     while s > 0 {
@@ -1427,7 +1427,7 @@ def gen_body_at(nd: Array[int, 1392640], head: int, idx: int) -> int {
     return -1
 }
 
-def gen_marker_block(nd: Array[int, 1392640], cbody: int) -> int {
+def gen_marker_block(nd: Array[int, 1474560], cbody: int) -> int {
     mut s: int = cbody
     while s > 0 {
         if nd_kind(nd, s) == 43 {
@@ -1438,7 +1438,7 @@ def gen_marker_block(nd: Array[int, 1392640], cbody: int) -> int {
     return -1
 }
 
-def gen_fix_returns_chain(mut nd: Array[int, 1392640], first: int, obody: int,
+def gen_fix_returns_chain(mut nd: Array[int, 1474560], first: int, obody: int,
                           cbody: int) -> None {
     mut s: int = first
     while s > 0 {
@@ -1447,7 +1447,7 @@ def gen_fix_returns_chain(mut nd: Array[int, 1392640], first: int, obody: int,
     }
 }
 
-def gen_fix_returns_stmt(mut nd: Array[int, 1392640], s: int, obody: int,
+def gen_fix_returns_stmt(mut nd: Array[int, 1474560], s: int, obody: int,
                          cbody: int) -> None {
     k: int = nd_kind(nd, s)
     if k == 9 {
@@ -1516,7 +1516,7 @@ def gen_fix_returns_stmt(mut nd: Array[int, 1392640], s: int, obody: int,
 # declarations are never cloned, so a program with one generic use does not pay
 # for a copy of the standard library it imports.
 
-def gen_mono_type(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
+def gen_mono_type(mut nd: Array[int, 1474560], mut ty: Array[int, 1048576],
                   mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
                   t: int, line: int) -> int {
     if t < 0 {
@@ -1527,7 +1527,7 @@ def gen_mono_type(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
     return gen_subst_type(nd, ty, mem, path, cx, t, pn, pt, 0, -1, line)
 }
 
-def gen_mono_expr(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
+def gen_mono_expr(mut nd: Array[int, 1474560], mut ty: Array[int, 1048576],
                   mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
                   e: int) -> None {
     if e <= 0 {
@@ -1674,7 +1674,7 @@ def gen_mono_expr(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
     # leaves 20..25 have no children
 }
 
-def gen_mono_chain(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
+def gen_mono_chain(mut nd: Array[int, 1474560], mut ty: Array[int, 1048576],
                    mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
                    first: int) -> None {
     mut s: int = first
@@ -1684,7 +1684,7 @@ def gen_mono_chain(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
     }
 }
 
-def gen_mono_stmt(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
+def gen_mono_stmt(mut nd: Array[int, 1474560], mut ty: Array[int, 1048576],
                   mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
                   s: int) -> None {
     k: int = nd_kind(nd, s)
@@ -1829,7 +1829,7 @@ def gen_mono_stmt(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
 
 # --------------------------------------------------------------- impl blocks
 
-def gen_impl_has_method(nd: Array[int, 1392640], head: int, name: int) -> bool {
+def gen_impl_has_method(nd: Array[int, 1474560], head: int, name: int) -> bool {
     mut m: int = head
     while m > 0 {
         if nd_kind(nd, m) == 2 {
@@ -1842,7 +1842,7 @@ def gen_impl_has_method(nd: Array[int, 1392640], head: int, name: int) -> bool {
     return False
 }
 
-def gen_impl_dup_method(nd: Array[int, 1392640], head: int, target: int,
+def gen_impl_dup_method(nd: Array[int, 1474560], head: int, target: int,
                         name: int) -> bool {
     mut m: int = head
     while m > 0 and m != target {
@@ -1856,7 +1856,7 @@ def gen_impl_dup_method(nd: Array[int, 1392640], head: int, target: int,
     return False
 }
 
-def gen_check_impl_method(nd: Array[int, 1392640], ty: Array[int, 1048576],
+def gen_check_impl_method(nd: Array[int, 1474560], ty: Array[int, 1048576],
                           path: str, trait: int, key: int, tm: int,
                           m: int) -> None {
     line: int = nd_line(nd, m)
@@ -1889,7 +1889,7 @@ def gen_check_impl_method(nd: Array[int, 1392640], ty: Array[int, 1048576],
     }
 }
 
-def gen_process_impl(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
+def gen_process_impl(mut nd: Array[int, 1474560], mut ty: Array[int, 1048576],
                      mut mem: Array[int, 3741696], path: str, mut cx: Ctx,
                      impl: int) -> None {
     line: int = nd_line(nd, impl)
@@ -1964,7 +1964,7 @@ def gen_process_impl(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
     gen_add_impl_block(mem, tr, key, nmeth)
 }
 
-def gen_impl_process(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
+def gen_impl_process(mut nd: Array[int, 1474560], mut ty: Array[int, 1048576],
                      mut mem: Array[int, 3741696], path: str, mut cx: Ctx) -> None {
     mut i: int = 0
     mut n: int = mem[MEM_GIMPL()]
@@ -1978,7 +1978,7 @@ def gen_impl_process(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
 
 # Remove templates, traits and impls from the top-level chain into their
 # tables, and collect the impl nodes for `gen_impl_process`.
-def gen_collect(mut nd: Array[int, 1392640], mut mem: Array[int, 3741696],
+def gen_collect(mut nd: Array[int, 1474560], mut mem: Array[int, 3741696],
                 path: str) -> None {
     mem[MEM_GIMPL()] = 0
     mut cur: int = nd[1]
@@ -2055,7 +2055,7 @@ def gen_collect(mut nd: Array[int, 1392640], mut mem: Array[int, 3741696],
 }
 
 # The one call the driver makes, once, between loading and resolving.
-def gen_expand(mut nd: Array[int, 1392640], mut ty: Array[int, 1048576],
+def gen_expand(mut nd: Array[int, 1474560], mut ty: Array[int, 1048576],
                mut mem: Array[int, 3741696], path: str, mut cx: Ctx) -> None {
     # Fast path: the compiler's own source (and every ordinary program) has no
     # generic declaration, trait or impl, so nothing here runs for them.

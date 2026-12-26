@@ -69,23 +69,24 @@ predecessor comparison and gaps: [PACKAGES.zh-CN.md](PACKAGES.zh-CN.md).
 
 ## Node capacity and the arena gap
 
-The AST pool is 139,264 nodes (`NODE_MAX()` in `state.vel`; `nd` arrays are
-1,392,640 words). The merged compiler source — main `5f21551` (typed raw
-pointers, examples modernization) plus `pkgctx.vel` and the package-aware
-driver — measures **135,169 nodes**, leaving 4,095 nodes of headroom. The old
-131,072-node cap was raised with a second node-table bank: nodes below 131,072
-stay at `MEM_NT` (1,600,000) and nodes 131,072..139,263 live at `MEM_NT2`
-(1,432,000). Every stage addresses the table only through `nt_get`/`nt_put`,
-so no other caller changes. The package context occupies
-1,400,000..1,431,296, `MEM_LIBROOT` is 1,560,000 and the package tool's option
-region (1595000..1595600, tool-only) is above the second bank; the LLVM
-literal/struct-type cache is `NODE_MAX()+1024 = 140288` words. Bootstrap
-history: the first compiler carrying this capacity was built from the merged
-source with `dump.vel` stubbed so it fit the old 131,072-node seed and used as
-an interim seed; after merging main `5f21551` the ordinary seed already has
-the raised capacity, so it rebuilt the merged source directly and
-`-RegenerateSeed` packed the final stage-2 seed. Only the final seed is
-checked in.
+The AST pool is 147,456 nodes (`NODE_MAX()` in `state.vel`; `nd` arrays are
+1,474,560 words) and the token pool is 393,216 tokens (`tk` is 2,359,296 words;
+`tkf`/`flt` are 393,216 floats, one per token). Before this raise the linked
+compiler (main `1a9e590`) measured 138,685 of 139,264 nodes and 262,002 of
+262,144 tokens — 579 and 142 free — so the arena helpers could not be added
+without moving both caps. The shared layout with the other self-host branches:
+nodes below 131,072 stay at `MEM_NT` (1,600,000) and nodes
+131,072..147,455 live at `MEM_NT2` (1,432,000), ending at 1,563,071;
+`MEM_LIBROOT` is 1,580,000, the package context occupies
+1,400,000..1,431,296 and the package tool's option region
+(1,595,000..1,595,600) stays above the second bank. Every stage addresses the
+node table only through `nt_get`/`nt_put`, so no other caller changes; the
+LLVM literal/struct-type cache is `NODE_MAX()+1024 = 148,480` words. Bootstrap
+history: a transitional layout-only source (no arena changes) was built by the
+previous 139,264-node/262,144-token seed — its own 138,685 nodes and 262,002
+tokens fit — and `-RegenerateSeed` packed that seed; the arena slice was then
+built by the new-capacity seed and `-RegenerateSeed` packed the final stage-2
+seed. Only the final seed is checked in.
 
 `generics.vel` runs before the resolver: it expands generic `def`/`struct`
 templates at explicit type arguments, validates `trait`/`impl` constraints, and
