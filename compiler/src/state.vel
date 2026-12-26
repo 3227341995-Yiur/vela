@@ -215,6 +215,7 @@ def MEM_SRCS() -> int { return 1300000 }
 # library, so it has no `main` and `ck_module` skips the entry-point check.
 # It sits below PKG_OPT (1595000, package-tool only) and outside both node
 # banks (the second ends at 1563071 for NODE_MAX; MEM_LIBROOT is 1580000).
+
 def MEM_LIBROOT() -> int { return 1580000 }
 def MEM_LDECL() -> int { return 1310000 }
 def MEM_LSTK() -> int { return 1320000 }
