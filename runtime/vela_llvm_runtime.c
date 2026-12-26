@@ -59,6 +59,9 @@
  * The header it includes is C, so this file is C, and C's `bool` comes from here. */
 #include <stdbool.h>
 #include <setjmp.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 /* ------------------------------------------------------------------- startup
  *

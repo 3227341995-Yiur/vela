@@ -10,11 +10,13 @@ growable List/Map/缓冲文件 IO 与 runtime 句柄表；并合并 team/shos �
 team/shasync 再把 async/Promise 执行器前端的 8 个 raw C 导出迁为 LLVM 生成 `vl$...`
 internal helper（`ll_emit_async_helpers`），共享状态改为生成模块的 6 个 external
 `vl$async_*` globals（`ll_async_globals`）+ 新增 shim `vshim_global_ext(_buf)`，并与
-team/shrt2 的 176128 容量布局对齐。构建成功，LLVM IR fixpoint
-**49,139,526 bytes identical**（seed 2,479,391 字节）；完整测试
+team/shrt2 的 176128 容量布局对齐。并清理 `runtime/vela_runtime.h` 全部死 static
+helper（956→37 行，39,074→1,279 字节，仅留 shim 使用的 `vela_str`/`vela_str_lit`），
+`vela_llvm_runtime.c` 显式带自己的 libc 头（856→859 行）。构建成功，LLVM IR fixpoint
+**49,139,513 bytes identical**（seed 2,479,324 字节）；完整测试
 **460 passed / 0 failed**（460 checks，868 captures，含 `selfhost_fixpoint`）。
 最新实测 C 运行时仍有 **0 个 `vela_llvm_*` + 4 个 raw `vela_*` = 4 个导出**
-（`vela_llvm_runtime.c` 856 行、`vela_runtime.h` 956 行、`vela_llvm_shim.c/.h`
+（`vela_llvm_runtime.c` 859 行 / 33,985 字节、`vela_runtime.h` 37 行 / 1,279 字节、`vela_llvm_shim.c/.h`
 3851 行）；rt 句柄表 3 个导出与 8 个 static helper 已迁为 `vl$rt_*` internal helper，
 async 8 个导出迁为 `vl$async_*`/`vl$then` 等 internal helper（仅余 4 个 raw async：
 promise_fulfill、task_ctl、future_await、block_on）。链接源码 158,244 nodes / 293,988
@@ -87,10 +89,20 @@ tokens。原生 seed 仍为预编译
   `_setjmp`。保留 C 的 4 个 async 导出：promise_fulfill、task_ctl、future_await、
   block_on。合并后导出 **0 个 `vela_llvm_*` + 4 个 raw async = 4**（main 12）；
   `vela_llvm_runtime.c` 856 行、`vela_runtime.h` 956 行、`vela_llvm_shim.c/.h` 3851 行、
-  `llvm_backend.vel` 13623 行 / LG 189 字段；容量沿用 shrt2 raised layout（176128 /
+ `llvm_backend.vel` 13623 行 / LG 189 字段；容量沿用 shrt2 raised layout（176128 /
   1761280 / 177152 / MEM_NT2 3309568..3670016 / MEM_LIBROOT 1580000 / 393216），链接源
   158,244 nodes / 293,988 tokens；过渡种子引导后 fixpoint **49,139,526 identical**，
   seed 2,479,391 字节。
+- **lead 直接清理（task-31 第一部分）**：去注释扫描 `runtime/vela_llvm_runtime.c` +
+  `vela_llvm_shim.c/.h` 后，旧 header 80 个 static helper 中仅 `vela_str_lit` 被
+  shim 两处真实调用；其余 79 个（checked arithmetic/arena/persist/intern/unescape/
+  print/emit/IO/thread/lock/cond）已无 C 调用者，删除后 header **956→37 行 /
+  39,074→1,279 字节**，只保留 `vela_str` ABI 与 `vela_str_lit`；`runtime.c` 显式
+  include stdio/stdlib/string 后 **856→859 行 / 33,926→33,985 字节**。导出面不变
+  （0 vela_llvm_* + 4 raw async）；新 fixpoint **49,139,513 identical**，重打包 seed
+  **2,479,324 字节（-67）**、`build/vela.exe` **7,645,184 字节（-512）**；完整 460/0
+  复验见 RUNTIME_SELFHOST 记录。shim（3851 行）、runtime.c async 后半、
+  seed/工具链仍是缺口。
 - **进行中**：task-17 完整自举收口（team/shasync 合并 main 3e3971b 后 `vela_llvm_*` 为 0，
   仅剩 4 个 raw `vela_*` async/Promise 导出（promise_fulfill、task_ctl、future_await、
   block_on）+ 预编译 seed/工具链，不是完整自举）；task-25 安全 `&T`/`&mut T` 借用

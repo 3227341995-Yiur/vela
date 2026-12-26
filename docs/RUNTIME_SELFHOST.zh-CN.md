@@ -1161,3 +1161,34 @@ compiler 源，所以逐步换种子（每步仍用旧 C 运行时仅在需要�
   **460 passed / 0 failed（460 checks，868 captures）**，含
   `selfhost_fixpoint (generation 2 reproduces the LLVM IR byte for byte)`；
   `tools/check-repository.ps1`：`1017 tracked files, limit 5 MB ... RESULT: ok`。
+
+### C runtime header 死 static 清理与 seed 重打包（lead，task-31 第一批，基于 main 754d8e7）
+
+- **审计口径**：把 `runtime/vela_llvm_runtime.c`、`runtime/vela_llvm_shim.c`、
+  `runtime/vela_llvm_shim.h` 去掉 C 注释后，对 `runtime/vela_runtime.h` 的 80 个
+  `static` helper 做可达性检查。实际被 C 调用的只有 **`vela_str_lit`**（shim 的
+  `vshim_string_global` 两处；`vela_str` 的 `data`/`len` 由 shim 直接读字段）。
+  其余 **79 个 helper 均无 C 调用者**：checked arithmetic/range、arena commit、
+  persist/intern/unescape、print/emit/warn、host IO、thread/lock/condvar 旧实现
+  都只被彼此或注释引用；LLVM 后端语义走各自生成的 `vl$*` helper，不链接 C
+  `static`。
+- **删除结果**：`runtime/vela_runtime.h` **956 → 37 行**、**39,074 → 1,279 字节**
+  （-919 行 / -37,795 字节，约 -96.7% 体积），只保留 `vela_str` ABI 与
+  `vela_str_lit`，并换成准确的设计说明。`runtime/vela_llvm_runtime.c` 显式补
+  `#include <stdio.h>/<stdlib.h>/<string.h>`（不再依赖旧 header 的顺带 include），
+  **856 → 859 行 / 33,926 → 33,985 字节**；无导出变化。
+- **构建 / 产物验证**：
+  - `tools/build.ps1 -Quiet` → `RESULT: ok`，LLVM IR fixpoint
+    **49,139,513 bytes identical**（重新打包前后两次构建一致）。
+  - `tools/build.ps1 -Quiet -RegenerateSeed` → `RESULT: ok`，fixpoint 同上；
+    `compiler/bootstrap/vela-seed.exe.gz` **2,479,391 → 2,479,324 字节（-67）**，
+    sha256 `C0796C9D6B54961AB0C3FBADE84D198FEB1B9672A9A031F239D897929E64A417`；
+    `build/vela.exe` **7,645,696 → 7,645,184 字节（-512）**，sha256
+    `2C1C48B5E2FF578031AAA5DE54DE3774526FAB2ADA1C12C9CA192FFE36127AED`。
+  - 完整 `tests/run.ps1 -Quiet`：**460 passed / 0 failed（460 checks，868 captures）**，
+    含 `selfhost_fixpoint`；`tools/check-repository.ps1` → **RESULT: ok**
+    （1017 tracked files, limit 5 MB）。
+- **导出面不变**：仍有 **0 个 `vela_llvm_*` + 4 个 raw async `vela_*`**
+  （`promise_fulfill`、`future_await`、`block_on`、`task_ctl`）；`runtime.c` 859 行
+  仍是 async 等待/完成下半执行器，`vela_llvm_shim.c/.h` 3851 行仍在，seed 仍是
+  2.48MB 预编译原生二进制，PowerShell/LLVM/MSVC 工具链仍在；**不是完整自举**。
