@@ -829,3 +829,132 @@ compiler 源，所以逐步换种子（每步仍用旧 C 运行时仅在需要�
   `vela_*`（async/Promise）；`vela_runtime.h` 1037 行（main 已清 host/file 死静态；OS
   线程/锁/条件的 static 旧实现仍在，已无调用者）；`vela_llvm_shim.c/.h` 3787 行；seed
   仍是预编译二进制（非最小 seed）；PowerShell/LLVM/MSVC 工具链仍在；**不是完整自举**。
+
+
+## runtime 句柄表（rt_new / rt_int / rt_text）去 C 导出（task-17 续切片，2026-12-26；base main 56204a9）
+
+### 迁移范围
+- 本轮删除 `runtime/vela_llvm_runtime.c` 末尾整段 handle table（470 行）：3 个导出
+  `vela_llvm_rt_new` / `vela_llvm_rt_int` / `vela_llvm_rt_text` 与 8 个 static helper
+  （`vela_rt_map_errno`、未被调用的 `vela_rt_set_errno`、`vela_rt_pack`、`vela_rt_find`、
+  `vela_rt_alloc_slot`、`vela_rt_retire`、`vela_rt_buf_reserve`、`vela_rt_copy_str`），
+  连同 `VelaRtSlot`、`vela_rt_tab`/`vela_rt_free`/计数、`SRWLOCK`、`__declspec(thread)`
+  错误字与 `#include <errno.h>`，无 wrapper、无兼容符号。`runtime/vela_llvm_runtime.c`
+  **1450→991 行 / 52,218→37,864 字节**；`runtime/vela_runtime.h` 保持 **1037 行 / 41,909
+  字节**（其中 static 字符串/persist 语义 helper 仍被 shim 的 `vela_str_lit` 等使用，或
+  属旧 C 语义，未纳入本轮清理）；`runtime/vela_llvm_shim.c/.h` 3787 行不变。
+  `B_RT_NEW`/`B_RT_INT`/`B_RT_TEXT` 调用点与 ABI 形状未变。
+- LLVM 后端每模块生成 internal helpers（`ll_emit_rt_helpers`，13 个函数）：
+  `vl$rt_new(op,a,b,s)->i64`、`vl$rt_int(op,h,a,b,s)->i64`、
+  `vl$rt_text(sret dst,op,h,a,b,s)`（沿用旧调用形状；`vl$rt_text` 仍带 sret 属性），
+  以及 `vl$rt_map_errno`、`vl$rt_pack`、`vl$rt_find`、`vl$rt_alloc_slot`、
+  `vl$rt_retire`、`vl$rt_buf_reserve`、`vl$rt_copy_str`、`vl$rt_ready`、
+  `vl$rt_err_get`、`vl$rt_err_set`。`ll_rt_globals` 生成私有零初始化 globals
+  `vela.rt.{tab,n,cap,gen,inited,free,nfree,freecap,lock,tls,fb}`；`ll_declare_rt`
+  把旧 `vela_llvm_rt_*` 声明替换为 `vl$rt_*` 声明，`ll_program` 在 `ll_host_globals`
+  之后生成 globals、在 `ll_emit_io_helpers` 之后生成 helper 体。`LG` 追加 31 字段
+  （`t_rtslot` + 11 个 global + 10 个 generated helper + 9 个 extern；139→170），
+  `ll_zero` 137→168 个 0；无需 `ll_call_expr` 重定向（旧导出名只被 builtin lowering
+  使用，没有用户级 extern-c 拼写）。
+- 语义保持：slot 记录 `{i64 gen, i64 kind, i64 alive, i64 eof, i64 mode, ptr data,
+  i64 len, i64 cap, ptr fp}`（72 字节）；表初始容量 64 槽（realloc 倍增）；空闲列表
+  初始 32 项（realloc 倍增，LIFO）；handle=`((idx+1)<<32)|generation`，32-bit
+  generation 回绕跳过 0；释放/重复释放/stale/0/-1 句柄都安全拒绝（op 1/2/5/13 返回
+  -1，其他返回 0，错误字 4）。锁是一个零初始化 i64 global 充当 `SRWLOCK`，全部表/
+  资源访问位于 `AcquireSRWLockExclusive`/`ReleaseSRWLockExclusive` 之间，所有出口
+  （含错误）都释放。错误字为线程局部：`vl$rt_ready` 在锁内首次调用时把 generation
+  置 1 并 `TlsAlloc`，索引存为 index+1 于 `vela.rt.tls`，`vl$rt_err_get/set` 用
+  `TlsGetValue/TlsSetValue`；`TlsAlloc` 失败或索引未取到时退回进程级 `vela.rt.fb`
+  （仅极端失败下退化为非 TLS）。
+- 操作与错误码逐项保持：`rt_new` op1 分配字节缓冲（a>0 容量 a）、op2 打开文件
+  （mode 0/1/2 = read/write/append；非法 mode、空路径或含 NUL 路径→5；缺失/权限→1/2，
+  其他→3；分配失败→6）；`rt_int` ops 1..17（len/cap/append byte/append text/get/set/
+  truncate/clear/reserve/clone/release/overwrite/write/flush/close/eof/last_error）与
+  `rt_text` ops 1..3（whole/slice/read chunk）；append/reserve/overwrite 的越界与 OOM
+  错误码、clone 先快照 src data/len 再分配（表 realloc 后不悬挂）、release 对 buffer
+  `free`/对 file `fclose` 并清零 data/fp、close 后 `eof` 标志与后续读等行为与旧 C 一致。
+  `op 17` 读 last_error 不查句柄、不清错误字，与旧 C 相同。
+- 外部调用仅：UCRT `malloc/realloc/free/memcpy/memset/memchr`；
+  `fopen/fread/fwrite/fflush/fclose/ferror/feof`；`_errno`（`errno` 访问器）；Win32
+  `TlsAlloc/TlsGetValue/TlsSetValue`。`rt_copy_str` 的拷贝改用 `malloc` 进程级内存
+  （旧 C 用 header 的 `vela_persist_alloc`；与 IO 迁移的 `read_text` 采用同一取舍：
+  生命周期同为进程级、不再受 `VELA_PERSIST_MB` 限制；分配失败退出 2 而非 persist
+  arena 的 panic 文本）。
+
+### 容量（NODE_MAX 147,456→176,128；第二 node bank 迁到 arena 尾部）
+- base `56204a9` linked compiler 实测 **142,711 nodes / 266,263 tokens**（headroom
+  4,745 nodes / 126,953 tokens）。新增后端 helper 后源码越过旧 NODE_MAX，故同批提高：
+  `NODE_MAX()` 147,456→176,128；`nd: Array[int, 1474560]`→`Array[int, 1761280]`
+  （10 个文件 345 处）；`lit/sty: Array[int, 148480]`→`Array[int, 177152]`
+  （`llvm_backend.vel` 73 处）。
+- 第二 node bank 从低地址空闲区（`MEM_NT2=1,432,000..1,563,072`）搬到 arena 尾部空闲区：
+  `MEM_NT2=3,309,568`，45,056 条记录 × 8 words = 360,448 words，占用
+  `3,309,568..3,670,016`，恰在 `MEM_LPARENT`（3,300,000，8192 words，止于 3,308,192）
+  与 `MEM_FT`（3,670,016）之间；第一 bank 仍在 `MEM_NT=1,600,000..2,648,576`；
+  `MEM_LIBROOT`（1,580,000）、`PKG_OPT`（1,595,000..1,595,600）与 token 池
+  （393,216；tk 2,359,296；tkf/flt 393,216）不变。`nt_get/nt_put` 只依赖
+  `NODE_FIRST/NODE_MAX/MEM_NT2`；已 grep 核对 3.0–3.74M 无其它常量占用该区间。
+- 新源码实测 **152,848 nodes / 284,325 tokens**（余量 23,280 nodes / 108,891 tokens）。
+
+### 引导（过渡种子 + 两代新后端）
+- 旧 main `56204a9` 种子（旧 backend）只能按旧容量、旧 C 导出发 IR，分三段：
+  1) 过渡阶段 A：仅容量提升（`state.vel`/数组尺寸；旧 backend）用旧种子编译，fixpoint
+     **47,227,684 字节 identical**，重新打包过渡种子 2,426,114 字节（仅本地临时使用，
+     不提交）；它让 176,128 nodes 可被解析。
+  2) 阶段 B：完整新源码（含生成 rt helper 的后端代码）由过渡种子编译、链接**已退役的
+     C runtime 对象**（仍含旧 rt 导出，仅供阶段 B 自身内部旧 lowering 引用；提交树无此
+     对象、无兼容符号）：得到新 backend 编译器 7,571,968 字节 sha256
+     `C70E018B46DE3F59B46BE3A4CB08A28A8E081F7D2F52CC82C0C06229A09029F0`。
+  3) 阶段 C：B 编译同一份新源码、链接新 runtime 对象（无任何 rt 导出）；B 与 C 对
+     linked compiler 发出的 LLVM IR 逐字节相同：**48,591,388 字节 identical**，sha256
+     `9E19BE0C9E8B8824CEE0A8A2D0398E2CEA0328CDA7EEDBCED06850DE659C29B5`。
+     以 C 为种子候选跑 `tools/build.ps1 -RegenerateSeed` 验证完整管线：
+     `RESULT: ok`（`LLVM IR fixpoint (48591446 bytes identical)`，`regenerated native bootstrap seed (2456536 bytes)`；在仓库树上用最终种子重建完整管线）；最终 `compiler/bootstrap/vela-seed.exe.gz` **2,456,536 字节**
+     sha256 `786CBF5D0917DFA9962333C60F45AB2FDE7EB6D5C25036A55580CE3E16F3B4AA`；inflate 后 `build/vela.exe` 7,571,968 字节 sha256
+     `7925BB1A53583144F9171E30D4EA322A4E9113BB8C4821455A002F8E2CA502`。提交树没有临时符号、临时 runtime C 或兼容包装。
+
+### 导出计数（`llvm-nm --defined-only --extern-only build\vela_llvm_runtime.obj`，计 `vela_*`）
+- 之前（main `56204a9`）：`vela_llvm_*` 5（arena_alloc, runtime_init, rt_new, rt_int,
+  rt_text）+ raw `vela_*` 12（async/Promise）= **17**；另有 8 个文件级 static
+  `vela_rt_*` helper（不计导出）。
+- 之后：`vela_llvm_*` **2**（arena_alloc, runtime_init）+ raw `vela_*` **12** = **14**。
+  删除 3 个导出：`vela_llvm_rt_new`、`vela_llvm_rt_int`、`vela_llvm_rt_text`；并删除 8 个
+  static helper（map_errno/set_errno/pack/find/alloc_slot/retire/buf_reserve/copy_str）。
+  raw 12 未动：async_set_file, promise_new, promise_fulfill, async_start, task_ctl,
+  future_await, async_fail, then, map, flat_map, recover, block_on。
+- 对象里其它 T 符号仍是 runtime.h 带入的 UCRT 内联 helper（`fprintf`/`snprintf` 等），
+  与 base 相同、不属于 `vela_*` 导出。
+
+### 构建/测试证据
+- 定向（新 compiler + 新 runtime 对象链接，编译+运行）：`owned_text`、`io_file`、
+  `collections_grow`、`runtime_handle_growth` 全部 `1 passed, 0 failed`。
+- 差分探针（scratch，不提交）：同一份 raw builtin 探针（覆盖 `rt_new/rt_int/rt_text` 全部
+  op、长度/容量/generation/错误码 0..6、无效/stale/double-release 句柄、buffer 增长与
+  clone、空路径/含 NUL 路径、缺失文件 errno 1、目录打开 errno 2、文件分块读/eof/写/
+  flush/close/错误模式）分别用旧 backend+C table（过渡阶段 A + 旧 runtime 对象）与新
+  backend+生成 helper 编译运行：stdout **2,236 字节逐字节相同**（sha256
+  `990BD3F3B87785B1386E5411EA747CCD9ED4E590C8404A034A2B99BB80CFC2A5`），两者 exit 0。
+- IR 探针（`runtime_handle_growth.vel`，`emit-llvm`）：`vela_llvm_rt` 出现 **0** 次；
+  `vl$rt_alloc_slot/err_set/find/int/map_errno/new/ready/retire/text` 出现（其余被 O2
+  内联）；外部引用实测 `_errno, free, malloc, realloc, TlsAlloc, TlsSetValue`
+  （`TlsGetValue`/fopen 等在该探针未用或被 DCE）。
+- 编译耗时抽查（scratch，同机）：`runtime_handle_growth.vel` 旧 6.62s / 新 6.88s；
+  最小 hello 4.82s / 4.73s（helper 常驻发射的开销在噪声级）。
+- 完整套件：`tests/run.ps1 -UpdateDigests -Quiet`（62 digest 重录：lex/parse 的 vm、
+  vela_lexer、check、dump、eval、parser、resolve、vm_main、vm_state 等）随后完整套件
+  **460 passed / 0 failed（460 checks，868 captures）**，含 `selfhost_fixpoint (generation 2 reproduces the LLVM IR byte for byte)`。
+- `tools/check-repository.ps1`：ok（1017 tracked files, limit 5 MB, no generated or non-language artifacts）。
+
+### 语义边界与剩余债
+- 仍剩 2 个 `vela_llvm_*`（`arena_alloc`、`runtime_init`）与 12 个 raw async/Promise 导出；
+  `runtime/vela_runtime.h` 1037 行（旧 static 语义/字符串 helper 尚在；`vela_str_lit` 仍被
+  shim 用）、`vela_llvm_shim.c/.h` 3787 行仍在；种子仍是预编译二进制；PowerShell/LLVM/
+  MSVC 工具链仍在；**不是完整自举**。
+- 生成的 rt helper 对每个模块都会发射（未引用时多数被 O2 DCE，实测编译开销噪声级）；
+  `vela_rt_*` 不再共享 C 全局，而是每模块私有 globals——当前单模块编译/链接语义等价；
+  若未来预编译分包共享句柄，需要把状态重新提升为进程级共享对象。
+- TLS 索引按进程生命周期分配一次、不释放（旧 `__declspec(thread)` 由 CRT 管理）；只有
+  `TlsAlloc` 失败这种极端情形会退回进程级错误字，正常路径保持线程隔离。
+- `rt_copy_str` 改 `malloc` 复制的差异仅在分配失败（exit 2）与 `VELA_PERSIST_MB` 配额
+  （不再计入）两条边界；需要时可后续接入新的持久分配 helper。
+- `rt_new` op2 仍用 UCRT `fopen`（ANSI 字节路径），未改宽字符/UTF-8 路径，与旧 C 相同。

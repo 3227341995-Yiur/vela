@@ -132,18 +132,17 @@ def CELL_HEAP_MAX() -> int { return 786432 }
 
 def MEM_CELLS() -> int { return 0 }
 def MEM_NT() -> int { return 1600000 }         # node table, stride 8 (first bank)
-# Node capacity is split over two banks because every region above MEM_NT is
-# packed: the first 131072 records stay at MEM_NT, the rest live in the free
-# gap [1432000, 1600000) above the module/public/package tables (loader tables
-# end at 1358192; the package context ends at 1431296).
-# Only nt_get/nt_put address the table. 147456 nodes leave headroom over the
-# merged compiler's 138.7k nodes plus this slice's generated OS helpers: the
-# second bank is 16384 records (131072 words) at 1432000..1563072, which fits
-# in the free gap once the single MEM_LIBROOT word moves to 1580000 (PKG_OPT
-# starts at 1595000).
+# Node capacity is split over two banks because the arena above MEM_NT is
+# packed.  Only nt_get/nt_put address the table.  176128 nodes leave headroom
+# over the compiler's 142.7k nodes plus the generated runtime handle-table
+# helpers the LLVM back end emits: the first 131072 records stay at MEM_NT
+# (1600000..2648576, 8 words each); the remaining 45056 records (360448 words)
+# live at MEM_NT2 = 3309568..3670016, the free arena tail between MEM_LPARENT
+# (3300000, 8192 words) and MEM_FT (3670016).  The old low gap at 1432000 is
+# released; MEM_LIBROOT (1580000) and PKG_OPT (1595000) are unchanged.
 def NODE_FIRST() -> int { return 131072 }
-def NODE_MAX() -> int { return 147456 }
-def MEM_NT2() -> int { return 1432000 }
+def NODE_MAX() -> int { return 176128 }
+def MEM_NT2() -> int { return 3309568 }
 def MEM_FT() -> int { return 3670016 }
 def MEM_STB() -> int { return 3702784 }
 def MEM_SFLD() -> int { return 3708928 }
@@ -186,11 +185,11 @@ def sc_owner(mem: Array[int, 3741696], i: int) -> int {
     return mem[MEM_SOWN() + i]
 }
 
-def lam_sigty(nd: Array[int, 1474560], e: int) -> int {
+def lam_sigty(nd: Array[int, 1761280], e: int) -> int {
     return nd[e * 10 + 6] >> 6
 }
 
-def lam_is_expr(nd: Array[int, 1474560], e: int) -> bool {
+def lam_is_expr(nd: Array[int, 1761280], e: int) -> bool {
     return (nd[e * 10 + 6] & 1) == 1
 }
 
@@ -951,19 +950,19 @@ def vfl_put(mut mem: Array[int, 3741696], i: int, v: int) -> None {
 # e, f.  Word 4 (`d`) is dead in the parser and is the for-loop's step for a
 # `for` node, so nothing here reads it.
 
-def nd_kind(nd: Array[int, 1474560], n: int) -> int {
+def nd_kind(nd: Array[int, 1761280], n: int) -> int {
     return nd[n * 10 + 0]
 }
 
-def nd_w(nd: Array[int, 1474560], n: int, k: int) -> int {
+def nd_w(nd: Array[int, 1761280], n: int, k: int) -> int {
     return nd[n * 10 + k]
 }
 
-def nd_line(nd: Array[int, 1474560], n: int) -> int {
+def nd_line(nd: Array[int, 1761280], n: int) -> int {
     return nd[n * 10 + 5]
 }
 
-def nd_nx(nd: Array[int, 1474560], n: int) -> int {
+def nd_nx(nd: Array[int, 1761280], n: int) -> int {
     return nd[n * 10 + 7]
 }
 
