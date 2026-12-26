@@ -91,7 +91,10 @@ the baseline is 180,224 bytes of `SizeOfImage`, the patched one 268,615,680
   sample validates its answer (matmul checksum 1090512707, sieve primes
   1270607).  Times are `now()` inside the program; arena allocation and the
   array initialisation loops are outside the timed region (the optimized IR
-  calls `vela_llvm_arena_alloc` and `vela_llvm_now` in that order).
+  called `vela_llvm_arena_alloc` and `vela_llvm_now` in that order at
+  measurement time; the arena is now the LLVM-generated `vl$arena_alloc` with
+  `vl$runtime_init` and private `vela.arena.bss`/`vela.arena.state` globals, and
+  the clock is `vl$now` — same BSS-backed 256 MB default, same semantics).
 * **Analysis**: `benchmarks/analyze-results.ps1` (ported from `4ac3bf9`;
   analysis only, not on any build path) reads the raw per-round samples and
   prints best/median/worst plus quantiles by linear interpolation and paired

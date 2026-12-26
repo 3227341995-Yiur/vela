@@ -829,3 +829,155 @@ compiler 源，所以逐步换种子（每步仍用旧 C 运行时仅在需要�
   `vela_*`（async/Promise）；`vela_runtime.h` 1037 行（main 已清 host/file 死静态；OS
   线程/锁/条件的 static 旧实现仍在，已无调用者）；`vela_llvm_shim.c/.h` 3787 行；seed
   仍是预编译二进制（非最小 seed）；PowerShell/LLVM/MSVC 工具链仍在；**不是完整自举**。
+
+
+## arena_alloc / runtime_init 去 C 导出 + AST/token 容量布局（task-26，2026-12-26）
+
+### 迁移范围
+- 基线 main `1a9e590`（460/460，fixpoint 46,880,841，seed 2,412,252）；当时
+  `runtime/vela_llvm_runtime.c` 1514 行 / 54,397 字节、`runtime/vela_runtime.h`
+  1294 行 / 53,041 字节，导出 `vela_llvm_*` 10 + raw `vela_*` 24 = 34。
+- 删除 2 个 C 导出：`vela_llvm_runtime_init`、`vela_llvm_arena_alloc`（无 wrapper
+  改名）。LLVM 后端改为每模块生成 internal `vl$runtime_init`（`void()`）与
+  `vl$arena_alloc`（`ptr(i64)`）（`ll_runtime_init_body` / `ll_arena_alloc_body` /
+  `ll_emit_arena_helpers`；`ll_arena_globals` 生成两个私有全局
+  `vela.arena.bss` = `[268435456 x i8] zeroinitializer` 与 `vela.arena.state` =
+  `[5 x i64]` {base, cap, used, committed, ready}）。外部调用只剩 UCRT
+  `getenv`/`atol`/`memset`（O2 后为 `llvm.memset`）与 kernel32 `VirtualAlloc`。
+- 语义同被删除的头文件实现：默认 256 MB BSS（`committed=cap`，不调 VirtualAlloc）；
+  `VELA_ARENA_MB` 未设置/<=0/非数字回退 256；cap > 256 MB（如 257/300）走
+  `VirtualAlloc(NULL, cap, MEM_RESERVE=0x2000, PAGE_NOACCESS=0x1)`，committed 从 0
+  起按需以 1 MB 步进 `VirtualAlloc(base+committed, want-committed,
+  MEM_COMMIT=0x1000, PAGE_READWRITE=0x4)`；分配 `off=(used+15)&~15`、
+  `off+n>cap` 走 `arena exhausted (asked for N bytes, U of C used); raise it with
+  VELA_ARENA_MB`，reserve 失败 `could not reserve the arena`、commit 失败
+  `could not commit the arena`，均为 `at <runtime>:0`、exit 2；成功则
+  `memset(p, 0, n)` 并写 `used = off + n`。
+- `runtime/vela_llvm_runtime.c` 1514→1478 行（54,397→53,027 字节）；
+  `runtime/vela_runtime.h` 1294→1167 行（53,041→48,387 字节）：删除主 arena 的
+  `VELA_BSS_ARENA_BYTES`/`vela_bss_arena`/`vela_global_arena`/`vela_arena_ready`/
+  `vela_arena_init`/`vela_arena_alloc`/`vela_arena_mark`/`vela_arena_release`/
+  `vela_runtime_init`（保留 `struct vela_arena` 与 `vela_arena_commit` 供
+  `vela_persist_alloc` 的持久串区使用），并清理已无引用的 legacy host static：
+  `vela_now`、`vela_argc_static`/`vela_argv_static`/`vela_set_args`/`vela_argc`/
+  `vela_arg`、`vela_env`。`vela_llvm_shim.c/.h` 未改（3046+741=3787 行）。
+- 导出（`llvm-nm --defined-only --extern-only build/vela_llvm_runtime.obj`）：
+  `vela_llvm_*` **10→8**（剩 read_text, write_text, run_command, file_remove,
+  file_rename, rt_new, rt_int, rt_text），raw `vela_*` 24 不变
+  （thread/lock/condvar/cpu_count 12 + async/Promise 12），合计 **34→32**；
+  `vela_rt_*` 表 helper 仍为 static（0 导出）。`compiler/src/llvm_backend.vel`
+  9898→10228 行。
+
+### 容量布局（与 team/shos、team/refs 同一 parked 布局）
+- 基线 main 链接编译器实测 138,685/139,264 节点、262,002/262,144 token（余量
+  579/142）；本轮 helper 源码首次构建报 `too many syntax nodes`。统一为：
+  `NODE_MAX()=147456`、`nd: Array[int, 1474560]`、LLVM 字面量/结构类型缓存
+  `Array[int, 148480]`（`NODE_MAX()+1024`）、`MEM_NT2()=1432000`（第二 bank
+  16,384 条，结束于 1,563,071）、`MEM_LIBROOT()=1580000`；token 池 **393,216**
+  （`tk: Array[int, 2359296]`、`tkf`/`flt: Array[float, 393216]`，`push_tok`
+  上限 393,216）。其它表/池与 `MEM_SIZE()=3741696` 未动。
+- 引导过程（中途发现并修复 generated `vl$runtime_init` 的 ready 判定写成了
+  `ready == 0` 取反，导致新 stage2 首次运行 cap=0 panic；已改为 `ready != 0`）：
+  1. 原 main 种子（139,264 节点 / 262,144 token）先构建**仅容量布局变更**的源并
+     `-RegenerateSeed`：IR fixpoint **46,881,287 字节一致**，过渡种子
+     **2,412,238 字节**。
+  2. 用过渡种子构建 arena 后端（runtime 临时保持 main 旧导出，因旧种子生成的
+     代码仍调用 `vela_llvm_runtime_init`/`vela_llvm_arena_alloc`）；fixpoint 预期
+     不一致（bootstrap 46,998,800 vs stage2 47,018,176），得到修复后的 stage2
+     编译器（7,346,688 字节，sha256 `E82A054474E069FF019FB5676C5B346262519223A3D849C5A36BC8E84F172111`）。
+  3. 恢复清理后的 runtime，以该 stage2 压缩为 interim seed，跑
+     `tools/build.ps1 -RegenerateSeed`：`RESULT: ok`，LLVM IR fixpoint
+     **47,018,176 字节逐字节一致**，入库种子 **2,421,049 字节**，sha256
+     `E2F13492E320FE81DF8E381C3B9110921CB933F219C043888636BF9FCBF77879`。
+
+### 验证证据
+- 定向探针（`build/vela.exe build build/probes/*.vel`，构建产物不入库）：
+  - `p_small`（`Array[int, 131073]`，1,048,584 字节）：默认/`VELA_ARENA_MB=0`/
+    `=256` 打印 `5 0`、exit 0；`=1` → stderr
+    `vela: panic: arena exhausted (asked for 1048584 bytes, 0 of 1048576 used); raise it with VELA_ARENA_MB` + `  at <runtime>:0`、exit 2。
+  - `p_commit`（先 1,000,000 int 再 2,000,000 int）：默认、`=257`（两次 1 MB 步进
+    commit）、`=300`、`=abc`（回退 256 MB）均打印 `11 33 0`、exit 0。
+  - `p_big`（`Array[int, 40000000]` = 320,000,000 字节）：默认
+    `asked for 320000000 bytes, 0 of 268435456 used`；`=257`
+    `asked for 320000000 bytes, 0 of 269484032 used`；均 exit 2。
+  - `p_hello`：默认与 `=300` 打印 `1`、exit 0；`=999999999` →
+    `vela: panic: could not reserve the arena` + `  at <runtime>:0`、exit 2。
+- IR 探针（`emit-llvm build/probes/p_small.vel`，54,308 字节）：旧名
+  `vela_llvm_arena_alloc`/`vela_llvm_runtime_init` 出现 0 次；
+  `@vela.arena.bss = private global [268435456 x i8] zeroinitializer`；存在
+  `vl$runtime_init`（定义+调用）与 `vela.arena.state.*`（O2 拆成 5 个私有标量，
+  ready 为 i1）；`vl$arena_alloc` 被 O2 内联；外部声明只有 `atol`/`getenv`/
+  `VirtualAlloc` 与 `llvm.memset`。Fixpoint IR 中旧 arena 名 0 次，
+  `vela.arena.bss`/`vl$runtime_init`/`vl$arena_alloc` 存在。
+- `tools/check-repository.ps1`：`1017 tracked files, limit 5 MB ... RESULT: ok`
+  （唯一 tracked 二进制仍是原生种子）。
+- `tests/run.ps1 -UpdateDigests -Quiet`：摘要锁仅刷新 lexer/parser 相关 18 行
+  （编译器源码 + 容量变化）；完整套件（`tests/run.ps1 -Quiet`）：
+  **460 passed / 0 failed（460 checks, 868 captures）**，含
+  `selfhost_fixpoint (generation 2 reproduces the LLVM IR byte for byte)`、
+  `runtime_handle_growth`、`owned_text`、`io_file`、`collections_grow`、
+  以及全部 `panic` 运行时用例（编译 panic + 解释器 panic）。
+- 提交后以**入库种子**重新跑一次完整 `tools/build.ps1`（不带 `-RegenerateSeed`）：
+  `RESULT: ok`，LLVM IR fixpoint **47,018,176 字节逐字节一致**，入库种子
+  sha256 仍为 `E2F13492…`。
+
+### 合并 main 587aafd 后的最终状态（task-26 合并提交）
+
+- 合并 main 587aafd（file/process IO 迁移：5 个 C 导出 read_text/write_text/run_command/file_remove/file_rename → 生成 `vl$read_text`/`vl$write_text`/`vl$run_command`/`vl$file_remove`/`vl$file_rename`）后，两支 helper 并存于同一树：`compiler/src/llvm_backend.vel` LG **124 字段**（108 公共 + 11 IO + 5 arena）/`ll_zero` 124 参数，`ll_declare_rt` 同时声明两族，`ll_program` 依次 `ll_emit_io_helpers` 与 `ll_emit_arena_helpers`；`runtime/vela_llvm_runtime.c`、`runtime/vela_runtime.h` 同时不含 7 个 C 导出及其死 static（-25 行 cleanup 与 main 的 IO/legacy 清理相减）。
+- 合并树实测：导出 **3 个 `vela_llvm_*`（rt_new/rt_int/rt_text）+ 24 raw `vela_*` = 27**；`runtime/vela_llvm_runtime.c` **1440 行 / 51,516 字节**、`runtime/vela_runtime.h` **956 行 / 39,074 字节**、`compiler/src/llvm_backend.vel` 10659 行；`vela_llvm_shim.c/.h` 3046+741=3787 行未变。容量仍为共享 parked 布局（NODE_MAX 147456、nd 1474560、lit 148480、MEM_LIBROOT 1580000、token 393216 / tk 2359296 / tkf,flt 393216）；合并源在 main 种子 147456/393216 下通过 `check linked compiler`（节点/ token 未超）。
+- 合并引导（staged，无兼容导出）：main 种子（2,419,323 字节，仍生成旧 arena C 调用）先配 main runtime 构建合并源 → 预期 IR mismatch（bootstrap 47,192,521 vs stage2 47,211,907），得到合并 stage2 7,369,728 字节 sha256 `F473E6BBA5ADB6393788987017F2133F8B300DCF21160345799963CE5799AA70`；恢复合并后的干净 runtime，以该 stage2 为 interim seed（2,425,087 字节）跑 `tools/build.ps1 -RegenerateSeed` → **RESULT: ok，LLVM IR fixpoint 47,211,907 字节逐字节一致**，入库种子 **2,426,511 字节** sha256 `F114262AE15C782D25B93D5C60D13827B0DB6A0040C453B74881CEBCC4F1A087`。
+- IR 检查：合并 fixpoint IR 中旧 arena 名 0 次、旧 IO 名 0 次；两族生成 helper 均在（`vl$runtime_init`/`vl$arena_alloc` + `vl$read_text`/`vl$write_text`/`vl$run_command`/`vl$file_remove`/`vl$file_rename`）。
+- 合并树测试：`tests/run.ps1 -UpdateDigests -Quiet` 刷新 lex/parse 摘要并跑完整套件，结果见文末。
+
+### 合并树测试结果
+
+- 完整套件：**460 passed / 0 failed（460 checks, 868 captures）**，含
+  `selfhost_fixpoint (generation 2 reproduces the LLVM IR byte for byte)`、
+  `runtime_handle_growth`、`owned_text`、`io_file`、`collections_grow` 及全部
+  panic 用例；`tests/golden/digests.txt` 仅按合并后编译器源刷新 3 行 lex/parse 摘要。
+- 合并树 arena 探针（13 个 env 场景，merged `build/vela.exe`）：默认/0/256/abc →
+  `5 0` / `11 33 0`；=1 → `arena exhausted (asked for 1048584 bytes, 0 of 1048576 used)`
+  exit 2；=257/300 → VirtualAlloc commit 正常；`Array[int, 40000000]` → exhausted
+  268435456 / 269484032；=999999999 → `could not reserve the arena`，exit 2；全部
+  `at <runtime>:0`。
+- `tools/check-repository.ps1`：1017 tracked files, limit 5 MB ... `RESULT: ok`。
+
+### 合并 main 56204a9 后的最终状态（OS + IO + arena 三族并存，task-26 合并提交）
+
+- 合并 main `56204a9`（team/shos OS 并发适配器迁移：12 raw `vela_*` 导出 → LLVM 生成
+  `vl$os_new`/`vl$os_free`/`vl$os_acquire`/`vl$os_release`/`vl$os_wake_one`/
+  `vl$os_wake_all`/`vl$os_join`/`vl$os_wait`/`vl$os_spawn`/`vl$os_tbody`/`vl$os_cpu`
+  + `f_os_*`/`f_win_*` 20 字段；main 的 `runtime.c` 1450 行）后，三族生成 helper
+  在同一树共存：`compiler/src/llvm_backend.vel` LG/ll_zero **144 字段**
+  （108 公共 + 11 IO + 20 OS/Win32 + 5 arena），`ll_declare_rt` 声明三族，
+  `ll_program` 依次 `ll_emit_os_helpers` → `ll_emit_io_helpers` →
+  `ll_emit_arena_helpers`；`ll_call_expr` 重定向保留 IO/OS 旧拼写，arena 生成
+  helper 不变。合并源在 main 种子（147456/393216）下通过 `check linked compiler`，
+  共享 parked 容量布局未动（147456/1474560/148480/1580000/393216/2359296/393216）。
+- 合并树实测：导出 **3 个 `vela_llvm_*`（rt_new/rt_int/rt_text）+ 12 个 raw
+  `vela_*`（async/Promise）= 15**（main 17、合并前 team/shrt 27、基线 34）；
+  `runtime/vela_llvm_runtime.c` **1415 行 / 50,806 字节**（main 1450；合并前
+  team/shrt 1440）、`runtime/vela_runtime.h` **956 行 / 39,074 字节**（main 1037）、
+  `compiler/src/llvm_backend.vel` 11029 行；`vela_llvm_shim.c/.h`
+  3046+741=3787 行未变。
+- 引导（staged，无兼容导出）：main 种子 2,426,056 字节配 main runtime 构建合并源
+  → 预期 IR mismatch（bootstrap 47,359,685 vs stage2 47,379,073），得到合并
+  stage2 7,397,376 字节 sha256 `4209742C8584E34AC583A2537FE3E964AB853EB92C53B6EFB288A3997C42A31B`；
+  恢复合并后的干净 runtime（OS/IO/arena 三族均无 C 导出），以该 stage2 为 interim
+  seed（2,431,316 字节）跑 `tools/build.ps1 -RegenerateSeed` → **RESULT: ok，
+  LLVM IR fixpoint 47,379,073 字节逐字节一致**，入库种子 **2,432,750 字节**
+  sha256 `23049C0A280F0799FB07A008F3BA57A7049CBC98F55FF451CD252FCA12FEF6DB`。
+- IR 检查（fixpoint-stage2.ll）：旧 arena 名（`vela_llvm_arena_alloc`/
+  `vela_llvm_runtime_init`）0 次，旧 IO 名（`vela_llvm_read_text` 等）0 次，旧 OS
+  名（`vela_thread_spawn`/`vela_lock_enter`/`vela_cond_wait`/`vela_cpu_count` 等）
+  0 次；三族生成 helper 均在（arena `vl$arena_alloc`/`vela.arena.bss` 131 处、
+  IO `vl$read_text` 38 处、OS `vl$os_new`/`vl$os_spawn`/`vl$os_cpu` 6 处）。
+- 测试：`tests/run.ps1 -UpdateDigests -Quiet`（digests 由合并源刷新 lex/parse 2 行）
+  → **460 passed / 0 failed（460 checks, 868 captures）**，含
+  `selfhost_fixpoint (generation 2 reproduces the LLVM IR byte for byte)`、
+  `runtime_handle_growth`、`owned_text`、`io_file`、`collections_grow`、全部 panic
+  用例与 thread/sync 用例；合并树 arena 探针 13 个 env 场景复验一致（BSS 默认/回退、
+  `=1` exhausted asked 1048584, 0 of 1048576 exit 2、`=257/300` VirtualAlloc commit、
+  40000000-int exhausted 268435456/269484032、999999999 could not reserve；全部
+  `<runtime>:0`）。
+- `tools/check-repository.ps1`：`1017 tracked files, limit 5 MB ... RESULT: ok`。

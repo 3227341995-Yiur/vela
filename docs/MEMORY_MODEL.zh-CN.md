@@ -222,3 +222,24 @@ unsafe def touch(p: *mut int) -> None {
 - **最终验证**：`tests/run.ps1 -UpdateDigests -Quiet`：**450 passed, 0 failed
   （450 checks, 846 captures）**，含 `selfhost_fixpoint`；指针 6 项（7 captures）
   与 main 的 unsafe 10 项（15 captures）均通过；`tools/check-repository.ps1` ok。
+
+## 10. AST/token 容量上调记录（2026-12-26，team/shrt；与 team/shos、team/refs 共享布局）
+
+- 基线 main `1a9e590` 的链接编译器实测 **138,685 / 139,264 节点**、
+  **262,002 / 262,144 token**（余量 579 / 142）。本轮 runtime 生成 helper
+  首次构建即报 `too many syntax nodes`，因此三支自托管分支统一到同一 parked
+  布局，避免合并时出现不同容量常量：
+  - `NODE_MAX()=147456`，`nd: Array[int, 1474560]`（全部函数签名/分配同步），
+    LLVM 字面量/结构类型缓存 `Array[int, 148480]`（`NODE_MAX()+1024`）。
+  - 第二节点 bank 仍在 `MEM_NT2()=1432000`，16384 条记录到 **1,563,071** 结束；
+    `MEM_LIBROOT()=1580000`（原 1,560,000），位于第二 bank 之后、`PKG_OPT`
+    （1,595,000）之前。其它表/池与 `MEM_SIZE()=3741696` 未动。
+  - token 池 **393,216**：`tk: Array[int, 2359296]`（393216*6），
+    `tkf`/`flt: Array[float, 393216]`（每 token 一格），lexer `push_tok` 上限
+    393,216。
+- 引导：原 main 种子（139,264/262,144）先构建**仅含容量布局变更**的源并
+  `-RegenerateSeed`，得到过渡种子（`vela.llvm_backend.vel` 仍为 main 版本；
+  IR fixpoint **46,881,287 字节一致**，种子 **2,412,238 字节**）。随后新容量
+  种子构建 arena 切片（runtime 临时保持 main 旧导出以链接旧种子生成的代码，
+  IR mismatch 预期，产出修复后的 stage2），最终以 stage2 为 interim seed 跑
+  `tools/build.ps1 -RegenerateSeed` 得到入库种子。
