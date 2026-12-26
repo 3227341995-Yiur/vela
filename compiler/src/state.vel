@@ -22,7 +22,7 @@
 #                                          131072 nodes, because the region's size
 #                                          is the pool's size times eight.
 #                                          Nodes 131072..139263 overflow into
-#                                          MEM_NT2 (1432000..1497536), in the
+#                                          MEM_NT2 (1432000..1563072), in the
 #                                          unused gap above the package context
 #                                          and below the original table.
 #              [MEM_FT, MEM_STB)       function table, stride 8
@@ -136,8 +136,11 @@ def MEM_NT() -> int { return 1600000 }         # node table, stride 8 (first ban
 # packed: the first 131072 records stay at MEM_NT, the rest live in the free
 # gap [1432000, 1600000) above the module/public/package tables (loader tables
 # end at 1358192; the package context ends at 1431296).
-# Only nt_get/nt_put address the table. 147456 nodes fill the second bank up to
-# merged compiler's ~133.3k nodes without moving any other table.
+# Only nt_get/nt_put address the table. 147456 nodes leave headroom over the
+# merged compiler's 138.7k nodes plus this slice's generated OS helpers: the
+# second bank is 16384 records (131072 words) at 1432000..1563072, which fits
+# in the free gap once the single MEM_LIBROOT word moves to 1580000 (PKG_OPT
+# starts at 1595000).
 def NODE_FIRST() -> int { return 131072 }
 def NODE_MAX() -> int { return 147456 }
 def MEM_NT2() -> int { return 1432000 }
@@ -212,7 +215,7 @@ def MEM_SRCS() -> int { return 1300000 }
 # Set by the driver for `check --lib-root`: the root module is a package
 # library, so it has no `main` and `ck_module` skips the entry-point check.
 # It sits below PKG_OPT (1595000, package-tool only) and outside both node
-# banks (the second ends at 1497536 for NODE_MAX).
+# banks (the second ends at 1563072 for NODE_MAX).
 def MEM_LIBROOT() -> int { return 1580000 }
 def MEM_LDECL() -> int { return 1310000 }
 def MEM_LSTK() -> int { return 1320000 }

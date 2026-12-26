@@ -1,4 +1,6 @@
-# library/std/src/thread/mod.vel -- real OS threads on top of four runtime calls.
+# library/std/src/thread/mod.vel -- real OS threads on top of three `extern c`
+# operations that the LLVM back end lowers to its generated `vl$os_*` helpers
+# (task-27; no C runtime export remains).
 #
 # A thread is handed a function value `(int) -> None` and one word of `arg`.
 # That single word is all the runtime trampoline carries: a worker that shares

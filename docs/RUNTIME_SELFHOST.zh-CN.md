@@ -598,6 +598,7 @@ Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向�
   `host_builtins.vel` 的 `vl$argc` 内联为读 `vela.host.argc`（`vela.host.argv` 由入口写入）。
 - `tools/check-repository.ps1`：`1017 tracked files, limit 5 MB ... RESULT: ok`
   （唯一 tracked 二进制仍是原生种子）。
+
 ## file/process IO（read_text/write_text/run_command/file_remove/file_rename）去 C 导出（task-17 再下一增量，2026-12-26）
 
 ### 迁移范围
@@ -705,3 +706,126 @@ compiler 源，所以逐步换种子（每步仍用旧 C 运行时仅在需要�
   `selfhost_fixpoint (generation 2 reproduces the LLVM IR byte for byte)`。
 - `tools/check-repository.ps1`：`1017 tracked files, limit 5 MB ... RESULT: ok`
   （唯一 tracked 二进制仍是原生种子）。
+
+## OS 并发适配器（thread / lock / condvar / cpu_count）去 C 导出（task-27，2026-12-26；合并 main 587aafd 后）
+
+### 迁移范围
+- 本切片先在 `63e71a3`（base `1a9e590`）完成并单独验证，随后合并 main `587aafd`
+  （file/process IO 迁移：5 个 `vela_llvm_*` → `vl$read_text/write_text/run_command/
+  file_remove/file_rename`，`vela_llvm_*` 10→5，raw 24 不变，总导出 29；`runtime.c`
+  1475 行、`runtime.h` 1037 行；同一套 team/refs 容量布局）。合并冲突只在
+  `llvm_backend.vel`（LG 字段表 / `ll_zero` / helper 段 / extern-c 重定向链 / `ll_program`
+  的 emit 调用）、`state.vel` 注释、文档、digests 和种子；两侧全部保留：LG 追加 11 个
+  file/process 字段 + 20 个 OS 字段（`ll_zero` 108+11+20 → 139 项），`ll_emit_io_helpers`
+  与 `ll_emit_os_helpers` 都在 `ll_program` 里调用，`ll_call_expr` 重定向链同时含
+  `vela_llvm_file_*`→`vl$file_*` 与 12 个 OS 名字→`vl$os_*`。
+- 本轮删除 12 个 raw C 导出（无 wrapper 改名、无兼容导出）：
+  `vela_thread_spawn`、`vela_thread_join`、`vela_lock_new`、`vela_lock_enter`、
+  `vela_lock_leave`、`vela_lock_free`、`vela_cond_new`、`vela_cond_free`、
+  `vela_cond_wait`、`vela_cond_wake_one`、`vela_cond_wake_all`、`vela_cpu_count`。
+  `runtime/vela_llvm_runtime.c` 合并后 **1450 行 / 52,218 字节**（main 的 file/process 版
+  1475 行删掉 thread 块 25 行）；`runtime/vela_runtime.h` 取 main 的 **1037 行 / 41,909 字节**
+  （main 清掉 host/file 死静态 helper；本轮 OS 迁移没改 header——`vela_impl_thread_*`/
+  `vela_impl_lock_*`/`vela_impl_cond_*`/`vela_impl_cpu_count` 静态实现与
+  `VELA_NO_THREAD_WRAPPERS` 包装仍在且已无调用者，留待后续清理）；`vela_llvm_shim.c/.h`
+  3787 行不变。
+- LLVM 后端每模块生成 internal helpers（`ll_emit_os_helpers`，`vl$os_*`），只调用
+  Win32/UCRT，语义取自被删 wrapper：
+  - `vl$os_new()`：`malloc(8)` 后写一个零 i64，成功返回地址（int），malloc 失败→0。
+    零字就是全部 `SRWLOCK_INIT`（互斥锁）与 `CONDITION_VARIABLE_INIT`（条件变量）：
+    两种对象都是一个机器字，均没有初始化入口点。`vela_lock_new` 与
+    `vela_cond_new` 共用它。
+  - `vl$os_free(h)`：零句柄→0；否则 `free(h)`→1。`vela_lock_free` 与
+    `vela_cond_free` 共用它（释放仍持有的锁或有活跃等待者的条件变量仍是调用者 bug）。
+  - `vl$os_acquire(h)` / `vl$os_release(h)`：零句柄→0；否则
+    `AcquireSRWLockExclusive` / `ReleaseSRWLockExclusive`→1（`vela_lock_enter/leave`）。
+    SRWLOCK 非递归：`std.sync` 一直声明 non-recursive discipline，锁所有权/互斥语义
+    按该契约保持；旧实现的 CRITICAL_SECTION 可重入只是 Windows 细节，测试不用递归加锁。
+  - `vl$os_wake_one(h)` / `vl$os_wake_all(h)`：零句柄→0；否则
+    `WakeConditionVariable` / `WakeAllConditionVariable`→1。无人等待的通知丢失
+    （Win32 契约，谓词为真），与原实现相同。
+  - `vl$os_wait(cv, lock)`：任一零句柄或 `SleepConditionVariableSRW(cv, lock,
+    INFINITE, 0)` 失败→0，否则→1；等待原子释放 SRW 锁并在返回前重获，可伪唤醒
+    （谓词循环是 `std.sync` 的契约）。
+  - `vl$os_join(handle)`：`WaitForSingleObject(handle, INFINITE)`；仅 `WAIT_OBJECT_0`
+    才 `CloseHandle` 并→1；零、无效或已消费句柄→0（Wait 失败不 CloseHandle）。
+  - `vl$os_spawn(fn, arg)`：零入口→0；`malloc(16)` 失败→0；写 `{fn, arg}` 记录，
+    `CreateThread(NULL, 0, vl$os_tbody, rec, 0, NULL)`；失败则 `free(rec)`→0，成功返回
+    OS 句柄整数。`vl$os_tbody`（Win32 线程过程 `i32(ptr)`）读 fn/arg、`free(rec)`、
+    以 `void (*)(int64_t)` 间接调用入口、返回 0。入口仍是函数值的 C 兼容 direct
+    entry（命名 `def`；捕获 lambda 为 0 的既有边界不变）。
+  - `vl$os_cpu()`：`GetSystemInfo` 写入 6×i64 的 SYSTEM_INFO 镜像（x86_64 48 字节），
+    读 byte 32 的 `dwNumberOfProcessors`（i32）零扩展为 int。
+  - `ll_call_expr` 按旧 `vela_*` 符号名重定向到这 11 个 helper（与 mem/ptr/host/io 家族
+    同一机制，按名字，不按模块）；`LG` 追加 20 字段（`f_os_*` 11 + `f_win_*` 9），
+    `ll_declare_rt` 声明 11 个 helper + 9 个 Win32 import
+    （`CreateThread`、`WaitForSingleObject`、`CloseHandle`、`AcquireSRWLockExclusive`、
+    `ReleaseSRWLockExclusive`、`SleepConditionVariableSRW`、`WakeConditionVariable`、
+    `WakeAllConditionVariable`、`GetSystemInfo`）；无任何 `vela_thread/lock/cond/cpu_*`
+    兼容声明保留。helper 在 `ll_emit_os_helpers` 最后生成（所有用户函数之后、
+    `ll_entry` 之前，所以不保存/恢复 emitter 状态）；`ll_ok`/`ll_eq0`/`ll_imp`
+    是小的 shim 包装，`ll_obegin` 负责定位+标 internal。
+- C 侧剩余 external：UCRT `malloc`/`free`（既有）、kernel32 上述 9 个导入
+  （CreateThread/WaitForSingleObject/CloseHandle/AcquireSRWLockExclusive/
+  ReleaseSRWLockExclusive/SleepConditionVariableSRW/WakeConditionVariable/
+  WakeAllConditionVariable/GetSystemInfo）。
+
+### 容量与引导（合并 main 587aafd 后）
+- main `587aafd` 已采用 team/refs 的容量布局（NODE_MAX 147456、nd 1474560、lit/sty
+  148480、MEM_LIBROOT 1580000、token 393216、tk 2359296、tkf/flt 393216），与本分支
+  `63e71a3` 的同一套布局数值一致；合并只保留本分支的 state.vel 注释（第二 bank 结束于
+  1563072）。合并树 linked compiler 实测 **142,711 nodes / 266,263 tokens**
+  （`build/vela.exe nodes/count build/compiler.vel`）：headroom 4,745 nodes / 126,953 tokens。
+- 合并后无需再做过过渡种子：main `587aafd` 的已验证种子（2,419,323 字节，sha256
+  `2A3FC1989852E8563C21090E5BFBF936052A0D5450592B5311A2AA1632C8905E`）已烘着新容量与
+  file/process helper、没有 OS helper。直接以它为种子跑 `tools/build.ps1 -RegenerateSeed`：
+  `RESULT: ok`，LLVM IR fixpoint **47,227,645 字节 identical**（编译器自身不调用
+  `vl$os_*`，internal helper 被 O2 DCE；两代输出逐字节相同），
+  `regenerated native bootstrap seed (2426056 bytes)`；最终种子
+  `compiler/bootstrap/vela-seed.exe.gz` 2,426,056 字节，sha256
+  `C28B0262865AE6409A9E1DBF0C562FD477CB1B695EE9CD55B745C8952A233696`；inflate 后
+  `build/vela.exe` 7,375,872 字节，sha256
+  `D93D62F9531DC94BCFA3B755B53FB39413EB63C1F4B42543AE835AE0FF034E1E`。
+  在提交树上再跑一次 `tools/build.ps1 -RegenerateSeed` 同样通过（fixpoint 仍 47,227,645 identical；种子按该次产物重打包为 2,426,056 字节、sha256 `C28B0262...3696`，`build/vela.exe` sha256 `D93D62F9...4E1E`；PE 时间戳使二进制哈希与第一次构建不同，IR 相同）。提交树无临时符号/临时代码；digest 锁由合并后的 `UpdateDigests` 重算。
+- 早先单分支（base `1a9e590`）的过渡引导记录保留在 git 历史 `63e71a3` 的提交信息里：
+  过渡编译器（基线 + 容量布局）→ OS helper 源 → fixpoint 47,041,333 identical →
+  seed 2,420,854 字节。
+
+### 导出计数（`llvm-nm --defined-only --extern-only build\vela_llvm_runtime.obj`）
+- 合并前（main `587aafd` 实测）：`vela_llvm_*` 5（arena_alloc, runtime_init, rt_new,
+  rt_int, rt_text）+ raw `vela_*` 24 = **29**。
+- 合并后：`vela_llvm_*` **5**（arena_alloc, runtime_init, rt_new, rt_int, rt_text）+
+  raw `vela_*` **12**（async/Promise：async_set_file, promise_new, promise_fulfill,
+  async_start, task_ctl, future_await, async_fail, then, map, flat_map, recover,
+  block_on）= **17**。删 12：thread_spawn, thread_join, lock_new, lock_enter, lock_leave,
+  lock_free, cond_new, cond_free, cond_wait, cond_wake_one, cond_wake_all, cpu_count。
+  未动 file/process IO、rt 表、async/Promise 家族。
+
+### 构建/测试证据
+- `tools/build.ps1 -RegenerateSeed`（合并树）：`RESULT: ok`，fixpoint 47,227,645 字节
+  identical，seed 2,426,056 字节（见上）。
+- `tests/run.ps1 -UpdateDigests -Quiet`：摘要锁按合并源码重算（vm、vela_lexer、check、
+  dump、eval、parser、resolve、vm_main、vm_state 的 lex/parse）；随后完整套件
+  **460 passed / 0 failed（460 checks，868 captures）**，含
+  `selfhost_fixpoint (generation 2 reproduces the LLVM IR byte for byte)`。
+- 原生并发用例（编译+运行，实际走新 helper）：`thread_library`、`sync_condvar`、
+  `sync_channel_mpmc`、`sync_channel_close` 全部 `ok`（`native` 模式只构建运行）。
+- IR 探针（`build/vela.exe emit-llvm`）：`examples/thread.vel` 与
+  `tests/cases/core/sync_condvar.vel` 的 IR 中旧 12 个 OS `vela_*` 符号出现 **0** 次，
+  `vl$os_*` 出现（thread 42 处 / sync 43 处），Win32 import 出现（70 / 79 处）；
+  `examples/fs.vel` 与 `host_roundtrip.vel` 中旧 5 个 `vela_llvm_*` file 符号出现 0 次，
+  `vl$read_text` 等 `vl$io`（`vl$read_text`/`vl$write_text`/`vl$run_command`/
+  `vl$file_remove`/`vl$file_rename`）与 Win32 文件 API 出现（fs 31 / host 12 处），
+  两族 helper 在同一次构建里共存。
+- `tools/check-repository.ps1`：`1017 tracked files, limit 5 MB ... RESULT: ok`
+  （唯一 tracked 二进制仍是原生种子）。
+
+### 语义边界与剩余债
+- 锁从旧 CRITICAL_SECTION（递归）换成 SRWLOCK（非递归）；`std.sync` 文档契约一直是
+  non-recursive discipline，所有测试与示例不递归加锁。这是本切片唯一有意的对象替换
+  （lead 指定 SRWLOCK/CONDITION_VARIABLE）；其余句柄值、0 失败值、1 成功值、
+  wait/wake/join 返回契约与旧 wrapper 相同。
+- 仍剩 5 个 `vela_llvm_*`（arena_alloc/runtime_init/rt_new/rt_int/rt_text）+ 12 个 raw
+  `vela_*`（async/Promise）；`vela_runtime.h` 1037 行（main 已清 host/file 死静态；OS
+  线程/锁/条件的 static 旧实现仍在，已无调用者）；`vela_llvm_shim.c/.h` 3787 行；seed
+  仍是预编译二进制（非最小 seed）；PowerShell/LLVM/MSVC 工具链仍在；**不是完整自举**。

@@ -1,12 +1,14 @@
 # library/std/src/sync/mod.vel -- blocking synchronization built from the OS
 # mutex/condition-variable ABI.
 #
-# The only C symbols here are the five lock operations and five condition
-# variable operations below.  They allocate an opaque Win32 CRITICAL_SECTION or
-# CONDITION_VARIABLE and forward one operation to it; there is no queue or
-# policy in C.  The condition-variable contract is the OS one: wait releases
-# the lock while blocked, reacquires it before returning, and may wake
-# spuriously, so every caller waits in a predicate loop.  There is no timeout.
+# The ten operations below are declared `extern c` but no C runtime export backs
+# them: the LLVM back end lowers each one to its own generated `vl$os_*` helper
+# (task-27; SRWLOCK / CONDITION_VARIABLE / malloc-free, no wrapper in C).  The
+# helpers allocate an opaque Win32 SRWLOCK or CONDITION_VARIABLE and forward one
+# operation to it; there is no queue or policy in the runtime.  The
+# condition-variable contract is the OS one: wait releases the lock while
+# blocked, reacquires it before returning, and may wake spuriously, so every
+# caller waits in a predicate loop.  There is no timeout.
 #
 # Resource handles are plain `int` words because Vela still has no generics,
 # ownership or linear types.  Copying a handle does not create a resource and
@@ -27,10 +29,11 @@ unsafe extern c def vela_cond_wait(cond: int, lock: int) -> int
 unsafe extern c def vela_cond_wake_one(cond: int) -> int
 unsafe extern c def vela_cond_wake_all(cond: int) -> int
 
-# A mutex handle is an OS critical section.  Zero is the failure value returned
-# by `mutex_new`; every other operation on zero answers False.  The current
-# Windows object is reentrant, but the API should be used with non-recursive
-# discipline so a future platform implementation can keep the same contract.
+# A mutex handle is an OS SRWLOCK.  Zero is the failure value returned by
+# `mutex_new`; every other operation on zero answers False.  The Windows object
+# is non-reentrant and the API is used with non-recursive discipline (the
+# contract this module has always documented), so a recursive lock call is a
+# caller bug rather than a second acquisition.
 pub def mutex_new() -> int {
     unsafe {
         return vela_lock_new()

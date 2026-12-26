@@ -315,14 +315,39 @@ struct LG {
     f_rmdir_a: int
     f_delete_a: int
     f_movefile_a: int
+    # OS concurrency family (appended; `ll_zero` counts them).  The 12 raw C
+    # runtime exports vela_thread_spawn/join, vela_lock_new/enter/leave/free,
+    # vela_cond_new/free/wait/wake_one/wake_all and vela_cpu_count are replaced
+    # by the generated internal helpers `vl$os_new`, `vl$os_free`,
+    # `vl$os_acquire`, `vl$os_release`, `vl$os_wake_one`, `vl$os_wake_all`,
+    # `vl$os_join`, `vl$os_wait`, `vl$os_spawn`, `vl$os_tbody` and `vl$os_cpu`
+    # (`ll_emit_os_helpers`) plus the 9 Win32 entry points they call;
+    # `ll_call_expr` redirects an extern-c call to one of the old spellings.
+    f_os_new: int
+    f_os_free: int
+    f_os_acquire: int
+    f_os_release: int
+    f_os_wake_one: int
+    f_os_wake_all: int
+    f_os_join: int
+    f_os_wait: int
+    f_os_spawn: int
+    f_os_tbody: int
+    f_os_cpu: int
+    f_win_create: int
+    f_win_wait: int
+    f_win_close: int
+    f_win_lock: int
+    f_win_unlock: int
+    f_win_sleep: int
+    f_win_wake: int
+    f_win_wakeall: int
+    f_win_sysinfo: int
 }
 
 def ll_zero() -> LG {
-    return LG(0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)}
+    return LG(0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+}
 
 # The frame-slot table this back end can address.  A slot is the resolver's own
 # frame slot (`NT_SLOT`, resolve.vel:502); `CELL_STACK_MAX` says a function may
@@ -2171,6 +2196,48 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
         ps[0] = lg.t_i32
         lg.f_exit = ll_declare(lg, "exit", lg.t_void, ps, 1,
                                 "declaring exit")
+        # OS concurrency family: 11 generated internal helpers (`ll_emit_os_helpers`)
+        # and the 9 Win32 entry points they call.  `ll_call_expr` redirects the old
+        # `vela_*` extern-c spellings to these helpers; the helper signatures equal
+        # the removed C wrappers'.  The mutex is a Win32 SRWLOCK and the condition
+        # variable a CONDITION_VARIABLE, both one zero-initialised machine word
+        # (SRWLOCK_INIT / CONDITION_VARIABLE_INIT), so `vl$os_new` only mallocs and
+        # stores zero -- neither object has an initialisation entry point.
+        ps[0] = lg.t_i64
+        ps[1] = lg.t_i64
+        lg.f_os_wait = ll_declare(lg, "vl$os_wait", lg.t_i64, ps, 2, "declaring vl$os_wait")
+        lg.f_os_spawn = ll_declare(lg, "vl$os_spawn", lg.t_i64, ps, 2, "declaring vl$os_spawn")
+        ps[0] = lg.t_i64
+        lg.f_os_free = ll_declare(lg, "vl$os_free", lg.t_i64, ps, 1, "declaring vl$os_free")
+        lg.f_os_acquire = ll_declare(lg, "vl$os_acquire", lg.t_i64, ps, 1, "declaring vl$os_acquire")
+        lg.f_os_release = ll_declare(lg, "vl$os_release", lg.t_i64, ps, 1, "declaring vl$os_release")
+        lg.f_os_wake_one = ll_declare(lg, "vl$os_wake_one", lg.t_i64, ps, 1, "declaring vl$os_wake_one")
+        lg.f_os_wake_all = ll_declare(lg, "vl$os_wake_all", lg.t_i64, ps, 1, "declaring vl$os_wake_all")
+        lg.f_os_join = ll_declare(lg, "vl$os_join", lg.t_i64, ps, 1, "declaring vl$os_join")
+        lg.f_os_new = ll_declare(lg, "vl$os_new", lg.t_i64, ps, 0, "declaring vl$os_new")
+        lg.f_os_cpu = ll_declare(lg, "vl$os_cpu", lg.t_i64, ps, 0, "declaring vl$os_cpu")
+        ps[0] = lg.t_ptr
+        lg.f_os_tbody = ll_declare(lg, "vl$os_tbody", lg.t_i32, ps, 1, "declaring vl$os_tbody")
+        ps[1] = lg.t_i64
+        ps[2] = lg.t_ptr
+        ps[3] = lg.t_ptr
+        ps[4] = lg.t_i32
+        ps[5] = lg.t_ptr
+        lg.f_win_create = ll_declare(lg, "CreateThread", lg.t_ptr, ps, 6, "declaring CreateThread")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i32
+        lg.f_win_wait = ll_declare(lg, "WaitForSingleObject", lg.t_i32, ps, 2, "declaring WaitForSingleObject")
+        ps[0] = lg.t_ptr
+        lg.f_win_close = ll_declare(lg, "CloseHandle", lg.t_i32, ps, 1, "declaring CloseHandle")
+        lg.f_win_lock = ll_declare(lg, "AcquireSRWLockExclusive", lg.t_void, ps, 1, "declaring AcquireSRWLockExclusive")
+        lg.f_win_unlock = ll_declare(lg, "ReleaseSRWLockExclusive", lg.t_void, ps, 1, "declaring ReleaseSRWLockExclusive")
+        lg.f_win_wake = ll_declare(lg, "WakeConditionVariable", lg.t_void, ps, 1, "declaring WakeConditionVariable")
+        lg.f_win_wakeall = ll_declare(lg, "WakeAllConditionVariable", lg.t_void, ps, 1, "declaring WakeAllConditionVariable")
+        lg.f_win_sysinfo = ll_declare(lg, "GetSystemInfo", lg.t_void, ps, 1, "declaring GetSystemInfo")
+        ps[1] = lg.t_ptr
+        ps[2] = lg.t_i32
+        ps[3] = lg.t_i32
+        lg.f_win_sleep = ll_declare(lg, "SleepConditionVariableSRW", lg.t_i32, ps, 4, "declaring SleepConditionVariableSRW")
         # Raw-memory family: the UCRT's own `free`/`memmove` plus the seven internal
         # helpers this back end generates (`ll_emit_mem_helpers`).  They replace the
         # former C runtime exports vela_alloc/vela_release/vela_load_i64/
@@ -4768,6 +4835,282 @@ def ll_emit_host_helpers(mut lg: LG) -> None {
     ll_now_body(lg, lg.f_now)
 }
 
+# --------------------------------------------- generated OS concurrency helpers
+#
+# The 12 raw C runtime exports that wrapped the Win32 concurrency primitives --
+# vela_thread_spawn / vela_thread_join, vela_lock_new / enter / leave / free,
+# vela_cond_new / free / wait / wake_one / wake_all and vela_cpu_count -- are no
+# longer exported by runtime/vela_llvm_runtime.c.  The LLVM back end generates
+# internal helpers (`vl$os_*`) per module instead, calling the same Win32 entry
+# points the removed wrappers called; only the UCRT malloc/free remain on the
+# heap path.  `ll_call_expr` redirects the old extern-c spellings to them.
+#
+# The semantics are the removed wrappers', with the one object change std.sync
+# already documented as its contract ("non-recursive discipline", "a future
+# platform implementation can keep the same contract"):
+#
+#   * vl$os_new(): malloc(8) zero-initialised by one zero i64 store, the
+#     address as int, 0 when malloc fails.  That zero word is the whole of both
+#     SRWLOCK_INIT (the mutex) and CONDITION_VARIABLE_INIT (the condition
+#     variable): two one-word objects with no initialisation entry point.  The
+#     lock is a Win32 SRWLOCK: exclusive acquire/release, not reentrant.
+#   * vl$os_free(h): 0 on a zero handle, else free(h) and 1.  Lock and condition
+#     variable share it; freeing a held lock or one with live waiters stays the
+#     caller's bug, as before.
+#   * vl$os_acquire / vl$os_release: 0 on zero, else AcquireSRWLockExclusive /
+#     ReleaseSRWLockExclusive on the handle and 1.
+#   * vl$os_wake_one / vl$os_wake_all: 0 on zero, else WakeConditionVariable /
+#     WakeAllConditionVariable and 1.  A notification with no waiter is lost, as
+#     Win32 defines; the predicate is the truth and callers loop on it.
+#   * vl$os_wait(cv, lock): 0 for a zero handle or a failed
+#     SleepConditionVariableSRW(cv, lock, INFINITE, 0), else 1.  The wait
+#     atomically releases the SRW lock and reacquires it before returning, and
+#     may wake spuriously (the OS contract; std.sync says so).
+#   * vl$os_join(handle): waits INFINITE; only WAIT_OBJECT_0 closes the handle
+#     and answers 1; zero, invalid or consumed handles answer 0.
+#   * vl$os_spawn(fn, arg): 0 for a zero entry or a refused CreateThread, else
+#     the OS handle as int.  A 16-byte {fn, arg} record is malloc'd and handed
+#     to vl$os_tbody, which frees it, calls the Vela function as
+#     `void (*)(int64_t)` and returns 0 (the Win32 thread proc answer).  The
+#     entry is the C-compatible direct entry of a function value (a named def;
+#     a capturing lambda has 0 there).
+#   * vl$os_cpu(): GetSystemInfo into a 6-i64 mirror of SYSTEM_INFO (48 bytes on
+#     x86_64; dwNumberOfProcessors is the DWORD at byte 32), zero-extended.
+#
+# `ll_obegin` positions the builder in a helper's function and marks it internal.
+# These helpers are emitted after every program function and before ll_entry
+# (which resets the little state it reads), and before the IO helpers (which
+# save and restore their own state), so there is no state to save or restore
+# here.  `ll_ok`, `ll_eq0` and `ll_imp` are tiny shim shorthands, there so
+# these bodies stay inside the compiler's token pool.
+def ll_ok(lg: LG, v: int) -> int {
+    return ll_ck(lg, "a generated OS helper value", v)
+}
+
+def ll_eq0(mut lg: LG, v: int) -> int {
+    unsafe {
+        return ll_ok(lg, vshim_build_icmp(lg.m, 0, v, const_i64(lg, 0)))
+    }
+}
+
+def ll_imp(mut lg: LG, v: int) -> int {
+    unsafe {
+        return ll_ok(lg, vshim_build_inttoptr(lg.m, lg.t_ptr, v))
+    }
+}
+
+def ll_obegin(mut lg: LG, fh: int) -> None {
+    unsafe {
+        lg.fnn = fh
+        lg.retk = pack_kind(K_INT(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making a generated OS helper internal", vshim_fn_set_internal(fh))
+    }
+}
+
+def ll_os_new_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        ll_obegin(lg, fh)
+        eb: int = ll_new(lg, "os-new-entry")
+        zb: int = ll_new(lg, "os-new-null")
+        ib: int = ll_new(lg, "os-new-init")
+        ll_at(lg, eb, "an OS object helper's entry block")
+        zero: int = const_i64(lg, 0)
+        p: int = ll_call1(lg, lg.f_malloc, const_i64(lg, 8))
+        pi: int = ll_ptr_bits(lg, p)
+        ll_cbr(lg, ll_eq0(lg, pi), zb, ib)
+        ll_at(lg, zb, "an OS object helper's null block")
+        ll_ret(lg, zero)
+        ll_at(lg, ib, "an OS object helper's init block")
+        ll_ckst(lg, "initialising a generated OS object",
+                vshim_build_store(lg.m, zero, ll_word_addr(lg, p, 0)))
+        ll_ret(lg, pi)
+    }
+}
+
+# op 0 AcquireSRWLockExclusive, 1 ReleaseSRWLockExclusive, 2 free, 3
+# WakeConditionVariable, 4 WakeAllConditionVariable, 5 join (wait INFINITE then
+# close on WAIT_OBJECT_0).  A zero handle answers 0 and does nothing.
+def ll_os_guard_body(mut lg: LG, fh: int, op: int) -> None {
+    unsafe {
+        ll_obegin(lg, fh)
+        eb: int = ll_new(lg, "os-guard-entry")
+        zb: int = ll_new(lg, "os-guard-zero")
+        ab: int = ll_new(lg, "os-guard-action")
+        mut cb: int = 0
+        if op == 5 {
+            cb = ll_new(lg, "os-guard-close")
+        }
+        ll_at(lg, eb, "a generated OS guard helper's entry block")
+        zero: int = const_i64(lg, 0)
+        one: int = const_i64(lg, 1)
+        a: int = ll_ok(lg, vshim_fn_param(fh, 0))
+        ll_cbr(lg, ll_eq0(lg, a), zb, ab)
+        ll_at(lg, zb, "a generated OS guard helper's zero block")
+        ll_ret(lg, zero)
+        ll_at(lg, ab, "a generated OS guard helper's action block")
+        p: int = ll_imp(lg, a)
+        if op == 0 {
+            ll_call1(lg, lg.f_win_lock, p)
+        }
+        if op == 1 {
+            ll_call1(lg, lg.f_win_unlock, p)
+        }
+        if op == 2 {
+            ll_call1(lg, lg.f_free, p)
+        }
+        if op == 3 {
+            ll_call1(lg, lg.f_win_wake, p)
+        }
+        if op == 4 {
+            ll_call1(lg, lg.f_win_wakeall, p)
+        }
+        if op == 5 {
+            r: int = ll_call2(lg, lg.f_win_wait, p, const_i32(lg, 0 - 1))
+            ll_cbr(lg, ll_ok(lg, vshim_build_icmp(lg.m, 1, r, const_i32(lg, 0))), zb, cb)
+            ll_at(lg, cb, "a generated thread join helper's close block")
+            ll_call1(lg, lg.f_win_close, p)
+        }
+        ll_ret(lg, one)
+    }
+}
+
+def ll_os_spawn_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        ll_obegin(lg, fh)
+        eb: int = ll_new(lg, "os-spawn-entry")
+        zb: int = ll_new(lg, "os-spawn-zero")
+        ab: int = ll_new(lg, "os-spawn-alloc")
+        sb: int = ll_new(lg, "os-spawn-start")
+        fb: int = ll_new(lg, "os-spawn-failed")
+        db: int = ll_new(lg, "os-spawn-done")
+        ll_at(lg, eb, "the thread spawn helper's entry block")
+        zero: int = const_i64(lg, 0)
+        fn: int = ll_ok(lg, vshim_fn_param(fh, 0))
+        arg: int = ll_ok(lg, vshim_fn_param(fh, 1))
+        ll_cbr(lg, ll_eq0(lg, fn), zb, ab)
+        ll_at(lg, zb, "the thread spawn helper's zero block")
+        ll_ret(lg, zero)
+        ll_at(lg, ab, "the thread spawn helper's allocation block")
+        s: int = ll_call1(lg, lg.f_malloc, const_i64(lg, 16))
+        ll_cbr(lg, ll_eq0(lg, ll_ptr_bits(lg, s)), zb, sb)
+        ll_at(lg, sb, "the thread spawn helper's start block")
+        ll_ckst(lg, "a thread start entry",
+                vshim_build_store(lg.m, fn, ll_word_addr(lg, s, 0)))
+        ll_ckst(lg, "a thread start argument",
+                vshim_build_store(lg.m, arg, ll_word_addr(lg, s, 1)))
+        mut ca: Array[int, 16]
+        ca[0] = ll_null_ptr(lg)
+        ca[1] = zero
+        ca[2] = ll_fn_as_ptr(lg, lg.f_os_tbody)
+        ca[3] = s
+        ca[4] = const_i32(lg, 0)
+        ca[5] = ll_null_ptr(lg)
+        hi: int = ll_ptr_bits(lg, ll_call_n(lg, lg.f_win_create, ca, 6))
+        ll_cbr(lg, ll_eq0(lg, hi), fb, db)
+        ll_at(lg, fb, "the thread spawn helper's failure block")
+        ll_call1(lg, lg.f_free, s)
+        ll_ret(lg, zero)
+        ll_at(lg, db, "the thread spawn helper's done block")
+        ll_ret(lg, hi)
+    }
+}
+
+# The Win32 thread proc: DWORD WINAPI body(LPVOID record).  x86_64 WinAPI is the
+# default C calling convention, so `i32(ptr)` is the right LLVM signature.
+def ll_os_trampoline_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        ll_obegin(lg, fh)
+        ll_new(lg, "os-tbody-entry")
+        p: int = ll_ok(lg, vshim_fn_param(fh, 0))
+        fn: int = ll_ok(lg, vshim_build_load(lg.m, lg.t_i64, ll_word_addr(lg, p, 0)))
+        arg: int = ll_ok(lg, vshim_build_load(lg.m, lg.t_i64, ll_word_addr(lg, p, 1)))
+        ll_call1(lg, lg.f_free, p)
+        fp: int = ll_imp(lg, fn)
+        mut sig: int = vshim_sig_begin(lg.m, lg.t_void)
+        if sig == 0 {
+            ll_fail(lg, "a thread entry signature")
+        }
+        if vshim_sig_param(sig, lg.t_i64) != 0 {
+            ll_fail(lg, "a thread entry parameter")
+        }
+        fnty: int = vshim_sig_finish(sig)
+        if fnty == 0 {
+            ll_fail(lg, "a thread entry signature")
+        }
+        mut l: int = vshim_arglist_begin(lg.m)
+        if l == 0 {
+            ll_fail(lg, "a thread entry argument list")
+        }
+        if vshim_arglist_add(l, arg) != 0 {
+            vshim_arglist_abandon(l)
+            ll_fail(lg, "adding a thread entry argument")
+        }
+        ll_ok(lg, vshim_call_indirect(l, fnty, fp))
+        ll_ret(lg, const_i32(lg, 0))
+    }
+}
+
+def ll_os_wait_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        ll_obegin(lg, fh)
+        eb: int = ll_new(lg, "os-wait-entry")
+        zb: int = ll_new(lg, "os-wait-zero")
+        wb: int = ll_new(lg, "os-wait-block")
+        ob: int = ll_new(lg, "os-wait-ok")
+        ll_at(lg, eb, "the condition wait helper's entry block")
+        zero: int = const_i64(lg, 0)
+        one: int = const_i64(lg, 1)
+        c: int = ll_ok(lg, vshim_fn_param(fh, 0))
+        k: int = ll_ok(lg, vshim_fn_param(fh, 1))
+        ll_cbr(lg, ll_ok(lg, vshim_build_or(lg.m, ll_eq0(lg, c), ll_eq0(lg, k))), zb, wb)
+        ll_at(lg, zb, "the condition wait helper's zero block")
+        ll_ret(lg, zero)
+        ll_at(lg, wb, "the condition wait helper's wait block")
+        r: int = ll_call4(lg, lg.f_win_sleep, ll_imp(lg, c), ll_imp(lg, k),
+                          const_i32(lg, 0 - 1), const_i32(lg, 0))
+        ll_cbr(lg, ll_ok(lg, vshim_build_icmp(lg.m, 0, r, const_i32(lg, 0))), zb, ob)
+        ll_at(lg, ob, "the condition wait helper's ok block")
+        ll_ret(lg, one)
+    }
+}
+
+def ll_os_cpu_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        ll_obegin(lg, fh)
+        ll_new(lg, "os-cpu-entry")
+        if not ll_buf("vl$sysinfo") {
+            ll_fail(lg, "naming the SYSTEM_INFO mirror type")
+        }
+        ty: int = ll_ok(lg, vshim_struct_type_opaque_buf(lg.m))
+        mut fld: int = 0
+        while fld < 6 {
+            ll_ckst(lg, "a SYSTEM_INFO mirror field",
+                    vshim_struct_set_body(lg.m, ty, lg.t_i64))
+            fld += 1
+        }
+        slot: int = ll_ok(lg, vshim_build_entry_alloca(lg.m, ty, 8))
+        ll_call1(lg, lg.f_win_sysinfo, slot)
+        n32: int = ll_ok(lg, vshim_build_load(lg.m, lg.t_i32,
+                         ll_ok(lg, vshim_build_gep_field(lg.m, ty, slot, 4))))
+        ll_ret(lg, ll_ok(lg, vshim_build_zext(lg.m, lg.t_i64, n32)))
+    }
+}
+
+def ll_emit_os_helpers(mut lg: LG) -> None {
+    ll_os_new_body(lg, lg.f_os_new)
+    ll_os_guard_body(lg, lg.f_os_acquire, 0)
+    ll_os_guard_body(lg, lg.f_os_release, 1)
+    ll_os_guard_body(lg, lg.f_os_free, 2)
+    ll_os_guard_body(lg, lg.f_os_wake_one, 3)
+    ll_os_guard_body(lg, lg.f_os_wake_all, 4)
+    ll_os_guard_body(lg, lg.f_os_join, 5)
+    ll_os_spawn_body(lg, lg.f_os_spawn)
+    ll_os_trampoline_body(lg, lg.f_os_tbody)
+    ll_os_wait_body(lg, lg.f_os_wait)
+    ll_os_cpu_body(lg, lg.f_os_cpu)
+}
+
 # ------------------------------------- generated file/process IO helpers
 #
 # `vela_llvm_read_text`, `vela_llvm_write_text`, `vela_llvm_run_command`,
@@ -6290,7 +6633,7 @@ def ll_unary(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
                 # past the 65536th token of the linked compiler panicked the compiler
                 # while it lexed itself (measured: `0.0` here was at token 85263 and
                 # every mode died with `index 85262 out of range`).  `tkf` is one slot
-                # per token now (262144, see `vela.vel`), so the spelling could go back;
+                # per token now (393216, see `vela.vel`), so the spelling could go back;
                 # a cast and a literal are the same value, and this line is not worth
                 # churning.
                 z: int = ll_ck(lg, "a float zero", vshim_const_f64(lg.m, to_float(0)))
@@ -7109,6 +7452,30 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
                 callfn = lg.f_ptr_null
             } else if sym == "vela_ptr_sum_i64" {
                 callfn = lg.f_ptr_sum_i64
+            } else if sym == "vela_thread_spawn" {
+                callfn = lg.f_os_spawn
+            } else if sym == "vela_thread_join" {
+                callfn = lg.f_os_join
+            } else if sym == "vela_lock_new" {
+                callfn = lg.f_os_new
+            } else if sym == "vela_lock_enter" {
+                callfn = lg.f_os_acquire
+            } else if sym == "vela_lock_leave" {
+                callfn = lg.f_os_release
+            } else if sym == "vela_lock_free" {
+                callfn = lg.f_os_free
+            } else if sym == "vela_cond_new" {
+                callfn = lg.f_os_new
+            } else if sym == "vela_cond_free" {
+                callfn = lg.f_os_free
+            } else if sym == "vela_cond_wait" {
+                callfn = lg.f_os_wait
+            } else if sym == "vela_cond_wake_one" {
+                callfn = lg.f_os_wake_one
+            } else if sym == "vela_cond_wake_all" {
+                callfn = lg.f_os_wake_all
+            } else if sym == "vela_cpu_count" {
+                callfn = lg.f_os_cpu
             } else if sym == "vela_llvm_file_remove" {
                 callfn = lg.f_file_remove
             } else if sym == "vela_llvm_file_rename" {
@@ -9602,6 +9969,7 @@ def ll_program(mut lg: LG, nd: Array[int, 1474560], ty: Array[int, 1048576],
     ll_emit_mem_helpers(lg)
     ll_emit_ptr_helpers(lg)
     ll_emit_host_helpers(lg)
+    ll_emit_os_helpers(lg)
     ll_emit_io_helpers(lg)
     midx: int = find_main(mem, vm, nd)
     if midx < 0 {
