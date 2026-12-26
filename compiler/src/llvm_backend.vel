@@ -343,7 +343,17 @@ struct LG {
     f_win_wake: int
     f_win_wakeall: int
     f_win_sysinfo: int
-
+    # Generated runtime init + arena helpers (appended; `ll_zero` counts them).
+    # `vela_llvm_runtime_init` / `vela_llvm_arena_alloc` are no longer C runtime
+    # exports: vl$runtime_init and vl$arena_alloc are internal helpers this back
+    # end generates once per module (`ll_emit_arena_helpers`), reading the BSS
+    # region `g_arena_bss` and state words `g_arena_state` (`ll_arena_globals`).
+    # Only UCRT getenv/atol/memset and kernel32 VirtualAlloc remain external.
+    g_arena_bss: int
+    g_arena_state: int
+    f_atol: int
+    f_valloc: int
+    f_memset: int
     # Runtime handle-table family (appended; `ll_zero` counts them).  The three C
     # exports vela_llvm_rt_new/int/text and the eight static `vela_rt_*` helpers
     # are now generated internal helpers (`ll_emit_rt_helpers`), with their state
@@ -371,7 +381,6 @@ struct LG {
     f_rt_errget: int
     f_rt_errset: int
     f_realloc: int
-    f_memset: int
     f_memchr: int
     f_errno: int
     f_ferror: int
@@ -382,7 +391,7 @@ struct LG {
 }
 
 def ll_zero() -> LG {
-    return LG(0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    return LG(0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 }
 
 # The frame-slot table this back end can address.  A slot is the resolver's own
@@ -1941,9 +1950,11 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
         ps[1] = lg.t_ptr
         # `vela_llvm_set_args` is gone: the generated entry point stores main's
         # argc/argv into the generated globals (`ll_host_globals`) and vl$argc/vl$arg
-        # read them.  The f_setargs slot is retired and stays zero.
-        lg.f_init = ll_declare(lg, "vela_llvm_runtime_init", lg.t_void, ps, 0,
-                               "declaring vela_llvm_runtime_init")
+        # read them.  The f_setargs slot is retired and stays zero.  The arena is
+        # set up by the generated helper vl$runtime_init (ll_emit_arena_helpers),
+        # not by a C runtime export.
+        lg.f_init = ll_declare(lg, "vl$runtime_init", lg.t_void, ps, 0,
+                               "declaring the generated runtime init helper")
         # Output reaches UCRT's stream ABI directly.  The emitter generates one
         # module-local helper for each semantic operation, so C keeps no output
         # wrapper (and no language formatting) beyond the OS/CRT function calls.
@@ -1983,13 +1994,14 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
         ps[2] = lg.t_i64
 
 
-        # the array allocator: `vela_arena_alloc` re-exposed under a name the IR can
-        # call (`runtime/vela_llvm_runtime.c`), because the one in
-        # `runtime/vela_runtime.h` is `static`.  It returns a pointer, which is why it
-        # could not live in the shim: `extern c` has no pointer type.
+        # the array allocator: the generated helper `vl$arena_alloc`
+        # (`ll_emit_arena_helpers`) owns the BSS-backed bump arena that used to be
+        # re-exposed from `runtime/vela_runtime.h` by vela_llvm_arena_alloc.  It
+        # returns a pointer, which is why it cannot live in the shim: `extern c`
+        # has no pointer type.
         ps[0] = lg.t_i64
-        lg.f_alloc = ll_declare(lg, "vela_llvm_arena_alloc", lg.t_ptr, ps, 1,
-                                "declaring vela_llvm_arena_alloc")
+        lg.f_alloc = ll_declare(lg, "vl$arena_alloc", lg.t_ptr, ps, 1,
+                                "declaring the generated arena allocation helper")
         # `memcmp(ptr, ptr, i64)`: the UCRT's own byte comparison.  String equality
         # is emitted by `ll_streq` in this Vela-written backend (length check then
         # bytes); the only external operation is the C library primitive, not a
@@ -2175,7 +2187,22 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
         ps[0] = lg.t_i64
         lg.f_malloc = ll_declare(lg, "malloc", lg.t_ptr, ps, 1,
                                  "declaring malloc")
-
+        # The arena helpers' remaining external calls: UCRT atol/memset and
+        # kernel32 VirtualAlloc (`ll_runtime_init_body` / `ll_arena_alloc_body`).
+        ps[0] = lg.t_ptr
+        lg.f_atol = ll_declare(lg, "atol", lg.t_i32, ps, 1,
+                               "declaring atol")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        ps[2] = lg.t_i32
+        ps[3] = lg.t_i32
+        lg.f_valloc = ll_declare(lg, "VirtualAlloc", lg.t_ptr, ps, 4,
+                                 "declaring VirtualAlloc")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i32
+        ps[2] = lg.t_i64
+        lg.f_memset = ll_declare(lg, "memset", lg.t_ptr, ps, 3,
+                                 "declaring memset")
 
         # the C library's own `pow`/`floor`: no wrapper, the symbol is libm's
         ps[0] = lg.t_f64
@@ -2323,7 +2350,6 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
         ps[1] = lg.t_i64
         lg.f_ptr_sum_i64 = ll_declare(lg, "vl$ptr_sum_i64", lg.t_i64, ps, 2,
                                       "declaring the generated typed pointer sum helper")
-
         # Runtime handle-table family (`ll_emit_rt_helpers`): the former C exports
         # vela_llvm_rt_new/vela_llvm_rt_int/vela_llvm_rt_text become the generated
         # internal helpers vl$rt_new/vl$rt_int/vl$rt_text (same calling shapes) plus
@@ -2352,7 +2378,6 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
         ps[0] = lg.t_ptr
         ps[1] = lg.t_i32
         ps[2] = lg.t_i64
-        lg.f_memset = ll_declare(lg, "memset", lg.t_ptr, ps, 3, "declaring memset")
         lg.f_memchr = ll_declare(lg, "memchr", lg.t_ptr, ps, 3, "declaring memchr")
         ps[0] = lg.t_ptr
         lg.f_errno = ll_declare(lg, "_errno", lg.t_ptr, ps, 0, "declaring _errno")
@@ -5544,6 +5569,308 @@ def ll_emit_io_helpers(mut lg: LG) -> None {
     ll_run_command_body(lg, lg.f_runcmd)
     ll_file_remove_body(lg, lg.f_file_remove)
     ll_file_rename_body(lg, lg.f_file_rename)
+}
+
+# ------------------------------------------- generated runtime init + arena
+#
+# `vela_llvm_runtime_init` and `vela_llvm_arena_alloc` are no longer C runtime
+# exports.  The emitter generates both as internal module-local functions:
+#
+#   vl$runtime_init() -> void
+#   vl$arena_alloc(i64 n) -> ptr
+#
+# with the BSS-backed arena kept in two private generated globals: the 256 MB
+# demand-zero region `vela.arena.bss` and the five state words
+# `vela.arena.state` = {base, cap, used, committed, ready}.  The only external
+# calls left are UCRT getenv/atol/memset and kernel32 VirtualAlloc; the removed
+# header's semantics are unchanged: default 256 MB in BSS, VELA_ARENA_MB
+# override (<= 0 means 256; a cap above 256 MB reserves lazily with VirtualAlloc
+# and commits in 1 MB steps), 16-byte alignment, zeroed storage, and the same
+# "could not reserve the arena" / "could not commit the arena" /
+# "arena exhausted (...)" panics as exit-2 runtime panics at "<runtime>":0.
+
+def ll_arena_globals(mut lg: LG) -> None {
+    unsafe {
+        if not ll_buf("vela.arena.bss") {
+            ll_fail(lg, "naming the generated arena region")
+        }
+        lg.g_arena_bss = ll_ck(lg, "the generated arena region",
+                               vshim_global_zero_buf(lg.m, lg.t_i8, 268435456))
+        if not ll_buf("vela.arena.state") {
+            ll_fail(lg, "naming the generated arena state")
+        }
+        lg.g_arena_state = ll_ck(lg, "the generated arena state",
+                                 vshim_global_zero_buf(lg.m, lg.t_i64, 5))
+    }
+}
+
+def ll_arena_load(lg: LG, idx: int) -> int {
+    unsafe {
+        p: int = ll_ck(lg, "a generated arena state field address",
+                       vshim_build_gep(lg.m, lg.t_i64, lg.g_arena_state,
+                                       const_i64(lg, idx)))
+        return ll_ck(lg, "a generated arena state field",
+                     vshim_build_load(lg.m, lg.t_i64, p))
+    }
+}
+
+def ll_arena_store(lg: LG, idx: int, v: int) -> None {
+    unsafe {
+        p: int = ll_ck(lg, "a generated arena state field address",
+                       vshim_build_gep(lg.m, lg.t_i64, lg.g_arena_state,
+                                       const_i64(lg, idx)))
+        ll_ckst(lg, "storing a generated arena state field",
+                vshim_build_store(lg.m, v, p))
+    }
+}
+
+def ll_runtime_init_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_NONE(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated runtime init helper internal",
+                vshim_fn_set_internal(fh))
+        eb: int = ll_new(lg, "runtime-init-entry")
+        rb: int = ll_new(lg, "runtime-init-ready")
+        lb: int = ll_new(lg, "runtime-init-lookup")
+        nb: int = ll_new(lg, "runtime-init-null-env")
+        cb: int = ll_new(lg, "runtime-init-parse")
+        jb: int = ll_new(lg, "runtime-init-cap")
+        bb: int = ll_new(lg, "runtime-init-bss")
+        vb: int = ll_new(lg, "runtime-init-reserve")
+        fb: int = ll_new(lg, "runtime-init-reserve-failed")
+        ob: int = ll_new(lg, "runtime-init-reserved")
+        ll_at(lg, eb, "positioning the builder in the runtime init helper's entry block")
+        zero: int = const_i64(lg, 0)
+        one: int = const_i64(lg, 1)
+        ready: int = ll_arena_load(lg, 4)
+        isready: int = ll_ck(lg, "a ready runtime init test",
+                             vshim_build_icmp(lg.m, 1, ready, zero))
+        ll_cbr(lg, isready, rb, lb)
+        ll_at(lg, rb, "positioning the builder in the runtime init helper's ready block")
+        ll_ret_void(lg)
+        ll_at(lg, lb, "positioning the builder in the runtime init helper's lookup block")
+        mb_slot: int = ll_ck(lg, "the arena size environment slot",
+                             vshim_build_entry_alloca(lg.m, lg.t_i64, 8))
+        cvar: int = ll_const_cstr(lg, "VELA_ARENA_MB", 40,
+                                  "the arena size environment name")
+        ep: int = ll_call1(lg, lg.f_getenv, cvar)
+        epi: int = ll_ck(lg, "the arena size environment pointer as an integer",
+                         vshim_build_ptrtoint(lg.m, lg.t_i64, ep))
+        enull: int = ll_ck(lg, "a missing arena size environment test",
+                           vshim_build_icmp(lg.m, 0, epi, zero))
+        ll_cbr(lg, enull, nb, cb)
+        ll_at(lg, nb, "positioning the builder in the runtime init helper's default block")
+        ll_ckst(lg, "storing the default arena size",
+                vshim_build_store(lg.m, const_i64(lg, 256), mb_slot))
+        ll_br(lg, jb)
+        ll_at(lg, cb, "positioning the builder in the runtime init helper's parse block")
+        av: int = ll_call1(lg, lg.f_atol, ep)
+        av64: int = ll_ck(lg, "the parsed arena size as an integer",
+                          vshim_build_sext(lg.m, lg.t_i64, av))
+        ll_ckst(lg, "storing the parsed arena size",
+                vshim_build_store(lg.m, av64, mb_slot))
+        ll_br(lg, jb)
+        ll_at(lg, jb, "positioning the builder in the runtime init helper's cap block")
+        mb: int = ll_ck(lg, "the configured arena size",
+                        vshim_build_load(lg.m, lg.t_i64, mb_slot))
+        nonpos: int = ll_ck(lg, "a non-positive arena size test",
+                            vshim_build_icmp(lg.m, 3, mb, zero))
+        mbf: int = ll_ck(lg, "the effective arena size",
+                         vshim_build_select(lg.m, nonpos, const_i64(lg, 256), mb))
+        cap: int = ll_ck(lg, "the arena capacity in bytes",
+                         vshim_build_shl(lg.m, mbf, const_i64(lg, 20)))
+        lim: int = const_i64(lg, 268435456)
+        inbss: int = ll_ck(lg, "a bss-resident arena size test",
+                           vshim_build_icmp(lg.m, 7, cap, lim))
+        ll_cbr(lg, inbss, bb, vb)
+        ll_at(lg, bb, "positioning the builder in the runtime init helper's bss block")
+        bp: int = ll_ck(lg, "the generated bss arena base pointer",
+                        vshim_build_gep(lg.m, lg.t_i8, lg.g_arena_bss, zero))
+        bi: int = ll_ck(lg, "the generated bss arena base address",
+                        vshim_build_ptrtoint(lg.m, lg.t_i64, bp))
+        ll_arena_store(lg, 0, bi)
+        ll_arena_store(lg, 1, cap)
+        ll_arena_store(lg, 2, zero)
+        ll_arena_store(lg, 3, cap)
+        ll_arena_store(lg, 4, one)
+        ll_ret_void(lg)
+        ll_at(lg, vb, "positioning the builder in the runtime init helper's reserve block")
+        nullp: int = ll_ck(lg, "a null reservation address",
+                           vshim_build_inttoptr(lg.m, lg.t_ptr, zero))
+        vp: int = ll_call4(lg, lg.f_valloc, nullp, cap, const_i32(lg, 8192),
+                           const_i32(lg, 1))
+        vi: int = ll_ck(lg, "the reserved arena base address",
+                        vshim_build_ptrtoint(lg.m, lg.t_i64, vp))
+        vfail: int = ll_ck(lg, "a failed arena reservation test",
+                           vshim_build_icmp(lg.m, 0, vi, zero))
+        ll_cbr(lg, vfail, fb, ob)
+        ll_at(lg, fb, "positioning the builder in the runtime init helper's failure block")
+        fmsg: int = ll_const_slot(lg, "could not reserve the arena", 42,
+                                  "the arena reservation failure message")
+        fpath: int = ll_const_cstr(lg, "<runtime>", 41, "the runtime panic path")
+        ll_panic_at(lg, fmsg, fpath, const_i32(lg, 0))
+        ll_ret_void(lg)
+        ll_at(lg, ob, "positioning the builder in the runtime init helper's reserved block")
+        ll_arena_store(lg, 0, vi)
+        ll_arena_store(lg, 1, cap)
+        ll_arena_store(lg, 2, zero)
+        ll_arena_store(lg, 3, zero)
+        ll_arena_store(lg, 4, one)
+        ll_ret_void(lg)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_arena_alloc_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_PTR(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated arena allocation helper internal",
+                vshim_fn_set_internal(fh))
+        eb: int = ll_new(lg, "arena-alloc-entry")
+        xb: int = ll_new(lg, "arena-alloc-exhausted")
+        wb: int = ll_new(lg, "arena-alloc-within-cap")
+        qb: int = ll_new(lg, "arena-alloc-commit")
+        kb: int = ll_new(lg, "arena-alloc-committed")
+        yb: int = ll_new(lg, "arena-alloc-commit-failed")
+        db: int = ll_new(lg, "arena-alloc-done")
+        ll_at(lg, eb, "positioning the builder in the arena allocation helper's entry block")
+        zero: int = const_i64(lg, 0)
+        n: int = ll_ck(lg, "an arena allocation byte count", vshim_fn_param(fh, 0))
+        used: int = ll_arena_load(lg, 2)
+        bumped: int = ll_ck(lg, "a rounded arena offset",
+                            vshim_build_add(lg.m, used, const_i64(lg, 15)))
+        off: int = ll_ck(lg, "an aligned arena offset",
+                         vshim_build_and(lg.m, bumped, const_i64(lg, 0 - 16)))
+        need: int = ll_ck(lg, "an arena allocation end offset",
+                          vshim_build_add(lg.m, off, n))
+        cap: int = ll_arena_load(lg, 1)
+        over: int = ll_ck(lg, "an exhausted arena test",
+                          vshim_build_icmp(lg.m, 8, need, cap))
+        ll_cbr(lg, over, xb, wb)
+        ll_at(lg, xb, "positioning the builder in the arena allocation helper's exhausted block")
+        ntxt: int = ll_str_temp(lg, "the exhausted arena request text")
+        ll_int_text_into(lg, ntxt, n)
+        pre: int = ll_const_slot(lg, "arena exhausted (asked for ", 43,
+                                 "the arena exhaustion message prefix")
+        mid1: int = ll_const_slot(lg, " bytes, ", 44,
+                                  "the arena exhaustion message separator")
+        mid2: int = ll_const_slot(lg, " of ", 45,
+                                  "the arena exhaustion message capacity separator")
+        suf: int = ll_const_slot(lg, " used); raise it with VELA_ARENA_MB", 46,
+                                 "the arena exhaustion message suffix")
+        used2: int = ll_arena_load(lg, 2)
+        utxt: int = ll_str_temp(lg, "the exhausted arena used text")
+        ll_int_text_into(lg, utxt, used2)
+        cap2: int = ll_arena_load(lg, 1)
+        ctxt: int = ll_str_temp(lg, "the exhausted arena capacity text")
+        ll_int_text_into(lg, ctxt, cap2)
+        a: int = ll_str_temp(lg, "an arena exhaustion message prefix")
+        ll_concat_into(lg, a, pre, ntxt)
+        b: int = ll_str_temp(lg, "an arena exhaustion message request")
+        ll_concat_into(lg, b, a, mid1)
+        c: int = ll_str_temp(lg, "an arena exhaustion message used prefix")
+        ll_concat_into(lg, c, b, utxt)
+        d: int = ll_str_temp(lg, "an arena exhaustion message capacity prefix")
+        ll_concat_into(lg, d, c, mid2)
+        e2: int = ll_str_temp(lg, "an arena exhaustion message capacity")
+        ll_concat_into(lg, e2, d, ctxt)
+        out: int = ll_str_temp(lg, "an arena exhaustion message")
+        ll_concat_into(lg, out, e2, suf)
+        xpath: int = ll_const_cstr(lg, "<runtime>", 41, "the runtime panic path")
+        ll_panic_at(lg, out, xpath, const_i32(lg, 0))
+        nullp: int = ll_ck(lg, "a null arena result",
+                           vshim_build_inttoptr(lg.m, lg.t_ptr, zero))
+        ll_ret(lg, nullp)
+        ll_at(lg, wb, "positioning the builder in the arena allocation helper's within-cap block")
+        committed: int = ll_arena_load(lg, 3)
+        within: int = ll_ck(lg, "a committed arena region test",
+                            vshim_build_icmp(lg.m, 7, need, committed))
+        ll_cbr(lg, within, db, qb)
+        ll_at(lg, qb, "positioning the builder in the arena allocation helper's commit block")
+        rt: int = ll_ck(lg, "a rounded commit request",
+                        vshim_build_add(lg.m, need, const_i64(lg, 1048575)))
+        want0: int = ll_ck(lg, "a megabyte-aligned commit request",
+                           vshim_build_and(lg.m, rt, const_i64(lg, 0 - 1048576)))
+        cap3: int = ll_arena_load(lg, 1)
+        overcap: int = ll_ck(lg, "a capped commit request test",
+                             vshim_build_icmp(lg.m, 8, want0, cap3))
+        want: int = ll_ck(lg, "a bounded commit request",
+                          vshim_build_select(lg.m, overcap, cap3, want0))
+        base: int = ll_arena_load(lg, 0)
+        basep: int = ll_ck(lg, "the arena base pointer",
+                           vshim_build_inttoptr(lg.m, lg.t_ptr, base))
+        caddr: int = ll_ck(lg, "the commit region address",
+                        vshim_build_gep(lg.m, lg.t_i8, basep, committed))
+        amt: int = ll_ck(lg, "the commit region size",
+                         vshim_build_sub(lg.m, want, committed))
+        vp: int = ll_call4(lg, lg.f_valloc, caddr, amt, const_i32(lg, 4096),
+                           const_i32(lg, 4))
+        vi: int = ll_ck(lg, "the committed region result as an integer",
+                        vshim_build_ptrtoint(lg.m, lg.t_i64, vp))
+        vfail: int = ll_ck(lg, "a failed arena commit test",
+                           vshim_build_icmp(lg.m, 0, vi, zero))
+        ll_cbr(lg, vfail, yb, kb)
+        ll_at(lg, kb, "positioning the builder in the arena allocation helper's committed block")
+        ll_arena_store(lg, 3, want)
+        ll_br(lg, db)
+        ll_at(lg, yb, "positioning the builder in the arena allocation helper's commit-failure block")
+        fmsg: int = ll_const_slot(lg, "could not commit the arena", 47,
+                                  "the arena commit failure message")
+        fpath: int = ll_const_cstr(lg, "<runtime>", 41, "the runtime panic path")
+        ll_panic_at(lg, fmsg, fpath, const_i32(lg, 0))
+        nullp2: int = ll_ck(lg, "a null arena result",
+                            vshim_build_inttoptr(lg.m, lg.t_ptr, zero))
+        ll_ret(lg, nullp2)
+        ll_at(lg, db, "positioning the builder in the arena allocation helper's done block")
+        base2: int = ll_arena_load(lg, 0)
+        basep2: int = ll_ck(lg, "the arena base pointer",
+                            vshim_build_inttoptr(lg.m, lg.t_ptr, base2))
+        p: int = ll_ck(lg, "an arena allocation address",
+                       vshim_build_gep(lg.m, lg.t_i8, basep2, off))
+        ll_call3(lg, lg.f_memset, p, const_i32(lg, 0), n)
+        ll_arena_store(lg, 2, need)
+        ll_ret(lg, p)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_emit_arena_helpers(mut lg: LG) -> None {
+    ll_runtime_init_body(lg, lg.f_init)
+    ll_arena_alloc_body(lg, lg.f_alloc)
 }
 
 # ------------------------------------- generated runtime handle-table helpers
@@ -11751,6 +12078,7 @@ def ll_program(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
     ll_declare_rt(lg, path)
     ll_intern_globals(lg)
     ll_host_globals(lg)
+    ll_arena_globals(lg)
     ll_rt_globals(lg)
     # every function is declared before any body is emitted, which is what the
     # C back end does with its prototypes and for the same reason: a call site
@@ -11804,6 +12132,7 @@ def ll_program(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
     ll_emit_host_helpers(lg)
     ll_emit_os_helpers(lg)
     ll_emit_io_helpers(lg)
+    ll_emit_arena_helpers(lg)
     ll_emit_rt_helpers(lg)
     midx: int = find_main(mem, vm, nd)
     if midx < 0 {
