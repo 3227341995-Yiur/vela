@@ -6,13 +6,13 @@ Vela 是一门自举的系统级编程语言：显式静态类型、花括号语
 
 ## 快速开始
 
-环境：Windows、PowerShell、Visual Studio C++ Build Tools（仅用于 C 运行时/shim 对象；编译器引导已是原生二进制种子，不再是 C）、固定版本的 LLVM 包。
+环境：Windows、PowerShell、Visual Studio C++ Build Tools（仅用于编译 LLVM-C shim 对象与空 runtime 占位对象；运行时语义已全部由编译器生成 LLVM IR，C 运行时导出为 0；编译器引导已是原生二进制种子）、固定版本的 LLVM 包。
 
 ```powershell
 # 一次性：在 checkout 同级目录下载并解压 LLVM 23.1.1。
 powershell -ExecutionPolicy Bypass -File tools\fetch-llvm.ps1
 
-# 构建：C 运行时/shim 对象 -> 原生 bootstrap 种子（LLVM 后端口生成的 Vela 编译器二进制）
+# 构建：LLVM-C shim 对象 + 空 runtime 占位对象 -> 原生 bootstrap 种子（LLVM 后端口生成的 Vela 编译器二进制）
 # -> 源码链接器 -> 自举编译器 -> LLVM IR 不动点。没有生成的 C 编译器，也没有 cl.exe 引导步骤。
 powershell -ExecutionPolicy Bypass -File tools\build.ps1
 
@@ -25,7 +25,7 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Tests
 ```
 
-运行需要的依赖（`LLVM-C.dll`、运行时对象）和编译器可执行文件都在 `build/`，除压缩的原生编译器种子外构建产物不入库。管线与目录职责见 [docs/ARCHITECTURE.zh-CN.md](docs/ARCHITECTURE.zh-CN.md)。
+运行需要的依赖（`LLVM-C.dll`、shim/空运行时占位对象）和编译器可执行文件都在 `build/`，除压缩的原生编译器种子外构建产物不入库；构建/测试 scratch 也在 ignored 的仓内临时目录。管线与目录职责见 [docs/ARCHITECTURE.zh-CN.md](docs/ARCHITECTURE.zh-CN.md)。
 
 ## 目录结构
 
@@ -37,7 +37,7 @@ compiler/
                        入库的原生 bootstrap 种子：由本仓库 LLVM 后端口从 Vela 源码
                        生成的 Vela 编译器可执行文件（gzip 压缩，只用于引导，
                        构建时解压到 build/vela.exe）
-runtime/               生成程序的 C 运行时 + LLVM shim
+runtime/               LLVM-C shim + 空 C 运行时占位（运行时语义由编译器生成 LLVM IR；0 C 运行时导出）
 library/
   std/src/
     <module>/mod.vel   std.* 模块：bytes、encoding、fs、io、math、mem、net、

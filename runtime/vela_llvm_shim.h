@@ -289,6 +289,11 @@ int64_t vshim_type_str(int64_t module);   /* `{ ptr, i64 }` -- the ABI type of `
  * the type actually occupies in the module's own data layout (a struct of a
  * `bool` and an `i64` is not the sum of its fields). */
 int64_t vshim_type_size(int64_t module, int64_t type);
+/* An LLVM array type: `count` elements of `element_type`.  This is a type
+ * constructor only -- it allocates nothing.  The generated async executor uses
+ * it for the 272-byte `jmp_buf` + linkage frame, so the frame can be an aligned
+ * stack alloca whose words the generated code addresses through a pointer. */
+int64_t vshim_type_array(int64_t module, int64_t element_type, int64_t count);
 
 /* A signature, built one parameter at a time; see design note 4 at the top of this
  * file.  `vshim_sig_finish` returns a function *type* handle, and consumes the
@@ -336,6 +341,12 @@ int32_t vshim_fn_sret_param(int64_t function, int64_t index, int64_t sret_type);
  * object and must not become exported symbols.  The function must belong to a
  * live module and have been declared or defined through this shim. */
 int32_t vshim_fn_set_internal(int64_t function);
+
+/* Mark a function `returns_twice`, the LLVM attribute a `setjmp`-like entry
+ * needs so the optimiser does not assume every call returns at most once.  The
+ * runtime executor calls the UCRT's `_setjmp` directly through this mark; the
+ * shim does not implement setjmp, it only records the ABI fact. */
+int32_t vshim_fn_set_returns_twice(int64_t function);
 
 /* ==================================================== constants and globals ===
  *

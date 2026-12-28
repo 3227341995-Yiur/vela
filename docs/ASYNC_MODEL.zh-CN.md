@@ -171,12 +171,18 @@ async def main() -> None {
   替代品。`Array[Promise[T], N]`、`Future[Future[T]]`、`Array[Future[T], N]` 暂不支持
   （数组元素 kind 仅限现有标量/struct/enum/str），记为 gap。
 
-## 5. 执行器与 C runtime 债务（诚实说明）
+## 5. 执行器生成状态与剩余运行时债务（诚实说明）
 
-- 编译路径的 job 调度器、Promise/observer/handler 状态机、任务树与 TaskGroup 在
-  `runtime/vela_llvm_runtime.c` 中；LLVM 为每个 `async def` 生成 runner、为每个组合子
+- 编译路径的 job 调度器、Promise/observer/handler 状态机、任务树、取消级联与
+  TaskGroup 已全部生成进每个模块的 `vl$...` internal helper
+  （`compiler/src/llvm_backend.vel` 的 `ll_emit_async_helpers`）：队列/frame/深度/
+  源文件名/当前 task 是模块私有 `vl$async_*` globals；`vl$promise_fulfill`/
+  `vl$future_await`/`vl$block_on`/`vl$task_ctl` 与全部 `va_*` 语义都是生成 IR，
+  C 侧没有任何 async runtime 导出或 wrapper 改名（`runtime/vela_llvm_runtime.c`
+  现为 46 行迁移说明、0 导出）。LLVM 仍为每个 `async def` 生成 runner、为每个组合子
   注册点生成 closure-ABI handler trampoline，payload 在边界上按编译期字节大小复制，
-  闭包仍是普通 Vela 函数值。解释器有独立的 Vela 表实现（`af_*`），不依赖 C runtime。
+  闭包仍是普通 Vela 函数值。解释器有独立的 Vela 表实现（`af_*`），不依赖生成执行器
+  或 C runtime。
 - task-18 把取消/group 的 5 个导出合并为单一 `vela_task_ctl(op,a,b,c)`，并把
   `error_kind`/`error_line`/`error_message` 三个导出移到生成 IR 直接读取 Error 的固定
   四字布局（`kind,line,msg,len`）；**async 执行器 C 导出从 13+5=18 个降到 11 个**：
@@ -199,6 +205,17 @@ async def main() -> None {
   总 C 导出 17→9（`vela_llvm_*` 仍 5）；记录布局、handler FIFO 不内联、取消/
   TaskGroup、Error kind/line/message 语义不变；详见 `RUNTIME_SELFHOST.zh-CN.md` 的
   team/shasync 节。
+- team/shasync2（2026-12-26）把最后 4 个 async/Promise C 导出
+  （`vela_promise_fulfill`、`vela_future_await`、`vela_block_on`、`vela_task_ctl`）
+  连同等待/完成半边、observer/job runner（`_setjmp` frame）、取消级联与 TaskGroup
+  记账全部迁入 LLVM 生成码，无 C 导出/wrapper 残留；`_setjmp`/`longjmp` 是仅剩的
+  UCRT ABI 调用：`_setjmp` 声明 `returns_twice`，x64 下它是 `__intrinsic_setjmp`，
+  隐藏第二参数是调用者 RSP（存入 `jmp_buf` 的 Frame 字，`longjmp` 的 unwind 路径
+  会校验它），生成代码用 `llvm.stacksave.p0` 传入，与 cl 的 `mov rdx, rsp` 一致；
+  队列/帧/深度等 6 个 `vl$async_*` globals 已从 external 改为模块私有。
+  任务/取消/TaskGroup/Error/block_on 语义与原有测试 golden 逐字节一致；另修正了
+  原 C 半边若干错误消息硬编码长度与真实字符串不符（截断/越界读）的问题，生成码使用
+  真实字节长度。详见 `RUNTIME_SELFHOST.zh-CN.md` 的 team/shasync2 节。
 - task-18 同时合并 main `4a968b7` 的 selfhost/FFI 切片：7 个 raw memory 导出
   （alloc/release/load/store/copy）迁入 LLVM 生成的 `vl$mem_*`，raw 33→26、
   `vela_runtime.h` 1556→1269 行、`vela_llvm_runtime.c` 764→718 行；在其之上
@@ -211,11 +228,12 @@ async def main() -> None {
 - 旧的 legacy future/args/dispatch **导出与头文件静态 helper**（`vela_future_start`/
   `wait`、`vela_args_*`、`vela_disp0..4`、`vela_impl_future_*`、`vela_impl_args_*`、
   `vela_impl_disp*`）已从 runtime 与 `vela_runtime.h` 物理移除。`runtime/vela_runtime.h`
-  仍为 C shim/同步原语/输出保留 static helper，剩余 `vela_llvm_*`/raw `vela_*` 导出是
-  task-17 的自举清理范围；本切片只收掉 async 自己新增/遗留的债务，不声称 C runtime
-  已完全迁到 Vela 或零导出。
-- 资源模型诚实说明：C runtime 的 Promise、task、group、observer、Error 记录在进程
-  生命周期内不回收（arena-like，无 GC/引用计数）；queued 取消会释放其 START job 的
+  仍为 C shim 保留 static helper 与 `vela_str` ABI 类型；截至 team/shasync2，
+  `vela_llvm_*`/raw `vela_*` 导出已为 0，`vela_runtime.h` 已清到 37 行（仅 `vela_str`
+  ABI + `vela_str_lit`，无 static 语义 helper）；`vela_llvm_shim.c/.h`（LLVM-C/CRT
+  边界）与预编译 seed 仍在，不声称完整自举或完整内存模型。
+- 资源模型诚实说明：生成执行器的 Promise、task、group、observer、Error 记录（malloc/
+  calloc）在进程生命周期内不回收（arena-like，无 GC/引用计数）；queued 取消会释放其 START job 的
   env 并跳过 body，但不会归还已分配的 Promise/task/Error 内存。解释器有固定表上限
   （Promise 4096、observer 8192、error 4095、job ring 8192、task 4096、TaskGroup 1024）
   并在越界时给出明确 trap；`async_cancel` 的 64 个 queued 取消压力用例验证跳过与清理

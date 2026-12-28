@@ -245,9 +245,9 @@ struct LG {
     # kept stable while all generated helpers live in dedicated slots below.
     f_inttext: int
     f_panic: int
-    # The shared Promise executor API (runtime/vela_llvm_runtime.c).  These
-    # slots used to hold the one-shot worker-thread helpers; the names now name
-    # the FIFO-queued executor instead.
+    # The shared Promise executor API: all of these are generated internal
+    # helpers now (`ll_emit_async_helpers`); the four former C entry points are
+    # `vl$promise_fulfill`, `vl$future_await`, `vl$block_on`, `vl$task_ctl`.
     f_async_start: int
     f_future_await: int
     f_promise_new: int
@@ -272,8 +272,8 @@ struct LG {
     f_mem_load_u8: int
     f_mem_store_u8: int
     f_mem_copy: int
-    # task-18 structured cancellation / TaskGroup: one control entry
-    # `vela_task_ctl(op,a,b,c)` appended after the raw-memory helper slots.
+    # task-18 structured cancellation / TaskGroup: the generated control entry
+    # `vl$task_ctl(op,a,b,c)` (the former C export `vela_task_ctl`).
     f_cancel: int
     f_rtnew: int
     f_rtint: int
@@ -343,15 +343,13 @@ struct LG {
     f_win_wake: int
     f_win_wakeall: int
     f_win_sysinfo: int
-    # Generated shared-async state and helpers (appended; `ll_zero` counts them).
-    # The eight raw async/Promise C exports vela_async_set_file, vela_promise_new,
-    # vela_async_start, vela_async_fail, vela_then, vela_map, vela_flat_map and
-    # vela_recover are now the generated internal helpers with the same spellings
-    # under the `vl$` prefix (`ll_emit_async_helpers`).  The scheduler's queue and
-    # frame words are module globals with external linkage, defined here and
-    # shared with the waiting/fulfilment half that is still C.  `f_longjmp` is
-    # the UCRT unwinder the generated raise helper jumps through to the C job
-    # runner's `_setjmp`.
+    # Generated async executor state and helpers (appended; `ll_zero` counts
+    # them).  Every former async/Promise C export is a generated internal helper
+    # under the `vl$` prefix (`ll_emit_async_helpers`); the scheduler's queue,
+    # frame, depth, source-file and task words are module-private zeroed globals
+    # (`ll_async_globals`).  `f_longjmp`/`f_setjmp` are the UCRT unwinder pair
+    # the generated raise and job runner call directly; `_setjmp` is marked
+    # returns_twice and takes the caller RSP as its x64 hidden second argument.
     g_a_job_head: int
     g_a_job_tail: int
     g_a_frame: int
@@ -412,10 +410,45 @@ struct LG {
     f_tls_alloc: int
     f_tls_get: int
     f_tls_set: int
+    # Generated async executor tail (appended; `ll_zero` counts them).  The four
+    # C exports vela_promise_fulfill, vela_future_await, vela_block_on and
+    # vela_task_ctl, plus the observer runner, cancellation cascade, TaskGroup
+    # bookkeeping and the job `_setjmp` frame they shared, are now internal
+    # helpers emitted by `ll_emit_async_helpers` (`vl$promise_fulfill`,
+    # `vl$future_await`, `vl$block_on`, `vl$task_ctl` and the `vl$async_*`
+    # sub-helpers).  `f_setjmp` is the UCRT `_setjmp` ABI (marked
+    # returns_twice); `f_calloc` is UCRT calloc for zeroed observer/group/out
+    # buffers; `t_a_run`/`t_a_cb` are the runner and callback function types
+    # for indirect calls; `t_a_frame` is the 34-word aligned frame type.
+    f_a_fatal_bare: int
+    f_a_notify: int
+    f_a_fulfill: int
+    f_a_reject: int
+    f_a_cancel_err: int
+    f_a_task_cancel_err: int
+    f_a_groups_pending: int
+    f_a_group_cancel: int
+    f_a_cancel_promise: int
+    f_a_group_child_done: int
+    f_a_group_new: int
+    f_a_group_adopt: int
+    f_a_adopt: int
+    f_a_run_observer: int
+    f_a_run_job: int
+    f_a_drain_one: int
+    f_a_task_complete: int
+    f_a_group_wait: int
+    f_a_raise_if_cancelled: int
+    f_setjmp: int
+    f_calloc: int
+    f_stacksave: int
+    t_a_run: int
+    t_a_cb: int
+    t_a_frame: int
 }
 
 def ll_zero() -> LG {
-    return LG(0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    return LG(0, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 }
 
 # The frame-slot table this back end can address.  A slot is the resolver's own
@@ -2063,19 +2096,20 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
                                    "declaring the generated file read helper")
         ll_ckst(lg, "the sret on vl$read_text",
                 vshim_fn_sret_param(lg.f_readtext, 0, lg.t_str))
-        # The shared Promise executor.  The front half (construction, registration,
-        # start and failure) is generated by `ll_emit_async_helpers`; the waiting
-        # and fulfilment half is still runtime/vela_llvm_runtime.c.  Every type is
-        # type-erased at this boundary: payloads are copied bytewise with the size
-        # the generated call site knows; closures are i64 handle bits.
+        # The shared Promise executor.  Both halves (construction, registration,
+        # start and failure; fulfilment, await/block_on, cancellation and the
+        # TaskGroup bookkeeping) are generated by `ll_emit_async_helpers`; no C
+        # runtime export remains.  Every type is type-erased at this boundary:
+        # payloads are copied bytewise with the size the generated call site
+        # knows; closures are i64 handle bits.
         ps[0] = lg.t_i64
         lg.f_promise_new = ll_declare(lg, "vl$promise_new", lg.t_i64, ps, 1,
                                       "declaring vl$promise_new")
         ps[0] = lg.t_i64
         ps[1] = lg.t_ptr
         ps[2] = lg.t_i64
-        lg.f_promise_fulfill = ll_declare(lg, "vela_promise_fulfill", lg.t_void,
-                                          ps, 3, "declaring vela_promise_fulfill")
+        lg.f_promise_fulfill = ll_declare(lg, "vl$promise_fulfill", lg.t_void,
+                                          ps, 3, "declaring vl$promise_fulfill")
         ps[0] = lg.t_ptr
         ps[1] = lg.t_i64
         ps[2] = lg.t_ptr
@@ -2083,8 +2117,8 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
                                       "declaring vl$async_start")
         ps[0] = lg.t_i64
         ps[1] = lg.t_ptr
-        lg.f_future_await = ll_declare(lg, "vela_future_await", lg.t_void, ps, 2,
-                                       "declaring vela_future_await")
+        lg.f_future_await = ll_declare(lg, "vl$future_await", lg.t_void, ps, 2,
+                                       "declaring vl$future_await")
         ps[0] = lg.t_ptr
         ps[1] = lg.t_i64
         lg.f_async_fail = ll_declare(lg, "vl$async_fail", lg.t_void, ps, 2,
@@ -2112,14 +2146,14 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
                                   "declaring vl$recover")
         ps[0] = lg.t_i64
         ps[1] = lg.t_ptr
-        lg.f_block_on = ll_declare(lg, "vela_block_on", lg.t_void, ps, 2,
-                                   "declaring vela_block_on")
+        lg.f_block_on = ll_declare(lg, "vl$block_on", lg.t_void, ps, 2,
+                                   "declaring vl$block_on")
         ps[0] = lg.t_i64
         ps[1] = lg.t_i64
         ps[2] = lg.t_i64
         ps[3] = lg.t_i64
-        lg.f_cancel = ll_declare(lg, "vela_task_ctl", lg.t_i64, ps, 4,
-                                 "declaring vela_task_ctl")
+        lg.f_cancel = ll_declare(lg, "vl$task_ctl", lg.t_i64, ps, 4,
+                                 "declaring vl$task_ctl")
         ps[0] = lg.t_ptr
         ps[1] = lg.t_ptr
         lg.f_writetext = ll_declare(lg, "vl$write_text", lg.t_i1, ps, 2,
@@ -2377,14 +2411,33 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
         lg.f_ptr_sum_i64 = ll_declare(lg, "vl$ptr_sum_i64", lg.t_i64, ps, 2,
                                       "declaring the generated typed pointer sum helper")
         # ------------------------------------------------------------------ async
-        # The generated front half of the shared Promise executor
-        # (`ll_emit_async_helpers`).  `longjmp` is the UCRT unwinder: generated
-        # `vl$async_raise` stores the error into the active frame and jumps to
-        # the `_setjmp` the C job runner (`va_run_job`) set in `vl$async_frame`.
+        # The generated shared Promise executor (`ll_emit_async_helpers`).  The
+        # only external calls left are the UCRT unwinder pair `_setjmp`/
+        # `longjmp` (the generated job runner installs the frame; generated
+        # `vl$async_raise` stores the error and jumps to it), `calloc` for the
+        # zeroed observer/group/output buffers, and the malloc/free/memcpy/
+        # strlen/text sink machinery every other generated helper already uses.
         ps[0] = lg.t_ptr
         ps[1] = lg.t_i32
         lg.f_longjmp = ll_declare(lg, "longjmp", lg.t_void, ps, 2,
                                   "declaring longjmp")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        # UCRT `_setjmp` is the compiler intrinsic `__intrinsic_setjmp`: on x64
+        # it takes a second, hidden argument = the caller's RSP, which it stores
+        # in the jump buffer's Frame word.  cl passes `mov rdx, rsp`; generated
+        # code passes `llvm.stacksave` (the current RSP in the fixed Win64 frame)
+        # and `longjmp`'s unwind path validates that Frame.
+        lg.f_setjmp = ll_declare(lg, "_setjmp", lg.t_i32, ps, 2,
+                                 "declaring _setjmp")
+        ll_ckst(lg, "marking _setjmp returns_twice",
+                vshim_fn_set_returns_twice(lg.f_setjmp))
+        lg.f_stacksave = ll_declare(lg, "llvm.stacksave.p0", lg.t_ptr, ps, 0,
+                                    "declaring llvm.stacksave")
+        ps[0] = lg.t_i64
+        ps[1] = lg.t_i64
+        lg.f_calloc = ll_declare(lg, "calloc", lg.t_ptr, ps, 2,
+                                 "declaring calloc")
         lg.f_a_oom = ll_declare(lg, "vl$async_oom", lg.t_i64, ps, 0,
                                 "declaring the generated async out-of-memory helper")
         ps[0] = lg.t_ptr
@@ -2410,6 +2463,104 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
         ps[1] = lg.t_ptr
         lg.f_a_observe = ll_declare(lg, "vl$async_observe", lg.t_void, ps, 2,
                                     "declaring the generated async observe helper")
+        # The waiting/fulfilment half: observer runner, job runner with its
+        # `_setjmp` frame, cancellation cascade, TaskGroup bookkeeping and the
+        # four former C entry points (`vl$promise_fulfill`, `vl$future_await`,
+        # `vl$block_on`, `vl$task_ctl`).  All are internal functions generated
+        # into the module; no C runtime object exports them.
+        ps[0] = lg.t_ptr
+        lg.f_a_fatal_bare = ll_declare(lg, "vl$async_fatal_bare", lg.t_void, ps,
+                                       1, "declaring the generated bare async fatal helper")
+        ps[0] = lg.t_ptr
+        lg.f_a_notify = ll_declare(lg, "vl$async_notify", lg.t_void, ps, 1,
+                                   "declaring the generated async notify helper")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        ps[2] = lg.t_i64
+        lg.f_a_fulfill = ll_declare(lg, "vl$async_fulfill", lg.t_void, ps, 3,
+                                    "declaring the generated promise fulfil helper")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        lg.f_a_reject = ll_declare(lg, "vl$async_reject", lg.t_void, ps, 2,
+                                   "declaring the generated promise reject helper")
+        ps[0] = lg.t_i64
+        lg.f_a_cancel_err = ll_declare(lg, "vl$async_cancelled_error", lg.t_ptr,
+                                       ps, 1,
+                                       "declaring the generated cancelled-error helper")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        lg.f_a_task_cancel_err = ll_declare(lg, "vl$async_task_cancel_error",
+                                            lg.t_ptr, ps, 2,
+                                            "declaring the generated task cancel-error helper")
+        ps[0] = lg.t_ptr
+        lg.f_a_groups_pending = ll_declare(lg, "vl$async_groups_pending",
+                                           lg.t_i64, ps, 1,
+                                           "declaring the generated pending-groups helper")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        lg.f_a_group_cancel = ll_declare(lg, "vl$async_group_cancel", lg.t_i64,
+                                         ps, 2,
+                                         "declaring the generated group cancel helper")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        lg.f_a_cancel_promise = ll_declare(lg, "vl$async_cancel_promise",
+                                           lg.t_i64, ps, 2,
+                                           "declaring the generated cancel-promise helper")
+        ps[0] = lg.t_ptr
+        lg.f_a_group_child_done = ll_declare(lg, "vl$async_group_child_done",
+                                             lg.t_void, ps, 1,
+                                             "declaring the generated group child-done helper")
+        lg.f_a_group_new = ll_declare(lg, "vl$async_group_new", lg.t_ptr, ps, 0,
+                                      "declaring the generated group constructor")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        lg.f_a_group_adopt = ll_declare(lg, "vl$async_group_adopt", lg.t_void,
+                                        ps, 2,
+                                        "declaring the generated group adopt helper")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        lg.f_a_adopt = ll_declare(lg, "vl$async_adopt", lg.t_void, ps, 2,
+                                  "declaring the generated promise adopt helper")
+        ps[0] = lg.t_ptr
+        lg.f_a_run_observer = ll_declare(lg, "vl$async_run_observer", lg.t_void,
+                                         ps, 1,
+                                         "declaring the generated observer runner")
+        ps[0] = lg.t_ptr
+        lg.f_a_run_job = ll_declare(lg, "vl$async_run_job", lg.t_void, ps, 1,
+                                    "declaring the generated job runner")
+        lg.f_a_drain_one = ll_declare(lg, "vl$async_drain_one", lg.t_void, ps, 0,
+                                      "declaring the generated queue drainer")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        ps[2] = lg.t_ptr
+        ps[3] = lg.t_i64
+        ps[4] = lg.t_ptr
+        lg.f_a_task_complete = ll_declare(lg, "vl$async_task_complete",
+                                          lg.t_void, ps, 5,
+                                          "declaring the generated task completion helper")
+        ps[0] = lg.t_ptr
+        lg.f_a_group_wait = ll_declare(lg, "vl$async_group_wait", lg.t_void, ps,
+                                       1,
+                                       "declaring the generated group wait helper")
+        ps[0] = lg.t_ptr
+        lg.f_a_raise_if_cancelled = ll_declare(lg, "vl$async_raise_if_cancelled",
+                                               lg.t_void, ps, 1,
+                                               "declaring the generated cancellation check")
+        # The indirect-call types (runner `void(i64, ptr)`, callback
+        # `void(i64, ptr, ptr)`) and the aligned 272-byte stack frame shape
+        # (`[34 x i64]` = 256-byte UCRT jmp_buf at 16-byte alignment + prev +
+        # pending at word 33, the layout the generated raise helper writes).
+        ps[0] = lg.t_i64
+        ps[1] = lg.t_ptr
+        lg.t_a_run = ll_sig_of(lg, lg.t_void, ps, 2,
+                               "building the async runner call type")
+        ps[0] = lg.t_i64
+        ps[1] = lg.t_ptr
+        ps[2] = lg.t_ptr
+        lg.t_a_cb = ll_sig_of(lg, lg.t_void, ps, 3,
+                              "building the async callback call type")
+        lg.t_a_frame = ll_ck(lg, "the async frame array type",
+                             vshim_type_array(lg.m, lg.t_i64, 34))
         # Runtime handle-table family (`ll_emit_rt_helpers`): the former C exports
         # vela_llvm_rt_new/vela_llvm_rt_int/vela_llvm_rt_text become the generated
         # internal helpers vl$rt_new/vl$rt_int/vl$rt_text (same calling shapes) plus
@@ -4736,44 +4887,45 @@ def ll_host_globals(mut lg: LG) -> None {
     }
 }
 
-# The shared async scheduler's queue/frame/task state, defined once per module
-# with external linkage.  The six symbols are declared extern by the C half
-# (runtime/vela_llvm_runtime.c): `vl$async_job_head`/`tail` are the FIFO
-# queue endpoints, `vl$async_frame`/`dept` the active `va_run_job` setjmp frame
-# and nesting depth, `vl$async_file` the source file for async diagnostics and
-# `vl$async_task` the running task (the parent a new task links under).
+# The async scheduler's queue/frame/task state, defined once per module.  With
+# the C half gone these six globals are module-private (`vl$async_job_head`/
+# `tail` FIFO endpoints, `vl$async_frame`/`dept` the active job-runner setjmp
+# frame and nesting depth, `vl$async_file` the source file for async
+# diagnostics, `vl$async_task` the running task the parent/child links use).
+# Nothing outside this module can name them, so internal zero-initialised
+# globals are the whole ABI.
 def ll_async_globals(mut lg: LG) -> None {
     unsafe {
         if not ll_buf("vl$async_job_head") {
             ll_fail(lg, "naming the generated async queue head")
         }
         lg.g_a_job_head = ll_ck(lg, "the generated async queue head",
-                                vshim_global_ext_buf(lg.m, lg.t_ptr, 1))
+                                vshim_global_zero_buf(lg.m, lg.t_ptr, 1))
         if not ll_buf("vl$async_job_tail") {
             ll_fail(lg, "naming the generated async queue tail")
         }
         lg.g_a_job_tail = ll_ck(lg, "the generated async queue tail",
-                                vshim_global_ext_buf(lg.m, lg.t_ptr, 1))
+                                vshim_global_zero_buf(lg.m, lg.t_ptr, 1))
         if not ll_buf("vl$async_frame") {
             ll_fail(lg, "naming the generated async frame")
         }
         lg.g_a_frame = ll_ck(lg, "the generated async frame",
-                             vshim_global_ext_buf(lg.m, lg.t_ptr, 1))
+                             vshim_global_zero_buf(lg.m, lg.t_ptr, 1))
         if not ll_buf("vl$async_dept") {
             ll_fail(lg, "naming the generated async depth")
         }
         lg.g_a_dept = ll_ck(lg, "the generated async depth",
-                            vshim_global_ext_buf(lg.m, lg.t_i64, 1))
+                            vshim_global_zero_buf(lg.m, lg.t_i64, 1))
         if not ll_buf("vl$async_file") {
             ll_fail(lg, "naming the generated async source file")
         }
         lg.g_a_file = ll_ck(lg, "the generated async source file",
-                            vshim_global_ext_buf(lg.m, lg.t_ptr, 1))
+                            vshim_global_zero_buf(lg.m, lg.t_ptr, 1))
         if not ll_buf("vl$async_task") {
             ll_fail(lg, "naming the generated async current task")
         }
         lg.g_a_task = ll_ck(lg, "the generated async current task",
-                            vshim_global_ext_buf(lg.m, lg.t_ptr, 1))
+                            vshim_global_zero_buf(lg.m, lg.t_ptr, 1))
     }
 }
 
@@ -9126,9 +9278,10 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                 return const_i64(lg, 0)
             }
             if b == B_ERROR_KIND() or b == B_ERROR_LINE() or b == B_ERROR_MESSAGE() {
-                # The opaque Error handle is a pointer to {i64 kind, i64 line,
-                # ptr msg, i64 len} in runtime/vela_llvm_runtime.c; reading it
-                # directly keeps those accessors out of the C export surface.
+                # The opaque Error handle is a pointer to the generated
+                # executor's {i64 kind, i64 line, ptr msg, i64 len} record;
+                # reading it directly keeps those accessors out of any runtime
+                # export surface.
                 ev: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
                                   slotkind, lit, fns, nd[e * 10 + 2])
                 evp: int = ll_ck(lg, "an Error handle",
@@ -12313,23 +12466,21 @@ def ll_emit_object(nd: Array[int, 1761280], ty: Array[int, 1048576],
     }
 }
 
-# ------------------------------------- generated shared Promise executor (front half)
+# ------------------------------------------ generated shared Promise executor
 #
-# The single-thread FIFO executor's records are still consumed by the half of
-# the runtime that waits: `vela_promise_fulfill`, `vela_future_await`,
-# `vela_block_on` and `vela_task_ctl` stay in runtime/vela_llvm_runtime.c.  What
-# moved here is the front half every async operation goes through: the Promise
-# constructor, the async-start job builder, `fail`, the four combinator
-# registrations, and the error/raise path they share.  No C wrapper survives
-# under another name: those eight exported C functions are deleted and the
-# generated `vl$...` helpers own their bytes.
+# The single-thread FIFO executor is now generated IR in its entirety: the
+# front half above (Promise constructor, async-start job builder, `fail`, the
+# four combinator registrations, the error/raise path) and the waiting/
+# fulfilment half below (`vl$promise_fulfill`, `vl$future_await`, `vl$block_on`,
+# `vl$task_ctl` plus the `vl$async_*` observer, cancellation and TaskGroup
+# helpers).  No C wrapper survives under another name: the four last C exports
+# and their static helpers were deleted from runtime/vela_llvm_runtime.c, which
+# now defines and exports nothing.
 #
-# The records are plain malloc'd eight-byte words.  The word indices below are
-# the offsets runtime/vela_llvm_runtime.c's structs give on x86_64; the C file
-# still reads and writes the same records (state, head/tail, err, task, ...), so
-# the two halves must agree.  A field that is an `int` in C is touched as `i32`
-# at its byte offset, never as a whole word: `task.state` and
-# `task.cancel_requested` share one eight-byte word.
+# The records are plain malloc'd (or calloc'd) eight-byte words.  A field that
+# was an `int` in the former C struct is touched as `i32` at its byte offset,
+# never as a whole word: `task.state` and `task.cancel_requested` share one
+# eight-byte word.
 #
 #   promise  (64)  state@0 i32, data@1, size@2, expect@3, err@4, head@5,
 #                  tail@6, task@7
@@ -12342,17 +12493,20 @@ def ll_emit_object(nd: Array[int, 1761280], ty: Array[int, 1048576],
 #   error    (32)  kind@0, line@1, msg@2, len@3
 #   frame   (272)  jmp_buf@0 (256), prev@256, pending@264 (word 33)
 #
-# Queue and frame state lives in six module globals with external linkage
+# Queue and frame state lives in six module-private zeroed globals
 # (`vl$async_job_head/tail`, `vl$async_frame`, `vl$async_dept`, `vl$async_file`,
-# `vl$async_task`), defined once per generated module by `ll_async_globals`.
-# The remaining C half declares them extern.  A handler or start job the
-# generated code enqueues is drained by the C `await`/`block_on` loops, and a
-# job the C `fulfill` enqueues is drained by the same loop.
+# `vl$async_task`), emitted once per module by `ll_async_globals`.  A handler or
+# start job enqueued by the generated start/notify helpers is drained by the
+# generated await/block_on/task-complete/group-wait loops.
 #
-# `va_raise`'s frame is the one `va_run_job` sets with `_setjmp`; the generated
-# raise stores the error record into `frame->pending` (word 33) and calls the
-# UCRT `longjmp(frame, 1)`.  A raise with no active frame prints the same
-# "unhandled async rejection" panic and exits 2 through the generated text sink.
+# The job runner's frame is a 16-byte-aligned `[34 x i64]` stack alloca it sets
+# with `_setjmp`; the generated raise stores the Error into `frame->pending`
+# (word 33) and calls UCRT `longjmp(frame, 1)`.  On x64 `_setjmp` is the
+# compiler intrinsic `__intrinsic_setjmp`, whose hidden second argument is the
+# caller's RSP stored as the jump buffer's Frame word (the value `longjmp`'s
+# unwind path validates); generated code passes `llvm.stacksave.p0`.  A raise
+# with no active frame prints the same "unhandled async rejection" panic and
+# exits 2 through the generated text sink.
 
 def ll_a_block(mut lg: LG, name: str) -> int {
     unsafe {
@@ -12451,6 +12605,131 @@ def ll_a_sput(mut lg: LG, slot: int, v: int) -> None {
 def ll_a_null(mut lg: LG, p: int) -> int {
     unsafe {
         return ll_ok(lg, vshim_build_icmp(lg.m, 0, ll_ptr_bits(lg, p), const_i64(lg, 0)))
+    }
+}
+
+# --- builder shorthands for the generated async executor tail.  The front half
+# above only needed equality-to-zero, record loads/stores and straight calls; the
+# waiting half also branches on signed lengths/priorities, calls through runner
+# and callback pointers, and builds the same runtime Errors the C half did.
+
+def ll_a_i32is(mut lg: LG, v: int, k: int) -> int {
+    unsafe {
+        return ll_ok(lg, vshim_build_icmp(lg.m, 0, v, const_i32(lg, k)))
+    }
+}
+
+def ll_a_i32ne0(mut lg: LG, v: int) -> int {
+    unsafe {
+        return ll_ok(lg, vshim_build_icmp(lg.m, 1, v, const_i32(lg, 0)))
+    }
+}
+
+def ll_a_i32gt0(mut lg: LG, v: int) -> int {
+    unsafe {
+        return ll_ok(lg, vshim_build_icmp(lg.m, 4, v, const_i32(lg, 0)))
+    }
+}
+
+def ll_a_ne0(mut lg: LG, v: int) -> int {
+    unsafe {
+        return ll_ok(lg, vshim_build_icmp(lg.m, 1, v, const_i64(lg, 0)))
+    }
+}
+
+def ll_a_gt0(mut lg: LG, v: int) -> int {
+    unsafe {
+        return ll_ok(lg, vshim_build_icmp(lg.m, 4, v, const_i64(lg, 0)))
+    }
+}
+
+def ll_a_lt0(mut lg: LG, v: int) -> int {
+    unsafe {
+        return ll_ok(lg, vshim_build_icmp(lg.m, 2, v, const_i64(lg, 0)))
+    }
+}
+
+def ll_a_eq64(mut lg: LG, a: int, b: int) -> int {
+    unsafe {
+        return ll_ok(lg, vshim_build_icmp(lg.m, 0, a, b))
+    }
+}
+
+# One void indirect call through an LLVM function type and a pointer given as
+# i64 bits (a runner's `run` or an observer's `okt`/`errt` field).
+def ll_a_callv(mut lg: LG, sig: int, fn_bits: int, args: Array[int, 16],
+               n: int) -> int {
+    unsafe {
+        mut al: int = vshim_arglist_begin(lg.m)
+        if al == 0 {
+            ll_fail(lg, "starting an async indirect-call argument list")
+        }
+        mut i: int = 0
+        while i < n {
+            if vshim_arglist_add(al, args[i]) != 0 {
+                vshim_arglist_abandon(al)
+                ll_fail(lg, "adding an async indirect-call argument")
+            }
+            i += 1
+        }
+        return ll_ck(lg, "an async indirect call",
+                     vshim_call_indirect(al, sig, ll_imp(lg, fn_bits)))
+    }
+}
+
+def ll_a_call_run(mut lg: LG, run_bits: int, prom: int, env: int) -> None {
+    mut a: Array[int, 16]
+    a[0] = prom
+    a[1] = env
+    ll_a_callv(lg, lg.t_a_run, run_bits, a, 2)
+}
+
+def ll_a_call_ok(mut lg: LG, ok_bits: int, okc: int, data: int, out: int) -> None {
+    mut a: Array[int, 16]
+    a[0] = okc
+    a[1] = data
+    a[2] = out
+    ll_a_callv(lg, lg.t_a_cb, ok_bits, a, 3)
+}
+
+def ll_a_call_err(mut lg: LG, err_bits: int, errc: int, in_ptr: int,
+                  out: int) -> None {
+    mut a: Array[int, 16]
+    a[0] = errc
+    a[1] = in_ptr
+    a[2] = out
+    ll_a_callv(lg, lg.t_a_cb, err_bits, a, 3)
+}
+
+def ll_a_call5(mut lg: LG, fn: int, a0: int, a1: int, a2: int, a3: int,
+               a4: int) -> int {
+    mut a: Array[int, 16]
+    a[0] = a0
+    a[1] = a1
+    a[2] = a2
+    a[3] = a3
+    a[4] = a4
+    return ll_call_n(lg, fn, a, 5)
+}
+
+# va_error_new with a kind-0, line-0 compiler-literal message and its byte
+# length (or with strlen for the two long TaskGroup sentences, exactly as the C
+# half did).  These are the only Error constructors the waiting half needs; the
+# task/cancel paths go through `vl$async_cancelled_error`/`task_cancel_error`.
+def ll_a_err_const(mut lg: LG, msg: str, id: int, ln: int) -> int {
+    unsafe {
+        mp: int = ll_const_cstr(lg, msg, id, "an async runtime error message")
+        return ll_call4(lg, lg.f_a_err_new, const_i64(lg, 0), const_i64(lg, 0),
+                        mp, const_i64(lg, ln))
+    }
+}
+
+def ll_a_err_strlen(mut lg: LG, msg: str, id: int) -> int {
+    unsafe {
+        mp: int = ll_const_cstr(lg, msg, id, "an async runtime error message")
+        ln: int = ll_call1(lg, lg.f_strlen, mp)
+        return ll_call4(lg, lg.f_a_err_new, const_i64(lg, 0), const_i64(lg, 0),
+                        mp, ln)
     }
 }
 
@@ -12572,14 +12851,16 @@ def ll_a_err_new_body(mut lg: LG) -> None {
     }
 }
 
-# va_fatal_error(e, "unhandled async rejection: "): the exact bytes the C
-# fprintf produced, through the generated stderr text sink, then exit(2).
-def ll_a_fatal_body(mut lg: LG) -> None {
+# va_fatal_error(e, prefix): the exact bytes the C fprintf produced, through the
+# generated stderr text sink, then exit(2).  The unhandled-rejection prefix is
+# used by raise and block_on's rejected root; the bare "\nvela: panic: " prefix
+# is what block_on uses for its own misuse/empty-queue diagnostics.
+def ll_a_fatal_emit(mut lg: LG, fh: int, pre_text: str, pre_id: int) -> None {
     unsafe {
-        ll_obegin(lg, lg.f_a_fatal)
+        ll_obegin(lg, fh)
         ll_new(lg, "a-fatal-entry")
-        e: int = ll_ok(lg, vshim_fn_param(lg.f_a_fatal, 0))
-        pre: int = ll_const_slot(lg, "\nvela: panic: unhandled async rejection: ", 40,
+        e: int = ll_ok(lg, vshim_fn_param(fh, 0))
+        pre: int = ll_const_slot(lg, pre_text, pre_id,
                                  "the generated async rejection prefix")
         ll_call1(lg, lg.f_warn_text, pre)
         ms: int = ll_str_temp(lg, "the generated async error message slot")
@@ -12607,8 +12888,8 @@ def ll_a_fatal_body(mut lg: LG) -> None {
     }
 }
 
-# va_raise: inside a task frame store the error and longjmp to the C runner's
-# `_setjmp`; outside one, report it as unhandled.
+# va_raise: inside a task frame store the error and longjmp to the generated job
+# runner's `_setjmp`; outside one, report it as unhandled.
 def ll_a_raise_body(mut lg: LG) -> None {
     unsafe {
         ll_obegin(lg, lg.f_a_raise)
@@ -12839,7 +13120,7 @@ def ll_a_comb_body(mut lg: LG, kind: int) -> None {
 # and the cancelled-parent path: mark the task cancelled/done, build its cached
 # cancel Error from the parent's, reject the already-created promise and queue
 # one handler job per observer.  The START job is still enqueued in that case
-# (the C drainer skips it because the promise is no longer pending), as before.
+# (the generated drainer skips it because the promise is no longer pending).
 def ll_a_start_body(mut lg: LG) -> None {
     unsafe {
         ll_obegin(lg, lg.f_async_start)
@@ -12955,12 +13236,1821 @@ def ll_a_start_body(mut lg: LG) -> None {
     }
 }
 
+# ---------------------------------------------- generated async executor: tail
+#
+# These bodies are the waiting/fulfilment half the former C executor in
+# runtime/vela_llvm_runtime.c implemented (its va_* functions and the four
+# exports vela_promise_fulfill, vela_future_await, vela_block_on, vela_task_ctl).
+# They read and write the same record layouts the front half already documented
+# (promise 64, observer 80, task 64, group 48, job 56, error 32, frame 272) and
+# the same six scheduler words.  The only external ABI calls are UCRT `_setjmp`
+# (returns_twice, marked on the declaration; x64 hidden second argument = caller
+# RSP from `llvm.stacksave.p0`), `longjmp`, `calloc`, `malloc`/`free`/`memcpy`,
+# `strlen`, and the generated text/exit helpers.  No C wrapper is exported under
+# any name.
+
+# va_notify: queue one handler job per observer on a just-settled promise.
+def ll_a_notify_body(mut lg: LG) -> None {
+    unsafe {
+        mut eb: int = 0
+        mut lb: int = 0
+        mut bb: int = 0
+        mut db: int = 0
+        mut p: int = 0
+        mut oslot: int = 0
+        mut cur: int = 0
+        mut obp: int = 0
+        ll_obegin(lg, lg.f_a_notify)
+        eb = ll_new(lg, "a-notify-entry")
+        lb = ll_a_block(lg, "a-notify-loop")
+        bb = ll_a_block(lg, "a-notify-body")
+        db = ll_a_block(lg, "a-notify-done")
+        ll_at(lg, eb, "the generated notify helper's entry")
+        p = ll_ok(lg, vshim_fn_param(lg.f_a_notify, 0))
+        oslot = ll_a_tmp(lg)
+        ll_a_sput(lg, oslot, ll_a_word(lg, p, 5))
+        ll_br(lg, lb)
+        ll_at(lg, lb, "the generated notify helper's loop test")
+        cur = ll_a_sload(lg, oslot)
+        ll_cbr(lg, ll_eq0(lg, cur), db, bb)
+        ll_at(lg, bb, "the generated notify helper's enqueue block")
+        obp = ll_imp(lg, cur)
+        ll_call1(lg, lg.f_a_enq_handler, obp)
+        ll_a_sput(lg, oslot, ll_a_word(lg, obp, 7))
+        ll_br(lg, lb)
+        ll_at(lg, db, "the generated notify helper's done block")
+        ll_ret_void(lg)
+    }
+}
+
+# va_fulfill_value: clamp the size, malloc a copy (one byte for an empty payload),
+# copy when both sides are real, store data/size/state=1, then notify observers.
+def ll_a_fulfill_body(mut lg: LG) -> None {
+    unsafe {
+        mut eb: int = 0
+        mut oom: int = 0
+        mut ok: int = 0
+        mut cp: int = 0
+        mut cj: int = 0
+        mut p: int = 0
+        mut src: int = 0
+        mut size: int = 0
+        mut sz0: int = 0
+        mut allsz: int = 0
+        mut mem: int = 0
+        mut c1: int = 0
+        mut c2: int = 0
+        mut both: int = 0
+        ll_obegin(lg, lg.f_a_fulfill)
+        eb = ll_new(lg, "a-fulfill-entry")
+        oom = ll_a_block(lg, "a-fulfill-oom")
+        ok = ll_a_block(lg, "a-fulfill-ok")
+        cp = ll_a_block(lg, "a-fulfill-copy")
+        cj = ll_a_block(lg, "a-fulfill-copy-join")
+        ll_at(lg, eb, "the generated fulfil helper's entry")
+        p = ll_ok(lg, vshim_fn_param(lg.f_a_fulfill, 0))
+        src = ll_ok(lg, vshim_fn_param(lg.f_a_fulfill, 1))
+        size = ll_ok(lg, vshim_fn_param(lg.f_a_fulfill, 2))
+        sz0 = ll_ok(lg, vshim_build_select(lg.m, ll_a_lt0(lg, size),
+                                           const_i64(lg, 0), size))
+        allsz = ll_ok(lg, vshim_build_select(lg.m, ll_a_gt0(lg, sz0), sz0,
+                                             const_i64(lg, 1)))
+        mem = ll_call1(lg, lg.f_malloc, allsz)
+        ll_cbr(lg, ll_eq0(lg, ll_ptr_bits(lg, mem)), oom, ok)
+        ll_at(lg, oom, "the generated fulfil helper's out-of-memory block")
+        ll_call0(lg, lg.f_a_oom)
+        ll_ret_void(lg)
+        ll_at(lg, ok, "the generated fulfil helper's allocation block")
+        c1 = ll_a_gt0(lg, sz0)
+        c2 = ll_ok(lg, vshim_build_icmp(lg.m, 1, ll_ptr_bits(lg, src),
+                                        const_i64(lg, 0)))
+        both = ll_ok(lg, vshim_build_and(lg.m, c1, c2))
+        ll_cbr(lg, both, cp, cj)
+        ll_at(lg, cp, "the generated fulfil helper's copy block")
+        ll_call3(lg, lg.f_memcpy, mem, src, sz0)
+        ll_br(lg, cj)
+        ll_at(lg, cj, "the generated fulfil helper's store block")
+        ll_a_put(lg, p, 1, ll_ptr_bits(lg, mem))
+        ll_a_put(lg, p, 2, sz0)
+        ll_a_put32(lg, p, 0, const_i32(lg, 1))
+        ll_call1(lg, lg.f_a_notify, p)
+        ll_ret_void(lg)
+    }
+}
+
+# vela_promise_fulfill (generated `vl$promise_fulfill`): a pending promise with a
+# task completes through the structured `va_task_complete` cleanup; every other
+# pending promise takes the value path.  Non-pending / null handles are no-ops.
+def ll_a_promise_fulfill_body(mut lg: LG) -> None {
+    unsafe {
+        mut eb: int = 0
+        mut zb: int = 0
+        mut cb: int = 0
+        mut tb: int = 0
+        mut tc: int = 0
+        mut vb: int = 0
+        mut ph: int = 0
+        mut src: int = 0
+        mut sz: int = 0
+        mut p: int = 0
+        mut st: int = 0
+        mut tw: int = 0
+        ll_obegin(lg, lg.f_promise_fulfill)
+        eb = ll_new(lg, "a-pfull-entry")
+        zb = ll_a_block(lg, "a-pfull-return")
+        cb = ll_a_block(lg, "a-pfull-pending-test")
+        tb = ll_a_block(lg, "a-pfull-task-test")
+        tc = ll_a_block(lg, "a-pfull-task")
+        vb = ll_a_block(lg, "a-pfull-value")
+        ll_at(lg, eb, "the generated promise fulfil entry")
+        ph = ll_ok(lg, vshim_fn_param(lg.f_promise_fulfill, 0))
+        src = ll_ok(lg, vshim_fn_param(lg.f_promise_fulfill, 1))
+        sz = ll_ok(lg, vshim_fn_param(lg.f_promise_fulfill, 2))
+        p = ll_imp(lg, ph)
+        ll_cbr(lg, ll_eq0(lg, ph), zb, cb)
+        ll_at(lg, cb, "the generated promise fulfil pending test")
+        st = ll_a_i32(lg, p, 0)
+        ll_cbr(lg, ll_a_i32is(lg, st, 0), tb, zb)
+        ll_at(lg, tb, "the generated promise fulfil task test")
+        tw = ll_a_word(lg, p, 7)
+        ll_cbr(lg, ll_eq0(lg, tw), vb, tc)
+        ll_at(lg, tc, "the generated promise fulfil structured task completion")
+        ll_a_call5(lg, lg.f_a_task_complete, p, ll_imp(lg, tw), src, sz,
+                   ll_null_ptr(lg))
+        ll_br(lg, zb)
+        ll_at(lg, vb, "the generated promise fulfil value")
+        ll_call3(lg, lg.f_a_fulfill, p, src, sz)
+        ll_br(lg, zb)
+        ll_at(lg, zb, "the generated promise fulfil return")
+        ll_ret_void(lg)
+    }
+}
+
+# va_reject: a pending promise records the Error, becomes state 2 and notifies.
+def ll_a_reject_body(mut lg: LG) -> None {
+    unsafe {
+        mut eb: int = 0
+        mut chk: int = 0
+        mut setb: int = 0
+        mut retb: int = 0
+        mut p: int = 0
+        mut e: int = 0
+        mut st: int = 0
+        ll_obegin(lg, lg.f_a_reject)
+        eb = ll_new(lg, "a-reject-entry")
+        chk = ll_a_block(lg, "a-reject-pending-test")
+        setb = ll_a_block(lg, "a-reject-set")
+        retb = ll_a_block(lg, "a-reject-return")
+        ll_at(lg, eb, "the generated reject helper's entry")
+        p = ll_ok(lg, vshim_fn_param(lg.f_a_reject, 0))
+        e = ll_ok(lg, vshim_fn_param(lg.f_a_reject, 1))
+        ll_cbr(lg, ll_a_null(lg, p), retb, chk)
+        ll_at(lg, chk, "the generated reject helper's pending test")
+        st = ll_a_i32(lg, p, 0)
+        ll_cbr(lg, ll_a_i32is(lg, st, 0), setb, retb)
+        ll_at(lg, setb, "the generated reject helper's store block")
+        ll_a_put(lg, p, 4, ll_ptr_bits(lg, e))
+        ll_a_put32(lg, p, 0, const_i32(lg, 2))
+        ll_call1(lg, lg.f_a_notify, p)
+        ll_br(lg, retb)
+        ll_at(lg, retb, "the generated reject helper's return")
+        ll_ret_void(lg)
+    }
+}
+
+# va_cancelled_error(line): kind 1, line, "cancelled", length 9.
+def ll_a_cancel_err_body(mut lg: LG) -> None {
+    unsafe {
+        mut eb: int = 0
+        mut line: int = 0
+        mut mp: int = 0
+        mut e: int = 0
+        ll_obegin(lg, lg.f_a_cancel_err)
+        eb = ll_new(lg, "a-cancelerr-entry")
+        ll_at(lg, eb, "the generated cancelled-error helper's entry")
+        line = ll_ok(lg, vshim_fn_param(lg.f_a_cancel_err, 0))
+        mp = ll_const_cstr(lg, "cancelled", 33,
+                           "the generated cancellation message")
+        e = ll_call4(lg, lg.f_a_err_new, const_i64(lg, 1), line, mp,
+                     const_i64(lg, 9))
+        ll_ret(lg, e)
+    }
+}
+
+# va_task_cancel_error(t, line): one cached cancelled Error per task.
+def ll_a_task_cancel_err_body(mut lg: LG) -> None {
+    unsafe {
+        mut eb: int = 0
+        mut hasb: int = 0
+        mut mkb: int = 0
+        mut t: int = 0
+        mut line: int = 0
+        mut ce: int = 0
+        mut e: int = 0
+        ll_obegin(lg, lg.f_a_task_cancel_err)
+        eb = ll_new(lg, "a-tcancelerr-entry")
+        hasb = ll_a_block(lg, "a-tcancelerr-cached")
+        mkb = ll_a_block(lg, "a-tcancelerr-make")
+        ll_at(lg, eb, "the generated task cancel-error helper's entry")
+        t = ll_ok(lg, vshim_fn_param(lg.f_a_task_cancel_err, 0))
+        line = ll_ok(lg, vshim_fn_param(lg.f_a_task_cancel_err, 1))
+        ce = ll_a_word(lg, t, 6)
+        ll_cbr(lg, ll_eq0(lg, ce), mkb, hasb)
+        ll_at(lg, hasb, "the generated task cancel-error helper's cached block")
+        ll_ret(lg, ll_imp(lg, ce))
+        ll_at(lg, mkb, "the generated task cancel-error helper's make block")
+        e = ll_call1(lg, lg.f_a_cancel_err, line)
+        ll_a_put(lg, t, 6, ll_ptr_bits(lg, e))
+        ll_ret(lg, e)
+    }
+}
+
+# va_task_groups_pending: 1 while any group owned by the task still has pending
+# adopted children, else 0.
+def ll_a_groups_pending_body(mut lg: LG) -> None {
+    unsafe {
+        mut eb: int = 0
+        mut lb: int = 0
+        mut chk: int = 0
+        mut nextb: int = 0
+        mut oneb: int = 0
+        mut zb: int = 0
+        mut t: int = 0
+        mut gslot: int = 0
+        mut g: int = 0
+        mut gp: int = 0
+        ll_obegin(lg, lg.f_a_groups_pending)
+        eb = ll_new(lg, "a-gpend-entry")
+        lb = ll_a_block(lg, "a-gpend-loop")
+        chk = ll_a_block(lg, "a-gpend-check")
+        nextb = ll_a_block(lg, "a-gpend-next")
+        oneb = ll_a_block(lg, "a-gpend-one")
+        zb = ll_a_block(lg, "a-gpend-zero")
+        ll_at(lg, eb, "the generated pending-groups helper's entry")
+        t = ll_ok(lg, vshim_fn_param(lg.f_a_groups_pending, 0))
+        gslot = ll_a_tmp(lg)
+        ll_a_sput(lg, gslot, ll_a_word(lg, t, 4))
+        ll_br(lg, lb)
+        ll_at(lg, lb, "the generated pending-groups helper's loop test")
+        g = ll_a_sload(lg, gslot)
+        ll_cbr(lg, ll_eq0(lg, g), zb, chk)
+        ll_at(lg, chk, "the generated pending-groups helper's pending check")
+        gp = ll_imp(lg, g)
+        ll_cbr(lg, ll_a_i32gt0(lg, ll_a_i32(lg, gp, 16)), oneb, nextb)
+        ll_at(lg, nextb, "the generated pending-groups helper's next block")
+        ll_a_sput(lg, gslot, ll_a_word(lg, gp, 1))
+        ll_br(lg, lb)
+        ll_at(lg, oneb, "the generated pending-groups helper's true block")
+        ll_ret(lg, const_i64(lg, 1))
+        ll_at(lg, zb, "the generated pending-groups helper's false block")
+        ll_ret(lg, const_i64(lg, 0))
+    }
+}
+
+# va_group_cancel(g, line): only a group with pending children records the
+# cancellation; every pending adopted source is cancelled, newest first.
+def ll_a_group_cancel_body(mut lg: LG) -> None {
+    unsafe {
+        mut eb: int = 0
+        mut zb: int = 0
+        mut pchk: int = 0
+        mut actb: int = 0
+        mut lb: int = 0
+        mut bodyb: int = 0
+        mut chks: int = 0
+        mut drainb: int = 0
+        mut skipb: int = 0
+        mut oneb: int = 0
+        mut g: int = 0
+        mut line: int = 0
+        mut oslot: int = 0
+        mut pend: int = 0
+        mut cur: int = 0
+        mut obp: int = 0
+        mut sw: int = 0
+        mut sp: int = 0
+        mut st: int = 0
+        ll_obegin(lg, lg.f_a_group_cancel)
+        eb = ll_new(lg, "a-gcancel-entry")
+        zb = ll_a_block(lg, "a-gcancel-false")
+        pchk = ll_a_block(lg, "a-gcancel-pending-test")
+        actb = ll_a_block(lg, "a-gcancel-record")
+        lb = ll_a_block(lg, "a-gcancel-loop")
+        bodyb = ll_a_block(lg, "a-gcancel-body")
+        chks = ll_a_block(lg, "a-gcancel-source-test")
+        drainb = ll_a_block(lg, "a-gcancel-do")
+        skipb = ll_a_block(lg, "a-gcancel-next")
+        oneb = ll_a_block(lg, "a-gcancel-true")
+        ll_at(lg, eb, "the generated group-cancel helper's entry")
+        g = ll_ok(lg, vshim_fn_param(lg.f_a_group_cancel, 0))
+        line = ll_ok(lg, vshim_fn_param(lg.f_a_group_cancel, 1))
+        oslot = ll_a_tmp(lg)
+        ll_cbr(lg, ll_a_null(lg, g), zb, pchk)
+        ll_at(lg, pchk, "the generated group-cancel helper's pending test")
+        pend = ll_a_i32(lg, g, 16)
+        ll_cbr(lg, ll_a_i32gt0(lg, pend), actb, zb)
+        ll_at(lg, actb, "the generated group-cancel helper's record block")
+        ll_a_put32(lg, g, 20, const_i32(lg, 1))
+        ll_a_put(lg, g, 3, line)
+        ll_a_sput(lg, oslot, ll_a_word(lg, g, 5))
+        ll_br(lg, lb)
+        ll_at(lg, lb, "the generated group-cancel helper's loop test")
+        cur = ll_a_sload(lg, oslot)
+        ll_cbr(lg, ll_eq0(lg, cur), oneb, bodyb)
+        ll_at(lg, bodyb, "the generated group-cancel helper's body")
+        obp = ll_imp(lg, cur)
+        sw = ll_a_word(lg, obp, 1)
+        ll_cbr(lg, ll_eq0(lg, sw), skipb, chks)
+        ll_at(lg, chks, "the generated group-cancel helper's source test")
+        sp = ll_imp(lg, sw)
+        st = ll_a_i32(lg, sp, 0)
+        ll_cbr(lg, ll_a_i32is(lg, st, 0), drainb, skipb)
+        ll_at(lg, drainb, "the generated group-cancel helper's cancel block")
+        ll_call2(lg, lg.f_a_cancel_promise, sp, line)
+        ll_br(lg, skipb)
+        ll_at(lg, skipb, "the generated group-cancel helper's next block")
+        ll_a_sput(lg, oslot, ll_a_word(lg, obp, 9))
+        ll_br(lg, lb)
+        ll_at(lg, oneb, "the generated group-cancel helper's true block")
+        ll_ret(lg, const_i64(lg, 1))
+        ll_at(lg, zb, "the generated group-cancel helper's false block")
+        ll_ret(lg, const_i64(lg, 0))
+    }
+}
+
+# va_cancel_promise(p, line): cooperative cancellation.  A non-task pending
+# promise (derived Future) rejects at once.  A queued task rejects at once and
+# its START job later skips the body.  A running task records the flag and one
+# cancelled Error, cascades its owned groups and child tasks immediately, and is
+# observed by the next await / group_wait or its completion.  Settled handles
+# answer false.
+def ll_a_cancel_promise_body(mut lg: LG) -> None {
+    unsafe {
+        mut eb: int = 0
+        mut zb: int = 0
+        mut oneb: int = 0
+        mut stb: int = 0
+        mut twb: int = 0
+        mut ntb: int = 0
+        mut tstate: int = 0
+        mut qb: int = 0
+        mut rb: int = 0
+        mut firstb: int = 0
+        mut fb: int = 0
+        mut lce: int = 0
+        mut lno: int = 0
+        mut lj: int = 0
+        mut gl: int = 0
+        mut gb: int = 0
+        mut gdo: int = 0
+        mut gnx: int = 0
+        mut clinit: int = 0
+        mut cl: int = 0
+        mut cb: int = 0
+        mut cchk: int = 0
+        mut cdo: int = 0
+        mut cnx: int = 0
+        mut p: int = 0
+        mut line: int = 0
+        mut st: int = 0
+        mut tw: int = 0
+        mut t: int = 0
+        mut e: int = 0
+        mut stt: int = 0
+        mut stt2: int = 0
+        mut cr: int = 0
+        mut cslot: int = 0
+        mut ceb: int = 0
+        mut cline: int = 0
+        mut gslot: int = 0
+        mut g: int = 0
+        mut gp: int = 0
+        mut clslot: int = 0
+        mut c: int = 0
+        mut cp: int = 0
+        mut pb: int = 0
+        mut pp: int = 0
+        ll_obegin(lg, lg.f_a_cancel_promise)
+        eb = ll_new(lg, "a-cancel-entry")
+        zb = ll_a_block(lg, "a-cancel-false")
+        oneb = ll_a_block(lg, "a-cancel-true")
+        stb = ll_a_block(lg, "a-cancel-pending-test")
+        twb = ll_a_block(lg, "a-cancel-task-test")
+        ntb = ll_a_block(lg, "a-cancel-nontask")
+        tstate = ll_a_block(lg, "a-cancel-task-state")
+        qb = ll_a_block(lg, "a-cancel-queued")
+        rb = ll_a_block(lg, "a-cancel-running-test")
+        firstb = ll_a_block(lg, "a-cancel-first-test")
+        fb = ll_a_block(lg, "a-cancel-first")
+        lce = ll_a_block(lg, "a-cancel-line-error")
+        lno = ll_a_block(lg, "a-cancel-line-none")
+        lj = ll_a_block(lg, "a-cancel-line-join")
+        gl = ll_a_block(lg, "a-cancel-group-loop")
+        gb = ll_a_block(lg, "a-cancel-group-body")
+        gdo = ll_a_block(lg, "a-cancel-group-do")
+        gnx = ll_a_block(lg, "a-cancel-group-next")
+        clinit = ll_a_block(lg, "a-cancel-child-init")
+        cl = ll_a_block(lg, "a-cancel-child-loop")
+        cb = ll_a_block(lg, "a-cancel-child-body")
+        cchk = ll_a_block(lg, "a-cancel-child-state")
+        cdo = ll_a_block(lg, "a-cancel-child-do")
+        cnx = ll_a_block(lg, "a-cancel-child-next")
+        ll_at(lg, eb, "the generated cancel-promise helper's entry")
+        p = ll_ok(lg, vshim_fn_param(lg.f_a_cancel_promise, 0))
+        line = ll_ok(lg, vshim_fn_param(lg.f_a_cancel_promise, 1))
+        cslot = ll_a_tmp(lg)
+        gslot = ll_a_tmp(lg)
+        clslot = ll_a_tmp(lg)
+        ll_cbr(lg, ll_a_null(lg, p), zb, stb)
+        ll_at(lg, stb, "the generated cancel-promise helper's pending test")
+        st = ll_a_i32(lg, p, 0)
+        ll_cbr(lg, ll_a_i32is(lg, st, 0), twb, zb)
+        ll_at(lg, twb, "the generated cancel-promise helper's task test")
+        tw = ll_a_word(lg, p, 7)
+        ll_cbr(lg, ll_eq0(lg, tw), ntb, tstate)
+        ll_at(lg, ntb, "the generated cancel-promise helper's non-task block")
+        e = ll_call1(lg, lg.f_a_cancel_err, line)
+        ll_call2(lg, lg.f_a_reject, p, e)
+        ll_br(lg, oneb)
+        ll_at(lg, tstate, "the generated cancel-promise helper's task-state test")
+        t = ll_imp(lg, tw)
+        stt = ll_a_i32(lg, t, 40)
+        ll_cbr(lg, ll_a_i32is(lg, stt, 0), qb, rb)
+        ll_at(lg, qb, "the generated cancel-promise helper's queued block")
+        ll_a_put32(lg, t, 44, const_i32(lg, 1))
+        ll_a_put32(lg, t, 40, const_i32(lg, 2))
+        e = ll_call2(lg, lg.f_a_task_cancel_err, t, line)
+        ll_call2(lg, lg.f_a_reject, p, e)
+        ll_br(lg, oneb)
+        ll_at(lg, rb, "the generated cancel-promise helper's running test")
+        stt2 = ll_a_i32(lg, t, 40)
+        ll_cbr(lg, ll_a_i32is(lg, stt2, 1), firstb, zb)
+        ll_at(lg, firstb, "the generated cancel-promise helper's first-cancel test")
+        cr = ll_a_i32(lg, t, 44)
+        ll_cbr(lg, ll_a_i32is(lg, cr, 0), fb, oneb)
+        ll_at(lg, fb, "the generated cancel-promise helper's first-cancel block")
+        ll_a_put32(lg, t, 44, const_i32(lg, 1))
+        e = ll_call2(lg, lg.f_a_task_cancel_err, t, line)
+        ceb = ll_a_word(lg, t, 6)
+        ll_cbr(lg, ll_eq0(lg, ceb), lno, lce)
+        ll_at(lg, lce, "the generated cancel-promise helper's error-line block")
+        ll_a_sput(lg, cslot, ll_a_word(lg, ll_imp(lg, ceb), 1))
+        ll_br(lg, lj)
+        ll_at(lg, lno, "the generated cancel-promise helper's fallback-line block")
+        ll_a_sput(lg, cslot, line)
+        ll_br(lg, lj)
+        ll_at(lg, lj, "the generated cancel-promise helper's group cascade entry")
+        cline = ll_a_sload(lg, cslot)
+        ll_a_sput(lg, gslot, ll_a_word(lg, t, 4))
+        ll_br(lg, gl)
+        ll_at(lg, gl, "the generated cancel-promise helper's group-loop test")
+        g = ll_a_sload(lg, gslot)
+        ll_cbr(lg, ll_eq0(lg, g), clinit, gb)
+        ll_at(lg, gb, "the generated cancel-promise helper's group-loop body")
+        gp = ll_imp(lg, g)
+        ll_cbr(lg, ll_a_i32gt0(lg, ll_a_i32(lg, gp, 16)), gdo, gnx)
+        ll_at(lg, gdo, "the generated cancel-promise helper's group-cancel block")
+        ll_call2(lg, lg.f_a_group_cancel, gp, cline)
+        ll_br(lg, gnx)
+        ll_at(lg, gnx, "the generated cancel-promise helper's group-loop next")
+        ll_a_sput(lg, gslot, ll_a_word(lg, gp, 1))
+        ll_br(lg, gl)
+        ll_at(lg, clinit, "the generated cancel-promise helper's child cascade entry")
+        ll_a_sput(lg, clslot, ll_a_word(lg, t, 2))
+        ll_br(lg, cl)
+        ll_at(lg, cl, "the generated cancel-promise helper's child-loop test")
+        c = ll_a_sload(lg, clslot)
+        ll_cbr(lg, ll_eq0(lg, c), oneb, cb)
+        ll_at(lg, cb, "the generated cancel-promise helper's child-loop body")
+        cp = ll_imp(lg, c)
+        pb = ll_a_word(lg, cp, 0)
+        ll_cbr(lg, ll_eq0(lg, pb), cnx, cchk)
+        ll_at(lg, cchk, "the generated cancel-promise helper's child-state test")
+        pp = ll_imp(lg, pb)
+        ll_cbr(lg, ll_a_i32is(lg, ll_a_i32(lg, pp, 0), 0), cdo, cnx)
+        ll_at(lg, cdo, "the generated cancel-promise helper's child-cancel block")
+        ll_call2(lg, lg.f_a_cancel_promise, pp, cline)
+        ll_br(lg, cnx)
+        ll_at(lg, cnx, "the generated cancel-promise helper's child-loop next")
+        ll_a_sput(lg, clslot, ll_a_word(lg, cp, 3))
+        ll_br(lg, cl)
+        ll_at(lg, oneb, "the generated cancel-promise helper's true block")
+        ll_ret(lg, const_i64(lg, 1))
+        ll_at(lg, zb, "the generated cancel-promise helper's false block")
+        ll_ret(lg, const_i64(lg, 0))
+    }
+}
+
+# va_group_child_done: decrement pending; on the first error record it, propagate
+# it to the owner's first_group_error, and (once) cancel the pending siblings.
+def ll_a_group_child_done_body(mut lg: LG) -> None {
+    unsafe {
+        mut eb: int = 0
+        mut retb: int = 0
+        mut b1: int = 0
+        mut bodyb: int = 0
+        mut decb: int = 0
+        mut stb: int = 0
+        mut errb: int = 0
+        mut feb: int = 0
+        mut setfe: int = 0
+        mut ownb: int = 0
+        mut setoge: int = 0
+        mut canb: int = 0
+        mut setcan: int = 0
+        mut loopb: int = 0
+        mut cb: int = 0
+        mut cchk: int = 0
+        mut cdo: int = 0
+        mut cnx: int = 0
+        mut ob: int = 0
+        mut g: int = 0
+        mut src: int = 0
+        mut gp: int = 0
+        mut sp: int = 0
+        mut pend: int = 0
+        mut st: int = 0
+        mut ebw: int = 0
+        mut ownw: int = 0
+        mut op: int = 0
+        mut cr: int = 0
+        mut ew: int = 0
+        mut cslot: int = 0
+        mut elslot: int = 0
+        mut c: int = 0
+        mut cp: int = 0
+        mut cpb: int = 0
+        mut cpp: int = 0
+        ll_obegin(lg, lg.f_a_group_child_done)
+        eb = ll_new(lg, "a-gcd-entry")
+        retb = ll_a_block(lg, "a-gcd-ret")
+        b1 = ll_a_block(lg, "a-gcd-source-test")
+        bodyb = ll_a_block(lg, "a-gcd-body")
+        decb = ll_a_block(lg, "a-gcd-dec")
+        stb = ll_a_block(lg, "a-gcd-state")
+        errb = ll_a_block(lg, "a-gcd-err")
+        feb = ll_a_block(lg, "a-gcd-first-test")
+        setfe = ll_a_block(lg, "a-gcd-set-first")
+        ownb = ll_a_block(lg, "a-gcd-owner")
+        setoge = ll_a_block(lg, "a-gcd-set-owner-error")
+        canb = ll_a_block(lg, "a-gcd-cancel-test")
+        setcan = ll_a_block(lg, "a-gcd-set-cancel")
+        loopb = ll_a_block(lg, "a-gcd-child-loop")
+        cb = ll_a_block(lg, "a-gcd-child-body")
+        cchk = ll_a_block(lg, "a-gcd-child-state")
+        cdo = ll_a_block(lg, "a-gcd-child-do")
+        cnx = ll_a_block(lg, "a-gcd-child-next")
+        ll_at(lg, eb, "the generated group child-done helper's entry")
+        ob = ll_ok(lg, vshim_fn_param(lg.f_a_group_child_done, 0))
+        g = ll_a_word(lg, ob, 8)
+        src = ll_a_word(lg, ob, 1)
+        cslot = ll_a_tmp(lg)
+        elslot = ll_a_tmp(lg)
+        ll_cbr(lg, ll_eq0(lg, g), retb, b1)
+        ll_at(lg, b1, "the generated group child-done helper's source test")
+        ll_cbr(lg, ll_eq0(lg, src), retb, bodyb)
+        ll_at(lg, bodyb, "the generated group child-done helper's pending block")
+        gp = ll_imp(lg, g)
+        sp = ll_imp(lg, src)
+        pend = ll_a_i32(lg, gp, 16)
+        ll_cbr(lg, ll_a_i32gt0(lg, pend), decb, stb)
+        ll_at(lg, decb, "the generated group child-done helper's decrement")
+        ll_a_put32(lg, gp, 16, ll_ok(lg, vshim_build_sub(lg.m, pend, const_i32(lg, 1))))
+        ll_br(lg, stb)
+        ll_at(lg, stb, "the generated group child-done helper's state test")
+        st = ll_a_i32(lg, sp, 0)
+        ll_cbr(lg, ll_a_i32is(lg, st, 2), errb, retb)
+        ll_at(lg, errb, "the generated group child-done helper's error test")
+        ebw = ll_a_word(lg, sp, 4)
+        ll_cbr(lg, ll_eq0(lg, ebw), retb, feb)
+        ll_at(lg, feb, "the generated group child-done helper's first-error test")
+        ll_cbr(lg, ll_a_ne0(lg, ll_a_word(lg, gp, 4)), retb, setfe)
+        ll_at(lg, setfe, "the generated group child-done helper's first-error block")
+        ll_a_put(lg, gp, 4, ebw)
+        ownw = ll_a_word(lg, gp, 0)
+        ll_cbr(lg, ll_eq0(lg, ownw), canb, ownb)
+        ll_at(lg, ownb, "the generated group child-done helper's owner block")
+        op = ll_imp(lg, ownw)
+        ll_cbr(lg, ll_eq0(lg, ll_a_word(lg, op, 7)), setoge, canb)
+        ll_at(lg, setoge, "the generated group child-done helper's owner-error block")
+        ll_a_put(lg, op, 7, ebw)
+        ll_br(lg, canb)
+        ll_at(lg, canb, "the generated group child-done helper's cancel test")
+        cr = ll_a_i32(lg, gp, 20)
+        ll_cbr(lg, ll_a_i32ne0(lg, cr), retb, setcan)
+        ll_at(lg, setcan, "the generated group child-done helper's cancel block")
+        ll_a_put32(lg, gp, 20, const_i32(lg, 1))
+        ew = ll_a_word(lg, ll_imp(lg, ebw), 1)
+        ll_a_put(lg, gp, 3, ew)
+        ll_a_sput(lg, elslot, ew)
+        ll_a_sput(lg, cslot, ll_a_word(lg, gp, 5))
+        ll_br(lg, loopb)
+        ll_at(lg, loopb, "the generated group child-done helper's child loop test")
+        c = ll_a_sload(lg, cslot)
+        ll_cbr(lg, ll_eq0(lg, c), retb, cb)
+        ll_at(lg, cb, "the generated group child-done helper's child body")
+        cp = ll_imp(lg, c)
+        cpb = ll_a_word(lg, cp, 1)
+        ll_cbr(lg, ll_eq0(lg, cpb), cnx, cchk)
+        ll_at(lg, cchk, "the generated group child-done helper's child state")
+        cpp = ll_imp(lg, cpb)
+        ll_cbr(lg, ll_a_i32is(lg, ll_a_i32(lg, cpp, 0), 0), cdo, cnx)
+        ll_at(lg, cdo, "the generated group child-done helper's sibling cancel")
+        ll_call2(lg, lg.f_a_cancel_promise, cpp, ll_a_sload(lg, elslot))
+        ll_br(lg, cnx)
+        ll_at(lg, cnx, "the generated group child-done helper's child next")
+        ll_a_sput(lg, cslot, ll_a_word(lg, cp, 9))
+        ll_br(lg, loopb)
+        ll_at(lg, retb, "the generated group child-done helper's return")
+        ll_ret_void(lg)
+    }
+}
+
+# va_group_new_inner: a zeroed group owned by the running task (if any); it
+# inherits the owner's cancellation flag/line, and links at the owner's head.
+def ll_a_group_new_body(mut lg: LG) -> None {
+    unsafe {
+        mut eb: int = 0
+        mut oomb: int = 0
+        mut okb: int = 0
+        mut doneb: int = 0
+        mut linkb: int = 0
+        mut canb: int = 0
+        mut celb: int = 0
+        mut g: int = 0
+        mut own: int = 0
+        mut op: int = 0
+        mut cr: int = 0
+        mut ce: int = 0
+        ll_obegin(lg, lg.f_a_group_new)
+        eb = ll_new(lg, "a-gnew-entry")
+        oomb = ll_a_block(lg, "a-gnew-oom")
+        okb = ll_a_block(lg, "a-gnew-ok")
+        doneb = ll_a_block(lg, "a-gnew-done")
+        linkb = ll_a_block(lg, "a-gnew-link")
+        canb = ll_a_block(lg, "a-gnew-cancel")
+        celb = ll_a_block(lg, "a-gnew-cancel-line")
+        ll_at(lg, eb, "the generated group constructor's entry")
+        g = ll_call1(lg, lg.f_malloc, const_i64(lg, 48))
+        ll_cbr(lg, ll_eq0(lg, ll_ptr_bits(lg, g)), oomb, okb)
+        ll_at(lg, oomb, "the generated group constructor's out-of-memory block")
+        ll_call0(lg, lg.f_a_oom)
+        ll_ret(lg, ll_null_ptr(lg))
+        ll_at(lg, okb, "the generated group constructor's allocation block")
+        ll_a_zero(lg, g, 6)
+        own = ll_a_gload(lg, lg.g_a_task)
+        ll_a_put(lg, g, 0, own)
+        ll_cbr(lg, ll_eq0(lg, own), doneb, linkb)
+        ll_at(lg, linkb, "the generated group constructor's owner-link block")
+        op = ll_imp(lg, own)
+        ll_a_put(lg, g, 1, ll_a_word(lg, op, 4))
+        ll_a_put(lg, op, 4, ll_ptr_bits(lg, g))
+        cr = ll_a_i32(lg, op, 44)
+        ll_cbr(lg, ll_a_i32ne0(lg, cr), canb, doneb)
+        ll_at(lg, canb, "the generated group constructor's cancel-inherit block")
+        ll_a_put32(lg, g, 20, const_i32(lg, 1))
+        ce = ll_a_word(lg, op, 6)
+        ll_cbr(lg, ll_eq0(lg, ce), doneb, celb)
+        ll_at(lg, celb, "the generated group constructor's cancel-line block")
+        ll_a_put(lg, g, 3, ll_a_word(lg, ll_imp(lg, ce), 1))
+        ll_br(lg, doneb)
+        ll_at(lg, doneb, "the generated group constructor's return")
+        ll_ret(lg, g)
+    }
+}
+
+# va_group_adopt_inner: newest-first kind-5 observer in the group, pending++,
+# observe the source, then honour an already-cancelled/failed group.
+def ll_a_group_adopt_body(mut lg: LG) -> None {
+    unsafe {
+        mut eb: int = 0
+        mut oomb: int = 0
+        mut okb: int = 0
+        mut cb: int = 0
+        mut doneb: int = 0
+        mut g: int = 0
+        mut p: int = 0
+        mut ob: int = 0
+        mut gn: int = 0
+        mut pend: int = 0
+        mut cr: int = 0
+        mut few: int = 0
+        mut c1: int = 0
+        mut c2: int = 0
+        mut any: int = 0
+        mut ps: int = 0
+        mut pz: int = 0
+        mut both: int = 0
+        ll_obegin(lg, lg.f_a_group_adopt)
+        eb = ll_new(lg, "a-gadopt-entry")
+        oomb = ll_a_block(lg, "a-gadopt-oom")
+        okb = ll_a_block(lg, "a-gadopt-ok")
+        cb = ll_a_block(lg, "a-gadopt-cancel")
+        doneb = ll_a_block(lg, "a-gadopt-done")
+        ll_at(lg, eb, "the generated group adopt helper's entry")
+        g = ll_ok(lg, vshim_fn_param(lg.f_a_group_adopt, 0))
+        p = ll_ok(lg, vshim_fn_param(lg.f_a_group_adopt, 1))
+        ob = ll_call2(lg, lg.f_calloc, const_i64(lg, 1), const_i64(lg, 80))
+        ll_cbr(lg, ll_eq0(lg, ll_ptr_bits(lg, ob)), oomb, okb)
+        ll_at(lg, oomb, "the generated group adopt helper's out-of-memory block")
+        ll_call0(lg, lg.f_a_oom)
+        ll_ret_void(lg)
+        ll_at(lg, okb, "the generated group adopt helper's registration block")
+        ll_a_zero(lg, ob, 10)
+        ll_a_put(lg, ob, 0, const_i64(lg, 5))
+        ll_a_put(lg, ob, 1, ll_ptr_bits(lg, p))
+        ll_a_put(lg, ob, 8, ll_ptr_bits(lg, g))
+        gn = ll_a_word(lg, g, 5)
+        ll_a_put(lg, ob, 9, gn)
+        ll_a_put(lg, g, 5, ll_ptr_bits(lg, ob))
+        pend = ll_a_i32(lg, g, 16)
+        ll_a_put32(lg, g, 16, ll_ok(lg, vshim_build_add(lg.m, pend, const_i32(lg, 1))))
+        ll_call2(lg, lg.f_a_observe, p, ob)
+        cr = ll_a_i32(lg, g, 20)
+        few = ll_a_word(lg, g, 4)
+        c1 = ll_a_i32ne0(lg, cr)
+        c2 = ll_a_ne0(lg, few)
+        any = ll_ok(lg, vshim_build_or(lg.m, c1, c2))
+        ps = ll_a_i32(lg, p, 0)
+        pz = ll_a_i32is(lg, ps, 0)
+        both = ll_ok(lg, vshim_build_and(lg.m, any, pz))
+        ll_cbr(lg, both, cb, doneb)
+        ll_at(lg, cb, "the generated group adopt helper's immediate-cancel block")
+        ll_call2(lg, lg.f_a_cancel_promise, p, ll_a_word(lg, g, 3))
+        ll_br(lg, doneb)
+        ll_at(lg, doneb, "the generated group adopt helper's return")
+        ll_ret_void(lg)
+    }
+}
+
+# va_adopt: kind-4 observer forwarding a source's result/error to dest.
+def ll_a_adopt_body(mut lg: LG) -> None {
+    unsafe {
+        mut eb: int = 0
+        mut oomb: int = 0
+        mut okb: int = 0
+        mut dest: int = 0
+        mut src: int = 0
+        mut ob: int = 0
+        ll_obegin(lg, lg.f_a_adopt)
+        eb = ll_new(lg, "a-adopt-entry")
+        oomb = ll_a_block(lg, "a-adopt-oom")
+        okb = ll_a_block(lg, "a-adopt-ok")
+        ll_at(lg, eb, "the generated adopt helper's entry")
+        dest = ll_ok(lg, vshim_fn_param(lg.f_a_adopt, 0))
+        src = ll_ok(lg, vshim_fn_param(lg.f_a_adopt, 1))
+        ob = ll_call2(lg, lg.f_calloc, const_i64(lg, 1), const_i64(lg, 80))
+        ll_cbr(lg, ll_eq0(lg, ll_ptr_bits(lg, ob)), oomb, okb)
+        ll_at(lg, oomb, "the generated adopt helper's out-of-memory block")
+        ll_call0(lg, lg.f_a_oom)
+        ll_ret_void(lg)
+        ll_at(lg, okb, "the generated adopt helper's registration block")
+        ll_a_put(lg, ob, 0, const_i64(lg, 4))
+        ll_a_put(lg, ob, 1, ll_ptr_bits(lg, src))
+        ll_a_put(lg, ob, 2, ll_ptr_bits(lg, dest))
+        ll_call2(lg, lg.f_a_observe, src, ob)
+        ll_ret_void(lg)
+    }
+}
+
+# va_run_observer: kind 5 is a group child completion; a derived destination
+# already settled while pending is skipped; kind 4 forwards the source result;
+# kinds 0..3 invoke the closure-ABI trampolines and settle the destination.
+def ll_a_run_observer_body(mut lg: LG) -> None {
+    unsafe {
+        mut rb_entry: int = 0
+        mut rb_gdone: int = 0
+        mut rb_ret: int = 0
+        mut rb_dtest: int = 0
+        mut rb_dpend: int = 0
+        mut rb_k4test: int = 0
+        mut rb_k4: int = 0
+        mut rb_k4ok: int = 0
+        mut rb_k4rej: int = 0
+        mut rb_k4err: int = 0
+        mut rb_st: int = 0
+        mut rb_succ: int = 0
+        mut rb_apply: int = 0
+        mut rb_want8: int = 0
+        mut rb_wantx: int = 0
+        mut rb_wantj: int = 0
+        mut rb_aok: int = 0
+        mut rb_aoom: int = 0
+        mut rb_flat: int = 0
+        mut rb_futok: int = 0
+        mut rb_futbad: int = 0
+        mut rb_normal: int = 0
+        mut rb_k3: int = 0
+        mut rb_err: int = 0
+        mut rb_rec: int = 0
+        mut rb_errt: int = 0
+        mut rb_eoom: int = 0
+        mut rb_eok: int = 0
+        mut rb_eprop: int = 0
+        mut ob: int = 0
+        mut srcb: int = 0
+        mut destb: int = 0
+        mut kind: int = 0
+        mut srcp: int = 0
+        mut k2: int = 0
+        mut wslot: int = 0
+        mut oslot: int = 0
+        mut eslot: int = 0
+        mut sst: int = 0
+        mut sst2: int = 0
+        mut sst3: int = 0
+        mut dp: int = 0
+        mut dp2: int = 0
+        mut dp3: int = 0
+        mut c0: int = 0
+        mut c1: int = 0
+        mut c3: int = 0
+        mut ork: int = 0
+        mut orall: int = 0
+        mut ork2: int = 0
+        mut want: int = 0
+        mut allsz: int = 0
+        mut out: int = 0
+        mut okc: int = 0
+        mut okt: int = 0
+        mut data: int = 0
+        mut fut: int = 0
+        mut e: int = 0
+        mut want3: int = 0
+        mut allsz3: int = 0
+        mut out3: int = 0
+        mut errbits: int = 0
+        mut errc: int = 0
+        mut errtv: int = 0
+        ll_obegin(lg, lg.f_a_run_observer)
+        rb_entry = ll_new(lg, "a-ro-entry")
+        rb_gdone = ll_a_block(lg, "a-ro-group-done")
+        rb_ret = ll_a_block(lg, "a-ro-ret")
+        rb_dtest = ll_a_block(lg, "a-ro-dest-test")
+        rb_dpend = ll_a_block(lg, "a-ro-dest-pending")
+        rb_k4test = ll_a_block(lg, "a-ro-kind4-test")
+        rb_k4 = ll_a_block(lg, "a-ro-kind4")
+        rb_k4ok = ll_a_block(lg, "a-ro-kind4-ok")
+        rb_k4rej = ll_a_block(lg, "a-ro-kind4-reject-test")
+        rb_k4err = ll_a_block(lg, "a-ro-kind4-err")
+        rb_st = ll_a_block(lg, "a-ro-src-state")
+        rb_succ = ll_a_block(lg, "a-ro-success")
+        rb_apply = ll_a_block(lg, "a-ro-apply")
+        rb_want8 = ll_a_block(lg, "a-ro-want8")
+        rb_wantx = ll_a_block(lg, "a-ro-want-expect")
+        rb_wantj = ll_a_block(lg, "a-ro-want-join")
+        rb_aok = ll_a_block(lg, "a-ro-alloc")
+        rb_aoom = ll_a_block(lg, "a-ro-alloc-oom")
+        rb_flat = ll_a_block(lg, "a-ro-flat")
+        rb_futok = ll_a_block(lg, "a-ro-future-ok")
+        rb_futbad = ll_a_block(lg, "a-ro-future-bad")
+        rb_normal = ll_a_block(lg, "a-ro-normal")
+        rb_k3 = ll_a_block(lg, "a-ro-kind3")
+        rb_err = ll_a_block(lg, "a-ro-error")
+        rb_rec = ll_a_block(lg, "a-ro-recover")
+        rb_errt = ll_a_block(lg, "a-ro-errt")
+        rb_eoom = ll_a_block(lg, "a-ro-errt-oom")
+        rb_eok = ll_a_block(lg, "a-ro-errt-call")
+        rb_eprop = ll_a_block(lg, "a-ro-error-prop")
+        ll_at(lg, rb_entry, "the generated observer runner's entry")
+        ob = ll_ok(lg, vshim_fn_param(lg.f_a_run_observer, 0))
+        srcb = ll_a_word(lg, ob, 1)
+        destb = ll_a_word(lg, ob, 2)
+        kind = ll_a_i32(lg, ob, 0)
+        srcp = ll_imp(lg, srcb)
+        k2 = ll_a_i32is(lg, kind, 2)
+        wslot = ll_a_tmp(lg)
+        oslot = ll_a_tmp(lg)
+        eslot = ll_a_tmp(lg)
+        ll_cbr(lg, ll_a_i32is(lg, kind, 5), rb_gdone, rb_dtest)
+        ll_at(lg, rb_gdone, "the generated observer runner's group-child block")
+        ll_call1(lg, lg.f_a_group_child_done, ob)
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_dtest, "the generated observer runner's destination test")
+        ll_cbr(lg, ll_eq0(lg, destb), rb_k4test, rb_dpend)
+        ll_at(lg, rb_dpend, "the generated observer runner's destination state")
+        dp = ll_imp(lg, destb)
+        sst = ll_a_i32(lg, dp, 0)
+        ll_cbr(lg, ll_a_i32is(lg, sst, 0), rb_k4test, rb_ret)
+        ll_at(lg, rb_k4test, "the generated observer runner's kind-4 test")
+        ll_cbr(lg, ll_a_i32is(lg, kind, 4), rb_k4, rb_st)
+        ll_at(lg, rb_k4, "the generated observer runner's kind-4 block")
+        sst2 = ll_a_i32(lg, srcp, 0)
+        ll_cbr(lg, ll_a_i32is(lg, sst2, 1), rb_k4ok, rb_k4rej)
+        ll_at(lg, rb_k4ok, "the generated observer runner's adopt-success block")
+        ll_call3(lg, lg.f_promise_fulfill, destb,
+                 ll_imp(lg, ll_a_word(lg, srcp, 1)),
+                 ll_a_word(lg, srcp, 2))
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_k4rej, "the generated observer runner's adopt-reject test")
+        ll_cbr(lg, ll_a_i32is(lg, sst2, 2), rb_k4err, rb_ret)
+        ll_at(lg, rb_k4err, "the generated observer runner's adopt-error block")
+        ll_call2(lg, lg.f_a_reject, ll_imp(lg, destb),
+                 ll_imp(lg, ll_a_word(lg, srcp, 4)))
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_st, "the generated observer runner's source-state test")
+        sst3 = ll_a_i32(lg, srcp, 0)
+        ll_cbr(lg, ll_a_i32is(lg, sst3, 1), rb_succ, rb_err)
+        ll_at(lg, rb_succ, "the generated observer runner's success dispatch")
+        c0 = ll_a_i32is(lg, kind, 0)
+        c1 = ll_a_i32is(lg, kind, 1)
+        ork = ll_ok(lg, vshim_build_or(lg.m, c0, c1))
+        orall = ll_ok(lg, vshim_build_or(lg.m, ork, k2))
+        ll_cbr(lg, orall, rb_apply, rb_k3)
+        ll_at(lg, rb_k3, "the generated observer runner's recover pass-through")
+        ll_call3(lg, lg.f_promise_fulfill, destb,
+                 ll_imp(lg, ll_a_word(lg, srcp, 1)),
+                 ll_a_word(lg, srcp, 2))
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_apply, "the generated observer runner's callback apply")
+        ll_cbr(lg, k2, rb_want8, rb_wantx)
+        ll_at(lg, rb_want8, "the generated observer runner's flat_map want")
+        ll_a_sput(lg, wslot, const_i64(lg, 8))
+        ll_br(lg, rb_wantj)
+        ll_at(lg, rb_wantx, "the generated observer runner's expect want")
+        dp2 = ll_imp(lg, destb)
+        ll_a_sput(lg, wslot, ll_a_word(lg, dp2, 3))
+        ll_br(lg, rb_wantj)
+        ll_at(lg, rb_wantj, "the generated observer runner's output allocation")
+        want = ll_a_sload(lg, wslot)
+        allsz = ll_ok(lg, vshim_build_select(lg.m, ll_a_gt0(lg, want), want,
+                                             const_i64(lg, 1)))
+        out = ll_call2(lg, lg.f_calloc, const_i64(lg, 1), allsz)
+        ll_a_sput(lg, oslot, ll_ptr_bits(lg, out))
+        ll_cbr(lg, ll_eq0(lg, ll_ptr_bits(lg, out)), rb_aoom, rb_aok)
+        ll_at(lg, rb_aoom, "the generated observer runner's out-of-memory block")
+        ll_call0(lg, lg.f_a_oom)
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_aok, "the generated observer runner's success callback")
+        okc = ll_a_word(lg, ob, 3)
+        okt = ll_a_word(lg, ob, 4)
+        data = ll_a_word(lg, srcp, 1)
+        ll_a_call_ok(lg, okt, okc, ll_imp(lg, data), out)
+        ll_cbr(lg, k2, rb_flat, rb_normal)
+        ll_at(lg, rb_flat, "the generated observer runner's flat_map block")
+        fut = ll_ok(lg, vshim_build_load(lg.m, lg.t_i64, out))
+        ll_call1(lg, lg.f_free, out)
+        ll_cbr(lg, ll_a_gt0(lg, fut), rb_futok, rb_futbad)
+        ll_at(lg, rb_futok, "the generated observer runner's adopt block")
+        ll_call2(lg, lg.f_a_adopt, ll_imp(lg, destb), ll_imp(lg, fut))
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_futbad, "the generated observer runner's bad-future block")
+        e = ll_a_err_const(lg, "flat_map callback did not return a Future", 55, 41)
+        ll_call2(lg, lg.f_a_reject, ll_imp(lg, destb), e)
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_normal, "the generated observer runner's normal fulfil")
+        ll_call3(lg, lg.f_promise_fulfill, destb, out, want)
+        ll_call1(lg, lg.f_free, out)
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_err, "the generated observer runner's error dispatch")
+        ll_cbr(lg, ll_a_i32is(lg, sst3, 2), rb_rec, rb_ret)
+        ll_at(lg, rb_rec, "the generated observer runner's error callback test")
+        c0 = ll_a_i32is(lg, kind, 0)
+        c3 = ll_a_i32is(lg, kind, 3)
+        ork2 = ll_ok(lg, vshim_build_or(lg.m, c0, c3))
+        ll_cbr(lg, ork2, rb_errt, rb_eprop)
+        ll_at(lg, rb_eprop, "the generated observer runner's error propagation")
+        ll_call2(lg, lg.f_a_reject, ll_imp(lg, destb),
+                 ll_imp(lg, ll_a_word(lg, srcp, 4)))
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_errt, "the generated observer runner's error callback")
+        dp3 = ll_imp(lg, destb)
+        want3 = ll_a_word(lg, dp3, 3)
+        allsz3 = ll_ok(lg, vshim_build_select(lg.m, ll_a_gt0(lg, want3), want3,
+                                              const_i64(lg, 1)))
+        out3 = ll_call2(lg, lg.f_calloc, const_i64(lg, 1), allsz3)
+        errbits = ll_a_word(lg, srcp, 4)
+        ll_a_sput(lg, eslot, errbits)
+        ll_cbr(lg, ll_eq0(lg, ll_ptr_bits(lg, out3)), rb_eoom, rb_eok)
+        ll_at(lg, rb_eoom, "the generated observer runner's error OOM block")
+        ll_call0(lg, lg.f_a_oom)
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_eok, "the generated observer runner's error callback call")
+        errc = ll_a_word(lg, ob, 5)
+        errtv = ll_a_word(lg, ob, 6)
+        ll_a_call_err(lg, errtv, errc, eslot, out3)
+        ll_call3(lg, lg.f_promise_fulfill, destb, out3, want3)
+        ll_call1(lg, lg.f_free, out3)
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_ret, "the generated observer runner's return")
+        ll_ret_void(lg)
+    }
+}
+
+# va_run_job: kind 0 installs the task frame (`_setjmp` at word 0, prev at word
+# 32, pending at word 33), runs the body, and turns a longjmp into a structured
+# task completion with the pending Error; a queued-cancelled START job is skipped
+# and only its task state/queued env are released.  Kind != 0 is a handler job.
+def ll_a_run_job_body(mut lg: LG) -> None {
+    unsafe {
+        mut rj_entry: int = 0
+        mut rj_obs: int = 0
+        mut rj_ret: int = 0
+        mut rj_task: int = 0
+        mut rj_pcheck: int = 0
+        mut rj_cskip: int = 0
+        mut rj_setdone: int = 0
+        mut rj_cleanup: int = 0
+        mut rj_frame: int = 0
+        mut rj_setstate: int = 0
+        mut rj_dept: int = 0
+        mut rj_body: int = 0
+        mut rj_unwind: int = 0
+        mut rj_havee: int = 0
+        mut rj_makee: int = 0
+        mut rj_complete: int = 0
+        mut rj_after: int = 0
+        mut j: int = 0
+        mut kind: int = 0
+        mut tslot: int = 0
+        mut pslot: int = 0
+        mut envslot: int = 0
+        mut ptslot: int = 0
+        mut eslot: int = 0
+        mut obsb: int = 0
+        mut d0: int = 0
+        mut d1: int = 0
+        mut tw: int = 0
+        mut p0: int = 0
+        mut pp: int = 0
+        mut pst: int = 0
+        mut frame: int = 0
+        mut prevf: int = 0
+        mut tw2: int = 0
+        mut r: int = 0
+        mut runb: int = 0
+        mut promv: int = 0
+        mut envv: int = 0
+        mut ep: int = 0
+        mut mp: int = 0
+        mut e: int = 0
+        mut e2: int = 0
+        mut p2: int = 0
+        mut t2: int = 0
+        mut ev2: int = 0
+        ll_obegin(lg, lg.f_a_run_job)
+        rj_entry = ll_new(lg, "a-runjob-entry")
+        rj_obs = ll_a_block(lg, "a-runjob-observer")
+        rj_ret = ll_a_block(lg, "a-runjob-ret")
+        rj_task = ll_a_block(lg, "a-runjob-task")
+        rj_pcheck = ll_a_block(lg, "a-runjob-promise-test")
+        rj_cskip = ll_a_block(lg, "a-runjob-cancelled-skip")
+        rj_setdone = ll_a_block(lg, "a-runjob-set-done")
+        rj_cleanup = ll_a_block(lg, "a-runjob-cleanup")
+        rj_frame = ll_a_block(lg, "a-runjob-frame")
+        rj_setstate = ll_a_block(lg, "a-runjob-set-running")
+        rj_dept = ll_a_block(lg, "a-runjob-setjmp")
+        rj_body = ll_a_block(lg, "a-runjob-body")
+        rj_unwind = ll_a_block(lg, "a-runjob-unwind")
+        rj_havee = ll_a_block(lg, "a-runjob-have-error")
+        rj_makee = ll_a_block(lg, "a-runjob-make-error")
+        rj_complete = ll_a_block(lg, "a-runjob-complete")
+        rj_after = ll_a_block(lg, "a-runjob-after")
+        ll_at(lg, rj_entry, "the generated job runner's entry")
+        j = ll_ok(lg, vshim_fn_param(lg.f_a_run_job, 0))
+        kind = ll_a_i32(lg, j, 0)
+        tslot = ll_a_tmp(lg)
+        pslot = ll_a_tmp(lg)
+        envslot = ll_a_tmp(lg)
+        ptslot = ll_a_tmp(lg)
+        eslot = ll_a_tmp(lg)
+        ll_cbr(lg, ll_a_i32is(lg, kind, 0), rj_task, rj_obs)
+        ll_at(lg, rj_obs, "the generated job runner's handler-job block")
+        obsb = ll_a_word(lg, j, 4)
+        d0 = ll_a_gload(lg, lg.g_a_dept)
+        ll_a_gstore(lg, lg.g_a_dept, ll_ok(lg, vshim_build_add(lg.m, d0, const_i64(lg, 1))))
+        ll_call1(lg, lg.f_a_run_observer, ll_imp(lg, obsb))
+        d1 = ll_a_gload(lg, lg.g_a_dept)
+        ll_a_gstore(lg, lg.g_a_dept, ll_ok(lg, vshim_build_sub(lg.m, d1, const_i64(lg, 1))))
+        ll_call1(lg, lg.f_free, j)
+        ll_br(lg, rj_ret)
+        ll_at(lg, rj_task, "the generated job runner's task-job block")
+        ll_a_sput(lg, tslot, ll_a_word(lg, j, 5))
+        ll_a_sput(lg, pslot, ll_a_word(lg, j, 2))
+        ll_a_sput(lg, envslot, ll_a_word(lg, j, 3))
+        p0 = ll_a_sload(lg, pslot)
+        ll_cbr(lg, ll_eq0(lg, p0), rj_frame, rj_pcheck)
+        ll_at(lg, rj_pcheck, "the generated job runner's promise-state test")
+        pp = ll_imp(lg, p0)
+        pst = ll_a_i32(lg, pp, 0)
+        ll_cbr(lg, ll_a_i32is(lg, pst, 0), rj_frame, rj_cskip)
+        ll_at(lg, rj_cskip, "the generated job runner's queued-cancel block")
+        tw = ll_imp(lg, ll_a_sload(lg, tslot))
+        ll_cbr(lg, ll_a_null(lg, tw), rj_cleanup, rj_setdone)
+        ll_at(lg, rj_setdone, "the generated job runner's skip task-state block")
+        ll_a_put32(lg, tw, 40, const_i32(lg, 2))
+        ll_br(lg, rj_cleanup)
+        ll_at(lg, rj_cleanup, "the generated job runner's skip cleanup block")
+        ev2 = ll_imp(lg, ll_a_sload(lg, envslot))
+        ll_call1(lg, lg.f_free, ev2)
+        ll_call1(lg, lg.f_free, j)
+        ll_br(lg, rj_ret)
+        ll_at(lg, rj_frame, "the generated job runner's frame setup block")
+        frame = ll_ok(lg, vshim_build_entry_alloca(lg.m, lg.t_a_frame, 16))
+        prevf = ll_a_gload(lg, lg.g_a_frame)
+        ll_a_put(lg, frame, 32, prevf)
+        ll_a_put(lg, frame, 33, const_i64(lg, 0))
+        ll_a_gstore(lg, lg.g_a_frame, ll_ptr_bits(lg, frame))
+        ll_a_sput(lg, ptslot, ll_a_gload(lg, lg.g_a_task))
+        tw2 = ll_a_sload(lg, tslot)
+        ll_a_gstore(lg, lg.g_a_task, tw2)
+        ll_cbr(lg, ll_eq0(lg, tw2), rj_dept, rj_setstate)
+        ll_at(lg, rj_setstate, "the generated job runner's running-state block")
+        ll_a_put32(lg, ll_imp(lg, tw2), 40, const_i32(lg, 1))
+        ll_br(lg, rj_dept)
+        ll_at(lg, rj_dept, "the generated job runner's setjmp block")
+        d0 = ll_a_gload(lg, lg.g_a_dept)
+        ll_a_gstore(lg, lg.g_a_dept, ll_ok(lg, vshim_build_add(lg.m, d0, const_i64(lg, 1))))
+        r = ll_call2(lg, lg.f_setjmp, frame, ll_call0(lg, lg.f_stacksave))
+        ll_cbr(lg, ll_a_i32is(lg, r, 0), rj_body, rj_unwind)
+        ll_at(lg, rj_body, "the generated job runner's body block")
+        runb = ll_a_word(lg, j, 1)
+        promv = ll_a_sload(lg, pslot)
+        envv = ll_imp(lg, ll_a_sload(lg, envslot))
+        ll_a_call_run(lg, runb, promv, envv)
+        ll_br(lg, rj_after)
+        ll_at(lg, rj_unwind, "the generated job runner's unwind block")
+        ep = ll_a_word(lg, frame, 33)
+        ll_cbr(lg, ll_eq0(lg, ep), rj_makee, rj_havee)
+        ll_at(lg, rj_havee, "the generated job runner's pending-error block")
+        ll_a_sput(lg, eslot, ep)
+        ll_br(lg, rj_complete)
+        ll_at(lg, rj_makee, "the generated job runner's fallback-error block")
+        mp = ll_const_cstr(lg, "async task failed", 48,
+                           "the generated async task failure message")
+        e = ll_call4(lg, lg.f_a_err_new, const_i64(lg, 0), const_i64(lg, 0), mp,
+                     const_i64(lg, 17))
+        ll_a_sput(lg, eslot, ll_ptr_bits(lg, e))
+        ll_br(lg, rj_complete)
+        ll_at(lg, rj_complete, "the generated job runner's task-completion block")
+        e2 = ll_imp(lg, ll_a_sload(lg, eslot))
+        p2 = ll_imp(lg, ll_a_sload(lg, pslot))
+        t2 = ll_imp(lg, ll_a_sload(lg, tslot))
+        ll_a_call5(lg, lg.f_a_task_complete, p2, t2, ll_null_ptr(lg),
+                   const_i64(lg, 0), e2)
+        ll_br(lg, rj_after)
+        ll_at(lg, rj_after, "the generated job runner's restore block")
+        d1 = ll_a_gload(lg, lg.g_a_dept)
+        ll_a_gstore(lg, lg.g_a_dept, ll_ok(lg, vshim_build_sub(lg.m, d1, const_i64(lg, 1))))
+        ll_a_gstore(lg, lg.g_a_task, ll_a_sload(lg, ptslot))
+        ll_a_gstore(lg, lg.g_a_frame, ll_a_word(lg, frame, 32))
+        ev2 = ll_imp(lg, ll_a_sload(lg, envslot))
+        ll_call1(lg, lg.f_free, ev2)
+        ll_call1(lg, lg.f_free, j)
+        ll_br(lg, rj_ret)
+        ll_at(lg, rj_ret, "the generated job runner's return")
+        ll_ret_void(lg)
+    }
+}
+
+# va_drain_one: pop the FIFO head, clear the tail when the queue empties, run it.
+def ll_a_drain_one_body(mut lg: LG) -> None {
+    unsafe {
+        mut db_entry: int = 0
+        mut db_has: int = 0
+        mut db_tail: int = 0
+        mut db_run: int = 0
+        mut db_ret: int = 0
+        mut hb: int = 0
+        mut j: int = 0
+        mut nx: int = 0
+        ll_obegin(lg, lg.f_a_drain_one)
+        db_entry = ll_new(lg, "a-drain-entry")
+        db_has = ll_a_block(lg, "a-drain-has-job")
+        db_tail = ll_a_block(lg, "a-drain-clear-tail")
+        db_run = ll_a_block(lg, "a-drain-run")
+        db_ret = ll_a_block(lg, "a-drain-ret")
+        ll_at(lg, db_entry, "the generated drain helper's entry")
+        hb = ll_a_gload(lg, lg.g_a_job_head)
+        ll_cbr(lg, ll_eq0(lg, hb), db_ret, db_has)
+        ll_at(lg, db_has, "the generated drain helper's dequeue block")
+        j = ll_imp(lg, hb)
+        nx = ll_a_word(lg, j, 6)
+        ll_a_gstore(lg, lg.g_a_job_head, nx)
+        ll_cbr(lg, ll_eq0(lg, nx), db_tail, db_run)
+        ll_at(lg, db_tail, "the generated drain helper's clear-tail block")
+        ll_a_gstore(lg, lg.g_a_job_tail, const_i64(lg, 0))
+        ll_br(lg, db_run)
+        ll_at(lg, db_run, "the generated drain helper's run block")
+        ll_call1(lg, lg.f_a_run_job, j)
+        ll_br(lg, db_ret)
+        ll_at(lg, db_ret, "the generated drain helper's return")
+        ll_ret_void(lg)
+    }
+}
+
+# va_task_complete: structured completion of an async task.  A body error or
+# cancellation cancels owned groups; every owned group is drained to completion;
+# the first group error (or the cancellation Error) rejects the task Promise,
+# otherwise the body result is fulfilled.
+def ll_a_task_complete_body(mut lg: LG) -> None {
+    unsafe {
+        mut tcb_entry: int = 0
+        mut tcb_ret: int = 0
+        mut tcb_pchk: int = 0
+        mut tcb_walk: int = 0
+        mut tcb_tcancel: int = 0
+        mut tcb_makecancel: int = 0
+        mut tcb_lce: int = 0
+        mut tcb_lno: int = 0
+        mut tcb_lj: int = 0
+        mut tcb_cgroups: int = 0
+        mut tcb_cgstart: int = 0
+        mut tcb_cgl: int = 0
+        mut tcb_cgb: int = 0
+        mut tcb_cgdo: int = 0
+        mut tcb_cgnx: int = 0
+        mut tcb_ptest: int = 0
+        mut tcb_ploop: int = 0
+        mut tcb_hasjobs: int = 0
+        mut tcb_empty: int = 0
+        mut tcb_emk: int = 0
+        mut tcb_ecancel: int = 0
+        mut tcb_ecl: int = 0
+        mut tcb_ecb: int = 0
+        mut tcb_ecdo: int = 0
+        mut tcb_ecnx: int = 0
+        mut tcb_after: int = 0
+        mut tcb_fge: int = 0
+        mut tcb_setfge: int = 0
+        mut tcb_fcc: int = 0
+        mut tcb_fcctest: int = 0
+        mut tcb_fmk: int = 0
+        mut tcb_flce: int = 0
+        mut tcb_flno: int = 0
+        mut tcb_flj: int = 0
+        mut tcb_settle: int = 0
+        mut tcb_reject: int = 0
+        mut tcb_fulfill: int = 0
+        mut p: int = 0
+        mut t: int = 0
+        mut src: int = 0
+        mut size: int = 0
+        mut body_err: int = 0
+        mut errslot: int = 0
+        mut gslot: int = 0
+        mut lineslot: int = 0
+        mut pst: int = 0
+        mut e0: int = 0
+        mut ce: int = 0
+        mut e1: int = 0
+        mut ee: int = 0
+        mut g1: int = 0
+        mut gp1: int = 0
+        mut pend: int = 0
+        mut hb: int = 0
+        mut e2: int = 0
+        mut mp: int = 0
+        mut ln: int = 0
+        mut e3: int = 0
+        mut l2: int = 0
+        mut g2: int = 0
+        mut gp2: int = 0
+        mut e4: int = 0
+        mut fge: int = 0
+        mut e5: int = 0
+        mut cr2: int = 0
+        mut ce2: int = 0
+        mut e6: int = 0
+        mut e7: int = 0
+        ll_obegin(lg, lg.f_a_task_complete)
+        tcb_entry = ll_new(lg, "a-tcomplete-entry")
+        tcb_ret = ll_a_block(lg, "a-tcomplete-ret")
+        tcb_pchk = ll_a_block(lg, "a-tcomplete-pending-test")
+        tcb_walk = ll_a_block(lg, "a-tcomplete-walk")
+        tcb_tcancel = ll_a_block(lg, "a-tcomplete-cancel-test")
+        tcb_makecancel = ll_a_block(lg, "a-tcomplete-make-cancel")
+        tcb_lce = ll_a_block(lg, "a-tcomplete-line-ce")
+        tcb_lno = ll_a_block(lg, "a-tcomplete-line-none")
+        tcb_lj = ll_a_block(lg, "a-tcomplete-line-join")
+        tcb_cgroups = ll_a_block(lg, "a-tcomplete-cancel-groups")
+        tcb_cgstart = ll_a_block(lg, "a-tcomplete-cg-start")
+        tcb_cgl = ll_a_block(lg, "a-tcomplete-cg-loop")
+        tcb_cgb = ll_a_block(lg, "a-tcomplete-cg-body")
+        tcb_cgdo = ll_a_block(lg, "a-tcomplete-cg-do")
+        tcb_cgnx = ll_a_block(lg, "a-tcomplete-cg-next")
+        tcb_ptest = ll_a_block(lg, "a-tcomplete-pending-loop-test")
+        tcb_ploop = ll_a_block(lg, "a-tcomplete-pending-loop")
+        tcb_hasjobs = ll_a_block(lg, "a-tcomplete-drain")
+        tcb_empty = ll_a_block(lg, "a-tcomplete-empty-queue")
+        tcb_emk = ll_a_block(lg, "a-tcomplete-make-empty-error")
+        tcb_ecancel = ll_a_block(lg, "a-tcomplete-cancel-after-empty")
+        tcb_ecl = ll_a_block(lg, "a-tcomplete-ec-loop")
+        tcb_ecb = ll_a_block(lg, "a-tcomplete-ec-body")
+        tcb_ecdo = ll_a_block(lg, "a-tcomplete-ec-do")
+        tcb_ecnx = ll_a_block(lg, "a-tcomplete-ec-next")
+        tcb_after = ll_a_block(lg, "a-tcomplete-after-loop")
+        tcb_fge = ll_a_block(lg, "a-tcomplete-group-error")
+        tcb_setfge = ll_a_block(lg, "a-tcomplete-set-group-error")
+        tcb_fcc = ll_a_block(lg, "a-tcomplete-final-cancel-test")
+        tcb_fcctest = ll_a_block(lg, "a-tcomplete-task-cancel-test")
+        tcb_fmk = ll_a_block(lg, "a-tcomplete-final-make-cancel")
+        tcb_flce = ll_a_block(lg, "a-tcomplete-final-line-ce")
+        tcb_flno = ll_a_block(lg, "a-tcomplete-final-line-none")
+        tcb_flj = ll_a_block(lg, "a-tcomplete-final-line-join")
+        tcb_settle = ll_a_block(lg, "a-tcomplete-settle")
+        tcb_reject = ll_a_block(lg, "a-tcomplete-reject")
+        tcb_fulfill = ll_a_block(lg, "a-tcomplete-fulfill")
+        ll_at(lg, tcb_entry, "the generated task-completion helper's entry")
+        p = ll_ok(lg, vshim_fn_param(lg.f_a_task_complete, 0))
+        t = ll_ok(lg, vshim_fn_param(lg.f_a_task_complete, 1))
+        src = ll_ok(lg, vshim_fn_param(lg.f_a_task_complete, 2))
+        size = ll_ok(lg, vshim_fn_param(lg.f_a_task_complete, 3))
+        body_err = ll_ok(lg, vshim_fn_param(lg.f_a_task_complete, 4))
+        errslot = ll_a_tmp(lg)
+        gslot = ll_a_tmp(lg)
+        lineslot = ll_a_tmp(lg)
+        ll_a_sput(lg, errslot, ll_ptr_bits(lg, body_err))
+        ll_cbr(lg, ll_a_null(lg, p), tcb_ret, tcb_pchk)
+        ll_at(lg, tcb_pchk, "the generated task-completion helper's pending test")
+        pst = ll_a_i32(lg, p, 0)
+        ll_cbr(lg, ll_a_i32is(lg, pst, 0), tcb_walk, tcb_ret)
+        ll_at(lg, tcb_walk, "the generated task-completion helper's error walk")
+        e0 = ll_a_sload(lg, errslot)
+        ll_cbr(lg, ll_a_ne0(lg, e0), tcb_cgroups, tcb_tcancel)
+        ll_at(lg, tcb_tcancel, "the generated task-completion helper's cancel test")
+        ll_cbr(lg, ll_a_i32ne0(lg, ll_a_i32(lg, t, 44)), tcb_makecancel, tcb_ptest)
+        ll_at(lg, tcb_makecancel, "the generated task-completion helper's cancel error")
+        ce = ll_a_word(lg, t, 6)
+        ll_cbr(lg, ll_eq0(lg, ce), tcb_lno, tcb_lce)
+        ll_at(lg, tcb_lce, "the generated task-completion helper's cancel line")
+        ll_a_sput(lg, lineslot, ll_a_word(lg, ll_imp(lg, ce), 1))
+        ll_br(lg, tcb_lj)
+        ll_at(lg, tcb_lno, "the generated task-completion helper's zero line")
+        ll_a_sput(lg, lineslot, const_i64(lg, 0))
+        ll_br(lg, tcb_lj)
+        ll_at(lg, tcb_lj, "the generated task-completion helper's cancel error join")
+        e1 = ll_call2(lg, lg.f_a_task_cancel_err, t, ll_a_sload(lg, lineslot))
+        ll_a_sput(lg, errslot, ll_ptr_bits(lg, e1))
+        ll_br(lg, tcb_cgroups)
+        ll_at(lg, tcb_cgroups, "the generated task-completion helper's group cancellation")
+        ee = ll_a_sload(lg, errslot)
+        ll_cbr(lg, ll_a_ne0(lg, ee), tcb_cgstart, tcb_ptest)
+        ll_at(lg, tcb_cgstart, "the generated task-completion helper's cascade entry")
+        ll_a_sput(lg, lineslot, ll_a_word(lg, ll_imp(lg, ll_a_sload(lg, errslot)), 1))
+        ll_a_sput(lg, gslot, ll_a_word(lg, t, 4))
+        ll_br(lg, tcb_cgl)
+        ll_at(lg, tcb_cgl, "the generated task-completion helper's cascade loop")
+        g1 = ll_a_sload(lg, gslot)
+        ll_cbr(lg, ll_eq0(lg, g1), tcb_ptest, tcb_cgb)
+        ll_at(lg, tcb_cgb, "the generated task-completion helper's cascade body")
+        gp1 = ll_imp(lg, g1)
+        ll_cbr(lg, ll_a_i32gt0(lg, ll_a_i32(lg, gp1, 16)), tcb_cgdo, tcb_cgnx)
+        ll_at(lg, tcb_cgdo, "the generated task-completion helper's group cancel")
+        ll_call2(lg, lg.f_a_group_cancel, gp1, ll_a_sload(lg, lineslot))
+        ll_br(lg, tcb_cgnx)
+        ll_at(lg, tcb_cgnx, "the generated task-completion helper's cascade next")
+        ll_a_sput(lg, gslot, ll_a_word(lg, gp1, 1))
+        ll_br(lg, tcb_cgl)
+        ll_at(lg, tcb_ptest, "the generated task-completion helper's pending-group loop test")
+        pend = ll_call1(lg, lg.f_a_groups_pending, t)
+        ll_cbr(lg, ll_eq0(lg, pend), tcb_after, tcb_ploop)
+        ll_at(lg, tcb_ploop, "the generated task-completion helper's pending-group loop")
+        hb = ll_a_gload(lg, lg.g_a_job_head)
+        ll_cbr(lg, ll_eq0(lg, hb), tcb_empty, tcb_hasjobs)
+        ll_at(lg, tcb_hasjobs, "the generated task-completion helper's drain block")
+        ll_call0(lg, lg.f_a_drain_one)
+        ll_br(lg, tcb_ptest)
+        ll_at(lg, tcb_empty, "the generated task-completion helper's empty-queue block")
+        e2 = ll_a_sload(lg, errslot)
+        ll_cbr(lg, ll_a_ne0(lg, e2), tcb_ecancel, tcb_emk)
+        ll_at(lg, tcb_emk, "the generated task-completion helper's empty-queue error")
+        mp = ll_const_cstr(lg, "a task's TaskGroup cannot complete: the job queue is empty",
+                           49, "the generated async group empty-queue message")
+        ln = ll_call1(lg, lg.f_strlen, mp)
+        e3 = ll_call4(lg, lg.f_a_err_new, const_i64(lg, 0), const_i64(lg, 0), mp, ln)
+        ll_a_sput(lg, errslot, ll_ptr_bits(lg, e3))
+        ll_br(lg, tcb_ecancel)
+        ll_at(lg, tcb_ecancel, "the generated task-completion helper's empty-queue cancel")
+        l2 = ll_a_word(lg, ll_imp(lg, ll_a_sload(lg, errslot)), 1)
+        ll_a_sput(lg, lineslot, l2)
+        ll_a_sput(lg, gslot, ll_a_word(lg, t, 4))
+        ll_br(lg, tcb_ecl)
+        ll_at(lg, tcb_ecl, "the generated task-completion helper's empty-cascade loop")
+        g2 = ll_a_sload(lg, gslot)
+        ll_cbr(lg, ll_eq0(lg, g2), tcb_after, tcb_ecb)
+        ll_at(lg, tcb_ecb, "the generated task-completion helper's empty-cascade body")
+        gp2 = ll_imp(lg, g2)
+        ll_cbr(lg, ll_a_i32gt0(lg, ll_a_i32(lg, gp2, 16)), tcb_ecdo, tcb_ecnx)
+        ll_at(lg, tcb_ecdo, "the generated task-completion helper's empty-cascade cancel")
+        ll_call2(lg, lg.f_a_group_cancel, gp2, ll_a_sload(lg, lineslot))
+        ll_br(lg, tcb_ecnx)
+        ll_at(lg, tcb_ecnx, "the generated task-completion helper's empty-cascade next")
+        ll_a_sput(lg, gslot, ll_a_word(lg, gp2, 1))
+        ll_br(lg, tcb_ecl)
+        ll_at(lg, tcb_after, "the generated task-completion helper's post-loop block")
+        e4 = ll_a_sload(lg, errslot)
+        ll_cbr(lg, ll_a_ne0(lg, e4), tcb_fcc, tcb_fge)
+        ll_at(lg, tcb_fge, "the generated task-completion helper's group-error propagate")
+        fge = ll_a_word(lg, t, 7)
+        ll_cbr(lg, ll_eq0(lg, fge), tcb_fcc, tcb_setfge)
+        ll_at(lg, tcb_setfge, "the generated task-completion helper's set group error")
+        ll_a_sput(lg, errslot, fge)
+        ll_br(lg, tcb_fcc)
+        ll_at(lg, tcb_fcc, "the generated task-completion helper's final error test")
+        e5 = ll_a_sload(lg, errslot)
+        ll_cbr(lg, ll_a_ne0(lg, e5), tcb_settle, tcb_fcctest)
+        ll_at(lg, tcb_fcctest, "the generated task-completion helper's final cancel check")
+        cr2 = ll_a_i32(lg, t, 44)
+        ll_cbr(lg, ll_a_i32ne0(lg, cr2), tcb_fmk, tcb_settle)
+        ll_at(lg, tcb_fmk, "the generated task-completion helper's final cancel error")
+        ce2 = ll_a_word(lg, t, 6)
+        ll_cbr(lg, ll_eq0(lg, ce2), tcb_flno, tcb_flce)
+        ll_at(lg, tcb_flce, "the generated task-completion helper's final cancel line")
+        ll_a_sput(lg, lineslot, ll_a_word(lg, ll_imp(lg, ce2), 1))
+        ll_br(lg, tcb_flj)
+        ll_at(lg, tcb_flno, "the generated task-completion helper's final zero line")
+        ll_a_sput(lg, lineslot, const_i64(lg, 0))
+        ll_br(lg, tcb_flj)
+        ll_at(lg, tcb_flj, "the generated task-completion helper's final cancel join")
+        e6 = ll_call2(lg, lg.f_a_task_cancel_err, t, ll_a_sload(lg, lineslot))
+        ll_a_sput(lg, errslot, ll_ptr_bits(lg, e6))
+        ll_br(lg, tcb_settle)
+        ll_at(lg, tcb_settle, "the generated task-completion helper's settle block")
+        ll_a_put32(lg, t, 40, const_i32(lg, 2))
+        e7 = ll_a_sload(lg, errslot)
+        ll_cbr(lg, ll_a_ne0(lg, e7), tcb_reject, tcb_fulfill)
+        ll_at(lg, tcb_reject, "the generated task-completion helper's reject block")
+        ll_call2(lg, lg.f_a_reject, p, ll_imp(lg, e7))
+        ll_br(lg, tcb_ret)
+        ll_at(lg, tcb_fulfill, "the generated task-completion helper's fulfill block")
+        ll_call3(lg, lg.f_a_fulfill, p, src, size)
+        ll_br(lg, tcb_ret)
+        ll_at(lg, tcb_ret, "the generated task-completion helper's return")
+        ll_ret_void(lg)
+    }
+}
+
+# va_raise_if_cancelled(t): the check await/group_wait repeat around every drain.
+def ll_a_raise_if_cancelled_body(mut lg: LG) -> None {
+    unsafe {
+        mut eb: int = 0
+        mut chk: int = 0
+        mut raiseb: int = 0
+        mut mk: int = 0
+        mut have: int = 0
+        mut retb: int = 0
+        mut t: int = 0
+        mut ce: int = 0
+        mut e: int = 0
+        ll_obegin(lg, lg.f_a_raise_if_cancelled)
+        eb = ll_new(lg, "a-ric-entry")
+        chk = ll_a_block(lg, "a-ric-cancel-test")
+        raiseb = ll_a_block(lg, "a-ric-raise")
+        mk = ll_a_block(lg, "a-ric-make")
+        have = ll_a_block(lg, "a-ric-have")
+        retb = ll_a_block(lg, "a-ric-ret")
+        ll_at(lg, eb, "the generated cancellation check's entry")
+        t = ll_ok(lg, vshim_fn_param(lg.f_a_raise_if_cancelled, 0))
+        ll_cbr(lg, ll_a_null(lg, t), retb, chk)
+        ll_at(lg, chk, "the generated cancellation check's flag test")
+        ll_cbr(lg, ll_a_i32is(lg, ll_a_i32(lg, t, 44), 0), retb, raiseb)
+        ll_at(lg, raiseb, "the generated cancellation check's error test")
+        ce = ll_a_word(lg, t, 6)
+        ll_cbr(lg, ll_a_ne0(lg, ce), have, mk)
+        ll_at(lg, mk, "the generated cancellation check's make block")
+        e = ll_call2(lg, lg.f_a_task_cancel_err, t, const_i64(lg, 0))
+        ll_call1(lg, lg.f_a_raise, e)
+        ll_br(lg, retb)
+        ll_at(lg, have, "the generated cancellation check's raise block")
+        ll_call1(lg, lg.f_a_raise, ll_imp(lg, ce))
+        ll_br(lg, retb)
+        ll_at(lg, retb, "the generated cancellation check's return")
+        ll_ret_void(lg)
+    }
+}
+
+# va_group_wait_inner(g): drain until the group has no pending children, then
+# raise its first Error, or the current task's cancellation if it was cancelled.
+def ll_a_group_wait_body(mut lg: LG) -> None {
+    unsafe {
+        mut gw_entry: int = 0
+        mut gw_bad: int = 0
+        mut gw_test: int = 0
+        mut gw_pend: int = 0
+        mut gw_empty: int = 0
+        mut gw_drain: int = 0
+        mut gw_after: int = 0
+        mut gw_fe: int = 0
+        mut gw_task: int = 0
+        mut gw_callc: int = 0
+        mut gw_ret: int = 0
+        mut g: int = 0
+        mut pend: int = 0
+        mut hb: int = 0
+        mut e: int = 0
+        mut fe: int = 0
+        mut tb: int = 0
+        mut ct: int = 0
+        ll_obegin(lg, lg.f_a_group_wait)
+        gw_entry = ll_new(lg, "a-gwait-entry")
+        gw_bad = ll_a_block(lg, "a-gwait-bad-handle")
+        gw_test = ll_a_block(lg, "a-gwait-loop-test")
+        gw_pend = ll_a_block(lg, "a-gwait-pending")
+        gw_empty = ll_a_block(lg, "a-gwait-empty-queue")
+        gw_drain = ll_a_block(lg, "a-gwait-drain")
+        gw_after = ll_a_block(lg, "a-gwait-after-loop")
+        gw_fe = ll_a_block(lg, "a-gwait-first-error")
+        gw_task = ll_a_block(lg, "a-gwait-task-test")
+        gw_callc = ll_a_block(lg, "a-gwait-cancel-check")
+        gw_ret = ll_a_block(lg, "a-gwait-ret")
+        ll_at(lg, gw_entry, "the generated group-wait helper's entry")
+        g = ll_ok(lg, vshim_fn_param(lg.f_a_group_wait, 0))
+        ll_cbr(lg, ll_a_null(lg, g), gw_bad, gw_test)
+        ll_at(lg, gw_bad, "the generated group-wait helper's bad-handle block")
+        e = ll_a_err_const(lg, "`group_wait` needs a TaskGroup", 51, 30)
+        ll_call1(lg, lg.f_a_raise, e)
+        ll_br(lg, gw_ret)
+        ll_at(lg, gw_test, "the generated group-wait helper's loop test")
+        pend = ll_a_i32(lg, g, 16)
+        ll_cbr(lg, ll_a_i32gt0(lg, pend), gw_pend, gw_after)
+        ll_at(lg, gw_pend, "the generated group-wait helper's pending block")
+        hb = ll_a_gload(lg, lg.g_a_job_head)
+        ll_cbr(lg, ll_eq0(lg, hb), gw_empty, gw_drain)
+        ll_at(lg, gw_drain, "the generated group-wait helper's drain block")
+        ll_call0(lg, lg.f_a_drain_one)
+        ll_br(lg, gw_test)
+        ll_at(lg, gw_empty, "the generated group-wait helper's empty-queue block")
+        e = ll_a_err_strlen(lg,
+                            "`group_wait` cannot return: the group is pending and the job queue is empty",
+                            50)
+        ll_call1(lg, lg.f_a_raise, e)
+        ll_br(lg, gw_ret)
+        ll_at(lg, gw_after, "the generated group-wait helper's post-loop block")
+        fe = ll_a_word(lg, g, 4)
+        ll_cbr(lg, ll_a_ne0(lg, fe), gw_fe, gw_task)
+        ll_at(lg, gw_fe, "the generated group-wait helper's raise-first-error block")
+        ll_call1(lg, lg.f_a_raise, ll_imp(lg, fe))
+        ll_br(lg, gw_ret)
+        ll_at(lg, gw_task, "the generated group-wait helper's task-cancel test")
+        tb = ll_a_gload(lg, lg.g_a_task)
+        ll_cbr(lg, ll_eq0(lg, tb), gw_ret, gw_callc)
+        ll_at(lg, gw_callc, "the generated group-wait helper's task-cancel block")
+        ct = ll_imp(lg, tb)
+        ll_call1(lg, lg.f_a_raise_if_cancelled, ct)
+        ll_br(lg, gw_ret)
+        ll_at(lg, gw_ret, "the generated group-wait helper's return")
+        ll_ret_void(lg)
+    }
+}
+
+# vela_future_await (generated `vl$future_await`): drive the FIFO until the
+# promise settles, observing a running task's cancellation before and after
+# every job, then copy the payload or raise the rejection.
+def ll_a_future_await_body(mut lg: LG) -> None {
+    unsafe {
+        mut fa_entry: int = 0
+        mut fa_test: int = 0
+        mut fa_loop: int = 0
+        mut fa_empty: int = 0
+        mut fa_drain: int = 0
+        mut fa_after: int = 0
+        mut fa_ok: int = 0
+        mut fa_sz: int = 0
+        mut fa_copy: int = 0
+        mut fa_err: int = 0
+        mut fa_ret: int = 0
+        mut ph: int = 0
+        mut out: int = 0
+        mut p: int = 0
+        mut selfb: int = 0
+        mut st: int = 0
+        mut st2: int = 0
+        mut hb: int = 0
+        mut e: int = 0
+        mut sz: int = 0
+        ll_obegin(lg, lg.f_future_await)
+        fa_entry = ll_new(lg, "a-await-entry")
+        fa_test = ll_a_block(lg, "a-await-loop-test")
+        fa_loop = ll_a_block(lg, "a-await-pending")
+        fa_empty = ll_a_block(lg, "a-await-empty-queue")
+        fa_drain = ll_a_block(lg, "a-await-drain")
+        fa_after = ll_a_block(lg, "a-await-after-loop")
+        fa_ok = ll_a_block(lg, "a-await-success")
+        fa_sz = ll_a_block(lg, "a-await-size-test")
+        fa_copy = ll_a_block(lg, "a-await-copy")
+        fa_err = ll_a_block(lg, "a-await-raise")
+        fa_ret = ll_a_block(lg, "a-await-ret")
+        ll_at(lg, fa_entry, "the generated await helper's entry")
+        ph = ll_ok(lg, vshim_fn_param(lg.f_future_await, 0))
+        out = ll_ok(lg, vshim_fn_param(lg.f_future_await, 1))
+        p = ll_call1(lg, lg.f_a_expect, ph)
+        selfb = ll_a_gload(lg, lg.g_a_task)
+        ll_call1(lg, lg.f_a_raise_if_cancelled, ll_imp(lg, selfb))
+        ll_br(lg, fa_test)
+        ll_at(lg, fa_test, "the generated await helper's loop test")
+        st = ll_a_i32(lg, p, 0)
+        ll_cbr(lg, ll_a_i32is(lg, st, 0), fa_loop, fa_after)
+        ll_at(lg, fa_loop, "the generated await helper's pending block")
+        hb = ll_a_gload(lg, lg.g_a_job_head)
+        ll_cbr(lg, ll_eq0(lg, hb), fa_empty, fa_drain)
+        ll_at(lg, fa_empty, "the generated await helper's empty-queue block")
+        e = ll_a_err_const(lg,
+                           "`await` cannot return: the future is pending and the job queue is empty",
+                           52, 71)
+        ll_call1(lg, lg.f_a_raise, e)
+        ll_br(lg, fa_ret)
+        ll_at(lg, fa_drain, "the generated await helper's drain block")
+        ll_call0(lg, lg.f_a_drain_one)
+        ll_call1(lg, lg.f_a_raise_if_cancelled, ll_imp(lg, selfb))
+        ll_br(lg, fa_test)
+        ll_at(lg, fa_after, "the generated await helper's post-loop block")
+        ll_call1(lg, lg.f_a_raise_if_cancelled, ll_imp(lg, selfb))
+        st2 = ll_a_i32(lg, p, 0)
+        ll_cbr(lg, ll_a_i32is(lg, st2, 1), fa_ok, fa_err)
+        ll_at(lg, fa_ok, "the generated await helper's success block")
+        ll_cbr(lg, ll_a_null(lg, out), fa_ret, fa_sz)
+        ll_at(lg, fa_sz, "the generated await helper's size test")
+        sz = ll_a_word(lg, p, 2)
+        ll_cbr(lg, ll_a_gt0(lg, sz), fa_copy, fa_ret)
+        ll_at(lg, fa_copy, "the generated await helper's copy block")
+        ll_call3(lg, lg.f_memcpy, out, ll_imp(lg, ll_a_word(lg, p, 1)), sz)
+        ll_br(lg, fa_ret)
+        ll_at(lg, fa_err, "the generated await helper's error block")
+        ll_call1(lg, lg.f_a_raise, ll_imp(lg, ll_a_word(lg, p, 4)))
+        ll_br(lg, fa_ret)
+        ll_at(lg, fa_ret, "the generated await helper's return")
+        ll_ret_void(lg)
+    }
+}
+
+# vela_block_on (generated `vl$block_on`): the explicit synchronous boundary.
+# It rejects re-entry from a task/callback, drains the whole queue to quiescence,
+# reports an unsettled future or root rejection as a fatal panic, else copies.
+def ll_a_block_on_body(mut lg: LG) -> None {
+    unsafe {
+        mut bo_entry: int = 0
+        mut bo_injob: int = 0
+        mut bo_future: int = 0
+        mut bo_loop: int = 0
+        mut bo_drain: int = 0
+        mut bo_after: int = 0
+        mut bo_pending: int = 0
+        mut bo_chk2: int = 0
+        mut bo_reject: int = 0
+        mut bo_ok: int = 0
+        mut bo_sz: int = 0
+        mut bo_copy: int = 0
+        mut bo_ret: int = 0
+        mut sph: int = 0
+        mut out: int = 0
+        mut dept: int = 0
+        mut e: int = 0
+        mut p: int = 0
+        mut hb: int = 0
+        mut st: int = 0
+        mut sz: int = 0
+        ll_obegin(lg, lg.f_block_on)
+        bo_entry = ll_new(lg, "a-blockon-entry")
+        bo_injob = ll_a_block(lg, "a-blockon-in-job")
+        bo_future = ll_a_block(lg, "a-blockon-future")
+        bo_loop = ll_a_block(lg, "a-blockon-loop")
+        bo_drain = ll_a_block(lg, "a-blockon-drain")
+        bo_after = ll_a_block(lg, "a-blockon-after-loop")
+        bo_pending = ll_a_block(lg, "a-blockon-pending")
+        bo_chk2 = ll_a_block(lg, "a-blockon-state-test")
+        bo_reject = ll_a_block(lg, "a-blockon-reject")
+        bo_ok = ll_a_block(lg, "a-blockon-ok")
+        bo_sz = ll_a_block(lg, "a-blockon-size-test")
+        bo_copy = ll_a_block(lg, "a-blockon-copy")
+        bo_ret = ll_a_block(lg, "a-blockon-ret")
+        ll_at(lg, bo_entry, "the generated block_on helper's entry")
+        sph = ll_ok(lg, vshim_fn_param(lg.f_block_on, 0))
+        out = ll_ok(lg, vshim_fn_param(lg.f_block_on, 1))
+        dept = ll_a_gload(lg, lg.g_a_dept)
+        ll_cbr(lg, ll_a_gt0(lg, dept), bo_injob, bo_future)
+        ll_at(lg, bo_injob, "the generated block_on helper's re-entry block")
+        e = ll_a_err_const(lg,
+                           "`block_on` cannot be used inside an async task or callback",
+                           53, 58)
+        ll_call1(lg, lg.f_a_fatal_bare, e)
+        ll_br(lg, bo_ret)
+        ll_at(lg, bo_future, "the generated block_on helper's future check")
+        p = ll_call1(lg, lg.f_a_expect, sph)
+        ll_br(lg, bo_loop)
+        ll_at(lg, bo_loop, "the generated block_on helper's drain loop")
+        hb = ll_a_gload(lg, lg.g_a_job_head)
+        ll_cbr(lg, ll_eq0(lg, hb), bo_after, bo_drain)
+        ll_at(lg, bo_drain, "the generated block_on helper's drain block")
+        ll_call0(lg, lg.f_a_drain_one)
+        ll_br(lg, bo_loop)
+        ll_at(lg, bo_after, "the generated block_on helper's post-drain block")
+        st = ll_a_i32(lg, p, 0)
+        ll_cbr(lg, ll_a_i32is(lg, st, 0), bo_pending, bo_chk2)
+        ll_at(lg, bo_pending, "the generated block_on helper's pending block")
+        e = ll_a_err_const(lg,
+                           "`block_on` cannot return: the future is pending and the job queue is empty",
+                           54, 74)
+        ll_call1(lg, lg.f_a_fatal_bare, e)
+        ll_br(lg, bo_ret)
+        ll_at(lg, bo_chk2, "the generated block_on helper's rejection test")
+        ll_cbr(lg, ll_a_i32is(lg, st, 2), bo_reject, bo_ok)
+        ll_at(lg, bo_reject, "the generated block_on helper's rejection block")
+        ll_call1(lg, lg.f_a_fatal, ll_imp(lg, ll_a_word(lg, p, 4)))
+        ll_br(lg, bo_ret)
+        ll_at(lg, bo_ok, "the generated block_on helper's success block")
+        ll_cbr(lg, ll_a_null(lg, out), bo_ret, bo_sz)
+        ll_at(lg, bo_sz, "the generated block_on helper's size test")
+        sz = ll_a_word(lg, p, 2)
+        ll_cbr(lg, ll_a_gt0(lg, sz), bo_copy, bo_ret)
+        ll_at(lg, bo_copy, "the generated block_on helper's copy block")
+        ll_call3(lg, lg.f_memcpy, out, ll_imp(lg, ll_a_word(lg, p, 1)), sz)
+        ll_br(lg, bo_ret)
+        ll_at(lg, bo_ret, "the generated block_on helper's return")
+        ll_ret_void(lg)
+    }
+}
+
+# vela_task_ctl (generated `vl$task_ctl`): one control entry for the task-18
+# builtins.  0 cancel(p,line)->0/1, 1 group_new()->handle, 2 group_adopt(g,p)->0,
+# 3 group_cancel(g,line)->0/1, 4 group_wait(g)->0.
+def ll_a_task_ctl_body(mut lg: LG) -> None {
+    unsafe {
+        mut ts_entry: int = 0
+        mut ts_op0: int = 0
+        mut ts_c1: int = 0
+        mut ts_op1: int = 0
+        mut ts_c2: int = 0
+        mut ts_op2: int = 0
+        mut ts_bad: int = 0
+        mut ts_ok: int = 0
+        mut ts_c3: int = 0
+        mut ts_op3: int = 0
+        mut ts_c4: int = 0
+        mut ts_op4: int = 0
+        mut ts_other: int = 0
+        mut op: int = 0
+        mut a: int = 0
+        mut b: int = 0
+        mut r: int = 0
+        mut g: int = 0
+        mut za: int = 0
+        mut zb: int = 0
+        mut orz: int = 0
+        mut e: int = 0
+        ll_obegin(lg, lg.f_cancel)
+        ts_entry = ll_new(lg, "a-taskctl-entry")
+        ts_op0 = ll_a_block(lg, "a-taskctl-op0")
+        ts_c1 = ll_a_block(lg, "a-taskctl-c1")
+        ts_op1 = ll_a_block(lg, "a-taskctl-op1")
+        ts_c2 = ll_a_block(lg, "a-taskctl-c2")
+        ts_op2 = ll_a_block(lg, "a-taskctl-op2")
+        ts_bad = ll_a_block(lg, "a-taskctl-bad")
+        ts_ok = ll_a_block(lg, "a-taskctl-ok")
+        ts_c3 = ll_a_block(lg, "a-taskctl-c3")
+        ts_op3 = ll_a_block(lg, "a-taskctl-op3")
+        ts_c4 = ll_a_block(lg, "a-taskctl-c4")
+        ts_op4 = ll_a_block(lg, "a-taskctl-op4")
+        ts_other = ll_a_block(lg, "a-taskctl-other")
+        ll_at(lg, ts_entry, "the generated task-control helper's entry")
+        op = ll_ok(lg, vshim_fn_param(lg.f_cancel, 0))
+        a = ll_ok(lg, vshim_fn_param(lg.f_cancel, 1))
+        b = ll_ok(lg, vshim_fn_param(lg.f_cancel, 2))
+        ll_cbr(lg, ll_a_eq64(lg, op, const_i64(lg, 0)), ts_op0, ts_c1)
+        ll_at(lg, ts_op0, "the generated task-control helper's cancel op")
+        r = ll_call2(lg, lg.f_a_cancel_promise, ll_imp(lg, a), b)
+        ll_ret(lg, r)
+        ll_at(lg, ts_c1, "the generated task-control helper's group_new test")
+        ll_cbr(lg, ll_a_eq64(lg, op, const_i64(lg, 1)), ts_op1, ts_c2)
+        ll_at(lg, ts_op1, "the generated task-control helper's group_new op")
+        g = ll_call0(lg, lg.f_a_group_new)
+        ll_ret(lg, ll_ptr_bits(lg, g))
+        ll_at(lg, ts_c2, "the generated task-control helper's group_adopt test")
+        ll_cbr(lg, ll_a_eq64(lg, op, const_i64(lg, 2)), ts_op2, ts_c3)
+        ll_at(lg, ts_op2, "the generated task-control helper's group_adopt op")
+        za = ll_eq0(lg, a)
+        zb = ll_eq0(lg, b)
+        orz = ll_ok(lg, vshim_build_or(lg.m, za, zb))
+        ll_cbr(lg, orz, ts_bad, ts_ok)
+        ll_at(lg, ts_bad, "the generated task-control helper's adopt refusal")
+        e = ll_a_err_const(lg, "group_adopt needs a TaskGroup and a Future", 56, 42)
+        ll_call1(lg, lg.f_a_raise, e)
+        ll_ret(lg, const_i64(lg, 0))
+        ll_at(lg, ts_ok, "the generated task-control helper's adopt block")
+        ll_call2(lg, lg.f_a_group_adopt, ll_imp(lg, a), ll_imp(lg, b))
+        ll_ret(lg, const_i64(lg, 0))
+        ll_at(lg, ts_c3, "the generated task-control helper's group_cancel test")
+        ll_cbr(lg, ll_a_eq64(lg, op, const_i64(lg, 3)), ts_op3, ts_c4)
+        ll_at(lg, ts_op3, "the generated task-control helper's group_cancel op")
+        r = ll_call2(lg, lg.f_a_group_cancel, ll_imp(lg, a), b)
+        ll_ret(lg, r)
+        ll_at(lg, ts_c4, "the generated task-control helper's group_wait test")
+        ll_cbr(lg, ll_a_eq64(lg, op, const_i64(lg, 4)), ts_op4, ts_other)
+        ll_at(lg, ts_op4, "the generated task-control helper's group_wait op")
+        ll_call1(lg, lg.f_a_group_wait, ll_imp(lg, a))
+        ll_ret(lg, const_i64(lg, 0))
+        ll_at(lg, ts_other, "the generated task-control helper's unknown op")
+        ll_ret(lg, const_i64(lg, 0))
+    }
+}
+
 def ll_emit_async_helpers(mut lg: LG) -> None {
     ll_a_oom_body(lg)
     ll_a_enq_body(lg)
     ll_a_enq_handler_body(lg)
     ll_a_err_new_body(lg)
-    ll_a_fatal_body(lg)
+    ll_a_fatal_emit(lg, lg.f_a_fatal, "\nvela: panic: unhandled async rejection: ", 40)
+    ll_a_fatal_emit(lg, lg.f_a_fatal_bare, "\nvela: panic: ", 20)
     ll_a_raise_body(lg)
     ll_a_expect_body(lg)
     ll_a_observe_body(lg)
@@ -12972,17 +15062,40 @@ def ll_emit_async_helpers(mut lg: LG) -> None {
     ll_a_comb_body(lg, 1)
     ll_a_comb_body(lg, 2)
     ll_a_comb_body(lg, 3)
+    ll_a_notify_body(lg)
+    ll_a_fulfill_body(lg)
+    ll_a_promise_fulfill_body(lg)
+    ll_a_reject_body(lg)
+    ll_a_cancel_err_body(lg)
+    ll_a_task_cancel_err_body(lg)
+    ll_a_groups_pending_body(lg)
+    ll_a_group_cancel_body(lg)
+    ll_a_cancel_promise_body(lg)
+    ll_a_group_child_done_body(lg)
+    ll_a_group_new_body(lg)
+    ll_a_group_adopt_body(lg)
+    ll_a_adopt_body(lg)
+    ll_a_run_observer_body(lg)
+    ll_a_run_job_body(lg)
+    ll_a_drain_one_body(lg)
+    ll_a_task_complete_body(lg)
+    ll_a_group_wait_body(lg)
+    ll_a_raise_if_cancelled_body(lg)
+    ll_a_future_await_body(lg)
+    ll_a_block_on_body(lg)
+    ll_a_task_ctl_body(lg)
 }
 
 # ------------------------------------------------------ shared async lowering
 #
-# The single-thread FIFO executor lives in runtime/vela_llvm_runtime.c.  At the
-# IR boundary every payload is type-erased: the generated code knows T's LLVM
-# type and byte size and copies its bytes; runtime functions move opaque buffers
-# and invoke generated callback trampolines.  An `async def` call allocates a
-# Promise, boxes its arguments into an i64 env array by value, and enqueues the
-# per-function runner; the runner restores the parameters, calls the ordinary
-# direct function body, and fulfills the Promise with the result bytes.
+# The single-thread FIFO executor is generated IR, emitted by
+# `ll_emit_async_helpers`.  At the IR boundary every payload is type-erased: the
+# generated code knows T's LLVM type and byte size and copies its bytes; the
+# generated helpers move opaque buffers and invoke generated callback
+# trampolines.  An `async def` call allocates a Promise, boxes its arguments into
+# an i64 env array by value, and enqueues the per-function runner; the runner
+# restores the parameters, calls the ordinary direct function body, and fulfills
+# the Promise with the result bytes.
 
 def ll_fn_as_ptr(mut lg: LG, h: int) -> int {
     unsafe {
