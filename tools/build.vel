@@ -3,9 +3,11 @@
 # This file owns the toolchain build.  tools/build.ps1 is only the stage0
 # launcher: it restores build/vela.exe from the one checked-in bootstrap seed
 # and compiles this file with it.  Everything that used to be PowerShell logic
-# lives here: the source linker, linking and checking the compiler source,
-# self-compilation, the LLVM IR fixpoint, re-packing the seed, the package
-# tool, the standalone lexer and the test-suite driver.
+# lives here: checking the compiler module tree, self-compilation, the LLVM IR
+# fixpoint, re-packing the seed, the package tool, the standalone lexer and the
+# test-suite driver.  The compiler is the `compiler/` package workspace
+# (`compiler/vela.pkg`, 8 packages under `compiler/pkgs/`); there is no
+# source-concatenation step.
 #
 #     build\build.exe                    full build (seed .. lexer, fixpoint)
 #     build\build.exe -RegenerateSeed    ... and re-pack the verified stage2
@@ -197,7 +199,7 @@ def bad_usage(msg: str) -> None {
     exit_code(2)
 }
 
-# A file name from a display name: `build source linker` -> `build-source-linker`.
+# A file name from a display name: `check compiler modules` -> `check-compiler-modules`.
 def slug(name: str) -> str {
     mut out: str = ""
     mut i: int = 0
@@ -473,7 +475,7 @@ def main() -> None {
 
     # The driver works from the repository root: every path below is relative
     # to it, exactly as the old script's Set-Location made it.
-    if not exists("compiler\\src\\lexer.vel") or not exists("tests\\manifest.txt") {
+    if not exists("compiler\\vela.pkg") or not exists("tests\\manifest.txt") {
         warn_str("build: run this from the repository root (or use tools\\build.ps1, which sets it)\n")
         exit_code(2)
     }
@@ -536,52 +538,72 @@ def main() -> None {
         fail(j, "the native bootstrap seed could not be restored.")
     }
 
-    # Build the Vela-written linker; the generated executable lands beside its
-    # source first and is then moved out of the source tree.
-    run_command(f"{"if exist "}{quoted("tools\\link-compiler.exe")}{" del /q "}{quoted("tools\\link-compiler.exe")}{" >nul 2>&1"}")
+    # The package tool is the compiler's own front end for package commands;
+    # build it first so the workspace check/build below can go through it.
+    run_command(f"{"if exist "}{quoted("tools\\vela-pkg.exe")}{" del /q "}{quoted("tools\\vela-pkg.exe")}{" >nul 2>&1"}")
     mut c: str = qarg(quoted(j.seed_exe), "build")
-    c = qarg(c, "tools\\link-compiler.vel")
-    mut rc: int = run_step(j, "build source linker", c, "", True)
-    if rc != 0 or not exists("tools\\link-compiler.exe") {
-        fail(j, "could not build tools/link-compiler.vel.")
+    c = qarg(c, "tools\\vela-pkg.vel")
+    mut rc: int = run_step(j, "build package tool", c, "", True)
+    if rc != 0 or not exists("tools\\vela-pkg.exe") {
+        fail(j, "could not build tools/vela-pkg.vel.")
     }
-    run_command(f"{"move /y "}{quoted("tools\\link-compiler.exe")}{" "}{quoted("build\\link-compiler.exe")}{" >nul"}")
-    if not exists("build\\link-compiler.exe") {
-        fail(j, "could not move link-compiler.exe into build/.")
-    }
-
-    c = quoted("build\\link-compiler.exe")
-    rc = run_step(j, "link compiler sources", c, "", True)
-    if rc != 0 or not exists("build\\compiler.vel") {
-        fail(j, "could not link the compiler source.")
+    run_command(f"{"if exist "}{quoted("build\\vela-pkg.exe")}{" del /q "}{quoted("build\\vela-pkg.exe")}{" >nul 2>&1"}")
+    run_command(f"{"move /y "}{quoted("tools\\vela-pkg.exe")}{" "}{quoted("build\\vela-pkg.exe")}{" >nul"}")
+    if not exists("build\\vela-pkg.exe") {
+        fail(j, "could not move vela-pkg.exe into build/.")
     }
 
+    # The compiler is the workspace `compiler/` (8 packages under
+    # `compiler/pkgs/<package>/src`, see compiler/vela.pkg).  `vela check
+    # compiler` goes through `vela-pkg`: it resolves the workspace/material,
+    # checks every lib/bin target with `--pkg-context`, and writes the context
+    # `build/cpkg/.vela-pkg-context.txt` used below.  The lock is verified.
+    run_command(f"{"if exist "}{quoted("build\\cpkg")}{" rmdir /s /q "}{quoted("build\\cpkg")}{" >nul 2>&1"}")
     c = qarg(quoted(j.seed_exe), "check")
-    c = qarg(c, "build\\compiler.vel")
-    rc = run_step(j, "check linked compiler", c, "", True)
-    if rc != 0 {
-        fail(j, "the bootstrap compiler rejected the linked compiler source.")
+    c = qarg(c, "compiler")
+    c = qarg(c, "--target-dir")
+    c = qarg(c, "build\\cpkg")
+    c = qarg(c, "--locked")
+    rc = run_step(j, "check compiler workspace", c, "", True)
+    if rc != 0 or not exists("build\\cpkg\\.vela-pkg-context.txt") {
+        fail(j, "the bootstrap compiler rejected the compiler package workspace.")
+    }
+    run_command(f"{"copy /y "}{quoted("build\\cpkg\\.vela-pkg-context.txt")}{" "}{quoted("build\\compiler-pkg-context.txt")}{" >nul"}")
+    if not exists("build\\compiler-pkg-context.txt") {
+        fail(j, "could not copy the compiler package context for the tests.")
     }
 
-    run_command(f"{"if exist "}{quoted("build\\compiler.exe")}{" del /q "}{quoted("build\\compiler.exe")}{" >nul 2>&1"}")
+    # A build of a package entry writes the executable beside its source; move
+    # it out of the source tree into build/.
+    run_command(f"{"if exist "}{quoted("compiler\\pkgs\\driver\\src\\main.exe")}{" del /q "}{quoted("compiler\\pkgs\\driver\\src\\main.exe")}{" >nul 2>&1"}")
     c = qarg(quoted(j.seed_exe), "build")
-    c = qarg(c, "build\\compiler.vel")
+    c = qarg(c, "compiler\\pkgs\\driver\\src\\main.vel")
+    c = qarg(c, "--pkg-context")
+    c = qarg(c, "build\\cpkg\\.vela-pkg-context.txt")
     rc = run_step(j, "self-compile", c, "", True)
-    if rc != 0 or not exists("build\\compiler.exe") {
+    if rc != 0 or not exists("compiler\\pkgs\\driver\\src\\main.exe") {
         fail(j, "the compiler could not rebuild itself.")
+    }
+    run_command(f"{"move /y "}{quoted("compiler\\pkgs\\driver\\src\\main.exe")}{" "}{quoted("build\\compiler.exe")}{" >nul"}")
+    if not exists("build\\compiler.exe") {
+        fail(j, "could not move the built compiler entry into build/compiler.exe.")
     }
 
     # Fixpoint: both generations must emit byte-identical LLVM IR for the same
     # source.  The seed emits first; the freshly built compiler must reproduce
     # that text exactly.
     c = qarg(quoted(j.seed_exe), "emit-llvm")
-    c = qarg(c, "build\\compiler.vel")
+    c = qarg(c, "compiler\\pkgs\\driver\\src\\main.vel")
+    c = qarg(c, "--pkg-context")
+    c = qarg(c, "build\\cpkg\\.vela-pkg-context.txt")
     rc = run_step(j, "emit bootstrap IR", c, "build\\fixpoint-bootstrap.ll", True)
     if rc != 0 {
         fail(j, "the bootstrap compiler could not emit LLVM IR.")
     }
     c = qarg(quoted("build\\compiler.exe"), "emit-llvm")
-    c = qarg(c, "build\\compiler.vel")
+    c = qarg(c, "compiler\\pkgs\\driver\\src\\main.vel")
+    c = qarg(c, "--pkg-context")
+    c = qarg(c, "build\\cpkg\\.vela-pkg-context.txt")
     rc = run_step(j, "emit stage2 IR", c, "build\\fixpoint-stage2.ll", True)
     if rc != 0 {
         fail(j, "the second-generation compiler could not emit LLVM IR.")
@@ -610,29 +632,25 @@ def main() -> None {
         }
     }
 
-    # Package manager / CLI front end: a separate Vela program built with the
-    # promoted compiler.
-    run_command(f"{"if exist "}{quoted("tools\\vela-pkg.exe")}{" del /q "}{quoted("tools\\vela-pkg.exe")}{" >nul 2>&1"}")
+    # Package-build path: the promoted compiler builds the whole workspace
+    # through `vela-pkg` (`--out`, no `.ll` text) into build/pkgbuild.  This
+    # exercises the package `--out` link path end to end (LLVM-C.lib detection
+    # from the loaded source) and produces the compiler and lexer bins.
+    run_command(f"{"if exist "}{quoted("build\\pkgbuild")}{" rmdir /s /q "}{quoted("build\\pkgbuild")}{" >nul 2>&1"}")
     c = qarg(quoted(j.seed_exe), "build")
-    c = qarg(c, "tools\\vela-pkg.vel")
-    rc = run_step(j, "build package tool", c, "", True)
-    if rc != 0 or not exists("tools\\vela-pkg.exe") {
-        fail(j, "could not build tools/vela-pkg.vel.")
+    c = qarg(c, "compiler")
+    c = qarg(c, "--target-dir")
+    c = qarg(c, "build\\pkgbuild")
+    c = qarg(c, "--locked")
+    rc = run_step(j, "package build compiler", c, "", True)
+    if rc != 0 or not exists("build\\pkgbuild\\driver\\vela.exe") {
+        fail(j, "the package build of the compiler workspace failed.")
     }
-    run_command(f"{"if exist "}{quoted("build\\vela-pkg.exe")}{" del /q "}{quoted("build\\vela-pkg.exe")}{" >nul 2>&1"}")
-    run_command(f"{"move /y "}{quoted("tools\\vela-pkg.exe")}{" "}{quoted("build\\vela-pkg.exe")}{" >nul"}")
-    if not exists("build\\vela-pkg.exe") {
-        fail(j, "could not move vela-pkg.exe into build/.")
-    }
-
-    # Standalone lexer: a useful small front-end binary.  A failure here is
-    # reported but does not fail the build (same as the old script).
-    run_command(f"{"if exist "}{quoted("compiler\\src\\lexer.exe")}{" del /q "}{quoted("compiler\\src\\lexer.exe")}{" >nul 2>&1"}")
-    c = qarg(quoted(j.seed_exe), "build")
-    c = qarg(c, "compiler\\src\\lexer.vel")
-    rc = run_step(j, "build standalone lexer", c, "", True)
-    if rc == 0 and exists("compiler\\src\\lexer.exe") {
-        run_command(f"{"move /y "}{quoted("compiler\\src\\lexer.exe")}{" "}{quoted("build\\vela-lexer.exe")}{" >nul"}")
+    if exists("build\\pkgbuild\\lexer\\vela-lexer.exe") {
+        run_command(f"{"copy /y "}{quoted("build\\pkgbuild\\lexer\\vela-lexer.exe")}{" "}{quoted("build\\vela-lexer.exe")}{" >nul"}")
+        if not exists("build\\vela-lexer.exe") {
+            say(j, "[warn] standalone lexer was not copied (not fatal)")
+        }
     } else {
         say(j, "[warn] standalone lexer was not built (not fatal)")
     }

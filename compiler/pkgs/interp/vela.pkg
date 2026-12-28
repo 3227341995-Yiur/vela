@@ -1,0 +1,15 @@
+format = 1
+
+[package]
+name = "interp"
+version = "0.1.0"
+edition = "2026"
+
+[lib]
+path = "src/interpreter.vel"
+
+[dependency.core]
+path = "../core"
+
+[dependency.sema]
+path = "../sema"

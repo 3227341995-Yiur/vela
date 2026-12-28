@@ -16,13 +16,15 @@
   也被拒绝。边界唯一的入口是写在 unsafe 上下文里的一次直接调用。否则
   `f: (i32) -> i32 = abs` 会把能力洗成普通函数值，调用点就再也看不见它。
 - 普通代码（safe 函数、普通语句）只能调用 safe 函数；标准库和编译器**自己**已经迁移：
-  `library/std/src/{mem,thread,sync,net,fs}` 的 39 个 extern 声明是
-  `unsafe extern c def`，它们的公开包装函数是 safe 的（`unsafe { ... }` 留在内部）。
-  编译器自己的 `compiler/src/llvm_shim.vel` 现在是一份 Vela 实现：它仅用一块
+  `library/std/src/{mem,thread,sync,net,fs}` 共 47 个 extern 声明是
+  `unsafe extern c def`（mem 15、net 18、sync 9、thread 3、fs 2），它们的公开包装函数是 safe 的（`unsafe { ... }` 留在内部）。
+  编译器自己的 LLVM-C 桥已独立为 `compiler/pkgs/llvm_shim` 包（`compiler/pkgs/llvm_shim/src/llvm_shim.vel`）：它仅用一块
   `unsafe extern c def` 声明 LLVM-C 入口（不透明 handle / C 指针以 `int` 过
   x86-64 ABI，C 字符串以地址 `int` 传递），导出的 `vshim_*` 函数、句柄表、
-  校验和错误消息都是 Vela；`llvm_backend.vel` 的 130 个调用函数仍在 unsafe
-  块里调用这些 `unsafe def` shim 函数，所以边界规则没有放宽。
+  校验和错误消息都是 Vela（130 个 LLVM-C 声明 + 142 个 `unsafe def vshim_*`，87 个导出）；
+  `llvm_backend` 包各模块对 87 个 `vshim_*` 的调用（1,433 次引用）仍在 unsafe
+  块里，所以边界规则没有放宽。`llvm_shim` 是编译器侧唯一的 FFI 包（llvm-sys 层）；
+  std 的 47 个 OS/C extern 尚未收口到计划中的 `sys` 包。
 - 规则是**静态**的、只有语法上的上下文：写不出 unsafe 上下文，就调用不到外部函数。
 
 ## 1. 表面语法
@@ -103,12 +105,10 @@ golden 不变）。
 
 ## 3. 编译器与标准库的迁移
 
-- `compiler/src/llvm_shim.vel`：88 个 `extern c def` → `unsafe extern c def`。
-- `compiler/src/llvm_backend.vel`：130 个调用 `vshim_*` 的顶层函数（合并 main 的
-  async、字符串等之后），整个函数体包进 `unsafe { ... }`（每行缩进 +4；`unsafe` 在
-  函数体的第一层）。其余 71 个不调用 shim 的函数不动。
-- `library/std/src/mem/mod.vel`（7 个声明 + 7 个包装函数）、`thread`（3+3）、
-  `sync`（9+9）、`net`（18 个声明、18 个包装函数）、`fs`（2+2）：声明改成
+- `compiler/pkgs/llvm_shim/src/llvm_shim.vel`：LLVM-C 声明都是 `unsafe extern c def`（130 个）；Vela 包装是 142 个 `unsafe def vshim_*`（87 个导出）。
+- `llvm_backend` 包（拆分后 10 个模块）：调用 `vshim_*` 的函数都在 `unsafe { ... }` 块里（原先是 130 个顶层函数整体包进 `unsafe`；合并 main 的 async、字符串等之后）。
+- `library/std/src/mem/mod.vel`（15 个声明）、`thread`（3）、
+  `sync`（9）、`net`（18）、`fs`（2），共 47 个：声明改成
   `unsafe extern c def`，公开包装函数内部把 extern 调用放进 `unsafe { ... }`。
   公开 API 签名和语义不变；safe 调用者（`std.bytes`、测试、示例）不需要改。
 - `run_command` 等 runtime **builtin 不在边界内**：它们是语言自己的操作（`read_text`、
@@ -142,9 +142,10 @@ golden 不变）。
 main `81ef816` 已经把引导从“生成的 C 编译器种子”换成**原生二进制种子**
 `compiler/bootstrap/vela-seed.exe.gz`（本仓库 LLVM 后端口从 Vela 编译器源码编出的
 可执行文件）。`tools/build.ps1` 的流程是：inflate 种子到 `build/vela.exe` →
-用 seed 编 `tools/link-compiler.vel` → 链接 `compiler/src` 成 `build/compiler.vel` →
-seed 检查并自编译它 → 比较两代对同一份链接源码发出的 LLVM IR（fixpoint）→ 把
-stage2 提升为 `build/vela.exe`；`-RegenerateSeed` 把这份已验证的 stage2 重新打包为
+用 seed 编 `tools/vela-pkg.vel` → `vela check compiler`（workspace 8 包，带
+`--pkg-context`、`--locked`）→ seed 自编译 `driver/src/main.vel` → 比较两代对同一
+包入口发出的 LLVM IR（fixpoint）→ 把 stage2 提升为 `build/vela.exe` → 用晋升后
+的编译器做 `vela-pkg build compiler`（`--out` 包构建冒烟）；`-RegenerateSeed` 把这份已验证的 stage2 重新打包为
 下一个种子。task-13 的分两步提交（`ffc47e9` stage A / `035a9e2` stage B）是在旧的
 C 种子（old-emitter + `compiler/bootstrap/vela.c`）下做的；合并 main 之后 `vela.c`
 按 main 的删除作废，引导改为下面的原生种子过渡：

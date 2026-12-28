@@ -1,0 +1,58 @@
+# compiler/src/tables.vel - lookups over the resolver's symbol tables.
+#
+# find_field/find_method scan a struct's field and method records; find_main
+# finds the root `main` in the function table.  They were in interpreter.vel
+# but the checker, type_info and the LLVM backend read the same tables, which
+# made interpreter a dependency of layers below it.  This module imports only
+# state.
+#
+
+# ---------------------------------------------------------------- moved from interpreter.vel
+# A field record is two words — the name and the packed kind of its type — so a
+# field's index is not its offset in the names region.
+
+from core import FT_DEF, FT_OWNER, MET_NAME, STB_FOFF, STB_MOFF, STB_NFIELD, STB_NMETH, VM, ft_get, met_get, sfl_get, stb_get
+
+pub def find_field(mem: Array[int, 4429824], sid: int, name: int) -> int {
+    n: int = stb_get(mem, sid, STB_NFIELD())
+    off: int = stb_get(mem, sid, STB_FOFF())
+    mut i: int = 0
+    while i < n {
+        if sfl_get(mem, off + i * 2) == name {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+# ---------------------------------------------------------------- moved from interpreter.vel
+pub def find_method(mem: Array[int, 4429824], sid: int, name: int) -> int {
+    n: int = stb_get(mem, sid, STB_NMETH())
+    off: int = stb_get(mem, sid, STB_MOFF())
+    mut i: int = 0
+    while i < n {
+        if met_get(mem, off + i, MET_NAME()) == name {
+            return off + i
+        }
+        i += 1
+    }
+    return -1
+}
+
+# ---------------------------------------------------------------- moved from interpreter.vel
+pub def find_main(mut mem: Array[int, 4429824], mut vm: VM,
+              nd: Array[int, 2621440]) -> int {
+    m: int = intern("main")
+    mut f: int = 0
+    while f < vm.nfn {
+        d: int = ft_get(mem, f, FT_DEF())
+        if nd[d * 10 + 1] == m {
+            if ft_get(mem, f, FT_OWNER()) < 0 {
+                return f
+            }
+        }
+        f += 1
+    }
+    return -1
+}

@@ -15,6 +15,8 @@
 # same streaming form the C back end uses, and a digest can be taken of the bytes
 # on the way past without the whole dump ever existing at once.
 
+from core import lam_is_expr, nd_kind, nd_nx, ty_garg
+
 def d_indent(depth: int) -> None {
     mut i: int = 0
     while i < depth {
@@ -932,7 +934,7 @@ def d_node(src: str, nd: Array[int, 2621440], ty: Array[int, 1048576],
     emit_nl()
 }
 
-def dump_module(src: str, nd: Array[int, 2621440], ty: Array[int, 1048576],
+pub def dump_module(src: str, nd: Array[int, 2621440], ty: Array[int, 1048576],
                 flt: Array[float, 524288]) -> None {
     d_node(src, nd, ty, flt, 0, 0)
 }

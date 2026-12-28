@@ -1,0 +1,18 @@
+format = 1
+
+[package]
+name = "sema"
+version = "0.1.0"
+edition = "2026"
+
+[lib]
+path = "src/resolver.vel"
+
+[dependency.core]
+path = "../core"
+
+[dependency.lexer]
+path = "../lexer"
+
+[dependency.syntax]
+path = "../syntax"

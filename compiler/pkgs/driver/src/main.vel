@@ -1,0 +1,10 @@
+# compiler/pkgs/driver/src/main.vel - the `vela` command entry point.
+#
+# driver.vel is the library module (module loading, build, link); this file
+# is the bin entry: package `driver` builds it as target `vela`.
+#
+from driver import vela_main
+
+def main() -> None {
+    vela_main()
+}

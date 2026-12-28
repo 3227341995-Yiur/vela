@@ -291,8 +291,8 @@ ok            extern_u8_argument_in_range              tests/cases/probes/extern
 ok            extern_void_call_accepted                tests/cases/probes/extern_void_call_accepted.vel
 ok            run_tests_accepted                       tests/run_tests.vel
 ok            sieve_accepted                           benches/sieve.vel
-ok            vela_lexer_accepted                      compiler/src/lexer.vel
-ok            vm_accepted                              build/compiler.vel
+ok            vela_lexer_accepted                      compiler/pkgs/lexer/src/main.vel
+ok            vm_accepted                              compiler/pkgs/driver/src/main.vel
 
 # --- dumps ---
 dumps         arith_basics                             tests/cases/core/arith_basics.vel
@@ -314,31 +314,31 @@ dumps         string_escapes                           tests/cases/core/string_e
 dumps         strings                                  tests/cases/core/strings.vel
 dumps         struct_and_methods                       tests/cases/core/struct_and_methods.vel
 dumps         struct_value_semantics                   tests/cases/core/struct_value_semantics.vel
-dumps         vela_lexer                               compiler/src/lexer.vel
-dumps         vm                                       build/compiler.vel
+dumps         vela_lexer                               compiler/pkgs/lexer/src/lexer.vel
+dumps         vm                                       compiler/pkgs/driver/src/main.vel
 dumps         while_with_narrowing                     tests/cases/core/while_with_narrowing.vel
 dumps         zero_div_runtime                         tests/cases/core/divide_by_mutable_zero_checks_at_runtime.vel
 
 # --- lex ---
-lex           check                                    compiler/src/checker.vel
-lex           dump                                     compiler/src/dump.vel
-lex           eval                                     compiler/src/interpreter.vel
-lex           parser                                   compiler/src/parser.vel
-lex           resolve                                  compiler/src/resolver.vel
-lex           vm_main                                  compiler/src/driver.vel
-lex           vm_state                                 compiler/src/state.vel
+lex           check                                    compiler/pkgs/sema/src/checker.vel
+lex           dump                                     compiler/pkgs/driver/src/dump.vel
+lex           eval                                     compiler/pkgs/interp/src/interpreter.vel
+lex           parser                                   compiler/pkgs/syntax/src/parser.vel
+lex           resolve                                  compiler/pkgs/sema/src/resolver.vel
+lex           vm_main                                  compiler/pkgs/driver/src/driver.vel
+lex           vm_state                                 compiler/pkgs/core/src/state.vel
 
 # --- parse ---
-parse         check                                    compiler/src/checker.vel
-parse         dump                                     compiler/src/dump.vel
-parse         eval                                     compiler/src/interpreter.vel
-parse         parser                                   compiler/src/parser.vel
-parse         resolve                                  compiler/src/resolver.vel
-parse         vm_main                                  compiler/src/driver.vel
-parse         vm_state                                 compiler/src/state.vel
+parse         check                                    compiler/pkgs/sema/src/checker.vel
+parse         dump                                     compiler/pkgs/driver/src/dump.vel
+parse         eval                                     compiler/pkgs/interp/src/interpreter.vel
+parse         parser                                   compiler/pkgs/syntax/src/parser.vel
+parse         resolve                                  compiler/pkgs/sema/src/resolver.vel
+parse         vm_main                                  compiler/pkgs/driver/src/main.vel
+parse         vm_state                                 compiler/pkgs/core/src/state.vel
 
 # --- fixpoint ---
-fixpoint      selfhost_fixpoint                        build/compiler.vel
+fixpoint      selfhost_fixpoint                        compiler/pkgs/driver/src/main.vel
 
 run           pow_operator                           tests/cases/llvm/pow_operator.vel
 panic         pow_negative                           tests/cases/core/pow_negative.vel

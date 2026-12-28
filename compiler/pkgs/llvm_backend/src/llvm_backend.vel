@@ -135,6 +135,12 @@
 # constructor's argument count is the only thing that has to be right - and a
 # wrong count is a type error, not a silent one.
 
+from llvm_shim import vshim_arglist_abandon, vshim_arglist_add, vshim_arglist_begin, vshim_block_append_buf, vshim_buf_byte, vshim_buf_len, vshim_buf_read_byte, vshim_buf_reset, vshim_build_add, vshim_build_alloca, vshim_build_and, vshim_build_ashr, vshim_build_bitcast, vshim_build_br, vshim_build_cond_br, vshim_build_entry_alloca, vshim_build_fadd, vshim_build_fcmp, vshim_build_fdiv, vshim_build_fmul, vshim_build_fpext, vshim_build_fptosi, vshim_build_fptrunc, vshim_build_fsub, vshim_build_gep, vshim_build_gep_field, vshim_build_icmp, vshim_build_inttoptr, vshim_build_load, vshim_build_mul, vshim_build_or, vshim_build_ptrtoint, vshim_build_ret, vshim_build_ret_void, vshim_build_sdiv, vshim_build_select, vshim_build_sext, vshim_build_shl, vshim_build_sitofp, vshim_build_srem, vshim_build_store, vshim_build_sub, vshim_build_trunc, vshim_build_xor, vshim_build_zext, vshim_call, vshim_call_indirect, vshim_const_bool, vshim_const_f64, vshim_const_i32, vshim_const_i64, vshim_cstring_constant_buf, vshim_emit_object_buf, vshim_fn_declare_buf, vshim_fn_define_buf, vshim_fn_param, vshim_fn_set_internal, vshim_fn_set_returns_twice, vshim_fn_sret_param, vshim_global_zero_buf, vshim_last_error_buf, vshim_module_ir_buf, vshim_module_open_buf, vshim_open, vshim_optimize_module, vshim_pos_at_end, vshim_sig_begin, vshim_sig_finish, vshim_sig_param, vshim_sig_vararg, vshim_state_new, vshim_string_constant_buf, vshim_string_global_buf, vshim_struct_set_body, vshim_struct_type_opaque_buf, vshim_type_array, vshim_type_f32, vshim_type_f64, vshim_type_i1, vshim_type_i32, vshim_type_i64, vshim_type_i8, vshim_type_ptr, vshim_type_size, vshim_type_str, vshim_type_void, vshim_verify
+from core import B_ABS, B_ADDR, B_ARG, B_ARGC, B_BLOCK_ON, B_BYTES_AT, B_CANCEL, B_CONCAT, B_EMIT_FLT, B_EMIT_INT, B_EMIT_NL, B_EMIT_STR, B_ENV, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FABS, B_FAIL, B_FLAT_MAP, B_FLOOR, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_INTERN, B_INTERNED, B_LEN, B_MAP, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_PANIC, B_POW, B_PRINT, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_EQ, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_OFFSET, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_READ_TEXT, B_RECOVER, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_RUN_CMD, B_SQRT, B_SUBSTR, B_THEN, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WARN_INT, B_WARN_NL, B_WARN_STR, B_WRITE_TEXT, CAP_DST, CAP_DSTP, CAP_NEXT, CAP_SRC, CAP_SRCP, ENB_NVAR, ENB_SID, ENB_VOFF, FT_BODY, FT_CAP, FT_DEF, FT_NPARAM, FT_OWNER, FT_PARAM, FT_RETTY, K_BAD, K_BOOL, K_ENUM, K_ERROR, K_F32, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, K_U8, MET_FN, NODE_MAX, NT_LIT, NT_ROW, NT_SLOT, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NAME, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NFIELD, cap_get, elem_kind_of, enb_get, ft_get, has_newline, is_array, is_ptr_binding, lam_is_expr, lam_sigty, met_get, nd_kind, nd_line, nd_nx, nt_get, pack_kind, path_for_line, ptr_elem_pk, sfl_get, stb_get, ty_elem, ty_farity, ty_fparam, ty_fret, unpack_kind, unpack_len, vfl_get, vrb_get
+from core.support import fail, join, trap
+from core.tables import find_main, find_method
+from core.type_info import enum_of_row, expr_kind, expr_packed, find_variant, is_async_fn, iter_done_tag, iter_iter_of, iter_next_of, iter_sid_of, iter_step_row, local_kind, param_packed, type_kind, type_packed
+
 struct LG {
     m: int            # the module handle
     tbl: str          # byte index -> one-character str, for output
@@ -12431,7 +12437,7 @@ def ll_optimize(lg: LG) -> None {
 # `vm.exe emit-llvm FILE` -- the module's IR text on stdout, exactly the way
 # `emit-c` prints C on stdout (and for the same use: reading and diffing what
 # the back end built).  Nothing is written beside the source.
-def ll_emit_ir(nd: Array[int, 2621440], ty: Array[int, 1048576],
+pub def ll_emit_ir(nd: Array[int, 2621440], ty: Array[int, 1048576],
                flt: Array[float, 524288], src: str, path: str,
                mut mem: Array[int, 4429824], mut vm: VM) -> None {
     unsafe {
@@ -12458,7 +12464,7 @@ def ll_emit_ir(nd: Array[int, 2621440], ty: Array[int, 1048576],
 # shim, verified, and written as a COFF object at `objpath`.  The object is the
 # caller's decision and the caller's scratch directory: this layer never picks
 # a name beside somebody's source (that is `build_scratch` in vm_main.vel).
-def ll_emit_object(nd: Array[int, 2621440], ty: Array[int, 1048576],
+pub def ll_emit_object(nd: Array[int, 2621440], ty: Array[int, 1048576],
                    flt: Array[float, 524288], src: str, path: str,
                    mut mem: Array[int, 4429824], mut vm: VM,
                    objpath: str) -> None {

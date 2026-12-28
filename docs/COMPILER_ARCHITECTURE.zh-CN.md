@@ -1,0 +1,591 @@
+# Vela 编译器架构：从拼接源码到模块/包分层
+
+本文回答三件事：**编译器源码以前为什么是一个拼接的单文件、问题有多大**；
+**目标 workspace 的包/模块 DAG 与 FFI 分层是什么**；**如何分阶段迁移，以及本轮
+实际交付了哪一步、用什么证据验收**。
+
+状态基线：`main 63df312`（模块化之前）。关联文档：
+[ARCHITECTURE.zh-CN.md](ARCHITECTURE.zh-CN.md)（当前树结构）·
+[PACKAGES.zh-CN.md](PACKAGES.zh-CN.md)（包/工作区/锁）·
+[SELFHOST_CLOSURE.zh-CN.md](SELFHOST_CLOSURE.zh-CN.md)（自举收口）·
+[FFI_BOUNDARY.zh-CN.md](FFI_BOUNDARY.zh-CN.md)。
+
+**结论先行**：编译器源码已不再是"按依赖顺序拼接的 13 个无 import 文件"。
+`compiler/src` 现在是真实模块树（file = module、默认私有 + 显式 `pub`、
+`from ... import ...`，循环 import 在加载期被拒绝）；随后收敛为
+`compiler/` 下的 workspace：8 个包，每包有 `vela.pkg` 和 `src/`，依赖图无环，
+由 Vela 自己的包工具消费 `--pkg-context` 构建。LLVM-C 桥是独立包
+`llvm_shim`（130 个 `unsafe extern c def` + 142 个 Vela `unsafe def`，其中
+87 个导出），是编译器侧唯一的 FFI 边界；std 的 47 个 OS/C extern 仍是
+`library/std/src` 里的待迁债（目标 `sys` 包，见 §2.5）。本轮没有引入任何 C
+源码，也没有恢复任何运行时 C。
+
+---
+
+## 1. 审计：拼接时代（`63df312`）的真实数据
+
+### 1.1 文件、体量与顶层声明
+
+| 文件 | 行数 | 字节 | 顶层 def | 顶层 struct | 职责 |
+|---|---:|---:|---:|---:|---|
+| llvm_backend.vel | 15,742 | 760,292 | 361 | 1 (`LG`) | 唯一原生后端：lowering、ABI、`vl$*` 运行时 helper、async helper、对象写出 |
+| checker.vel | 5,857 | 221,443 | 170 | 0 | 类型/所有权/FFI 安全检查、诊断 |
+| interpreter.vel | 5,235 | 189,232 | 188 | 0 | 树遍历解释器、debugger、async/task 执行器 |
+| parser.vel | 3,675 | 135,051 | 81 | 0 | 递归下降语法分析，写 AST 节点池 |
+| llvm_shim.vel | 3,562 | 114,764 | 70 `def` + 142 `unsafe def` + 130 `unsafe extern c def` | 0 | LLVM-C 绑定 + `vshim_*` Vela 实现 |
+| resolver.vel | 2,261 | 92,514 | 61 | 0 | 名字解析、scope/struct/enum/函数表构建 |
+| generics.vel | 2,119 | 76,651 | 61 | 0 | 泛型模板单态化、trait/impl 分派改写 |
+| driver.vel | 1,854 | 71,650 | 60 | 1 (`Load`) | CLI、模块装载、包上下文接线、LLVM 构建/链接 |
+| state.vel | 1,131 | 51,399 | 275 | 1 (`VM`) | 共享常量、池布局、AST/类型表访问器、`VM` |
+| lexer.vel | 970 | 31,843 | 24 + `main`/`dump_tokens` | 1 (`Ctx`) | 词法分析 + 独立 lexer 驱动（`# driver` 段） |
+| dump.vel | 938 | 26,049 | 14 | 0 | AST / 诊断转储 |
+| type_info.vel | 546 | 20,258 | 16 | 0 | 与后端无关的表达式/参数类型查询 |
+| pkgctx.vel | 377 | 12,142 | 43 | 0 | 读取 `--pkg-context`，包限定 import 解析 |
+| **合计** | **44,267** | **1,803,288** | — | — | — |
+
+- **`import` 0 处、`from` 0 处、`pub` 0 处**（13 个文件全部如此）；所有顶层
+  符号默认对整棵树可见。
+- 顶层名字重复只有两组：`dump_tokens`、`main` 同时存在于 `driver.vel` 与
+  `lexer.vel`。它们不是语言允许的重名：`link-compiler.vel` 在 `lexer.vel` 的
+  `# driver` marker 处截断，丢掉 lexer 自带的驱动段，只保留 driver 的 `main`。
+  也就是说，**拼接工具不仅合并了源码，还靠文本截断规避了加载器会拒绝的重名**。
+
+### 1.2 拼接顺序与 `# driver` marker
+
+`tools/link-compiler.vel`（178 行）是构建期文本拼接器：
+
+1. 读 `compiler/src/lexer.vel`，在 `"\n# driver\n"` 处截断，取前半部分；
+2. 依次读取 `state`、`parser`、`generics`、`resolver`、`checker`、`interpreter`、
+   `type_info`、`llvm_shim`、`llvm_backend`、`dump`、`pkgctx`、`driver`，去掉
+   尾部空白后用 `# ==== compiler/src/<name> ...` 横幅连接；
+3. 写出 `build/compiler.vel`（生成物，不入库）；`--check` 比较是否过期；
+4. `tools/build.vel` 再对这个单文件做 check → self-compile → 两代 `emit-llvm`
+   IR 比较 → 晋升 `build/vela.exe`。
+
+`lexer.vel` 尾部的 `# driver` 段是一个独立小程序（`dump_tokens`、`main`，读
+`arg(1)` 的 `lex`/`count`）；它存在是因为 lexer 要能单独编译成 `vela-lexer.exe`。
+`# driver` marker 因此同时承担了两件事：切出独立 lexer 入口，以及让拼接器丢掉
+与 `driver.vel` 重名的 `main`/`dump_tokens`。两者都是"没有模块系统"的补丁。
+
+### 1.3 真实的隐藏依赖（顶层符号跨文件引用）
+
+按"在文件 F 的代码里出现、但声明在另一个文件 B"统计（标识符出现次数，去掉
+注释；字符串字面量可能带来少量误报，量级不受影响；`main` 在注释中的出现已忽略）：
+
+| 使用方 A | 被依赖方 B | 不同符号 / 出现次数 | 主要符号 |
+|---|---|---:|---|
+| checker | state | 154 / 1,634 | `nd_line` 138、`nt_get` 111、`unpack_kind` 99、`nd_kind` 93、`VM` 80 |
+| checker | resolver | 19 / 84 | `type_kind`、`type_packed`、`sc_ckind`、`enum_of_row`、`sc_push` |
+| checker | type_info / interpreter / driver | 4/26、2/11、2/2 | `expr_packed`；`find_method`/`find_field`；`loaded_before`/`decl_owner` |
+| driver | state / lexer / pkgctx | 18/90、7/15、7/8 | `MEM_*`、`Ctx`、`pkg_ctx_load` |
+| driver | checker/generics/resolver/interpreter/backend/dump/parser | 1–2 符号 | `ck_module`、`gen_expand`、`resolve_module`、`run_main`、`ll_emit_*`、`dump_module`、`parse_module` |
+| generics | state / parser / resolver / lexer / checker / driver | 22/172、2/46、2/46、1/22、1/11、2/2 | `nd_*`、`new_node`/`ty_add`、`fail_kind`/`fail`、`Ctx`、`ck_int_text`、`decl_owner`/`decl_record` |
+| interpreter | state / resolver / checker / type_info | 139/665、3/8、3/3、4/5 | `VM`、`K_*`、`fail`/`count_chain`/`find_variant`、`ck_*`、`is_async_fn`/`iter_*` |
+| llvm_backend | state / interpreter / type_info / resolver / driver / shim | 142/1,326、4/205、10/91、5/64、2/46、87 distinct | `nd_*`、`trap` 180/`is_array` 23、`expr_*`、`fail`/`type_*`、`join`、`vshim_*` 1,433 次 |
+| parser | lexer / state | 8/162、11/29 | `Ctx`、`tk_*`、`nd_nx`、`NK_*`/`FLAG_*` |
+| resolver | state / checker / type_info / interpreter | 187/821、2/14、4/6、1/1 | `nt_put`/`VM`/`stb_put`、`ck_int_text`/`ck_quoted`、`expr_packed`、`is_array` |
+| type_info | state / resolver / interpreter | 111/332、5/16、3/5 | `pack_kind`/`K_*`、`type_packed`/`enum_of_row`、`find_method`/`find_field` |
+| dump | state | 4 / 8 | `nd_kind`、`lam_is_expr` |
+| lexer, pkgctx, state | — | 0 | 叶子 |
+
+`state.vel` 被 9 个文件引用，出现次数合计约 **5,077**；`llvm_backend → shim`
+是另一条重边（87 个函数名、1,433 次调用）。这些不是"可选的整理"，而是真实的
+耦合：若把每个文件直接当一个模块，`import` 会立刻被**循环依赖**拒绝：
+
+- `checker ↔ resolver`（resolver 用 `ck_quoted`/`ck_int_text`，checker 用
+  `type_kind`/`type_packed`/`sc_*` 等）；
+- `resolver ↔ interpreter`（resolver 用 `is_array`，interpreter 用
+  `fail`/`count_chain`/`find_variant`）；
+- `checker ↔ interpreter`（checker 用 `find_method`/`find_field`，interpreter 用
+  `ck_fits_kind`/`ck_kind_name`/`ck_int_text`）；
+- `resolver ↔ type_info`（type_info 用 `type_packed`/`enum_of_row` 等，resolver 用
+  `expr_packed`/`param_packed`）；
+- `type_info ↔ interpreter`（`find_method`/`is_array` vs `iter_*`/`is_async_fn`）；
+- `generics → driver → generics`（`decl_owner`/`decl_record` vs `gen_expand`）；
+- `driver ↔` 每个阶段（`driver` 用各阶段入口，`checker`/`generics`/`backend` 用
+  driver 的 `loaded_before`/`decl_owner`/`decl_record`/`join`）。
+
+根因不是"文件分得不够细"，而是 **共享符号放错了层**：`trap`、`is_array`、
+`find_field`/`find_method`/`find_main`、`fail`/`fail_kind`、`type_kind`/
+`type_packed`/`enum_of_row`、`ck_int_text`/`ck_kind_name`/`ck_quoted`、
+`decl_owner`/`decl_record`/`loaded_before`、`join` 等被留在最先实现它们的文件
+里，后来被上层反向引用。**模块化的第一步是给这些符号找到正确的层，而不是给
+文件加 `import`。**
+
+### 1.4 无全局变量下的"共享全局表"
+
+Vela **没有全局变量**，`struct` 也不能持有 `Array` 字段。编译器把这一点变成了
+设计前提：所有共享状态都是调用图上的 `mut` 参数，池是固定长度数组：
+
+| 池 | 类型/大小 | 用途 |
+|---|---|---|
+| `mem` | `Array[int, 4,429,824]` | 唯一的"arena"：作用域栈、函数/struct/方法表、enum 表、泛型表、模块装载表、包上下文、AST 节点第二 bank、调试状态 |
+| `nd` | `Array[int, 2,621,440]` | AST 节点，stride 10 |
+| `ty` | `Array[int, 1,048,576]` | 类型记录，stride 8 |
+| `tk` / `tkf` / `flt` | `Array[int, 3,145,728]` / `Array[float, 524,288]` ×2 | token 流、每个 token 的浮点值 |
+| `fmem` / `ipool` / `fpool` / `bpool` | 786,432 float / 2,097,152 int / 1,048,576 float / 33,554,432 u8 | 解释器值 cell 的浮点半边与数组元素池 |
+
+`state.vel` 定义了所有 `MEM_*` 偏移、`VM`（57 个 `int`/`str` 字段的**位置构造**
+struct，`vm_new()` 必须逐字段数零）、`Ctx`（parser 游标）、`LG`（LLVM 发射器
+状态）、`Load`（模块装载结果），以及 `nt_get`/`nt_put`、`ft_get`/`ft_put`、
+`stb_*`、`met_*`、`enb_*`、`vrb_*`、`vfl_*`、`ty_*` 等全部访问器。`nt_get`
+在 `MEM_NT` 与 `MEM_NT2` 两个 bank 间分流（176,128 节点上限）。这是编译器
+事实上唯一的"全局 session"；它不是一个对象，而是被 100+ 个函数按值/按 `mut`
+签名显式传参。
+
+**这决定了包边界的形态**：包拆分不能假装存在"编译器对象"来隐藏池；跨包函数的
+参数仍然是 `nd`、`ty`、`mem`、`vm`。本轮没有引入任何伪装成封装的全局状态；
+`state`/`support`/`modreg`/`tables`/`type_info` 作为底层包，把常量、结构布局和
+查表 helper 集中起来，上层包只通过函数参数访问池。
+
+### 1.5 Vela 模块/包系统实际支持什么（本轮实测）
+
+在本轮构建基线（`63df312` 的 `build/vela.exe`）上，用真实的多文件程序验证：
+
+- **文件 = 模块**，默认私有；顶层 `pub def`/`pub struct`/`pub enum`/`pub trait`
+  导出；`pub` struct 的字段/方法逐个 `pub`；`pub unsafe def` 可用（`pub` 后
+  递归解析到 `unsafe`，再把导出位写到 def 节点）。
+- **`import M as alias`** 只建模块别名；**`from M import a, b as c`** 建本地绑定；
+  `alias.f()` 与 `from` 两种形式都可用；`from` 对函数、struct、enum、trait、
+  variant 都做 `pub` 检查。
+- **跨模块 struct**：`pub struct` + `pub` 字段可从其他模块构造/访问；有非 `pub`
+  字段的 struct 只能在其模块内构造；私有名字会得到明确 private 诊断。
+- **原生与解释双路径**：多文件程序 `run`/`build` 均通过（`module_two_files` 等
+  语料即此）；loader 把各文件声明按后序合并成**一个整程序**，顶层名字被改写为
+  `name$<file>`，`from`/别名引用在各自文件内被改写成目标唯一名。
+- **拒绝**：import 环（打印完整环）、跨文件重复顶层名、非根文件的 `main`、
+  导入私有名字、未声明失败的模块。
+- **限制**（真实存在，本轮没有假装解决）：
+  - 只能**整程序编译**：每个编译单元是所有被 import 到的模块的并集；没有按包
+    增量/独立目标文件；没有"包私有 `pub(crate)`"、没有 glob import
+    （`from M import *`）、没有 re-export、没有 `use` 别名以外的符号转发。
+  - 没有全局/静态可变量、struct 不能含数组 → 共享池只能走参数（§1.4）。
+  - 顶层常量只能写成零参函数（`def K_INT() -> int`）；没有 `const` 项、没有
+    模块级初始化块。
+  - `pub` 是"包外也可见"的全公开；没有可见性分级。
+  - 导入条目会各自生成 AST 节点；模块装载表有固定上限：`SRC_MAX 512`、
+    `LDECL_MAX 4096`、`LPUB_MAX 4096`、`FPUB_MAX 8192`、`MPUB_MAX 8192`、
+    `LSTK_MAX 64`；AST 节点上限 `NODE_MAX 262,144`、token 上限 524,288。
+  - `unsafe extern c def` 不参与导出/导入改写，必须在模块内使用；这对
+    `llvm_shim` 是合适的（所有 `LLVM*` 调用都在该模块内）。
+  - `main` 只在根文件；因此 bin 入口必须是独立根文件（`src/main.vel`），库
+    `driver.vel` 把入口命名为 `pub def vela_main()`。
+  - 模块解析顺序固定：**同目录文件优先**，其次包命名空间（`import <pkg>` /
+    `import <pkg>.<sub>`，直接依赖可见性，间接依赖不可见），最后 `std.*`；
+    包归属按"导入文件路径 ↔ 包根路径"的最长前缀匹配，因此 context 里的包根
+    与传给编译器的源文件路径必须保持同一套相对/绝对拼写（`vela-pkg` 生成的
+    context 与它传给编译器的 `full` 路径满足这一点）。
+  - 包上下文只由 `--pkg-context` 文件显式传入：编译器**不**读 `vela.pkg`；
+    `run`/`debug` 模式还没有接 `--pkg-context`（`check`/`build`/`parse`/
+    `emit-llvm` 本轮已接）。
+  - `vela-pkg` 自己的 `mem` 仍是 `Array[int, 3741696]`（独立程序，不共享编译器
+    的 4,429,824 布局）；这不影响包上下文文件的格式。
+
+**为什么编译器此前仍在拼接？** 不是 Vela 的模块语法不够用（上面已证明够用），
+而是：(a) 编译器源码从未被改写成模块：没有 `import`/`pub`；(b) 它现有的隐藏
+依赖图有环，直接 import 会被拒绝；(c) 构建脚本、测试语料、golden digest 和
+`build/compiler.vel` 这一生成物被写死；(d) 旧 seed 的 `build` 在写临时 `.ll`
+时会二次调用自身 `emit-llvm`，不会把 `--pkg-context` 传下去，因此**旧 seed
+无法直接构建包限定的编译器**（见 §4 的 seed 引导顺序）。这四条都是工程债，
+不是语言缺特性。
+
+---
+
+## 2. 目标：workspace 包 DAG 与模块边界
+
+### 2.1 包清单（`compiler/vela.pkg` 的 8 个成员）
+
+workspace 根是 `compiler/vela.pkg`（虚拟工作区，`members` 按目录列出）；
+每个成员有 `vela.pkg` 和 `src/`。**包的 lib 目标路径不必叫 `lib.vel`**，直接
+指向该包的主模块文件；`import <pkg>` 加载声明的 `[lib] path`，
+`import <pkg>.<rest>` 在 `<pkg>/src/<rest>.vel` 查找。
+
+| 包 | lib 根（`[lib] path`） | bin | 包内模块 | 职责 / 输入 → 输出 | 直接依赖 |
+|---|---|---|---|---|---|
+| `core` | `src/state.vel` | — | `support.vel`、`modreg.vel`、`tables.vel`、`type_info.vel` | 编译器共享数据模型与查询：池布局/常量/`VM`/访问器；诊断与文本/路径 helper；装载器声明登记表；struct 字段/方法/main 查表；与后端无关的类型查询 | 无 |
+| `lexer` | `src/lexer.vel` | `vela-lexer`（`src/main.vel`） | — | 源文本 → token 流（`tk`/`tkf`）+ `Ctx`；独立 lexer 是薄的 CLI 入口 | 无 |
+| `syntax` | `src/parser.vel` | — | — | token + `Ctx` → AST 节点（`nd`）/类型记录（`ty`）/浮点表 | `core`、`lexer` |
+| `sema` | `src/resolver.vel` | — | `generics.vel`、`checker.vel` | 泛型单态化 → 名字解析/表构建 → 类型/所有权/FFI 检查与诊断；公共入口 `gen_expand`、`resolve_module`、`ck_module` | `core`、`lexer`、`syntax` |
+| `interp` | `src/interpreter.vel` | — | — | 类型检查后的程序 → 解释执行；含 debugger、async/task 执行器；入口 `run_main`、`dbg_exit` | `core`、`sema` |
+| `llvm_shim` | `src/llvm_shim.vel` | — | — | **llvm-sys 层**：130 个 `unsafe extern c def LLVM*`（唯一 LLVM-C 对象面）+ 142 个 Vela `unsafe def vshim_*`（其中 87 个导出；状态块地址 `sh` 作为首参显式传递） | 无 |
+| `llvm_backend` | `src/llvm_backend.vel` | — | （后续：lowering / ABI / runtime helper / async 家族，见 §3） | 已检查程序 → LLVM IR / COFF 对象（`ll_emit_ir`、`ll_emit_object`）；生成 `vl$*` 运行时 helper（mem/ptr/host/io/os/arena/rt/async）与 `vshim_*` 调用 | `core`、`llvm_shim` |
+| `driver` | `src/driver.vel` | `vela`（`src/main.vel`） | `dump.vel`、`pkgctx.vel` | CLI 与模块装载/登记（`Load`、`rename_*`、`bind_alias`、`module_path`、`package context`）；构建/链接驱动（`lld-link`+LLVM-C.lib） | `core`、`lexer`、`syntax`、`sema`、`interp`、`llvm_backend` |
+
+### 2.2 包级 DAG
+
+```text
+          core (state, support, modreg, tables, type_info)        lexer (+bin vela-lexer)        llvm_shim (LLVM-C)
+             ^        ^          ^          ^                          ^                              ^
+             |        |          |          |                          |                              |
+             |        |          |          +------- syntax <----------+                              |
+             |        |          |                       ^                                            |
+             |        |          |                       |                                            |
+             |        |          +------------------- sema (generics, resolver, checker)             |
+             |        |                                  ^              |                             |
+             |        |                                  |              v                             |
+             |        +------------------------------+ interp           |                             |
+             |                                       |                 |                             |
+             +------------------------------- llvm_backend ------------+-----------------------------+
+                                                     ^
+                                                     |
+                                                  driver (driver, dump, pkgctx; bin vela)
+```
+
+边（由各包 `vela.pkg` 的 `[dependency.<name>]` 显式声明，全部是直接依赖）：
+
+```text
+core         -> (none)
+lexer        -> (none)
+llvm_shim    -> (none)
+syntax       -> core, lexer
+sema         -> core, lexer, syntax
+interp       -> core, sema
+llvm_backend -> core, llvm_shim
+driver       -> core, lexer, syntax, sema, interp, llvm_backend
+```
+
+无环；`core`、`lexer`、`llvm_shim` 是叶子。只有 `driver` 知道所有阶段；
+`llvm_backend` 不再依赖 `sema`/`interp`/`driver`（`trap`/`fail`/`is_array`/
+`find_*`/`join`/`type_*` 都已归位到 `core` 或 `llvm_shim`）。
+`tests/cases/pkg/pkg_cli.vel` 与 `tests/fixtures/pkg/**` 继续使用同一套
+`vela-pkg`/`vela.pkg`/`vela.lock` 规则；没有引入 Cargo 命名或 manifest 格式。
+
+### 2.3 为什么是 8 个包，而不是 17 个或 3 个
+
+- **不为包数而包**：`state`、`support`、`modreg`、`tables`、`type_info` 都只依赖
+  `state`（或彼此单向），拆成 5 个包只会制造 5 个 `vela.pkg` 与锁条目，而它们
+  共用同一组池布局常量与 `VM` 结构，彼此调用是热点；因此它们是一个包 `core`
+  内的 5 个模块。同理 `generics`/`resolver`/`checker` 共享 AST/类型表与 scope
+  布局，是一个包 `sema` 的 3 个模块；`dump`/`pkgctx` 只被 driver 使用，是
+  `driver` 包内的模块。
+- **包边界 = 独立变化与独立测试的边界**：
+  - `core`：纯表/类型查询与诊断 helper；可以在合成的小 `mem`/`ty`/`nd` 数组上
+    单测（`pack_kind`/`unpack_*`/`is_array`、`find_field`/`find_method`、
+    `type_packed` 的族）。
+  - `lexer`：零依赖；`vela-lexer` bin 独立构建、无编译器其余部分。
+  - `syntax`：只依赖 `core`+`lexer`；`check`/`parse` 可单独验证。
+  - `sema`：独立的 `vela check` 目标（每个包 lib 都被包工具 `--lib-root` 检查）。
+  - `interp` 与 `llvm_backend`：共享 `sema` 之后的同一 IR 级数据，但互不依赖；
+    可分别做差分测试（`run` 模式同时跑两者）。
+  - `llvm_shim`：只暴露 LLVM-C ABI；不依赖编译器任何语义，可单独审阅 FFI 边界。
+  - `driver`：集成层；任何对全部阶段的编排只应出现在这里。
+
+### 2.4 包内多模块的分层规则
+
+- 包内模块用**裸名** `from <module> import ...`（同目录优先解析），包外引用用
+  **包限定名**（`from core import ...`、`from core.support import ...`、
+  `from sema.checker import ...`）；`Ctx` 来自 `lexer`，`VM` 来自 `core`（包
+  lib 根 `state.vel`）。
+- 每个包只有一个 `[lib]` 根；`import <pkg>` 得到的是这个根模块的公开符号；
+  `import <pkg>.<sub>` 得到子模块的公开符号。没有 re-export 语法，因此消费者
+  必须显式导入它真正使用的子模块（清单即依赖审计）。
+- 依赖方向：包内模块只能依赖同包更底层的模块或更底层包；`core` 的任何模块
+  不得 import 上层包；`llvm_backend` 不得 import `sema`/`interp`/`driver`。
+  这些规则可用 `check-repository` 静态检查（见 §3.3）。
+
+### 2.5 FFI 分层：`llvm-sys` 与 `sys`
+
+- **LLVM 绑定（`llvm_shim` 包）**：`llvm_shim.vel` 顶部是 130 个
+  `unsafe extern c def LLVMFoo(...)`，全部在本模块内被 142 个 Vela
+  `unsafe def vshim_*(sh: int, ...)` 包装；`Sh` 状态块地址 `sh` 由
+  `LG.sh` 显式传递，`vshim_*` 是唯一被 `llvm_backend` 调用的面（87 个函数、
+  1,433 次引用）。这相当于 rustc 的 `llvm-sys` 绑定层：C ABI 细节只出现在
+  这个包里，上层不直接写 `LLVM*`。它没有 C 源：`extern c` 声明由 Vela 自己
+  承载，链接时向 `LLVM-C.lib` 解析。
+- **编译器自己的 host 边界**：`driver.vel` 只有 1 个 `unsafe extern c def
+  _exit`；核心编译路径没有其他 C 调用（运行期语义由 LLVM IR 生成）。
+- **stdlib 的 OS/C 边界（待迁）**：`library/std/src` 仍有 **47** 个
+  `unsafe extern c def`，分布为 `mem` 15、`net` 18、`sync` 9、`thread` 3、
+  `fs` 2（Win32/UCRT/Winsock）。目标不是把它们搬进编译器或混进 `llvm_shim`，
+  而是在 std 侧收口为独立的 **`sys` 包/模块**：集中平台 ABI 声明与安全包装，
+  std 模块只依赖 `sys` 的公开 API；`sys` 是唯一允许 `unsafe extern c` 的 std
+  包。当前它们仍散落，列为诚实缺口（§5）。
+- 判定标准：编译器侧 **FFI 包 = `llvm_shim`**（LLVM-C ABI）；std 侧 **FFI 包
+  = 计划中的 `sys`**（OS ABI）。两者都只做参数转交，不实现 Vela 语义；任何
+  语言语义（检查、错误、并发、arena）仍由 Vela 源码或生成的 LLVM IR 承担。
+
+### 2.6 后续对 `llvm_backend` 的包内拆分（按 lowering/ABI/runtime-helper 家族）
+
+本轮把 `llvm_backend` 作为**一个包、一个模块**交付（15,748 行），不把"家族"
+伪装成包。审计得到它的行数家族（`63df312` 基线，移动前后同一份代码）：
+
+| 家族（函数名前缀/职责） | 行数 | 目标模块（Phase 3） |
+|---|---:|---|
+| `ll_*` 核心 lowering（表达式/语句/函数/类型） | ~7,266 | `lower.vel` |
+| `ll_a_*` async 运行时 helper 体 | 2,864 | `rt_async.vel` |
+| `ll_rt_*` runtime helper 体（文本/整数/缓冲/错误/pack/alloc） | 1,473 | `rt_core.vel` |
+| `ll_declare*`/`ll_sig*` 声明与签名/struct 布局 | 821 | `abi.vel` |
+| enum/struct lowering | 778 | `lower_agg.vel` |
+| `ll_emit_*` helper 发射器（mem/ptr/host/io/os/arena/rt/async） | 738 | 按家族拆到 `rt_mem.vel`/`rt_io.vel`/`rt_os.vel`/`rt_arena.vel` 或保留在 `emit.vel` |
+| `ll_reserve_*`（解析前容量预留） | 595 | `reserve.vel` |
+| 闭包/lambda/thunk（`ll_capture_*`、`ll_closure_*`、`ll_emit_thunk` 等） | 373 | `lower_closure.vel` |
+| `rt_*` 小型 IR builder helper | 233 | `abi.vel` 或 `emit.vel` |
+| `ll_pat*` 模式匹配 | 105 | `lower_pat.vel` |
+
+目标：每个模块 **≤ 2,000 行**、不改变语义（先机械移动 + import，再逐家族
+验证）；`LG` 状态结构留在 `llvm_backend` 包的 `src/types.vel` 或 `lib` 根，
+避免为每个家族复制参数。**先模块、后包**：只有当一个家族将来能被独立消费/
+独立测试时，才值得升级为独立包；目前它们共享 `LG` 与 `nd`/`ty` 表，不拆包。
+
+同样，`checker.vel`（5,811 行）、`interpreter.vel`（5,169 行）、`parser.vel`
+（3,678 行）、`llvm_shim.vel`（3,562 行）在 Phase 3 各自拆成 ≤ 2,500 行的
+包内模块（建议：checker → `check_types.vel`/`check_own.vel`/`check_ffi.vel`/
+`check_diag.vel`；interpreter → `eval.vel`/`exec.vel`/`debugger.vel`/
+`async_exec.vel`；parser → `parse_expr.vel`/`parse_stmt.vel`/`parse_decl.vel`；
+shim → `llvm_core.vel`/`llvm_build.vel`/`llvm_emit.vel`），边界以现有函数
+家族与行数为准。
+
+---
+
+## 3. 迁移路径与验收
+
+### 3.1 已交付的 Phase 1：编译器的模块化（无拼接）
+
+改动（相对 `63df312`）：
+
+1. **解除隐藏环，按层归位 25 个共享符号**：
+
+   | 新位置 | 从原文件移入的符号 | 理由 |
+   |---|---|---|
+   | `support.vel`（新，143 行） | `fail`/`fail_kind`/`fail_name`（resolver）、`trap`（interpreter）、`ck_quoted`/`ck_int_text`/`ck_kind_name`（checker）、`count_chain`（resolver）、`join`/`rstrip_sep`（driver） | 诊断、文本/路径、链长等与阶段无关的 helper；只依赖 `state` |
+   | `modreg.vel`（新，54 行） | `decl_owner`/`decl_record`/`loaded_before`（driver） | 装载器声明登记表；checker/generics/driver 共用，避免 `generics↔driver` 与 `checker→driver` |
+   | `tables.vel`（新，58 行） | `find_field`/`find_method`/`find_main`（interpreter） | resolver 写表、checker/type_info/interpreter/backend 读表；把 interpreter 从下层依赖中拿掉 |
+   | `type_info.vel`（764 行） | `find_struct`/`find_enum`/`find_variant`/`enum_of_row`/`shape_of_type`/`struct_of_type`/`type_kind`/`type_packed`（resolver） | 类型查询集中到唯一的类型查询模块；checker/resolver/backend 都从这里取，解开 `resolver↔type_info` |
+   | `state.vel`（1,143 行） | `is_array`（interpreter） | 纯 kind 谓词，与 `K_*` 常量同层 |
+   | `llvm_backend.vel` | 不再需要 `trap`/`fail`/`type_*`/`find_*`/`join`/`is_array` 的反向依赖 | backend 的依赖面收敛为 `core`+`llvm_shim` |
+   | `lexer_main.vel`（新，58 行） | lexer 的 `# driver` 段（`dump_tokens`/`main`） | 独立 `vela-lexer` 入口成为真正的 bin 程序；`lexer.vel` 不再内嵌驱动 |
+   | `driver.vel` | 移除 `main` 之外的拼接假设；入口拆分见 Phase 2 | — |
+
+2. **给每个模块加真实 `from ... import ...` 与最小 `pub`**。导入集合按"该文件
+   代码中出现且声明在别处"的顶层名字生成；只有被别的模块引用的顶层声明才加
+   `pub`（`state` 241、`support` 10、`modreg` 3、`tables` 3、`type_info` 22、
+   `lexer` 9、`parser` 3、`llvm_shim` 87、`llvm_backend` 2、`dump` 1、
+   `pkgctx` 7、`generics` 1、`resolver` 11、`checker` 2、`interpreter` 2；
+   `vm_new` 等由 `VM` 使用而导出）。只被本模块使用的 helper 保持私有。`VM`
+   与 `Ctx` 的字段全部 `pub`（跨模块直接读写；`Ctx` 还被 driver 以位置构造
+   创建，规则要求全部字段公开）。**诚实说明**：导入分析按标识符出现生成，
+   字符串字面量与行内注释可能带来少量"过度导入"（进而扩大 `pub` 面）；这不
+   影响语义，但下一步应从解析后的名字/类型解析结果生成精确集合（§5）。
+
+3. **driver 的三处构建前置修复**（否则包构建不可用）：
+   - `--pkg-context` 现在对 `parse`、`emit-llvm` 也生效（所有加载模块的模式
+     都能解析包限定 import；`--out` 只允许 `build`，`--lib-root` 只允许
+     `check`）。
+   - 构建不再二次调用自身 `emit-llvm` 写临时 `.ll`（移除 `write_ll` 与
+     `needs_llvm_c(file)`）；"是否链接 LLVM-C.lib"改为读**已加载程序的源码
+     文本**中是否出现 `LLVMContextCreate`。这同时适用于 raw build 与包构建
+     （`--out` 跳过 `.ll` 落盘的旧路径会误判为"不需要 LLVM-C.lib"，现已修复），
+     并省掉一次子进程重新解析。
+   - 这使新编译器能够用 `--pkg-context` + 同一份源构建自己。
+
+4. **`tools/link-compiler.vel` 删除**；`tools/build.vel` 直接
+   `check compiler/src/driver.vel` → 用 seed `build` 它 → 把
+   `compiler/src/driver.exe` 移入 `build/compiler.exe` → 两代 `emit-llvm`
+   比较 → 晋升/按需重打包 seed。`build/compiler.vel` 不再生成。
+   `tests/manifest.txt` 中 `build/compiler.vel` 的引用改为
+   `compiler/src/driver.vel`；`ok`/`dumps`/`fixpoint`/`lex`/`parse` 中的
+   `compiler/src/*` 路径保持可用。`dumps`/`lex`/`parse` 的 digest 因源码变化
+   重新生成（`-UpdateDigests`）。
+
+5. **验收（Phase 1，最终数值见 §6）**：`check`；IR fixpoint
+   51,205,062 bytes identical；完整套件 460/0；`checkrepo` ok；seed 重新生成并
+   记录 hash；无 `link-compiler.vel`、无 `build/compiler.vel`。
+
+### 3.2 已交付的 Phase 2：`compiler/` workspace 包化
+
+- 目录从 `compiler/src/<module>.vel` 变为
+  `compiler/{vela.pkg, vela.lock}` + `compiler/pkgs/<pkg>/{vela.pkg, src/...}`：
+  `core`（5 模块）、`lexer`（lib + `bin.vela-lexer`）、`syntax`、`sema`
+  （3 模块）、`interp`、`llvm_shim`、`llvm_backend`、`driver`（3 模块 +
+  `bin.vela`）。`compiler/src` 目录移除。
+- 跨包 import 改为包限定（`from core import ...`、`from core.support import
+  ...`、`from sema.checker import ...`、`from interp import ...` 等）；包内
+  仍用裸名。每个包的 `vela.pkg` 只声明它实际 import 的直接依赖（§2.2）；
+  `compiler/vela.lock` 由 `vela lock compiler` 生成并提交。
+- `driver.vel` 的 `main` 移入 `driver` 包的 bin 目标 `src/main.vel`，库
+  `driver.vel` 保留 `pub def vela_main()`；`symlink`/重导出均不需要。
+- 构建走 Vela 自己的包工具：`vela check compiler`（内部由 `vela-pkg.exe` 为
+  每个目标调用编译器并写 `--pkg-context`）→ 从包上下文以 seed 编译
+  `driver/src/main.vel` → fixpoint → 晋升；随后用晋升后的编译器执行
+  `vela-pkg` 的包构建（`--out` 路径）作为包构建冒烟并产出 `vela-lexer`；
+  `build/compiler-pkg-context.txt` 作为测试用的稳定上下文副本。
+- 测试运行器对 `compiler/pkgs/**` 的 `ok`/`parse`/`fixpoint` 用例自动追加
+  `--pkg-context build/compiler-pkg-context.txt`；`lex` 仍按单文件语义。编译器
+  源路径与 digest 更新到新布局。
+- `check-repository` 更新：必需目录 `compiler/pkgs`；新增**模块行数棘轮**与
+  结构门禁（§3.3）。
+
+### 3.3 门禁（建议阈值与实现）
+
+模块化的验收不只是"能编译"，还要防止退回大文件/大拼接：
+
+1. **禁止拼接**：`tools/link-compiler.vel` 不存在；`build/compiler.vel` 不是
+   输入（`build/` 下任何生成物都不入库）；`git grep` 不得再把
+   `compiler/src` 作为编译器构建输入（历史文档/基线记录除外）。
+2. **模块行数棘轮**（`tools/check-repository.vel` 已实现）：
+   - 任何 `compiler/pkgs/**.vel` 文件超过 **2,000 行**即失败，除非列在
+     `module_line_allowance` 的显式过渡名单：`llvm_backend.vel` 16,000（Phase 3
+     拆分后改为 `lower_expr.vel` 2,300，见 §2.6/§6）、`checker.vel` 5,900、
+     `interpreter.vel` 5,300、`parser.vel` 3,800、`llvm_shim.vel` 3,700、
+     `generics.vel` 2,200、`resolver.vel` 2,100。名单内的文件**不得增长**（超过
+     额度即失败），只能随 Phase 3 拆分逐步下调/删除条目；其余模块上限 2,000。
+   - 以后新增模块默认上限 2,000 行；Phase 3 完成后目标上限 1,500 行。
+3. **依赖门禁**：每个包 `vela.pkg` 声明的 `[dependency.*]` 必须等于其源码
+   import 的包集合（`vela lock`/`vela check` 的解析会拒绝未声明依赖）；包级
+   import 图必须无环（加载器的 import 环拒绝已强制这一点）。建议后续在
+   `check-repository` 中加入"禁止包级环 + `core`/`llvm_backend` 的禁用边"的
+   清单检查。
+4. **每个阶段必过**：`check compiler`、IR fixpoint（两代 `emit-llvm` 逐字节）、
+   完整 460/0、`checkrepo`、`-RegenerateSeed` 后更新 `compiler/bootstrap/README.md`
+   的 size/SHA-256；编译器源码改动必须同一提交更新 golden digest（`-UpdateDigests`
+   只重写 lexer/parser 摘要）。
+
+### 3.4 后续阶段（未在本轮完成，诚实列出）
+
+- **Phase 3 — 大型包内模块拆分**：`llvm_backend` 按 §2.6 拆到 ≤ 2,000 行/
+  模块；`checker`、`interpreter`、`parser`、`llvm_shim` 按家族拆；去除行数
+  过渡名单；导入/pub 从"使用方集合"改为精确的公共 API（并由 `check-repository`
+  对照 `pub` 与外部使用）。
+- **Phase 4 — 仓库级 workspace**：`library/std` 迁移为带 `vela.pkg` 的 std
+  包（`stdlib` 覆盖层保留）；`tools/` 的 `vela-pkg`、`build`、
+  `check-repository`、`tests/run_tests` 成为包/bin；根 `vela.pkg` 统一整个
+  仓库（workspace + lock）；`vela build` 直接产出 `build/vela.exe`；std 的
+  47 个 extern 收口到 `sys` 包。编译性能：整程序加载的节点/表上限、增量
+  编译/缓存、`vela-pkg` 并行目标构建列入后续（当前无增量编译、无并行）。
+- **不追求**：把每个阶段/每个家族都变成包、复制 Cargo 命名、或为包数牺牲
+  清晰度。包是独立职责与依赖边界的单位；文件是模块；两者都不允许回到
+  "拼接成一个大文件"。
+
+### 3.5 seed / 引导顺序（关键约束）
+
+旧 seed（`63df312` 的编译器）的 `build` 通过二次调用自身 `emit-llvm` 写
+`.ll`，且 `emit-llvm` 不接受 `--pkg-context`；因此**旧 seed 不能直接构建
+包限定 import 的编译器**（无论 raw `build` 还是 `--out` 包构建，前者会卡在
+子进程 `emit-llvm` 的模块解析，后者因 `.ll` 不存在而漏链 `LLVM-C.lib`）。
+本轮的引导顺序因此是：
+
+1. **Phase 1 的源码**（仍为 `compiler/src` 裸名模块，无包上下文需求）用旧
+   seed 构建；交给它的 driver 已包含上述三处修复；通过 fixpoint 后
+   `-RegenerateSeed` 产出"修复版 seed"（即 Phase 1 之后的 seed）。
+2. **Phase 2 的包源码** 由"修复版 seed"用 `--pkg-context` 构建（它不再依赖
+   二次 `emit-llvm`）；fixpoint 用同一份包上下文分别由 seed 与新编译器
+   `emit-llvm` 比较；晋升后，新编译器自身的 `vela-pkg build compiler`
+   （`--out` 路径）作为包构建冒烟。
+3. 之后每个阶段照此循环：改源码 → check → 自编译 → fixpoint → 晋升 →
+   （需要时）`-RegenerateSeed` → 记录 hash/size → 全量测试/checkrepo。
+
+回滚：每个 Phase 是一个独立提交；回滚源码必须与 seed 一起回滚（旧源码只能
+由旧 seed 或兼容 seed 构建）。**不要**用 Phase 2 后的 seed 去构建 `63df312`
+的拼接源码（不兼容），也不要保留 `build/compiler.vel` 作为回滚手段；回滚走
+git 提交而不是保留拼接生成物。
+
+---
+
+## 4. 本轮实际交付的第一步（可执行细节）
+
+（Phase 1 已按 §3.1 落地；Phase 2 按 §3.2 落地。命令与证据见 §6。）
+
+---
+
+## 5. 风险、边界与诚实缺口
+
+1. **共享全局表不能装进包对象**：Vela 无全局变量、struct 不含数组，`mem`/
+   `nd`/`ty`/`tk`/`VM` 只能显式传参；包拆分不改变这一点，也不应该伪造
+   session 对象。风险是签名长、`VM` 位置构造脆弱（新增字段只能追加）以及
+   `nt_get`/`nt_put` 两 bank 布局；本轮未改池布局/上限，保持 fixpoint 语义。
+2. **类型系统/可见性**：`VM`/`Ctx` 字段必须整体 `pub`（跨模块读写，`Ctx` 还
+   被外部位置构造）；没有 `pub(crate)`，所以 `pub` 面对整个程序可见（包括
+   包外）；`pub` 是"导出到任何导入者"，没有包私有层。字段私有性规则意味着
+   若要隐藏字段，需要工厂函数（`vm_new` 已是工厂；本轮未把 `VM` 字段藏起来，
+   因为 9 个上层函数直接读写）。
+3. **导入/pub 的精度**：当前导入列表由标识符出现生成，字符串/行内注释可能
+   带来过度导入和过度 `pub`；`lexer`/`pkgctx`/`state` 是显式叶子，其余模块的
+   公共面比严格所需略宽。下一轮用解析/名字解析后的真实引用集收紧。
+4. **包上下文与路径拼写**：包归属按导入文件路径与 context 里包根的最长前缀
+   匹配；如果调用者用绝对路径而 context 是相对路径（或反之），包导入会报
+   "outside every loaded package"。`vela-pkg` 生成 context 与传参是一致的；
+   手写 `--pkg-context` 时须保持同一工作目录/拼写。`run`/`debug` 未接
+   `--pkg-context`（编译器源不在解释器里跑；包命令的解释路径仍是既有缺口）。
+5. **表与池上限**：模块 import 会给每个文件增加导入节点与 `LDECL`/`LPUB`
+   条目；当前 17 模块规模远低于 `LDECL_MAX 4096`/`LPUB_MAX 4096`/
+   `FPUB_MAX`/`MPUB_MAX`，节点池仍有 headroom；但继续无节制 `pub`/import
+   或拆分更多模块时需监控 `NODE_MAX 262,144`、`SRC_MAX 512`、token 上限
+   524,288（`check` 已在 3 秒内完成，真正的上限由自编译暴露）。
+6. **构建性能/内存**：本轮删掉了 `build` 的二次 `emit-llvm` 子进程，但整程序
+   加载/解析仍是多文件全量（每个编译单元都要读全部模块）；fixpoint 仍需两次
+   IR 生成。实测见 §6；没有增量编译/并行目标构建（沿用 `vela-pkg` 的串行
+   语义），`compiler/build` 产物与临时上下文在 `.gitignore` 中。
+7. **模块系统能力缺口**：无 re-export/glob import/`pub(crate)`/`const` 项/
+   静态变量；`pub` variant 继承 enum 可见性；`from` 绑定是文件级改写（局部
+   变量同名会被一致改名，语义不变）；`extern c` 不能跨模块导入（因此
+   `LLVM*` 只能留在 `llvm_shim` 内部，这正好强制了 FFI 隔离）。
+8. **测试/工具链债务**：`tests/manifest.txt` 的 compiler 源用例现在依赖
+   `build/compiler-pkg-context.txt`（由 build 生成；`-TestOnly` 需先有一次
+   构建）；digest 锁随源码变化而更新；`dumps vm` 的 `parse` 现在输出整棵
+   多模块程序的 AST 摘要而非单个链接产物，digest 数值变化是预期的。`vela-pkg`
+   自己的 `mem` 布局（3,741,696）与编译器（4,429,824）不同步，是既有事实；
+   `pkg_cli` 等包测试未改动语义。
+9. **未在本轮拆完的大文件**：`llvm_backend.vel` 15,748 行、`checker.vel`
+   5,811、`interpreter.vel` 5,169、`parser.vel` 3,678、`llvm_backend` 内的
+   runtime helper 家族仍未拆成包内模块；`stdlib` 47 个 extern 仍未收口到
+   `sys`；仓库级 workspace/std 包未迁移；这些都在 §3.4 的 Phase 3/4。
+10. **回滚**：见 §3.5。另：本轮删除了 `tools/link-compiler.vel`；需要旧拼接
+    路径时只能从 `63df312` 之前的提交恢复，不能靠保留 `build/compiler.vel`。
+
+---
+
+## 6. 验收证据（命令与实测）
+
+```powershell
+# 阶段一（模块化 + seed）
+powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Quiet -RegenerateSeed
+.\build\build.exe -TestOnly -UpdateDigests -Quiet
+powershell -ExecutionPolicy Bypass -File tools\check-repository.ps1
+
+# 阶段二（包工作区）
+.\build\vela.exe check compiler
+.\build\vela.exe build compiler            # Vela 包构建路径（--out）
+.\build\vela.exe lock compiler --check
+# 手工复核：两代 IR 在 compiler/build/.vela-pkg-context.txt 上逐字节一致
+```
+
+实测记录（`team/arch`，2026-12-28）：
+
+- **Phase 1（`compiler/src` 真实模块树）**：`check compiler/src/driver.vel`
+  （旧编译器检查 46k 行模块源码）通过；用旧 seed 自编译并比较 IR：
+  **51,205,062 bytes identical**；`-RegenerateSeed` 产出模块化 seed（gzip
+  2,552,975 字节，SHA-256
+  `4DF01E4F059408A5575FAD8663E38F598B785C910BA84EC5876C37131D75FEA4`）。
+  阶段一单独跑全量套件时暴露了两处**测试基础设施**问题（不是语言/模块语义
+  问题）：录制 digest 时同时改了 `tests/run_tests.vel`；以及 `fixpoint` 用例
+  在 `compiler/src/` 原地运行自己构建的编译器，找不到只有 `build/` 才有的
+  `LLVM-C.dll`（exit 0xC0000135，stderr 为空）。两处修复已包含在最终树：
+  digest 在改动完成后重录；fixpoint 把生成的编译器复制到 `build/` 再运行。
+- **Phase 2（`compiler/` 8 包 workspace）**：
+  - `vela-pkg check compiler --locked`：全部 8 个包的 lib + 2 个 bin
+    （`driver::vela`、`lexer::vela-lexer`）检查通过；
+  - 用模块化 seed + `--pkg-context` 自编译
+    `compiler/pkgs/driver/src/main.vel`，两代 `emit-llvm` 对同一包入口比较：
+    **51,230,027 bytes identical**（含 `pkg_owner` 分隔符无关修复）；
+  - seed 重生成：gzip **2,553,854 字节**，SHA-256
+    `31A26121B0121A214DB3E8598B19236082D4A89CEAB3A42ED31D528384FD6ECF`；
+    解压 `build/vela.exe` **7,919,616 字节**，SHA-256
+    `019425C4F59D8FC23E4A0C256FCA13C777282C268C546B6DAC19B59A0FDABD20`；
+  - 包构建冒烟 `vela-pkg build compiler --target-dir build/pkgbuild --locked`
+    通过（`--out` 路径、不落 `.ll`；产出 driver bin 与 `vela-lexer`）；
+  - `pkg_owner` 修复前，`parse`/`fixpoint` 用 manifest 的 `/` 路径配合
+    vela-pkg 的 `\` 路径上下文报 `package 'sema' is not visible: ...
+    is outside every loaded package`；修复是让包归属的前缀匹配对分隔符
+    不敏感（`pkg_slash` + 归一化后比较），不涉及语义放松；
+  - 最终 `tests/run_tests.vel` 全量：**460 passed / 0 failed**（460 checks，
+    868 captures；含 `selfhost_fixpoint`，其自编译产物经 `build/` 运行）；
+    digest（62 条）在最终树重录；
+  - `checkrepo`：`compiler/pkgs` 布局门禁 + 模块行数棘轮通过（见 §3.3；
+    Phase 3 前 `llvm_backend.vel` 等大文件有过渡额度）；**1,029 tracked
+    files**；无 C/C++ 源。
+- **构建顺序注意**：旧 seed 不能直接构建包限定 import 的源码；阶段一用旧 seed
+  构建“模块树 + 修复过的 driver”，重打包得到模块化 seed，阶段二再由它构建
+  workspace。`pkg_owner` 修复后必须再重打包一次 seed（最终 seed 如上）。
+- **未测/未做**：没有增量编译、并行目标构建、按包独立目标文件；没有在非
+  Windows 上验证（路径/ABI 假定仍是 Windows x64）；`llvm_backend` 的家族拆分
+  在 Phase 3 进行（见 §3.4）；std/tools 包化未做。

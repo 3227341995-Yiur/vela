@@ -32,17 +32,17 @@
 # state: one struct carries every cursor the stages need.  It holds ints only,
 # because a struct may not contain an array in Vela.
 
-struct Ctx {
-    pos: int
-    line: int
-    ntok: int
-    ti: int
-    ni: int
-    sp: int
-    fp: int
-    rslot: int
-    err: int
-    aux: int
+pub struct Ctx {
+    pub pos: int
+    pub line: int
+    pub ntok: int
+    pub ti: int
+    pub ni: int
+    pub sp: int
+    pub fp: int
+    pub rslot: int
+    pub err: int
+    pub aux: int
     # `defer` bookkeeping (parts/parser.vel): `dfirst` is the innermost function's
     # defer records chained most-recent-first, `fndef` says whether a `defer` is
     # legal where the parser stands, `indef` is 1 while a defer *block* is being
@@ -52,19 +52,19 @@ struct Ctx {
     # depth 1: in a conditional block it would run even when the block did not.
     # `efirst` is the same list for `errdefer`, kept apart because it runs only when
     # the value being returned is the function's `Err` variant.
-    dfirst: int
-    efirst: int
-    fndef: int
-    indef: int
-    bdepth: int
+    pub dfirst: int
+    pub efirst: int
+    pub fndef: int
+    pub indef: int
+    pub bdepth: int
     # `inasync` is 1 while the parser is inside an `async def` body, which is the only
     # place `await` is legal.  A parser cursor rather than a checker verdict, because
     # the rule is *syntactic*: `await` outside such a body can never mean anything,
     # whatever the types are.
-    inasync: int
+    pub inasync: int
     # 1 while parsing the top-level statements of a struct body: only there may
     # a member carry `pub`; a method body clears it again.
-    instruct: int
+    pub instruct: int
 }
 
 # ---------------------------------------------------------------------------
@@ -112,27 +112,27 @@ struct Ctx {
 # which is the kind of stale comment that makes a reader distrust the file it is in.  It is
 # the table's own numbers now, and 26 is one more: see the note above 24-26 below.
 
-def tk_kind(tk: Array[int, 3145728], i: int) -> int {
+pub def tk_kind(tk: Array[int, 3145728], i: int) -> int {
     return tk[i * 6]
 }
 
-def tk_off(tk: Array[int, 3145728], i: int) -> int {
+pub def tk_off(tk: Array[int, 3145728], i: int) -> int {
     return tk[i * 6 + 1]
 }
 
-def tk_len(tk: Array[int, 3145728], i: int) -> int {
+pub def tk_len(tk: Array[int, 3145728], i: int) -> int {
     return tk[i * 6 + 2]
 }
 
-def tk_ival(tk: Array[int, 3145728], i: int) -> int {
+pub def tk_ival(tk: Array[int, 3145728], i: int) -> int {
     return tk[i * 6 + 3]
 }
 
-def tk_line(tk: Array[int, 3145728], i: int) -> int {
+pub def tk_line(tk: Array[int, 3145728], i: int) -> int {
     return tk[i * 6 + 4]
 }
 
-def tk_flag(tk: Array[int, 3145728], i: int) -> int {
+pub def tk_flag(tk: Array[int, 3145728], i: int) -> int {
     return tk[i * 6 + 5]
 }
 
@@ -179,7 +179,7 @@ def digit_val(c: int, base: int) -> int {
     return -1
 }
 
-def name_eq(src: str, off: int, ln: int, lit: str) -> bool {
+pub def name_eq(src: str, off: int, ln: int, lit: str) -> bool {
     if ln != len(lit) {
         return False
     }
@@ -829,7 +829,7 @@ def scan_op(src: str, mut tk: Array[int, 3145728], mut cx: Ctx) -> None {
 # ---------------------------------------------------------------------------
 # the lexer
 
-def lex(src: str, mut tk: Array[int, 3145728], mut tkf: Array[float, 524288],
+pub def lex(src: str, mut tk: Array[int, 3145728], mut tkf: Array[float, 524288],
         mut cx: Ctx) -> None {
     n: int = len(src)
     # A byte-order mark is a writing artefact, not part of the program: several
@@ -914,57 +914,4 @@ def lex(src: str, mut tk: Array[int, 3145728], mut tkf: Array[float, 524288],
         }
     }
     push_tok(tk, cx, 9, cx.pos, 0, 0, 0)
-}
-
-# ---------------------------------------------------------------------------
-# driver
-
-def dump_tokens(tk: Array[int, 3145728], mut cx: Ctx) -> None {
-    mut i: int = 0
-    while i < cx.ntok {
-        emit_int(tk_kind(tk, i))
-        emit_str(" ")
-        emit_int(tk_line(tk, i))
-        emit_str(" ")
-        emit_int(tk_ival(tk, i))
-        emit_str(" ")
-        emit_int(tk_off(tk, i))
-        emit_str(" ")
-        emit_int(tk_len(tk, i))
-        emit_nl()
-        i += 1
-    }
-}
-
-def main() -> None {
-    if argc() < 3 {
-        warn_str("usage: vela <lex|count> <file.vel>")
-        warn_nl()
-        return
-    }
-    mode: str = arg(1)
-    path: str = arg(2)
-    src: str = read_text(path)
-    if len(src) == 0 {
-        warn_str("vela: cannot read ")
-        warn_str(path)
-        warn_nl()
-        return
-    }
-    mut tk: Array[int, 3145728]
-    mut tkf: Array[float, 524288]
-    mut cx: Ctx = Ctx(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0)
-    lex(src, tk, tkf, cx)
-    if cx.err == 1 {
-        # the diagnostic has already been written to stderr; stop with a
-        # non-zero status so a caller can tell a failed run from a clean one
-        panic("the front end stopped after an error")
-    }
-    if mode == "lex" {
-        dump_tokens(tk, cx)
-        return
-    }
-    emit_str("tokens ")
-    emit_int(cx.ntok)
-    emit_nl()
 }

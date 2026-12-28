@@ -6,12 +6,12 @@
 # into the arena and answers package-aware import questions for the module
 # loader. `pkg_ctx_load` fills the same record shape the package tool uses.
 
-def PKG_MEM() -> int { return 1400000 }
+pub def PKG_MEM() -> int { return 1400000 }
 def PKG_MEM_END() -> int { return 1431296 }
-def PH_MODE() -> int { return 0 }
+pub def PH_MODE() -> int { return 0 }
 def PH_NPKG() -> int { return 1 }
 def PH_ROOT() -> int { return 3 }
-def PH_WSROOT() -> int { return 4 }
+pub def PH_WSROOT() -> int { return 4 }
 def PKG_PKGS() -> int { return 1400576 }
 def PKG_MAX() -> int { return 128 }
 def PKG_REC() -> int { return 192 }
@@ -95,7 +95,7 @@ def pkg_ctx_init_rec(mut mem: Array[int, 4429824], p: int) -> None {
 #   pkg     <name> <fs root> <ws-relative '/'-path> <lib relative path> <flags> <dep indices, comma separated>
 # Only what the loader needs is present: package ownership, dependency edges,
 # the [lib] target and the workspace stdlib root.
-def pkg_ctx_load(mut mem: Array[int, 4429824], path: str) -> None {
+pub def pkg_ctx_load(mut mem: Array[int, 4429824], path: str) -> None {
     text: str = read_text(path)
     if len(text) == 0 {
         panic(f"vela: cannot read package context '{path}'")
@@ -199,7 +199,7 @@ def pkg_starts(s: str, pre: str) -> bool {
     return substr(s, 0, len(pre)) == pre
 }
 
-def pkg_ends(s: str, suf: str) -> bool {
+pub def pkg_ends(s: str, suf: str) -> bool {
     if len(s) < len(suf) { return False }
     return substr(s, len(s) - len(suf), len(s)) == suf
 }
@@ -285,24 +285,49 @@ def pkg_is_dep(mem: Array[int, 4429824], owner: int, dep: int) -> bool {
     return False
 }
 
+# Paths reach this compiler in more than one spelling: `vela-pkg` writes the
+# context's package roots with the host separator (`\` on Windows), while a
+# manifest/test path or a hand-typed raw command may use `/`.  Ownership is a
+# path-prefix question, not a string-spelling question, so both sides are
+# folded to `/` before the longest-prefix match.  Without this, `--pkg-context`
+# worked only when the importer path happened to use the context's separator,
+# and `compiler/pkgs/driver/src/driver.vel` was reported "outside every loaded
+# package".
+def pkg_slash(s: str) -> str {
+    mut out: str = ""
+    mut i: int = 0
+    while i < len(s) {
+        c: int = bytes_at(s, i)
+        if c == 92 {
+            out = concat(out, "/")
+        } else {
+            out = concat(out, substr(s, i, i + 1))
+        }
+        i += 1
+    }
+    return out
+}
+
 def pkg_owner(mem: Array[int, 4429824], importer: str) -> int {
     n: int = mem[PKG_MEM() + PH_NPKG()]
     mut best: int = 0 - 1
     mut bestlen: int = 0 - 1
+    imp: str = pkg_slash(importer)
     mut i: int = 0
     while i < n {
         root: str = interned(pkg_rec_get(mem, i, PR_ROOT()))
+        rn: str = pkg_slash(root)
         mut hit: int = 0
-        if len(root) == 0 {
+        if len(rn) == 0 {
             hit = 1
-        } elif importer == root {
+        } elif imp == rn {
             hit = 1
-        } elif pkg_starts(importer, concat(root, "\\")) {
+        } elif pkg_starts(imp, concat(rn, "/")) {
             hit = 1
         }
-        if hit == 1 and len(root) > bestlen {
+        if hit == 1 and len(rn) > bestlen {
             best = i
-            bestlen = len(root)
+            bestlen = len(rn)
         }
         i += 1
     }
@@ -320,7 +345,7 @@ def pkg_import_locals(name: str, mut root: Array[str, 1], mut rest: Array[str, 1
     }
 }
 
-def pkg_import_path(mem: Array[int, 4429824], importer: str, name: str) -> str {
+pub def pkg_import_path(mem: Array[int, 4429824], importer: str, name: str) -> str {
     if mem[PKG_MEM() + PH_MODE()] == 0 { return "" }
     mut roots: Array[str, 1]
     mut rests: Array[str, 1]
@@ -346,7 +371,7 @@ def pkg_import_path(mem: Array[int, 4429824], importer: str, name: str) -> str {
     return ""
 }
 
-def pkg_import_error(mem: Array[int, 4429824], importer: str, name: str) -> str {
+pub def pkg_import_error(mem: Array[int, 4429824], importer: str, name: str) -> str {
     if mem[PKG_MEM() + PH_MODE()] == 0 { return "" }
     mut roots: Array[str, 1]
     mut rests: Array[str, 1]

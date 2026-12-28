@@ -1,0 +1,54 @@
+# compiler/src/modreg.vel - the module loader's declaration registry.
+#
+# The loader records every top-level declaration as (name, file index, kind,
+# exported bit) in the loader tables of `mem`; the generics pass and the
+# checker query the same tables without importing the driver.  This module
+# imports only state.
+#
+
+# ---------------------------------------------------------------- moved from driver.vel
+
+from core import LDECL_MAX, MEM_LDECL, MEM_LPUB, MEM_SRCS
+
+pub def decl_owner(mem: Array[int, 4429824], name: int) -> int {
+    mut i: int = 0
+    mut n: int = mem[MEM_LDECL()]
+    while i < n {
+        if mem[MEM_LDECL() + 1 + i * 2] == name {
+            return mem[MEM_LDECL() + 2 + i * 2]
+        }
+        i += 1
+    }
+    return -1
+}
+
+# ---------------------------------------------------------------- moved from driver.vel
+pub def decl_record(mut mem: Array[int, 4429824], name: int, file: int, kind: int,
+                exported: int) -> None {
+    mut i: int = mem[MEM_LDECL()]
+    if i >= LDECL_MAX() {
+        panic("vela: compiler: too many top-level names to check")
+    }
+    mem[MEM_LDECL() + 1 + i * 2] = name
+    mem[MEM_LDECL() + 2 + i * 2] = file
+    mem[MEM_LPUB() + 1 + i] = kind * 2 + exported
+    mem[MEM_LDECL()] = i + 1
+}
+
+# ---------------------------------------------------------------- moved from driver.vel
+# The index in the sources table of a path already loaded, or -1.  The path is
+# compared as an interned handle: `intern` is content-addressed, so equal spellings
+# are equal integers and `./x.vel` and `x.vel` are two different files -- which is
+# what "resolved against the importing file's directory" means, and why the
+# resolver is `resolve_import` and not a guess at normalising separators.
+pub def loaded_before(mem: Array[int, 4429824], name: int) -> int {
+    mut i: int = 0
+    mut n: int = mem[MEM_SRCS()]
+    while i < n {
+        if mem[MEM_SRCS() + 2 + i * 2] == name {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}

@@ -1,0 +1,15 @@
+format = 1
+
+[package]
+name = "llvm_backend"
+version = "0.1.0"
+edition = "2026"
+
+[lib]
+path = "src/llvm_backend.vel"
+
+[dependency.core]
+path = "../core"
+
+[dependency.llvm_shim]
+path = "../llvm_shim"

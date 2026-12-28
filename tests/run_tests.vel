@@ -64,6 +64,31 @@ def cli() -> str {
     return s
 }
 
+# The compiler source is a package workspace (`compiler/pkgs/**`), so every
+# mode that loads modules needs the package context file a build writes to
+# `build/compiler-pkg-context.txt`.  Single-file cases keep no flag.
+def compiler_ctx_flag(path: str) -> str {
+    if starts_with(path, "compiler/pkgs/") {
+        return " --pkg-context build/compiler-pkg-context.txt"
+    }
+    return ""
+}
+
+# cmd's `copy` does not accept `/` in a source path; manifest paths use `/`.
+def win_path(path: str) -> str {
+    mut out: str = ""
+    mut i: int = 0
+    while i < len(path) {
+        if bytes_at(path, i) == 47 {
+            out = concat(out, "\\")
+        } else {
+            out = concat(out, substr(path, i, i + 1))
+        }
+        i += 1
+    }
+    return out
+}
+
 def digests_file() -> str { return "tests/golden/digests.txt" }
 def cases_file() -> str { return "tests/manifest.txt" }
 def cap_dir() -> str { return "tests/.work/" }
@@ -646,7 +671,8 @@ def case_panic(mut t: Tally, name: str, path: str, record: bool) -> None {
 # program too many is as wrong as one that accepts one too few.
 
 def case_ok(mut t: Tally, name: str, path: str) -> None {
-    mut rc: int = run_capture(t, concat(concat(q(cli()), " check "), q(path)), "check")
+    mut rc: int = run_capture(t, concat(concat(concat(q(cli()), " check "), q(path)),
+                                         compiler_ctx_flag(path)), "check")
     if rc != 0 {
         scored(t, False, name, "", concat("was refused: ", reads(cap_file(t.ncap, "check", ".err"))))
         return
@@ -685,7 +711,11 @@ def lookup_digest(mode: str, name: str, text: str) -> int {
 }
 
 def case_dump(mut t: Tally, mode: str, name: str, path: str, want: int, record: bool) -> str {
-    mut rc: int = run_capture(t, concat(concat(concat(q(cli()), " "), mode), concat(" ", q(path))), mode)
+    mut flags: str = ""
+    if mode == "parse" {
+        flags = compiler_ctx_flag(path)
+    }
+    mut rc: int = run_capture(t, concat(concat(concat(q(cli()), " "), mode), concat(concat(" ", q(path)), flags)), mode)
     if rc != 0 {
         scored(t, False, name, "", concat(concat(mode, " failed: "),
                                           reads(cap_file(t.ncap, mode, ".err"))))
@@ -718,13 +748,15 @@ def case_fixpoint(mut t: Tally, name: str, path: str, record: bool) -> None {
         ok_line(name, "nothing to record: it is its own golden")
         return
     }
-    mut rc: int = run_capture(t, concat(concat(q(cli()), " emit-llvm "), q(path)), "gen1")
+    mut rc: int = run_capture(t, concat(concat(concat(q(cli()), " emit-llvm "), q(path)),
+                                         compiler_ctx_flag(path)), "gen1")
     n_gen1: int = t.ncap
     if rc != 0 {
         scored(t, False, name, "", concat("generation 1 could not emit LLVM IR: ", reads(cap_file(t.ncap, "gen1", ".err"))))
         return
     }
-    rc = run_capture(t, concat(concat(q(cli()), " build "), q(path)), "selfbuild")
+    rc = run_capture(t, concat(concat(concat(q(cli()), " build "), q(path)),
+                                compiler_ctx_flag(path)), "selfbuild")
     if rc != 0 {
         scored(t, False, name, "", concat("the compiler could not build itself: ", reads(cap_file(t.ncap, "selfbuild", ".err"))))
         return
@@ -734,7 +766,15 @@ def case_fixpoint(mut t: Tally, name: str, path: str, record: bool) -> None {
         scored(t, False, name, "", "the build driver reported success but wrote no compiler")
         return
     }
-    rc = run_capture(t, concat(concat(q(g2), " emit-llvm "), q(path)), "gen2")
+    # The self-built compiler lands beside its source; `LLVM-C.dll` lives in
+    # build/, so run it from there (the build driver moves its compiler into
+    # build/ for the same reason).  Without this the DLL is not found and the
+    # process exits before it can report anything.
+    mut cp: str = concat("copy /y ", q(win_path(g2)))
+    cp = concat(cp, " build\\fixpoint-g2.exe >nul")
+    run_command(cp)
+    rc = run_capture(t, concat(concat(concat(q("build\\fixpoint-g2.exe"), " emit-llvm "), q(path)),
+                                compiler_ctx_flag(path)), "gen2")
     if rc != 0 {
         scored(t, False, name, "", concat("generation 2 could not emit LLVM IR: ", reads(cap_file(t.ncap, "gen2", ".err"))))
         return
