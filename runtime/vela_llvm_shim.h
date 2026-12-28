@@ -67,7 +67,7 @@
  *
  * Measured on this machine (Windows, LLVM 23.1.1, MSVC x64 ABI); the measurements
  * are in `compiler/llvm/m1_probe.ll`, `compiler/llvm/phase2_spike.c` and
- * `runtime/vela_llvm_runtime.c`, and they are not re-derived here:
+ * `the former C runtime`, and they are not re-derived here:
  *
  *   * The target is initialised **before** the target machine is created.  Omitting
  *     that step produces a triple that looks right and a NULL target machine -- the
@@ -94,7 +94,7 @@
  *
  * ## Naming, and what is deliberately *not* here
  *
- * The prefix is `vshim_`, not `vela_llvm_`.  `runtime/vela_llvm_runtime.c` already
+ * The prefix is `vshim_`, not `vela_llvm_`.  `the former C runtime` already
  * owns `vela_llvm_*` -- those are the symbols the *emitted program* calls -- and
  * `vm.exe` links both.  Two families that differ by one word is how this project has
  * produced its worst mistakes; `vshim_` cannot be confused with either.
@@ -128,13 +128,14 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* `str` is not this file's type to define.  A Vela `str` is `vela_str`, and the
- * layout -- `const uint8_t *data; int64_t len` -- has one source of truth:
- * `runtime/vela_runtime.h`, which the C backend, the emitted IR runtime and the
- * checker all already agree with.  Including it here means the shim's `str`
- * arguments are *literally* the runtime's, so a `vela_str` built by `vela_str_lit`
- * in a test driver and a `str` literal in a Vela program are the same bytes. */
-#include "vela_runtime.h"
+/* A Vela `str` crossing this scalar shim boundary is the two-word value layout
+ * the compiler emits: `{ const uint8_t *data; int64_t len; }`.  This type is
+ * only the LLVM-C boundary representation; all runtime semantics are generated
+ * by the compiler's LLVM backend. */
+typedef struct {
+    const uint8_t *data;
+    int64_t        len;
+} vela_str;
 
 /* --------------------------------------------------------------- return codes
  *

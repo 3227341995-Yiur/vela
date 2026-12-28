@@ -306,39 +306,6 @@ def find_vcvars() -> str {
 # The C++ twin of a benchmark.  It is built by a batch file rather than a command
 # line because `cmd.exe` eats a quote at each end of a command that starts with
 # one, and a script has a different problem: it has none.
-def build_cpp(mut r: Run, name: str, src: str, restrict: bool, omp: bool) -> bool {
-    mut flags: str = "/nologo /std:c++20 /O2 /EHsc"
-    if restrict {
-        flags = concat(flags, " /DRESTRICT")
-    }
-    if omp {
-        flags = concat(flags, " /DUSE_OMP /openmp")
-    }
-    mut bat: str = "call "
-    bat = concat(bat, concat(q(find_vcvars()), " >nul 2>&1\r\n"))
-    bat = concat(bat, "cd /d \"benchmarks/build\"\r\ncl ")
-    bat = concat(bat, flags)
-    bat = concat(bat, " \"../")
-    bat = concat(bat, src)
-    bat = concat(bat, "\" /Fe:\"")
-    bat = concat(bat, concat(name, ".exe"))
-    bat = concat(bat, "\" /Fo:\"")
-    bat = concat(bat, concat(name, ".obj"))
-    bat = concat(bat, "\"\r\n")
-    if not write_text("benchmarks/build/_cpp.bat", bat) {
-        say(concat("could not write benchmarks/build/_cpp.bat", ""))
-        return False
-    }
-    mut rc: int = run_capture(r, concat(concat("cmd /c ", q("benchmarks\\build\\_cpp.bat")), ""), "cpp")
-    if rc != 0 {
-        if not exists(concat("benchmarks/build/", concat(name, ".exe"))) {
-            say(concat(concat("  build failed: ", name), captured_err(r, "cpp")))
-            return False
-        }
-    }
-    return True
-}
-
 # The compiler that builds the Vela side.  `VELA_SELF` wins; when it is unset this
 # panics rather than falling back to a relative path, for the reason the test suite
 # learned the hard way and this harness then learned again the first time it was
@@ -521,7 +488,7 @@ def main() -> None {
     base_compiler: str = env("VELA_SELF_BASE")
     has_base: bool = len(base_compiler) > 0
 
-    say("run_bench: MSVC /O2 C++ twins; times measured inside each program")
+    say("run_bench: Vela benchmark harness; times measured inside each program")
     say(concat(concat("           ", fmt_int(reps)), " interleaved repetitions per variant"))
     if has_base {
         say(concat("           VELA_SELF_BASE: ", base_compiler))
@@ -530,15 +497,6 @@ def main() -> None {
 
     mut r: Run = Run(0, 0)
     say("--- building")
-    if not build_cpp(r, "mm_cpp_naive", "matmul.cpp", False, False) {
-        panic("run_bench: the C++ side did not build")
-    }
-    if not build_cpp(r, "mm_cpp_restr", "matmul.cpp", True, False) {
-        panic("run_bench: the C++ side did not build")
-    }
-    if not build_cpp(r, "sv_cpp", "sieve.cpp", False, False) {
-        panic("run_bench: the C++ side did not build")
-    }
     if not build_vela(r, "mm_vela_serial", "benchmarks/matmul_serial.vel") {
         panic("run_bench: the Vela side did not build")
     }
@@ -561,46 +519,31 @@ def main() -> None {
     # Every repetition runs every variant once, alternating forward and reverse
     # order.  Interleaving keeps background load or thermal drift from lining up
     # with one language, and the raw samples stay in the output.
-    mut mm_naive: Array[float, 64] = [0.0]
-    mut mm_restr: Array[float, 64] = [0.0]
     mut mm_vbase: Array[float, 64] = [0.0]
     mut mm_vcur: Array[float, 64] = [0.0]
-    mut sv_cpp: Array[float, 64] = [0.0]
     mut sv_vbase: Array[float, 64] = [0.0]
     mut sv_vcur: Array[float, 64] = [0.0]
     mut round: int = 0
     while round < reps {
         if has_base {
             if round % 2 == 0 {
-                sample(r, "C++ serial", "benchmarks/build/mm_cpp_naive.exe", 1090512707, mm_naive, round)
-                sample(r, "C++ restrict", "benchmarks/build/mm_cpp_restr.exe", 1090512707, mm_restr, round)
                 sample(r, "Vela baseline serial", "benchmarks/build/mm_vela_baseline.exe", 1090512707, mm_vbase, round)
                 sample(r, "Vela current serial", "benchmarks/build/mm_vela_serial.exe", 1090512707, mm_vcur, round)
-                sample(r, "C++ unchecked ints", "benchmarks/build/sv_cpp.exe", 1270607, sv_cpp, round)
                 sample(r, "Vela baseline checked ints", "benchmarks/build/sv_vela_baseline.exe", 1270607, sv_vbase, round)
                 sample(r, "Vela current checked ints", "benchmarks/build/sv_vela_checked.exe", 1270607, sv_vcur, round)
             } else {
                 sample(r, "Vela current checked ints", "benchmarks/build/sv_vela_checked.exe", 1270607, sv_vcur, round)
                 sample(r, "Vela baseline checked ints", "benchmarks/build/sv_vela_baseline.exe", 1270607, sv_vbase, round)
-                sample(r, "C++ unchecked ints", "benchmarks/build/sv_cpp.exe", 1270607, sv_cpp, round)
                 sample(r, "Vela current serial", "benchmarks/build/mm_vela_serial.exe", 1090512707, mm_vcur, round)
                 sample(r, "Vela baseline serial", "benchmarks/build/mm_vela_baseline.exe", 1090512707, mm_vbase, round)
-                sample(r, "C++ restrict", "benchmarks/build/mm_cpp_restr.exe", 1090512707, mm_restr, round)
-                sample(r, "C++ serial", "benchmarks/build/mm_cpp_naive.exe", 1090512707, mm_naive, round)
             }
         } else {
             if round % 2 == 0 {
-                sample(r, "C++ serial", "benchmarks/build/mm_cpp_naive.exe", 1090512707, mm_naive, round)
-                sample(r, "C++ restrict", "benchmarks/build/mm_cpp_restr.exe", 1090512707, mm_restr, round)
                 sample(r, "Vela serial", "benchmarks/build/mm_vela_serial.exe", 1090512707, mm_vcur, round)
-                sample(r, "C++ unchecked ints", "benchmarks/build/sv_cpp.exe", 1270607, sv_cpp, round)
                 sample(r, "Vela checked ints", "benchmarks/build/sv_vela_checked.exe", 1270607, sv_vcur, round)
             } else {
                 sample(r, "Vela checked ints", "benchmarks/build/sv_vela_checked.exe", 1270607, sv_vcur, round)
-                sample(r, "C++ unchecked ints", "benchmarks/build/sv_cpp.exe", 1270607, sv_cpp, round)
                 sample(r, "Vela serial", "benchmarks/build/mm_vela_serial.exe", 1090512707, mm_vcur, round)
-                sample(r, "C++ restrict", "benchmarks/build/mm_cpp_restr.exe", 1090512707, mm_restr, round)
-                sample(r, "C++ serial", "benchmarks/build/mm_cpp_naive.exe", 1090512707, mm_naive, round)
             }
         }
         round += 1
@@ -608,8 +551,6 @@ def main() -> None {
 
     say("--- matmul 512x512 f64")
     say("  variant                         best     median      worst  answer")
-    report_row("C++ serial", 1090512707, mm_naive, reps)
-    report_row("C++ restrict", 1090512707, mm_restr, reps)
     if has_base {
         report_row("Vela baseline serial", 1090512707, mm_vbase, reps)
         report_row("Vela current serial", 1090512707, mm_vcur, reps)
@@ -620,7 +561,6 @@ def main() -> None {
 
     say("--- sieve n = 20e6")
     say("  variant                         best     median      worst  answer")
-    report_row("C++ unchecked ints", 1270607, sv_cpp, reps)
     if has_base {
         report_row("Vela baseline checked ints", 1270607, sv_vbase, reps)
         report_row("Vela current checked ints", 1270607, sv_vcur, reps)

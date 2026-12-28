@@ -14,20 +14,23 @@ team/shasync2（2026-12-26）再把最后 4 个 raw async/Promise 导出
 （`vela_promise_fulfill`、`vela_future_await`、`vela_block_on`、`vela_task_ctl`）连同
 等待/完成半边、observer/job runner `_setjmp` frame、取消级联与 TaskGroup 记账迁入
 LLVM 生成 `vl$...` internal helper，6 个 `vl$async_*` globals 改为模块私有；C 运行时
-导出面 **0 个 `vela_llvm_*` + 0 个 raw `vela_*` = 0 个导出**（`vela_llvm_runtime.c`
-46 行迁移说明、0 导出；`vela_runtime.h` 已由 main `25eabdb` 清到 **37 行 / 1,279 字节**，
-仅留 shim 使用的 `vela_str` ABI 与 `vela_str_lit`；`vela_llvm_shim.c/.h` 3915 行）。
+导出面 **0 个 `vela_llvm_*` + 0 个 raw `vela_*` = 0 个导出**。
+2026-12-28 进一步物理删除 `runtime/vela_runtime.h`（原 37 行）与
+`runtime/vela_llvm_runtime.c`（原 46 行纯注释空占位）：`vela_str` 两字段布局移入
+`runtime/vela_llvm_shim.h`，`vela_str_lit` 移入 shim 的 static inline；链接器不再接收
+runtime object，Windows 显式带 `libcmt.lib`；build 只编译 LLVM-C shim（3925 行，唯一
+剩余 C 源）；C++ benchmark 源 `matmul.cpp`/`sieve.cpp` 及旧 benchmark `.ps1` 也已删除。
 `_setjmp`/`longjmp` 是仅剩 UCRT ABI：`_setjmp` 声明 `returns_twice`，x64 下它是
 `__intrinsic_setjmp`，隐藏第二参数是调用者 RSP（生成码用 `llvm.stacksave.p0` 传入）；
 新增 shim 原语 `vshim_type_array` 与 `vshim_fn_set_returns_twice`。构建 fixpoint
-**50,000,877 bytes identical**（seed 2,511,189 字节）；完整测试
+**49,987,412 bytes identical**（seed 2,510,943 字节）；完整测试
 **460 passed / 0 failed**（460 checks，868 captures，含 `selfhost_fixpoint`）。
-链接源码 169,188 nodes / 312,788 tokens（NODE_MAX 176,128 余 6,940、token 393,216
-余 80,428；无需再抬容量）。`tools/build.ps1` 与 `tests/run.ps1` 现把编译器临时
+链接源码 169,084 nodes / 312,602 tokens（NODE_MAX 176,128 余 7,044、token 393,216
+余 80,614；无需再抬容量）。`tools/build.ps1` 与 `tests/run.ps1` 现把编译器临时
 scratch 放到仓内 `build/tmp` / `tests/.work/tmp` 并显式创建，修掉系统 `%TEMP%`
 被清理后构建失败（以及原生对象写入系统 TEMP 被拒）的问题。原生 seed 仍为预编译
-二进制，PowerShell/LLVM/MSVC 工具链与 LLVM-C shim C 边界仍在；**零 C 运行时导出
-不等于完整自举、最小 seed 或完整内存模型**。
+二进制，PowerShell/LLVM/MSVC 工具链与 LLVM-C shim C 边界仍在；**C 运行时语义/
+导出已清零，但不是零 C 文件、最小 seed 或完整内存模型**。
 本表按 Python 语言参考/PEP（async/await、数据模型、迭代/生成器、
 模式匹配、typing 与错误传播）、Rust Reference/async book（泛型、traits、
 所有权/借用、Future）、Go/C 标准等权威规范的语义要求审计当前代码；
@@ -108,11 +111,11 @@ scratch 放到仓内 `build/tmp` / `tests/.work/tmp` 并显式创建，修掉系
   `vshim_fn_set_returns_twice`；导出面 4→**0**；另修正原 C 半边若干错误消息硬编码
   长度与真实字符串不符的问题。链接源码 169,188 nodes / 312,788 tokens；fixpoint
   **50,000,877 identical**、seed 2,511,160 字节、完整套件 460/0（868 captures）。
-- **进行中**：task-17 完整自举收口（team/shasync2 后 `vela_llvm_*` 与 raw `vela_*` 导出
-  均为 0，C 运行时导出面清零；`vela_runtime.h` 79 个死 static helper 已删（37 行），
-  `vela_llvm_runtime.c` 仅 46 行迁移说明；剩余债为 `vela_llvm_shim.c/.h` 的 LLVM-C/
-  CRT 边界、预编译 seed 与 PowerShell/LLVM/MSVC 工具链，不是完整自举）；
-  task-25 安全 `&T`/`&mut T` 借用引用/生命周期（ref2-dev 在
+- **进行中**：task-17 自举收口（`vela_llvm_*` 与 raw `vela_*` 导出均为 0；2026-12-28
+  已删除 `runtime/vela_runtime.h` 与 `runtime/vela_llvm_runtime.c`，runtime object 不再
+  生成/链接；`runtime/` 只剩 LLVM-C shim c/h；同时删除 C++ benchmark 源与旧 benchmark
+  `.ps1`。剩余债为 LLVM-C shim 的 C ABI 边界、预编译 seed 与 PowerShell/LLVM/MSVC
+  工具链，不是零 C/零脚本的完整自举）；task-25 安全 `&T`/`&mut T` 借用引用/生命周期（ref2-dev 在
   team/refs 推进；raw pointers 不算完整内存模型）。
 - **待认领**：task-15 内建清理/错误诊断统一/语法补全 backlog。
 

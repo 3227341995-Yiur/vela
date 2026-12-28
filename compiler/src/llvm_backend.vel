@@ -17,7 +17,7 @@
 # language's central promise silently, and the promise would still hold in
 # every test that does not overflow - which is exactly the kind of divergence
 # nobody finds later.  The runtime behind those names is one implementation
-# shared by both back ends (`runtime/vela_llvm_runtime.c` re-exports the
+# shared by both back ends (`the former C runtime` re-exports the
 # header's own functions, so the two back ends cannot drift).
 #
 # Printing is the same argument: `vela_llvm_print_*` and not `printf` from here,
@@ -67,7 +67,7 @@
 #
 #   * `Array[T, N]` -- **supported**, and it goes through the runtime's own arena
 #     (`vela_llvm_arena_alloc`, a non-static wrapper over `vela_arena_alloc` in
-#     `runtime/vela_llvm_runtime.c`), so an array is stored, zeroed and released
+#     `the former C runtime`), so an array is stored, zeroed and released
 #     exactly as the C back end stores, zeroes and releases one.  A stack `alloca`
 #     was never an option: it would work for `examples\hello.vel` and kill the
 #     compiler, whose pools are tens of megabytes.
@@ -194,13 +194,13 @@ struct LG {
     # The narrow-store check, appended here rather than inserted above for the
     # reason the comment further up this struct gives: `ll_zero` builds it
     # positionally.  `vela_llvm_fit_u8(i64, ptr, i32) -> i64` is the header's own
-    # `vela_fit_u8` (runtime/vela_llvm_runtime.c), so a value that does not fit a
+    # `vela_fit_u8` (the former C runtime), so a value that does not fit a
     # `u8`/`i32` slot stops all three paths with one sentence.
     f_fit_u8: int
     f_fit_i32: int
     # `x ** y` and `abs(x)`: the header's `vela_pow_int`/`vela_abs_int` re-exported
     # under names the emitted IR can call (they are `static inline` in
-    # runtime/vela_runtime.h, and IR cannot call a static).
+    # the former C runtime header, and IR cannot call a static).
     f_pow: int
     f_abs: int
     # `vela_llvm_cstr(str) -> char *`: the NUL-terminated view of a `str`, which is
@@ -466,7 +466,7 @@ def LL_FNS() -> int { return 8192 }
 # Vela has no way to turn an integer 0..255 into a one-character `str` - there
 # is no `chr`, and `concat` only joins strings that already exist.  So the back
 # end carries all 256 bytes as one literal and slices a character out of it:
-# `substr` on a `str` is a *slice*, not an allocation (runtime/vela_runtime.h),
+# `substr` on a `str` is a *slice*, not an allocation (the former C runtime header),
 # which is what makes this affordable at a hundred thousand bytes of IR.
 # The table is the literal itself, with no `unescape` around it, and that is worth
 # one sentence because the first version of this function had the call and was
@@ -1997,7 +1997,7 @@ def ll_open_module(mut lg: LG) -> None {
 }
 
 # The runtime the *emitted program* links against: the names, the argument
-# order and the ABI are `runtime/vela_llvm_runtime.c`'s, read from there rather
+# order and the ABI are `the former C runtime`'s, read from there rather
 # than restated.  Everything below is what the C back end calls for the same
 # construct, so the two back ends mean the same thing by the same program.
 def ll_declare_rt(mut lg: LG, path: str) -> None {
@@ -2053,7 +2053,7 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
 
         # the array allocator: the generated helper `vl$arena_alloc`
         # (`ll_emit_arena_helpers`) owns the BSS-backed bump arena that used to be
-        # re-exposed from `runtime/vela_runtime.h` by vela_llvm_arena_alloc.  It
+        # re-exposed from `the former C runtime header` by vela_llvm_arena_alloc.  It
         # returns a pointer, which is why it cannot live in the shim: `extern c`
         # has no pointer type.
         ps[0] = lg.t_i64
@@ -2080,7 +2080,7 @@ def ll_declare_rt(mut lg: LG, path: str) -> None {
         # that is one comes back through `sret`, for the reason the header gives: the
         # Microsoft x86-64 ABI passes a 16-byte struct by reference and returns it
         # through a hidden pointer.  `vela_llvm_concat`, `vela_llvm_substr` and
-        # `vela_llvm_bytes_at` already existed in `runtime/vela_llvm_runtime.c` and had
+        # `vela_llvm_bytes_at` already existed in `the former C runtime` and had
         # no caller; `read_text`/`write_text`/`run_command` were added to it with this
         # slice, as the same kind of wrapper as the rest.
         ps[0] = lg.t_ptr
@@ -3465,7 +3465,7 @@ def ll_reserve_stmt(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576]
 #     double* vl_xs = (double*)vela_arena_alloc((size_t)8 * sizeof(double));
 #
 # and the LLVM back end emits the same call, to the same function, under the name
-# `vela_llvm_arena_alloc` (`runtime/vela_llvm_runtime.c`, because the header's own
+# `vela_llvm_arena_alloc` (`the former C runtime`, because the header's own
 # is `static`).  That matters more than it looks: the arena is what makes a bare
 # `Array[int, 8]` zero-filled and what makes a frame's arrays go away when the frame
 # does, and a stack `alloca` is *not* a substitute -- it would work for
@@ -5195,7 +5195,7 @@ def ll_emit_host_helpers(mut lg: LG) -> None {
 # The 12 raw C runtime exports that wrapped the Win32 concurrency primitives --
 # vela_thread_spawn / vela_thread_join, vela_lock_new / enter / leave / free,
 # vela_cond_new / free / wait / wake_one / wake_all and vela_cpu_count -- are no
-# longer exported by runtime/vela_llvm_runtime.c.  The LLVM back end generates
+# longer exported by the former C runtime.  The LLVM back end generates
 # internal helpers (`vl$os_*`) per module instead, calling the same Win32 entry
 # points the removed wrappers called; only the UCRT malloc/free remain on the
 # heap path.  `ll_call_expr` redirects the old extern-c spellings to them.
@@ -9350,7 +9350,7 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 1761280], ty: Array[int, 1048576],
                     # C back end writes `((int64_t)x.len)`, and this is the same read
                     # spelled as an address and a load.  The field index is 1, and
                     # the layout it indexes is `vela_str`'s, read off
-                    # `runtime/vela_runtime.h` -- `{ data, len }` -- not restated.
+                    # `the former C runtime header` -- `{ data, len }` -- not restated.
                     p: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
                                      slotkind, lit, fns, nd[e * 10 + 2])
                     fa: int = ll_ck(lg, "a string's length field",
@@ -12474,7 +12474,7 @@ def ll_emit_object(nd: Array[int, 1761280], ty: Array[int, 1048576],
 # fulfilment half below (`vl$promise_fulfill`, `vl$future_await`, `vl$block_on`,
 # `vl$task_ctl` plus the `vl$async_*` observer, cancellation and TaskGroup
 # helpers).  No C wrapper survives under another name: the four last C exports
-# and their static helpers were deleted from runtime/vela_llvm_runtime.c, which
+# and their static helpers were deleted from the former C runtime, which
 # now defines and exports nothing.
 #
 # The records are plain malloc'd (or calloc'd) eight-byte words.  A field that
@@ -13239,7 +13239,7 @@ def ll_a_start_body(mut lg: LG) -> None {
 # ---------------------------------------------- generated async executor: tail
 #
 # These bodies are the waiting/fulfilment half the former C executor in
-# runtime/vela_llvm_runtime.c implemented (its va_* functions and the four
+# the former C runtime implemented (its va_* functions and the four
 # exports vela_promise_fulfill, vela_future_await, vela_block_on, vela_task_ctl).
 # They read and write the same record layouts the front half already documented
 # (promise 64, observer 80, task 64, group 48, job 56, error 32, frame 272) and

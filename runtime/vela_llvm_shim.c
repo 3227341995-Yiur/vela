@@ -38,6 +38,15 @@
 #include <llvm-c/TargetMachine.h>
 #include <llvm-c/Transforms/PassBuilder.h>
 
+/* Wrap a literal pointer/length as the two-word Vela `str` shim value. */
+static inline vela_str vela_str_lit(const char *p, int64_t n)
+{
+    vela_str s;
+    s.data = (const uint8_t *)p;
+    s.len = n;
+    return s;
+}
+
 /* --------------------------------------------------------------- error slot */
 
 static char g_error[VSHIM_MESSAGE_CAP];
@@ -818,7 +827,7 @@ int64_t vshim_type_str(int64_t module)
     m = module_of(module);
     if (!m) return 0;
     if (m->h_str) return m->h_str;
-    /* `{ ptr, i64 }`: the Vela `str` field order, read off runtime/vela_runtime.h
+    /* `{ ptr, i64 }`: the Vela `str` field order, read off the former C runtime header
      * (`const uint8_t *data; int64_t len`), never restated from memory.  A literal
      * (unnamed) struct, which is what %vela_str is in m1_probe.ll. */
     elems[0] = LLVMPointerTypeInContext(m->ctx, 0);

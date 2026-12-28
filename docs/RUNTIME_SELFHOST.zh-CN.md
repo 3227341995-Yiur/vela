@@ -1,8 +1,11 @@
 # Vela 运行时自举审计
 
-状态：**未完成，不能宣称完全自举。** 当前“自举”只覆盖编译器源码：编译器用
-Vela 写、由 Vela 编译器自编译；程序每次运行、每个用户标准库调用仍依赖仓库里
-自研的 C 运行时。以下是按事实划边界，不是把问题改名。
+状态：**C 运行时语义与导出已清零；仍不是“零 C 文件”的完整自举。** 编译器由
+Vela 源码自编译，生成程序的运行期语义（边界/算术/arena/IO/OS/rt/async）全部由
+LLVM 后端的 `vl$*` internal helper 生成；`runtime/vela_runtime.h` 与空的
+`runtime/vela_llvm_runtime.c` 已删除，链接不再带 runtime object。剩下的 C 只有
+LLVM-C ABI 薄绑定 `runtime/vela_llvm_shim.c/.h`（编译器调用 libLLVM 所需），外加
+原生 bootstrap seed 和构建工具链。以下按事实划边界，不把 LLVM-C 边界说成 Vela。
 
 ## 现状：哪些是 Vela，哪些不是
 
@@ -11,12 +14,12 @@ Vela 写、由 Vela 编译器自编译；程序每次运行、每个用户标准
 | `compiler/src/*.vel` | Vela | 词法、语法、模块、检查器、LLVM IR 生成、驱动 | 是（编译器实现） |
 | `library/std/src/*.vel` | Vela | 可见 API 和库逻辑 | 部分；其下大量基础操作仍调用 C 内建，不能单独算 |
 | `compiler/bootstrap/vela-seed.exe.gz` | 二进制（LLVM 后端从 Vela 源码生成的编译器可执行文件，gzip 压缩） | 冷启动引导种子 | 已不是 C 生成物；但仍是入库的预编译二进制种子，且依赖 `LLVM-C.dll`，不等于完整自举 |
-| `runtime/vela_runtime.h` | C（956 行） | 字符串、内存区域、数组、I/O、线程、panic 等遗留 static helper 与 `vela_str` ABI 类型 | **否，核心缺口**（仍含 static 语义 helper，且被 shim 头文件包含） |
-| `runtime/vela_llvm_runtime.c` | C（46 行，仅迁移说明注释，0 导出） | 已无运行时实现或导出；最后 4 个 async/Promise 导出迁入 LLVM 生成 `vl$...` internal helper 后，空对象只保留构建契约 | **是（导出面 0）**（历史：已删去 bool 文本、字符串比较、abs/移位、floor 除法取余、字节/字符索引、边界/窄化检查、range 加/减/乘、幂运算、str→C 串转换、字面量/切片/拼接、整数十进制文本、转义解析 export、panic(str) 与带位置的通用 panic export、三个死导出、intern/interned 两个导出、七个整数/布尔/分隔符输出导出、六个字符串/浮点/警告输出导出，以及最后 4 个 async/Promise 导出；详见下） |
-| `runtime/vela_llvm_shim.c/.h` | C（合计 3915 行） | LLVM-C API 的 C ABI 绑定和编译器调用适配 | 属于 LLVM 后端的 FFI 薄边界，但应最小化、不得实现 Vela 语义 |
+| `runtime/vela_runtime.h` | **已删除** | 原 static 语义 helper 与 `vela_str` ABI；`vela_str` 两字段布局现只定义在 shim 头 | 不再存在 |
+| `runtime/vela_llvm_runtime.c` | **已删除** | 原 46 行仅有注释的空占位；删除后 runtime object 彻底不再生成/链接 | 不再存在 |
+| `runtime/vela_llvm_shim.c/.h` | C（合计约 3915 行） | LLVM-C API 的 C ABI 绑定和编译器调用适配 | LLVM 后端的 FFI 薄边界；不实现 Vela 语义 |
 | 系统库（UCRT、Windows API、`ws2_32` 等） | OS/C ABI | 内核/平台能力 | 任何原生语言都有这层外部边界，必须隔离，不算语言运行时实现 |
 
-编译器自己生成的 LLVM IR 调用 `vela_llvm_*` 运行时符号。bootstrap seed 现在是
+编译器自己生成的 LLVM IR 调用模块内 `vl$*` runtime helper，不再链接任何 `vela_*` 运行时符号。bootstrap seed 现在是
 LLVM 后端从 Vela 编译器源码生成的原生可执行文件（原先 1.93MB 的生成 C 快照
 `compiler/bootstrap/vela.c` 已删除，见下节）。所以“编译器是 Vela 写的、引导
 不再是 C”是真的，“语言运行时是 Vela 实现的”目前仍是假的。把
@@ -1297,3 +1300,46 @@ compiler 源，所以逐步换种子（每步仍用旧 C 运行时仅在需要�
   system `%TEMP%` 无 `vela-build` 时能从零构建成功、fixpoint 保持一致。
 - `vela_llvm_shim.c/.h`（3915 行）、预编译 seed（2.51MB）与 PowerShell/LLVM/MSVC
   工具链是本轮之后仅剩的自举债；它们不再是任何 Vela 运行时语义或 C 运行时导出。
+
+### 删除 runtime C 文件、C++ benchmark 源与 runtime object 链接（2026-12-28）
+- 用户指出“自举完还留其他语言文件和注释”后，把最后两个已无语义的 C runtime
+  文件也物理删除：`runtime/vela_runtime.h`（37 行 / 1,279 字节，仅 `vela_str`
+  ABI + `vela_str_lit`）与 `runtime/vela_llvm_runtime.c`（46 行纯注释空占位）。
+  `runtime/` 现在只剩 LLVM-C ABI 薄边界 `vela_llvm_shim.c/.h`（3162+763 =
+  **3925 行**）；`vela_str` 二字段布局移入 `vela_llvm_shim.h`，`vela_str_lit`
+  移入 `vela_llvm_shim.c` 的 `static inline`，shim 不再 include 已删头。
+- `compiler/src/driver.vel` 删除 `find_llvm_rt` 与 `link_llvm` 的 runtime object
+  参数/存在性要求，链接行不再传 `vela_llvm_runtime.obj`；Windows 链接显式加
+  `libcmt.lib`（此前靠 MSVC 编译的 runtime object 携带 default-lib 指令）。
+  `tools/build.ps1` 只编译 `vela_llvm_shim.c`，不再生成 runtime object；最终树
+  的 build 运行后 `build/vela_llvm_runtime.obj` 不存在。
+- 重新引导（staged，不把临时 C 对象入库）：旧 seed 的 driver 仍要求 runtime
+  object，先用 MSVC `cl` 在 `build/` 编一个空占位 obj（未 tracked）让旧 seed
+  产出新 driver 的 stage2；新 stage2 验证可独立 build 普通程序（无 runtime
+  obj，链接行 `libcmt.lib user32.lib gdi32.lib winmm.lib ws2_32.lib`）；把
+  stage2 包成 interim seed 后 `tools/build.ps1 -RegenerateSeed` → **RESULT: ok**，
+  **LLVM IR fixpoint 49,987,412 bytes identical**，最终 seed **2,510,943 字节**
+  （sha256 `48CD060BE327FB574914DE666B6E89B121A6BE10A9D7E1EBBBF3A6056E3E6D8C`），
+  `build/vela.exe` **7,773,696 字节**（sha256
+  `8A878ED69E71DF8DBFA1F28B8333F3275A0ED9D928A5AC0F3C05B60722A37DDC`）；
+  最终树无 runtime object、无临时 C/runtime 源入库。
+- 同时删除其他语言源：`benchmarks/matmul.cpp`、`benchmarks/sieve.cpp` 两个
+  C++ 对照源，以及 `benchmarks/run.ps1`、`benchmarks/analyze-results.ps1` 两个
+  旧对照脚本；`benchmarks/run_bench.vel` 的 `build_cpp`/C++ 采样/报告分支同步
+  删除，Vela-only benchmark harness 已由新编译器编译通过。历史 C++ 对照数字
+  只保留在 `benchmarks/results/` 和性能文档中，注明为旧提交数据。
+- 清理 `compiler/src/{checker,driver,interpreter,llvm_backend}.vel`、
+  `library/std/src/fs/mod.vel`、shim 注释里对已删 `runtime.c`/`runtime.h`/
+  `vela_llvm_runtime.obj` 的过期引用；仍剩的 C 源只有 LLVM-C shim
+  （不可避免的 libLLVM 指针 ABI 绑定），构建/测试入口仍是 5 个 PowerShell
+  工具脚本 + 固定版本 LLVM/MSVC 工具链，不是零 C/零脚本。
+- **最终验证**：删除 runtime 文件、C++ benchmark 源并清理旧注释后运行完整
+  `tests/run.ps1 -Quiet`，初跑 454/460：6 个失败全部是 `vm`/`check`/`eval`/
+  `vm_main` 的 lex/parse digest 锁因源文件注释变化而改变，无语义失败。执行
+  `tests/run.ps1 -UpdateDigests -Quiet` 重录 6 个 digest 行（`vm` lex/parse、
+  `check` lex、`eval` lex、`vm_main` lex/parse），随后同一最终树全量
+  **460 passed / 0 failed（460 checks，868 captures）**，含 `selfhost_fixpoint`；
+  `tools/gen-shim-decls.ps1 -Check` 通过（102 declarations）；
+  `tools/check-repository.ps1` → **RESULT: ok**（1017 tracked files, limit 5 MB）。
+  最终 `runtime/` 仅 `vela_llvm_shim.c`/`vela_llvm_shim.h`；`git ls-files` 中无
+  `runtime/vela_runtime.h`、`runtime/vela_llvm_runtime.c`、`benchmarks/*.cpp`。

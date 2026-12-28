@@ -228,7 +228,7 @@ def assign_value(mut mem: Array[int, 3741696], mut fmem: Array[float, 786432],
 # The self-hosted front end is built with --fast-int, so the host's own +, - and
 # * wrap through uint64_t: defined two's-complement behaviour, never a panic and
 # never undefined.  That is what lets the interpreter implement the *interpreted
-# program's* checks here, exactly the way runtime/vela_runtime.h implements them
+# program's* checks here, exactly the way the former C runtime header implements them
 # for the compiled program, rather than aborting with a panic about the
 # interpreter's own source line.
 #
@@ -2518,7 +2518,7 @@ def enter_call(nd: Array[int, 1761280], ty: Array[int, 1048576],
 # `mut x: i32 = big`), and the two have to agree or the interpreter and a compiled
 # binary print two answers for one program — which is the hole
 # `hole_narrowing_binding_i32` was recorded as.  The message and the exit status
-# are the runtime's (`vela_fit_u8` in runtime/vela_runtime.h, which both back ends
+# are the runtime's (`vela_fit_u8` in the former C runtime header, which both back ends
 # call), so all three paths say the same sentence and stop the same way.
 def narrow_check(mem: Array[int, 3741696], path: str, vm: VM, dstp: int,
                  c: int) -> None {

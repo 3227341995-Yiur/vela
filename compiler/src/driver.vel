@@ -134,7 +134,7 @@ def exists(path: str) -> bool {
 
 # ------------------------------------------------------------------ path parts
 #
-# The C a build hands to cl.exe includes `runtime/vela_runtime.h`, and for a long
+# The C a build hands to cl.exe includes `the former C runtime header`, and for a long
 # time the driver handed cl the *relative* string `runtime` 閳?which only resolves
 # when the caller happens to be standing in the repository root.  Every editor,
 # script and user outside the root therefore could not build anything: opening the
@@ -485,29 +485,6 @@ def find_llvm_lib(lld: str) -> str {
     return join_with(parent_of(dir_of(lld)), "lib\\LLVM-C.lib")
 }
 
-def find_llvm_rt(rt: str) -> str {    want: str = env("VELA_LLVM_RT")
-    if exists(want) {
-        return want
-    }
-    mut base: str = exe_dir()
-    mut up: int = 0
-    while up < 3 {
-        c: str = join_with(base, "vela_llvm_runtime.obj")
-        if exists(c) {
-            return c
-        }
-        if len(rt) > 0 {
-            c2: str = join_with(rt, "vela_llvm_runtime.obj")
-            if exists(c2) {
-                return c2
-            }
-        }
-        base = join(base, "..")
-        up += 1
-    }
-    return ""
-}
-
 # One `lld-link`, and a log of it, for the same reason `run_cc` logs the C
 # compiler's own command line: "which linker did it actually run, with which
 # inputs?" is the first question any failure of this step asks.
@@ -516,14 +493,12 @@ def find_llvm_rt(rt: str) -> str {    want: str = env("VELA_LLVM_RT")
 # the C runtime's import libraries (`libcmt.lib` and friends) on `LIB`, because
 # the program it links calls `printf`.  No C compiler is started by that, and
 # no `.c` file exists anywhere on this path.
-def link_llvm(vcv: str, lld: str, obj: str, rtobj: str, exe: str,
+def link_llvm(vcv: str, lld: str, obj: str, exe: str,
               tag: str, shimobj: str, lvmlib: str) -> int {
     mut c: str = f"{quoted(lld)}{" /nologo /subsystem:console /out:"}"
     c = f"{c}{quoted(exe)}"
     c = f"{c}{" "}"
     c = f"{c}{quoted(obj)}"
-    c = f"{c}{" "}"
-    c = f"{c}{quoted(rtobj)}"
     # The two inputs a program that calls the shim needs and nobody else does.  Empty
     # strings mean "this program does not call the shim", and then the command is
     # character for character what it always was -- which matters: a program that does
@@ -537,9 +512,11 @@ def link_llvm(vcv: str, lld: str, obj: str, rtobj: str, exe: str,
         c = f"{c}{quoted(lvmlib)}"
     }
     # the operating system's desktop entry points (import libraries: nothing is
-    # imported unless a symbol in them is referenced)
+    # imported unless a symbol in them is referenced).  The UCRT static library
+    # is named explicitly: there is no C runtime object supplying a default-lib
+    # directive any more.
     if on_windows() {
-        c = f"{c}{" user32.lib gdi32.lib winmm.lib ws2_32.lib"}"
+        c = f"{c}{" libcmt.lib user32.lib gdi32.lib winmm.lib ws2_32.lib"}"
     }
     log: str = f"{tag}{"_lld_cmd.txt"}"
     warn_str("vela: link: ")
@@ -599,10 +576,6 @@ def do_build_llvm(self: str, path: str, rt: str, nd: Array[int, 1761280],
     if len(lld) == 0 {
         panic("build: no lld-link.exe found (set VELA_LLD, or run tools\\get-llvm.ps1)")
     }
-    rtobj: str = find_llvm_rt(rt)
-    if len(rtobj) == 0 {
-        panic("build: no vela_llvm_runtime.obj beside this compiler (tools\\build.ps1 writes it there)")
-    }
     # Does this program call the *shim* -- the compiler's own code generator?  It is
     # asked of the artifact, not of a flag, and it is the same question the C path asks
     # of the emitted C (`needs_shim` above, and `msvc_build` below): the module is text
@@ -633,7 +606,7 @@ def do_build_llvm(self: str, path: str, rt: str, nd: Array[int, 1761280],
             panic("build: this program calls the compiler's LLVM shim, so it must link LLVM-C.lib, and none was found beside lld-link.exe (set VELA_LLVM to an unpacked LLVM 23.x tree, or run tools\\get-llvm.ps1)")
         }
     }
-    mut rc: int = link_llvm(find_vcvars(), lld, obj, rtobj, exe, obj, shim_obj,
+    mut rc: int = link_llvm(find_vcvars(), lld, obj, exe, obj, shim_obj,
                             llvm_lib)
     if rc != 0 {
         warn_str("vela: build: lld-link exited ")

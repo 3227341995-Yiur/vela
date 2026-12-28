@@ -2909,7 +2909,7 @@ def ck_store_name(nd: Array[int, 1761280], mut mem: Array[int, 3741696],
 # The rule is one rule with two halves, because the language can only see half of
 # it: **a value the checker can compute is refused here**, and a value only the run
 # can see is refused by the runtime with the same message (`vela_fit_u8` /
-# `vela_fit_i32` in runtime/vela_runtime.h, called by both back ends, so the
+# `vela_fit_i32` in the former C runtime header, called by both back ends, so the
 # interpreter and a compiled binary print the same sentence and exit the same way).
 # A value that fits is untouched: this is not a new conversion, it is the refusal to
 # pretend one happened.

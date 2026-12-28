@@ -4,7 +4,7 @@
 
 ## 1. 全局约束
 
-1. **编译器用 Vela 写成。** 编译器引导是原生二进制种子——本仓库 LLVM 后端口从 Vela 源码生成的 Vela 编译器可执行文件（`compiler/bootstrap/vela-seed.exe.gz`）。C 只用于很小的运行时/LLVM shim 对象。
+1. **编译器用 Vela 写成。** 编译器引导是原生二进制种子——本仓库 LLVM 后端口从 Vela 源码生成的 Vela 编译器可执行文件（`compiler/bootstrap/vela-seed.exe.gz`）。C 只保留不可避免的 LLVM-C shim 对象；`runtime.c`/`runtime.h` 已删除，运行期语义全部生成 LLVM IR。
 2. **唯一原生后端是 LLVM。** 语法树经前端检查后，由 `llvm_backend.vel` 构建模块，先对模块运行 LLVM 默认 O2 管线（`vshim_optimize_module`），再由进程内 libLLVM 生成目标文件并调用 `lld-link`。仓库里不再有 C 代码生成器、`emit-c` 或 `build-c`。
 3. **一个前端，两个执行器。** 解释器用于直接执行与差分测试；原生代码由 LLVM 后端生成。两者共享词法、语法、名字解析和类型检查。
 4. **构建产物与源码分离。** 所有生成物进入 `build/`（以及被忽略的 `tests/.work/`）；唯一入库的二进制资产是压缩的原生引导种子 `compiler/bootstrap/vela-seed.exe.gz`；生成的 C 引导编译器（`vela.c`）和 old-emitter C 路径已退役。
@@ -31,15 +31,13 @@ compiler/
     vela-seed.exe.gz   原生引导种子：gzip 压缩的 Vela 编译器可执行文件
                        （由本仓库 LLVM 后端口从 Vela 源码生成，不是 C 后端）
 runtime/
-  vela_runtime.h       shim 使用的 `vela_str` C ABI 与 `vela_str_lit`（37 行）
-  vela_llvm_runtime.c  空迁移占位对象（0 导出；运行时语义全部生成 LLVM IR）
-  vela_llvm_shim.c/.h  编译器使用的 libLLVM 标量 C 接口（LLVM-C/CRT 边界）
+  vela_llvm_shim.c/.h  编译器使用的 libLLVM 标量 C 接口（LLVM-C/CRT 边界，唯一剩余 C 源）
 library/std/src/
   <module>/mod.vel     Vela 标准库包（std.*；bytes、collections、encoding、fs、
                        io、math、mem、net、path、str、sync、test、thread、time）；
                        只放库代码；collections 是第一个泛型标准库模块
 examples/              可运行示例（标准库演示与独立程序，不再嵌套在库目录）
-benchmarks/            运行时基准、C++ 对照与驱动
+benchmarks/            运行时基准（Vela 源与驱动；历史 C++ 对照结果保留在 results/）
 tests/
   manifest.txt         一行一个用例：模式、名字、路径
   run_tests.vel        用 Vela 编写的测试运行器
@@ -77,7 +75,7 @@ source files
   -> llvm_backend.vel (in-process libLLVM)
   -> LLVM default<O2> 管线优化模块（校验前后检查仍在）
   -> build/*.obj (linker scratch is under %TEMP%/vela-build)
-  -> lld-link + runtime object (+ compiler shim when the program uses libLLVM)
+-> lld-link (+ compiler shim when the program uses libLLVM)
   -> native executable beside the source
 ```
 
@@ -93,11 +91,11 @@ Vela 还没有完成的用户级模块系统。为了自举，`tools/link-compil
 
 ## 4. 自举与标记
 
-`compiler/bootstrap/vela-seed.exe.gz` 是已检入的原生编译器二进制种子：本仓库自己的 LLVM 后端口从 Vela 编译器源码生成的 Vela 编译器可执行文件（生成或使用它都不涉及 C 代码生成器或生成的 C 编译器）。它以 gzip 压缩形式入库（2,511,189 字节；0 C 运行时导出、37 行 `vela_runtime.h`），只负责让全新 checkout 启动；`build/vela.exe` 每次构建都由源码重新产生。
+`compiler/bootstrap/vela-seed.exe.gz` 是已检入的原生编译器二进制种子：本仓库自己的 LLVM 后端口从 Vela 编译器源码生成的 Vela 编译器可执行文件（生成或使用它都不涉及 C 代码生成器或生成的 C 编译器）。它以 gzip 压缩形式入库（2,510,943 字节；0 C 运行时导出、无 runtime object），只负责让全新 checkout 启动；`build/vela.exe` 每次构建都由源码重新产生。
 
 `tools/build.ps1` 的顺序：
 
-1. 编译 `runtime/vela_llvm_shim.c`（LLVM-C/CRT 边界）与空的 `runtime/vela_llvm_runtime.c` 占位对象；
+1. 编译 `runtime/vela_llvm_shim.c`（唯一的 LLVM-C/CRT C 边界）；
 2. 解压原生引导种子到 `build/vela.exe`（没有 C 编译器引导步骤）；
 3. 用 `build/vela.exe` 构建 `tools/link-compiler.vel`；
 4. 链接 `compiler/src`，生成 `build/compiler.vel`；
@@ -105,7 +103,7 @@ Vela 还没有完成的用户级模块系统。为了自举，`tools/link-compil
 6. 两代编译器各自对 `build/compiler.vel` 生成 LLVM IR，逐字节比较；
 7. 把第二代复制为 `build/vela.exe`；加 `-RegenerateSeed` 时把第二代重新压缩写回 `compiler/bootstrap/vela-seed.exe.gz`（刷新入库种子资产的唯一方式）。
 
-LLVM-C.dll 和 shim/空运行时占位对象放在 `build/vela.exe` 旁边。C 编译器只用于编译 LLVM-C shim（与空占位对象），不再参与编译器引导，也不实现任何 Vela 运行时语义。编译器把对象/IR scratch 写到 `build/tmp`（测试时 `tests/.work/tmp`）：脚本显式创建该目录并把 `TEMP`/`TMP` 指过去，不依赖系统 TEMP 的残留或写权限。
+LLVM-C.dll 和 shim 对象放在 `build/vela.exe` 旁边。C 编译器只用于编译 LLVM-C shim，不再参与编译器引导，也不实现任何 Vela 运行时语义；链接器不再接收 runtime object，改为显式 `libcmt.lib`。编译器把对象/IR scratch 写到 `build/tmp`（测试时 `tests/.work/tmp`）：脚本显式创建该目录并把 `TEMP`/`TMP` 指过去，不依赖系统 TEMP 的残留或写权限。
 
 ## 5. 测试
 

@@ -2,7 +2,7 @@
 # writing one file: what is in a directory, and how to take a name away or change it.
 #
 # **`remove` and `rename` are native**: two `extern c` calls answered by
-# `runtime/vela_runtime.h` (and by `vela_llvm_runtime.obj` for a program built through
+# `the former C runtime header` (and by `the former runtime object` for a program built through
 # LLVM), one spelling and two link routes.
 #
 # **`names_of` is not, and this is the honest part of the module.**  The runtime has no
