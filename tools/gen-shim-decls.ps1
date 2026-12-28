@@ -189,7 +189,7 @@ foreach ($d in $decls) {
         continue
     }
     if ($paramsText -eq '' -or $paramsText -eq 'void') {
-        $lines.Add("extern c def $fn() -> $ret")
+        $lines.Add("unsafe extern c def $fn() -> $ret")
         continue
     }
     $parts = @()
@@ -209,7 +209,7 @@ foreach ($d in $decls) {
         }
         $parts += (Convert-Type $m.Groups[1].Value $m.Groups[2].Value)
     }
-    $lines.Add("extern c def $fn($($parts -join ', ')) -> $ret")
+    $lines.Add("unsafe extern c def $fn($($parts -join ', ')) -> $ret")
 }
 
 $lines.Add('')

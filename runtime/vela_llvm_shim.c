@@ -842,6 +842,31 @@ int64_t vshim_type_size(int64_t module, int64_t type)
     return (int64_t)LLVMABISizeOfType(LLVMGetModuleDataLayout(m->mod), t);
 }
 
+int64_t vshim_type_array(int64_t module, int64_t element_type, int64_t count)
+{
+    shim_module *m, *owner = NULL;
+    LLVMTypeRef elem, arr;
+    clear_error();
+    m = module_of(module);
+    if (!m) return 0;
+    elem = (LLVMTypeRef)lookup(element_type, SHIM_KIND_TYPE, &owner);
+    if (!elem) return 0;
+    if (owner != m) {
+        fail("the array's element type belongs to another module");
+        return 0;
+    }
+    if (count <= 0) {
+        fail("an array type needs a positive element count, not %lld", (long long)count);
+        return 0;
+    }
+    arr = LLVMArrayType2(elem, (uint64_t)count);
+    if (!arr) {
+        fail("LLVMArrayType2() returned NULL for an array type");
+        return 0;
+    }
+    return slot_add(m, arr, SHIM_KIND_TYPE);
+}
+
 /* ================================================================ signatures */
 
 int64_t vshim_sig_begin(int64_t module, int64_t return_type)
@@ -1198,6 +1223,34 @@ int32_t vshim_fn_set_internal(int64_t function)
         return VSHIM_ERR_ARG;
     }
     LLVMSetLinkage(fn, LLVMInternalLinkage);
+    return VSHIM_OK;
+}
+
+int32_t vshim_fn_set_returns_twice(int64_t function)
+{
+    shim_module *m = NULL;
+    LLVMValueRef fn;
+    LLVMAttributeRef attr;
+    unsigned kind;
+
+    clear_error();
+    fn = (LLVMValueRef)lookup(function, SHIM_KIND_VALUE, &m);
+    if (!fn) return VSHIM_ERR_ARG;
+    if (!value_is_function(fn)) {
+        fail("only a function can be marked returns_twice");
+        return VSHIM_ERR_ARG;
+    }
+    kind = LLVMGetEnumAttributeKindForName("returns_twice", 13);
+    if (!kind) {
+        fail("this LLVM has no \"returns_twice\" attribute kind (LLVMGetEnumAttributeKindForName returned 0)");
+        return VSHIM_ERR_LLVM;
+    }
+    attr = LLVMCreateEnumAttribute(m->ctx, kind, 0);
+    if (!attr) {
+        fail("LLVMCreateEnumAttribute(\"returns_twice\") returned NULL");
+        return VSHIM_ERR_LLVM;
+    }
+    LLVMAddAttributeAtIndex(fn, LLVMAttributeFunctionIndex, attr);
     return VSHIM_OK;
 }
 
