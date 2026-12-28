@@ -229,8 +229,9 @@ async def main() -> None {
   `wait`、`vela_args_*`、`vela_disp0..4`、`vela_impl_future_*`、`vela_impl_args_*`、
   `vela_impl_disp*`）已从 runtime 与 `vela_runtime.h` 物理移除。`runtime/vela_runtime.h`
   仍为 C shim 保留 static helper 与 `vela_str` ABI 类型；截至 team/shasync2，
-  `vela_llvm_*`/raw `vela_*` 导出已为 0，但 `vela_runtime.h` 的 static 语义 helper、
-  `vela_llvm_shim.c/.h` 与预编译 seed 仍在，不声称 C runtime 已完全迁到 Vela 或完整自举。
+  `vela_llvm_*`/raw `vela_*` 导出已为 0，`vela_runtime.h` 已清到 37 行（仅 `vela_str`
+  ABI + `vela_str_lit`，无 static 语义 helper）；`vela_llvm_shim.c/.h`（LLVM-C/CRT
+  边界）与预编译 seed 仍在，不声称完整自举或完整内存模型。
 - 资源模型诚实说明：生成执行器的 Promise、task、group、observer、Error 记录（malloc/
   calloc）在进程生命周期内不回收（arena-like，无 GC/引用计数）；queued 取消会释放其 START job 的
   env 并跳过 body，但不会归还已分配的 Promise/task/Error 内存。解释器有固定表上限

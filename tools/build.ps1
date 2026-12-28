@@ -33,6 +33,16 @@ $buildDir = Join-Path $root 'build'
 $logDir = Join-Path $buildDir 'logs'
 New-Item -ItemType Directory -Force -Path $buildDir, $logDir | Out-Null
 
+# The compiler's `build_scratch` writes object files under
+# `$TEMP\vela-build\<flat source name>.obj`.  Keep that scratch inside the
+# ignored build directory and create it explicitly: OS cleanup can remove a
+# system TEMP subdirectory, and some system TEMP locations are not writable by
+# the native LLVM object writer even when PowerShell can create directories.
+$scratchTemp = Join-Path $buildDir 'tmp'
+New-Item -ItemType Directory -Force -Path $scratchTemp | Out-Null
+$env:TEMP = $scratchTemp
+$env:TMP = $scratchTemp
+
 if (-not $Report) { $Report = Join-Path (Split-Path -Parent $root) 'vela-build-report.txt' }
 [IO.File]::WriteAllText($Report, '')
 

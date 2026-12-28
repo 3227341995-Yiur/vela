@@ -15,16 +15,19 @@ team/shasync2（2026-12-26）再把最后 4 个 raw async/Promise 导出
 等待/完成半边、observer/job runner `_setjmp` frame、取消级联与 TaskGroup 记账迁入
 LLVM 生成 `vl$...` internal helper，6 个 `vl$async_*` globals 改为模块私有；C 运行时
 导出面 **0 个 `vela_llvm_*` + 0 个 raw `vela_*` = 0 个导出**（`vela_llvm_runtime.c`
-46 行迁移说明、0 导出；`vela_runtime.h` 956 行；`vela_llvm_shim.c/.h` 3915 行）。
+46 行迁移说明、0 导出；`vela_runtime.h` 已由 main `25eabdb` 清到 **37 行 / 1,279 字节**，
+仅留 shim 使用的 `vela_str` ABI 与 `vela_str_lit`；`vela_llvm_shim.c/.h` 3915 行）。
 `_setjmp`/`longjmp` 是仅剩 UCRT ABI：`_setjmp` 声明 `returns_twice`，x64 下它是
 `__intrinsic_setjmp`，隐藏第二参数是调用者 RSP（生成码用 `llvm.stacksave.p0` 传入）；
 新增 shim 原语 `vshim_type_array` 与 `vshim_fn_set_returns_twice`。构建 fixpoint
-**50,000,877 bytes identical**（seed 2,511,160 字节）；完整测试
+**50,000,877 bytes identical**（seed 2,511,189 字节）；完整测试
 **460 passed / 0 failed**（460 checks，868 captures，含 `selfhost_fixpoint`）。
 链接源码 169,188 nodes / 312,788 tokens（NODE_MAX 176,128 余 6,940、token 393,216
-余 80,428；无需再抬容量）。原生 seed 仍为预编译二进制，PowerShell/LLVM/MSVC
-工具链、`vela_runtime.h` static helper 与 shim C 仍在；**仍不是完整自举，也不是
-完整内存模型**。
+余 80,428；无需再抬容量）。`tools/build.ps1` 与 `tests/run.ps1` 现把编译器临时
+scratch 放到仓内 `build/tmp` / `tests/.work/tmp` 并显式创建，修掉系统 `%TEMP%`
+被清理后构建失败（以及原生对象写入系统 TEMP 被拒）的问题。原生 seed 仍为预编译
+二进制，PowerShell/LLVM/MSVC 工具链与 LLVM-C shim C 边界仍在；**零 C 运行时导出
+不等于完整自举、最小 seed 或完整内存模型**。
 本表按 Python 语言参考/PEP（async/await、数据模型、迭代/生成器、
 模式匹配、typing 与错误传播）、Rust Reference/async book（泛型、traits、
 所有权/借用、Future）、Go/C 标准等权威规范的语义要求审计当前代码；
@@ -106,9 +109,10 @@ LLVM 生成 `vl$...` internal helper，6 个 `vl$async_*` globals 改为模块�
   长度与真实字符串不符的问题。链接源码 169,188 nodes / 312,788 tokens；fixpoint
   **50,000,877 identical**、seed 2,511,160 字节、完整套件 460/0（868 captures）。
 - **进行中**：task-17 完整自举收口（team/shasync2 后 `vela_llvm_*` 与 raw `vela_*` 导出
-  均为 0，C 运行时导出面清零；剩余债为 `vela_runtime.h` static 语义 helper、
-  `vela_llvm_shim.c/.h` 的 LLVM-C/CRT 边界、预编译 seed 与 PowerShell/LLVM/MSVC
-  工具链，不是完整自举）；task-25 安全 `&T`/`&mut T` 借用引用/生命周期（ref2-dev 在
+  均为 0，C 运行时导出面清零；`vela_runtime.h` 79 个死 static helper 已删（37 行），
+  `vela_llvm_runtime.c` 仅 46 行迁移说明；剩余债为 `vela_llvm_shim.c/.h` 的 LLVM-C/
+  CRT 边界、预编译 seed 与 PowerShell/LLVM/MSVC 工具链，不是完整自举）；
+  task-25 安全 `&T`/`&mut T` 借用引用/生命周期（ref2-dev 在
   team/refs 推进；raw pointers 不算完整内存模型）。
 - **待认领**：task-15 内建清理/错误诊断统一/语法补全 backlog。
 

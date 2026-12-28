@@ -12,15 +12,16 @@ is used for direct execution and differential tests.
 
 ## Quick start
 
-Requirements: Windows, PowerShell, Visual Studio C++ build tools (for the C
-runtime/shim objects only -- the compiler bootstrap is a native binary seed,
-not C), and the pinned LLVM package.
+Requirements: Windows, PowerShell, Visual Studio C++ build tools (only for the
+LLVM-C shim object and the empty runtime placeholder -- all Vela runtime
+semantics are generated LLVM IR with zero C runtime exports; the compiler
+bootstrap is a native binary seed), and the pinned LLVM package.
 
 ```powershell
 # One-time: fetch the portable LLVM 23.1.1 package beside this checkout.
 powershell -ExecutionPolicy Bypass -File tools\fetch-llvm.ps1
 
-# Build: C runtime/shim objects -> native bootstrap seed (an LLVM-built Vela
+# Build: LLVM-C shim object + empty runtime placeholder -> native bootstrap seed (an LLVM-built Vela
 # compiler binary) -> source linker -> self-hosted compiler -> IR fixpoint.
 # No generated C compiler and no cl.exe bootstrap step are involved.
 powershell -ExecutionPolicy Bypass -File tools\build.ps1
@@ -34,8 +35,9 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Tests
 ```
 
-The compiler is a single binary plus its runtime objects and `LLVM-C.dll` in
-`build/`. Build outputs are never checked in; the one checked-in bootstrap
+The compiler is a single binary plus its shim/empty-runtime objects and `LLVM-C.dll` in
+`build/`. Build and test scratch lives under ignored repo-local temp directories
+(`build/tmp`, `tests/.work/tmp`). Build outputs are never checked in; the one checked-in bootstrap
 asset is the compressed native compiler seed. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the pipeline and directory map.
 
@@ -50,7 +52,7 @@ compiler/
                        checked-in native bootstrap seed: a gzip-compressed Vela
                        compiler executable built by this LLVM backend from Vela
                        sources (bootstrap only; inflated into build/vela.exe)
-runtime/               C runtime for generated programs + LLVM shim
+runtime/               LLVM-C shim + empty C runtime placeholder (runtime semantics are generated LLVM IR; zero C runtime exports)
 library/
   std/src/
     <module>/mod.vel   std.* packages: bytes, encoding, fs, io, math, mem,

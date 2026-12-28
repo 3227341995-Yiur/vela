@@ -22,6 +22,14 @@ Set-Location -LiteralPath $root
 $work = Join-Path $root 'tests\.work'
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 
+# `build_scratch` in compiler/src/driver.vel writes objects under
+# `$TEMP\vela-build`; keep it inside the ignored tests/.work tree instead of a
+# system TEMP directory that the OS may have cleaned.
+$scratchTemp = Join-Path $work 'tmp'
+New-Item -ItemType Directory -Force -Path $scratchTemp | Out-Null
+$env:TEMP = $scratchTemp
+$env:TMP = $scratchTemp
+
 $compiler = Join-Path $root 'build\vela.exe'
 if (-not (Test-Path -LiteralPath $compiler)) {
     Write-Host 'tests: build/vela.exe is missing; run tools/build.ps1 first.'

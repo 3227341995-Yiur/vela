@@ -1191,9 +1191,9 @@ compiler 源，所以逐步换种子（每步仍用旧 C 运行时仅在需要�
 - 只读外部边界只剩 UCRT `_setjmp`/`longjmp`、`calloc`/`malloc`/`free`/`memcpy`/
   `strlen` 与既有的生成文本/exit helper。`runtime/vela_llvm_runtime.c` **856→46 行**，
   仅迁移说明注释；对象只含 COFF 元数据（`@comp.id`/`@feat.00`/`@vol.md`），
-  `llvm-nm --defined-only --extern-only` 输出 0 行。`runtime/vela_runtime.h` 956 行未改
-  （不再被 runtime.c 包含，但仍被 `vela_llvm_shim.h` 包含：`vela_str` ABI 类型与遗留
-  static helper）；`vela_llvm_shim.c/.h` 3100+751→3153+762=**3915 行**；
+  `llvm-nm --defined-only --extern-only` 输出 0 行。`runtime/vela_runtime.h` 经合并
+  main `25eabdb` 后为 **37 行 / 1,279 字节**（仅 `vela_str` ABI 与 `vela_str_lit`；
+  见下节）；`vela_llvm_shim.c/.h` 3100+751→3153+762=**3915 行**；
   `llvm_backend.vel` 15736 行、LG **214** 字段（189→214，`ll_zero` 214 参数）。
 - **`_setjmp` ABI 实测与隔离（最小 UCRT 边界）**：x64 MSVC 的 `setjmp` 宏展开为
   `_setjmp`，其导出别名是 `__intrinsic_setjmp`；反汇编（`cl /O2` 探针与
@@ -1225,10 +1225,11 @@ compiler 源，所以逐步换种子（每步仍用旧 C 运行时仅在需要�
 - 把该新后端 `compiler.exe` 压成 interim seed（2,511,261 字节，sha256
   `79B8C9446107353304D91994CC6A2CD18E570274BD4D636A51A0C594A9CFF850`，不入库）；
   `tools/build.ps1 -RegenerateSeed` 用它引导：**RESULT: ok**，LLVM IR fixpoint
-  **50,000,877 字节逐字节一致**；最终入库 seed **2,511,160 字节**（sha256
+  **50,000,877 字节逐字节一致**；分支阶段入库 seed **2,511,160 字节**（sha256
   `ADB98146BB6FE0361223C54787AB34A8E2F3436095378B67B669957D5DFBE9D0`），
   `build/vela.exe` **7,774,720 字节**（sha256
-  `178CAA36F3E7DD079D77A55996A1713C60DB8335AC410A6419FB4CB9D107E2D7`）。
+  `178CAA36F3E7DD079D77A55996A1713C60DB8335AC410A6419FB4CB9D107E2D7`）；
+  合并 main `25eabdb`（runtime.h 精简）后按下面小节重打包为最终 **2,511,189 字节**。
   以最终入库 seed 再做一次完整 `-RegenerateSeed` 构建仍 `RESULT: ok`、fixpoint
   50,000,877 一致、regenerated seed 仍 2,511,160 字节。提交树无临时 runtime /
   临时导出 / 兼容包装 / BOOTSTRAP。
@@ -1261,9 +1262,37 @@ compiler 源，所以逐步换种子（每步仍用旧 C 运行时仅在需要�
   captures）**，含 `selfhost_fixpoint (generation 2 reproduces the LLVM IR byte for
   byte)`、全部 async/thread/sync 用例；digest 锁按合并后编译器源重录。
 - `tools/check-repository.ps1`：`1017 tracked files, limit 5 MB ... RESULT: ok`。
-- **仍未完成（诚实边界）**：`runtime/vela_runtime.h` 仍是 956 行 C（static 语义 helper
-  与 `vela_str` ABI 类型，不再被 runtime.c 包含但被 shim 头包含）；
-  `runtime/vela_llvm_shim.c/.h` 3915 行 C 仍在；种子仍是预编译二进制；
-  PowerShell/LLVM/MSVC 工具链仍在。**零 C 运行时导出不等于完整自举、最小 seed 或
-  完整内存模型**；async 方法/async lambda/M:N/Send-Sync/超时取消/GC 等语言与运行时
-  缺口见 `ASYNC_MODEL.zh-CN.md` 第 6 节，未因本轮改变。
+- **仍未完成（诚实边界）**：`vela_runtime.h` 已清到 37 行，只剩 shim 的
+  `vela_str` ABI 与 `vela_str_lit`；`vela_llvm_shim.c/.h` 3915 行 LLVM-C/CRT C 边界仍在；
+  种子仍是预编译二进制；PowerShell/LLVM/MSVC 工具链仍在。**零 C 运行时导出不等于
+  完整自举、最小 seed 或完整内存模型**；async 方法/async lambda/M:N/Send-Sync/
+  超时取消/GC 等语言与运行时缺口见 `ASYNC_MODEL.zh-CN.md` 第 6 节，未因本轮改变。
+
+### 合并 main 25eabdb：runtime header 死 static 清理与 repo-local scratch（2026-12-28）
+- main `25eabdb`（2026-12-26）对 `runtime/vela_runtime.h` 做了去注释后的 C 可达性
+  审计：80 个 static helper 中仅 `vela_str_lit` 被 `vela_llvm_shim.c` 两处调用
+  （`vela_str` 的 data/len 由 shim 直接读字段）；其余 79 个（checked arithmetic/
+  arena/persist/intern/unescape/print/emit/旧 IO/旧 thread/lock/cond）全部无 C
+  调用者，删除后 **956→37 行 / 39,074→1,279 字节**；`vela_llvm_runtime.c` 显式补
+  stdio/stdlib/string 头；旧 `runtime.c` 的 856 行被 shasync2 的 46 行空迁移说明
+  取代，因此合并后 runtime.h **37 行**、runtime.c **46 行**。
+- 合并后重新构建（`tools/build.ps1 -Quiet`，seed 2,511,160）：**RESULT: ok**，
+  **LLVM IR fixpoint 50,000,877 bytes identical**；`runtime.obj` 为 537 字节空对象，
+  `llvm-nm --defined-only --extern-only` 输出 0 行；head 仍为 0 `vela_llvm_*` +
+  0 raw `vela_*` 导出。
+- 合并后 `tools/build.ps1 -Quiet -RegenerateSeed` → **RESULT: ok**，fixpoint
+  **50,000,877 bytes identical**；重打包最终 seed **2,511,189 字节**，sha256
+  `07A4AFDF88513E7757EB254916F77D92033DE2B6AE1C77746E4CDFD05E3CDC74`；
+  `build/vela.exe` **7,774,720 字节**，sha256
+  `319E701FD788A8C2C78B9EA2DC51C351725AE4A2544AB7D2F58BDED1121196DE`。
+  合并树完整 `tests/run.ps1 -Quiet`：**460 passed / 0 failed（460 checks，868
+  captures）**，含 `selfhost_fixpoint`；`tools/gen-shim-decls.ps1 -Check` 通过
+  （102 declarations）；`tools/check-repository.ps1` 待最终检查。
+- **构建脚本修复**：编译器 `build_scratch` 把 `.obj/.ll` 写到
+  `$TEMP\vela-build\<flat>.obj`；当系统清理了 `%TEMP%\vela-build`，或原生 LLVM
+  对象写入系统 Temp 返回 permission denied 时，`build.ps1`/`tests/run.ps1` 会在
+  临时对象写入阶段失败。现在两个脚本都显式创建并把 `TEMP`/`TMP` 指向仓内 ignored
+  目录：`build/tmp` 与 `tests/.work/tmp`（`-RegenerateSeed` 亦同）。已验证在
+  system `%TEMP%` 无 `vela-build` 时能从零构建成功、fixpoint 保持一致。
+- `vela_llvm_shim.c/.h`（3915 行）、预编译 seed（2.51MB）与 PowerShell/LLVM/MSVC
+  工具链是本轮之后仅剩的自举债；它们不再是任何 Vela 运行时语义或 C 运行时导出。
