@@ -22,7 +22,7 @@
 /tests/cases/**/_rec*
 /tests/cases/**/io_scratch*
 /tests/cases/**/.vela_listing.txt
-/benchmarks/build/
+/benches/build/
 
 # IDE and OS noise.
 .idea/

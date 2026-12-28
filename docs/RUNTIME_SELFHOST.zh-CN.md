@@ -1323,11 +1323,11 @@ compiler 源，所以逐步换种子（每步仍用旧 C 运行时仅在需要�
   `build/vela.exe` **7,773,696 字节**（sha256
   `8A878ED69E71DF8DBFA1F28B8333F3275A0ED9D928A5AC0F3C05B60722A37DDC`）；
   最终树无 runtime object、无临时 C/runtime 源入库。
-- 同时删除其他语言源：`benchmarks/matmul.cpp`、`benchmarks/sieve.cpp` 两个
-  C++ 对照源，以及 `benchmarks/run.ps1`、`benchmarks/analyze-results.ps1` 两个
-  旧对照脚本；`benchmarks/run_bench.vel` 的 `build_cpp`/C++ 采样/报告分支同步
+- 同时删除其他语言源：`benches/matmul.cpp`、`benches/sieve.cpp` 两个
+  C++ 对照源，以及 `benches/run.ps1`、`benches/analyze-results.ps1` 两个
+  旧对照脚本；`benches/run_bench.vel` 的 `build_cpp`/C++ 采样/报告分支同步
   删除，Vela-only benchmark harness 已由新编译器编译通过。历史 C++ 对照数字
-  只保留在 `benchmarks/results/` 和性能文档中，注明为旧提交数据。
+  只保留在 `benches/results/` 和性能文档中，注明为旧提交数据。
 - 清理 `compiler/src/{checker,driver,interpreter,llvm_backend}.vel`、
   `library/std/src/fs/mod.vel`、shim 注释里对已删 `runtime.c`/`runtime.h`/
   `vela_llvm_runtime.obj` 的过期引用；仍剩的 C 源只有 LLVM-C shim
@@ -1342,4 +1342,4 @@ compiler 源，所以逐步换种子（每步仍用旧 C 运行时仅在需要�
   `tools/gen-shim-decls.ps1 -Check` 通过（102 declarations）；
   `tools/check-repository.ps1` → **RESULT: ok**（1017 tracked files, limit 5 MB）。
   最终 `runtime/` 仅 `vela_llvm_shim.c`/`vela_llvm_shim.h`；`git ls-files` 中无
-  `runtime/vela_runtime.h`、`runtime/vela_llvm_runtime.c`、`benchmarks/*.cpp`。
+  `runtime/vela_runtime.h`、`runtime/vela_llvm_runtime.c`、`benches/*.cpp`。

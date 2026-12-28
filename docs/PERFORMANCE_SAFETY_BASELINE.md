@@ -4,7 +4,7 @@ This report records measured facts for branch `team/perf`, not targets. It does
 **not** show that Vela is faster than C++ or safer than Rust: on the workloads
 below the optimized Vela code still trails or merely ties the C++ twins, and
 ownership/lifetime checking is not present in this tree (see §5). Raw output
-for every claim is in [`benchmarks/results/`](../benchmarks/results/).
+for every claim is in [`benches/results/`](../benches/results/).
 
 Measured optimized tree: commit `c373a4696a419e3fe6af82a66da19ec7ef45416d`
 (code commit `0eb2b9618057fb28aa062706dbc030d1cb646bb9`, merge
@@ -60,8 +60,8 @@ build and the interpreter.
 | compiler `vela.exe` | 5,732,864 B | 4,017,664 B | -29.9% |
 | standalone `vela-lexer.exe` | 334,336 B | 285,696 B | -14.5% |
 | fixpoint IR (`build\fixpoint-bootstrap.ll`) | 57,739,478 B | 26,338,207 B | -54.4% |
-| `benchmarks\sieve.vel` IR | 122,450 B | 26,836 B | -78.1% |
-| `benchmarks\matmul_serial.vel` IR | 189,399 B | 20,047 B | -89.4% |
+| `benches\sieve.vel` IR | 122,450 B | 26,836 B | -78.1% |
+| `benches\matmul_serial.vel` IR | 189,399 B | 20,047 B | -89.4% |
 
 Baseline was rebuilt in the detached worktree at 18:14:37–18:18:55 (its earlier
 worktree build used the same source and produced 57,739,474 B, a 4-byte path
@@ -89,13 +89,13 @@ difference); the optimized merged build ran 20:31:19–20:34:02. Both report
 
   ```powershell
   $env:VELA_SELF_BASE = 'C:\Users\Administrator\Downloads\vela-perf-baseline\build\vela.exe'
-  powershell -ExecutionPolicy Bypass -File benchmarks\run.ps1 -Reps 21
+  powershell -ExecutionPolicy Bypass -File benches\run.ps1 -Reps 21
   ```
 
   `run.ps1` prints host, OS, memory, git revision, both compiler hashes, LLVM
   and the command; it is part of `2026-12-25-interleaved-reps21.txt`. The git
   line there is `c373a469...` with a clean worktree.
-* **Harness** (`benchmarks/run_bench.vel`): each repetition runs **every**
+* **Harness** (`benches/run_bench.vel`): each repetition runs **every**
   variant once, alternating forward and reverse order, so background load is
   shared by all variants within a round instead of lining up with one language.
   Each sample validates the printed checksum / prime count. Raw samples are
@@ -112,7 +112,7 @@ difference); the optimized merged build ran 20:31:19–20:34:02. Both report
 ## 3. Results (21 interleaved rounds, seconds, measured inside each program)
 
 Merged optimized head `c373a46`; numbers from
-[`2026-12-25-interleaved-reps21.txt`](../benchmarks/results/2026-12-25-interleaved-reps21.txt).
+[`2026-12-25-interleaved-reps21.txt`](../benches/results/2026-12-25-interleaved-reps21.txt).
 
 | benchmark / variant | best | median | worst | q1 | q3 |
 |---|---:|---:|---:|---:|---:|
@@ -168,15 +168,15 @@ Honest reading:
 
 ### Compile time and build cost
 
-Raw: [`2026-12-25-compile-times.txt`](../benchmarks/results/2026-12-25-compile-times.txt),
-[`2026-12-25-metadata.txt`](../benchmarks/results/2026-12-25-metadata.txt).
+Raw: [`2026-12-25-compile-times.txt`](../benches/results/2026-12-25-compile-times.txt),
+[`2026-12-25-metadata.txt`](../benches/results/2026-12-25-metadata.txt).
 These are single-run observations under shared load; small differences are noise.
 
 | measurement | baseline | optimized |
 |---|---:|---:|
-| `vela build benchmarks\sieve.vel` (5 reps, median ms) | 3051 | 2983 |
-| `vela build benchmarks\matmul_serial.vel` (5 reps, median ms) | 3034 | 3013 |
-| `vela build benchmarks\run_bench.vel` (3 reps, median ms) | 2895 | 3168 |
+| `vela build benches\sieve.vel` (5 reps, median ms) | 3051 | 2983 |
+| `vela build benches\matmul_serial.vel` (5 reps, median ms) | 3034 | 3013 |
+| `vela build benches\run_bench.vel` (3 reps, median ms) | 2895 | 3168 |
 | self-compile `link-compiler.exe` → `compiler.exe` (one run) | 55 s | 46 s |
 | fixpoint emission, bootstrap IR / stage2 IR (one run each) | 6 s / 9 s | 20 s / 19 s |
 | full `tools\build.ps1` wall (dominated by PowerShell byte compare) | 258 s | 163 s |
@@ -234,7 +234,7 @@ and sieve is only at parity.
 Test evidence: full suite after the merge — **340 passed, 0 failed** (340
 checks, 649 captures), including `selfhost_fixpoint` ("generation 2 reproduces
 the LLVM IR byte for byte") and all 14 new safety cases. Raw:
-[`2026-12-25-tests-full.txt`](../benchmarks/results/2026-12-25-tests-full.txt).
+[`2026-12-25-tests-full.txt`](../benches/results/2026-12-25-tests-full.txt).
 The merged compiler source changed the lexer/parser digest of `build\compiler.vel`,
 so `tests\run.ps1 -UpdateDigests` was run; only `lex vm` and `parse vm` changed
 (`842382479 → 476488273`, `156799760 → 809410915`). The fixpoint IR is
@@ -308,22 +308,22 @@ powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Quiet
 
 # benchmark with baseline control interleaved in the same rounds
 $env:VELA_SELF_BASE = '..\vela-perf-baseline\build\vela.exe'
-powershell -ExecutionPolicy Bypass -File benchmarks\run.ps1 -Reps 21
+powershell -ExecutionPolicy Bypass -File benches\run.ps1 -Reps 21
 ```
 
 Raw files:
 
-* [`2026-12-25-interleaved-reps21.txt`](../benchmarks/results/2026-12-25-interleaved-reps21.txt)
+* [`2026-12-25-interleaved-reps21.txt`](../benches/results/2026-12-25-interleaved-reps21.txt)
   — final merged-head metadata, raw samples, best/median/worst, answer per variant.
-* [`2026-12-25-baseline-harness-reps7.txt`](../benchmarks/results/2026-12-25-baseline-harness-reps7.txt)
+* [`2026-12-25-baseline-harness-reps7.txt`](../benches/results/2026-12-25-baseline-harness-reps7.txt)
   — original pre-optimization harness run at `691819c`.
-* [`2026-12-25-metadata.txt`](../benchmarks/results/2026-12-25-metadata.txt)
+* [`2026-12-25-metadata.txt`](../benches/results/2026-12-25-metadata.txt)
   — hashes, sizes, build/step timestamps, digest note.
-* [`2026-12-25-compile-times.txt`](../benchmarks/results/2026-12-25-compile-times.txt)
+* [`2026-12-25-compile-times.txt`](../benches/results/2026-12-25-compile-times.txt)
   — per-invocation compile-time raw ms.
-* [`2026-12-25-tests-full.txt`](../benchmarks/results/2026-12-25-tests-full.txt)
+* [`2026-12-25-tests-full.txt`](../benches/results/2026-12-25-tests-full.txt)
   — full 340-check suite log (includes fixpoint).
-* [`2026-12-25-build-baseline.txt`](../benchmarks/results/2026-12-25-build-baseline.txt),
-  [`2026-12-25-build-baseline-initial.txt`](../benchmarks/results/2026-12-25-build-baseline-initial.txt),
-  [`2026-12-25-build-optimized.txt`](../benchmarks/results/2026-12-25-build-optimized.txt)
+* [`2026-12-25-build-baseline.txt`](../benches/results/2026-12-25-build-baseline.txt),
+  [`2026-12-25-build-baseline-initial.txt`](../benches/results/2026-12-25-build-baseline-initial.txt),
+  [`2026-12-25-build-optimized.txt`](../benches/results/2026-12-25-build-optimized.txt)
   — build reports.

@@ -9,7 +9,7 @@ instead of a fresh `VirtualAlloc(MEM_RESERVE)` region.
 **Code commit measured:** `b4fccaba89d01df009e38e4dd4e260731925a8fb`
 (branch `team/perf-clean`, parent `ccd86b8` = verified main, 453/453).  The
 benchmark ran on a clean tree at that commit; only docs and raw results were
-added afterwards.  Raw output is in `benchmarks/results/2026-12-26-bss-arena-*`.
+added afterwards.  Raw output is in `benches/results/2026-12-26-bss-arena-*`.
 
 ## 1. What changed
 
@@ -47,8 +47,8 @@ baseline compiler and this compiler:
 
 | source | sha256 of emitted LLVM IR | bytes |
 |---|---|---:|
-| `benchmarks/matmul_serial.vel` | `e9e394d31b4931468537aa1543da918884f66040ab3aa89c61249c94a4bf6e1a` | 43,642 |
-| `benchmarks/sieve.vel` | `354fbaac29e0de399123eafd90d1bad47446bc1d9c71423f4939962e5277a6e9` | 57,304 |
+| `benches/matmul_serial.vel` | `e9e394d31b4931468537aa1543da918884f66040ab3aa89c61249c94a4bf6e1a` | 43,642 |
+| `benches/sieve.vel` | `354fbaac29e0de399123eafd90d1bad47446bc1d9c71423f4939962e5277a6e9` | 57,304 |
 
 So baseline and current binaries differ only in the linked runtime object (and
 COFF timestamps).  Confirmed from the images: a Vela benchmark binary built by
@@ -84,7 +84,7 @@ the baseline is 180,224 bytes of `SizeOfImage`, the patched one 268,615,680
   `/nologo /std:c++20 /O2 /EHsc` for the C++ twin (unchecked: raw arrays /
   `std::vector::operator[]`), `cl /nologo /std:c11 /O2 /utf-8` for the runtime
   object; Vela keeps its bounds and overflow checks.
-* **Harness**: `benchmarks/run.ps1 -Reps 21` (06:48:47) and `-Reps 41`
+* **Harness**: `benches/run.ps1 -Reps 21` (06:48:47) and `-Reps 41`
   (06:51:42) with `VELA_SELF_BASE` set, so each round runs C++ serial, C++
   restrict, Vela baseline, Vela current (matmul) and C++ unchecked, Vela
   baseline, Vela current (sieve), alternating forward/reverse order.  Every
@@ -95,7 +95,7 @@ the baseline is 180,224 bytes of `SizeOfImage`, the patched one 268,615,680
   measurement time; the arena is now the LLVM-generated `vl$arena_alloc` with
   `vl$runtime_init` and private `vela.arena.bss`/`vela.arena.state` globals, and
   the clock is `vl$now` — same BSS-backed 256 MB default, same semantics).
-* **Analysis**: `benchmarks/analyze-results.ps1` (ported from `4ac3bf9`;
+* **Analysis**: `benches/analyze-results.ps1` (ported from `4ac3bf9`;
   analysis only, not on any build path) reads the raw per-round samples and
   prints best/median/worst plus quantiles by linear interpolation and paired
   per-round ratios.
@@ -163,7 +163,7 @@ q3 0.145400).
 To separate the arena's memory backing from code layout, one temporary runtime
 object was built in which `vela_arena_init` took the VirtualAlloc path only when
 `VELA_ARENA_LEGACY=1` was set in the environment.  The *same binary* then ran
-both ways.  `benchmarks/matmul_serial.vel` and `benchmarks/sieve.vel` were
+both ways.  `benches/matmul_serial.vel` and `benches/sieve.vel` were
 rebuilt with it, and 21 interleaved rounds ran four variants: `bss_new`
 (that binary, default = BSS), `legacy_toggle` (same binary, env=1 =
 VirtualAlloc), `baseline_old` (baseline compiler + baseline runtime) and
@@ -260,7 +260,7 @@ toggle gives parity (1.006, IQR 0.933..1.052).
   default -> prints 7, exit 0; `VELA_ARENA_MB=257` (VirtualAlloc fallback) ->
   prints 7, exit 0; `VELA_ARENA_MB=1` -> `vela: panic: arena exhausted (asked
   for 2400000 bytes, 0 of 1048576 used); raise it with VELA_ARENA_MB`, exit 2.
-  Raw: `benchmarks/results/2026-12-26-bss-arena-probe.txt`.
+  Raw: `benches/results/2026-12-26-bss-arena-probe.txt`.
 * `VELA_ARENA_MB` between 1 and 256 uses the BSS array with that cap (no
   over-allocation beyond the requested cap); above 256 uses the reservation
   path.  `VELA_ARENA_MB=0`/unset keeps its previous meaning (256 MB default).
@@ -271,7 +271,7 @@ toggle gives parity (1.006, IQR 0.933..1.052).
 ## 6. Verification run
 
 All on commit `b4fccaba89d01df009e38e4dd4e260731925a8fb` (implementation);
-build reports are in `benchmarks/results/2026-12-26-bss-arena-build-*.txt`.
+build reports are in `benches/results/2026-12-26-bss-arena-build-*.txt`.
 
 | step | result |
 |---|---|
@@ -284,7 +284,7 @@ build reports are in `benchmarks/results/2026-12-26-bss-arena-build-*.txt`.
 | `emit-llvm` baseline vs current, matmul and sieve | identical sha256 (see section 1) |
 | `tools\check-repository.ps1` | `check-repository: 1002 tracked files, limit 5 MB, no generated or non-language artifacts`; `RESULT: ok` |
 
-The full-suite log is `benchmarks/results/2026-12-26-bss-arena-tests-full.txt`.
+The full-suite log is `benches/results/2026-12-26-bss-arena-tests-full.txt`.
 Wall time of the full suite under shared load was about 25 minutes; the build
 and fixpoint evidence is in the build reports.  The seed gz hash is
 `51db0c0588fd53485dd7c48f870245d6b7aa7d52bfada39fbb7ef85fbd6c229f`.
@@ -307,8 +307,8 @@ powershell -ExecutionPolicy Bypass -File tests\run.ps1 -Quiet
 
 # paired benchmark (baseline interleaved in the same rounds)
 $env:VELA_SELF_BASE = '..\vela-perf3-baseline\vela.exe'
-powershell -ExecutionPolicy Bypass -File benchmarks\run.ps1 -Reps 21 | Tee-Object benchmarks\results\2026-12-26-bss-arena-reps21.txt
-powershell -ExecutionPolicy Bypass -File benchmarks\analyze-results.ps1 benchmarks\results\2026-12-26-bss-arena-reps21.txt
+powershell -ExecutionPolicy Bypass -File benches\run.ps1 -Reps 21 | Tee-Object benches\results\2026-12-26-bss-arena-reps21.txt
+powershell -ExecutionPolicy Bypass -File benches\analyze-results.ps1 benches\results\2026-12-26-bss-arena-reps21.txt
 ```
 
 The same-binary attribution experiment is not part of the shipped code; it was
@@ -318,14 +318,14 @@ the BSS guard) compiled with the runtime's `cl` command, then reverted
 
 ## 8. Raw files
 
-* [`2026-12-26-bss-arena-reps21.txt`](../benchmarks/results/2026-12-26-bss-arena-reps21.txt),
-  [`...-reps21-analysis.txt`](../benchmarks/results/2026-12-26-bss-arena-reps21-analysis.txt)
-* [`2026-12-26-bss-arena-reps41.txt`](../benchmarks/results/2026-12-26-bss-arena-reps41.txt),
-  [`...-reps41-analysis.txt`](../benchmarks/results/2026-12-26-bss-arena-reps41-analysis.txt)
-* [`2026-12-26-bss-arena-toggle-summary.txt`](../benchmarks/results/2026-12-26-bss-arena-toggle-summary.txt),
-  [`...-toggle-raw.txt`](../benchmarks/results/2026-12-26-bss-arena-toggle-raw.txt)
-* [`2026-12-26-bss-arena-probe.txt`](../benchmarks/results/2026-12-26-bss-arena-probe.txt)
-* [`2026-12-26-bss-arena-build-baseline.txt`](../benchmarks/results/2026-12-26-bss-arena-build-baseline.txt),
-  [`...-build-patched.txt`](../benchmarks/results/2026-12-26-bss-arena-build-patched.txt),
-  [`...-build-second.txt`](../benchmarks/results/2026-12-26-bss-arena-build-second.txt)
-* [`2026-12-26-bss-arena-tests-full.txt`](../benchmarks/results/2026-12-26-bss-arena-tests-full.txt)
+* [`2026-12-26-bss-arena-reps21.txt`](../benches/results/2026-12-26-bss-arena-reps21.txt),
+  [`...-reps21-analysis.txt`](../benches/results/2026-12-26-bss-arena-reps21-analysis.txt)
+* [`2026-12-26-bss-arena-reps41.txt`](../benches/results/2026-12-26-bss-arena-reps41.txt),
+  [`...-reps41-analysis.txt`](../benches/results/2026-12-26-bss-arena-reps41-analysis.txt)
+* [`2026-12-26-bss-arena-toggle-summary.txt`](../benches/results/2026-12-26-bss-arena-toggle-summary.txt),
+  [`...-toggle-raw.txt`](../benches/results/2026-12-26-bss-arena-toggle-raw.txt)
+* [`2026-12-26-bss-arena-probe.txt`](../benches/results/2026-12-26-bss-arena-probe.txt)
+* [`2026-12-26-bss-arena-build-baseline.txt`](../benches/results/2026-12-26-bss-arena-build-baseline.txt),
+  [`...-build-patched.txt`](../benches/results/2026-12-26-bss-arena-build-patched.txt),
+  [`...-build-second.txt`](../benches/results/2026-12-26-bss-arena-build-second.txt)
+* [`2026-12-26-bss-arena-tests-full.txt`](../benches/results/2026-12-26-bss-arena-tests-full.txt)

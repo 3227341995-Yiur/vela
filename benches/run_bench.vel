@@ -1,6 +1,6 @@
-# benchmarks/run_bench.vel — compile and time every variant, with no Python anywhere.
+# benches/run_bench.vel — compile and time every variant, with no Python anywhere.
 #
-# This used to be benchmarks/run_bench.py, and it was the last Python file in the tree
+# This used to be benches/run_bench.py, and it was the last Python file in the tree
 # after stage 0 was deleted.  A repository that states performance numbers has to
 # be able to reproduce them, and it has to do it in the language it is about — so
 # the harness is a Vela program now.
@@ -17,8 +17,8 @@
 #     wrong answer is a failure, not a result
 #   * nothing is dropped because it makes Vela look bad
 #
-#     build/vela.exe build benchmarks/run_bench.vel && benchmarks/run_bench.exe
-#     benchmarks/run_bench.exe 7                    # seven repetitions instead of five
+#     build/vela.exe build benches/run_bench.vel && benches/run_bench.exe
+#     benches/run_bench.exe 7                    # seven repetitions instead of five
 #
 # Each repetition runs every variant once, alternating forward and reverse
 # order, and every raw sample is printed beside best / median / worst.  That is
@@ -26,7 +26,7 @@
 # the same round instead of lining up with one language.  Set VELA_SELF_BASE to
 # another compiler binary (for example a baseline checkout) to build the two
 # Vela sources with it too and interleave those as an optional before/after
-# control in the same rounds.  benchmarks/run.ps1 prints the host, OS, LLVM and
+# control in the same rounds.  benches/run.ps1 prints the host, OS, LLVM and
 # compiler hashes that belong with the output.
 #
 # What is *not* here any more: the `--fast-int` sieve variant.  The self-hosted
@@ -49,7 +49,7 @@ def q(s: str) -> str {
 # Backslashes, for the two places this harness calls a cmd *builtin*.  Every
 # ordinary program on Windows takes forward slashes happily — cl.exe, vm.exe,
 # the benchmarks themselves — but `copy` and `del` read "/" as the start of a
-# switch, so `copy /y "benchmarks/a.exe" "benchmarks/build/b.exe"` reports "0 file(s)
+# switch, so `copy /y "benches/a.exe" "benches/build/b.exe"` reports "0 file(s)
 # copied.  The system cannot find the file specified." about a file that is
 # right there.  One translation, and the reason written down.
 def bs(p: str) -> str {
@@ -74,7 +74,7 @@ def shell(c: str) -> str {
 }
 
 def cap(n: int, step: str, ext: str) -> str {
-    return concat(concat("benchmarks/build/_b_", concat(fmt_int(n), "_")),
+    return concat(concat("benches/build/_b_", concat(fmt_int(n), "_")),
                   concat(step, ext))
 }
 
@@ -324,7 +324,7 @@ def cli() -> str {
     if len(s) > 0 {
         return s
     }
-    panic("run_bench needs VELA_SELF: an absolute path to the compiler (benchmarks/run.ps1 sets it)")
+    panic("run_bench needs VELA_SELF: an absolute path to the compiler (benches/run.ps1 sets it)")
     return "build/vela.exe"
 }
 
@@ -335,7 +335,7 @@ def build_vela_with(mut r: Run, compiler: str, name: str, src: str) -> bool {
         say(concat(concat("  build failed: ", name), captured_err(r, "vela")))
         return False
     }
-    # `vm.exe build benchmarks/x.vel` writes benchmarks/x.exe; the harness wants every
+    # `vm.exe build benches/x.vel` writes benches/x.exe; the harness wants every
     # binary in one place, named after the variant
     mut stem: str = src
     if len(stem) > 4 {
@@ -352,7 +352,7 @@ def build_vela_with(mut r: Run, compiler: str, name: str, src: str) -> bool {
     # what a cmd builtin like `copy` must not have — cmd then reads the leading
     # quote as the start of a program name and refuses.
     mut cpy: str = concat(concat("copy /y ", q(bs(concat(stem, ".exe")))),
-                          concat(" ", q(bs(concat("benchmarks/build/", concat(name, ".exe"))))))
+                          concat(" ", q(bs(concat("benches/build/", concat(name, ".exe"))))))
     mut rc2: int = run_command(cpy)
     if rc2 != 0 {
         # Say exactly what failed, because "0 file(s) copied" on a file the
@@ -483,7 +483,7 @@ def main() -> None {
         }
     }
 
-    run_command("if not exist benchmarks\\build mkdir benchmarks\\build")
+    run_command("if not exist benches\\build mkdir benches\\build")
 
     base_compiler: str = env("VELA_SELF_BASE")
     has_base: bool = len(base_compiler) > 0
@@ -497,20 +497,20 @@ def main() -> None {
 
     mut r: Run = Run(0, 0)
     say("--- building")
-    if not build_vela(r, "mm_vela_serial", "benchmarks/matmul_serial.vel") {
+    if not build_vela(r, "mm_vela_serial", "benches/matmul_serial.vel") {
         panic("run_bench: the Vela side did not build")
     }
-    if not build_vela(r, "sv_vela_checked", "benchmarks/sieve.vel") {
+    if not build_vela(r, "sv_vela_checked", "benches/sieve.vel") {
         panic("run_bench: the Vela side did not build")
     }
     if has_base {
         # Optional before/after control: build the same two sources with the
         # compiler named by VELA_SELF_BASE (for example a baseline checkout)
         # and interleave those binaries with everything else below.
-        if not build_vela_with(r, base_compiler, "mm_vela_baseline", "benchmarks/matmul_serial.vel") {
+        if not build_vela_with(r, base_compiler, "mm_vela_baseline", "benches/matmul_serial.vel") {
             panic("run_bench: the baseline Vela side did not build")
         }
-        if not build_vela_with(r, base_compiler, "sv_vela_baseline", "benchmarks/sieve.vel") {
+        if not build_vela_with(r, base_compiler, "sv_vela_baseline", "benches/sieve.vel") {
             panic("run_bench: the baseline Vela side did not build")
         }
     }
@@ -527,23 +527,23 @@ def main() -> None {
     while round < reps {
         if has_base {
             if round % 2 == 0 {
-                sample(r, "Vela baseline serial", "benchmarks/build/mm_vela_baseline.exe", 1090512707, mm_vbase, round)
-                sample(r, "Vela current serial", "benchmarks/build/mm_vela_serial.exe", 1090512707, mm_vcur, round)
-                sample(r, "Vela baseline checked ints", "benchmarks/build/sv_vela_baseline.exe", 1270607, sv_vbase, round)
-                sample(r, "Vela current checked ints", "benchmarks/build/sv_vela_checked.exe", 1270607, sv_vcur, round)
+                sample(r, "Vela baseline serial", "benches/build/mm_vela_baseline.exe", 1090512707, mm_vbase, round)
+                sample(r, "Vela current serial", "benches/build/mm_vela_serial.exe", 1090512707, mm_vcur, round)
+                sample(r, "Vela baseline checked ints", "benches/build/sv_vela_baseline.exe", 1270607, sv_vbase, round)
+                sample(r, "Vela current checked ints", "benches/build/sv_vela_checked.exe", 1270607, sv_vcur, round)
             } else {
-                sample(r, "Vela current checked ints", "benchmarks/build/sv_vela_checked.exe", 1270607, sv_vcur, round)
-                sample(r, "Vela baseline checked ints", "benchmarks/build/sv_vela_baseline.exe", 1270607, sv_vbase, round)
-                sample(r, "Vela current serial", "benchmarks/build/mm_vela_serial.exe", 1090512707, mm_vcur, round)
-                sample(r, "Vela baseline serial", "benchmarks/build/mm_vela_baseline.exe", 1090512707, mm_vbase, round)
+                sample(r, "Vela current checked ints", "benches/build/sv_vela_checked.exe", 1270607, sv_vcur, round)
+                sample(r, "Vela baseline checked ints", "benches/build/sv_vela_baseline.exe", 1270607, sv_vbase, round)
+                sample(r, "Vela current serial", "benches/build/mm_vela_serial.exe", 1090512707, mm_vcur, round)
+                sample(r, "Vela baseline serial", "benches/build/mm_vela_baseline.exe", 1090512707, mm_vbase, round)
             }
         } else {
             if round % 2 == 0 {
-                sample(r, "Vela serial", "benchmarks/build/mm_vela_serial.exe", 1090512707, mm_vcur, round)
-                sample(r, "Vela checked ints", "benchmarks/build/sv_vela_checked.exe", 1270607, sv_vcur, round)
+                sample(r, "Vela serial", "benches/build/mm_vela_serial.exe", 1090512707, mm_vcur, round)
+                sample(r, "Vela checked ints", "benches/build/sv_vela_checked.exe", 1270607, sv_vcur, round)
             } else {
-                sample(r, "Vela checked ints", "benchmarks/build/sv_vela_checked.exe", 1270607, sv_vcur, round)
-                sample(r, "Vela serial", "benchmarks/build/mm_vela_serial.exe", 1090512707, mm_vcur, round)
+                sample(r, "Vela checked ints", "benches/build/sv_vela_checked.exe", 1270607, sv_vcur, round)
+                sample(r, "Vela serial", "benches/build/mm_vela_serial.exe", 1090512707, mm_vcur, round)
             }
         }
         round += 1
@@ -569,7 +569,7 @@ def main() -> None {
     }
     say("")
 
-    run_command("del /q \"benchmarks\\build\\_b_*\" > nul 2>&1")
+    run_command("del /q \"benches\\build\\_b_*\" > nul 2>&1")
     if r.nbad > 0 {
         say(concat(fmt_int(r.nbad), " sample(s) failed or disagreed with the answer they must produce"))
         panic("run_bench: the numbers above are not trustworthy")

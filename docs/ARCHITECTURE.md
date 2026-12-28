@@ -36,7 +36,7 @@ library/std/src/         standard-library packages, one directory per module:
                          math, mem, net, path, str, sync, test, thread, time);
                          namespace std.*
 examples/                runnable examples; never nested inside the library
-benchmarks/             Vela runtime benchmark sources and harness
+benches/             Vela runtime benchmark sources and harness
 tests/                   manifest, Vela test runner, cases/, golden/
 tools/                   build, LLVM fetch, source linker, shim generator, repo checks;
                          vela-pkg.vel: package manager / CLI front end
@@ -59,8 +59,11 @@ build/                   generated output (ignored)
 
 `build/vela-pkg.exe` (from `tools/vela-pkg.vel`) owns the strict line-oriented
 `vela.pkg` manifest, virtual workspaces, path dependencies, the canonical
-`vela.lock`, target discovery (`tests/`, `examples/`), `vela new`, and the
-package commands `new/manifest/lock/check/build/run/test`. `build/vela.exe`
+`vela.lock`, target discovery (`tests/`, `examples/`, `benches/`), `vela new`,
+and the package commands `new/manifest/lock/check/build/run/test`. `vela new`
+follows the Rust/Cargo project directory layout (`src/main.vel` by default or
+`src/lib.vel` with `--lib`, plus `tests/`, `examples/`, `benches/` and
+`.gitignore`; no default `docs/`, `stdlib/` or `tools/`). `build/vela.exe`
 delegates those commands to it. The compiler does not parse manifests: the
 package tool passes a tab-separated package context with `--pkg-context`, and
 `compiler/src/pkgctx.vel` uses it only for package-qualified imports and the

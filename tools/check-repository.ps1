@@ -41,11 +41,17 @@ $trackedArtifact = $tracked | Where-Object {
 }
 foreach ($p in $trackedArtifact) { $bad.Add("tracked build/non-language artifact: $p") }
 
-$requiredDirs = @('compiler/src', 'library/std/src', 'runtime', 'tests', 'examples', 'tools', 'docs')
+$requiredDirs = @('compiler/src', 'library/std/src', 'runtime', 'tests', 'examples', 'benches', 'tools', 'docs')
 foreach ($d in $requiredDirs) {
     if (-not (Test-Path -LiteralPath (Join-Path $root $d) -PathType Container)) {
         $bad.Add("missing required source directory: $d/")
     }
+}
+
+# The benchmark directory was renamed to the Rust/Cargo name `benches/`; a
+# top-level `benchmarks/` directory is not kept as a compatibility alias.
+if (Test-Path -LiteralPath (Join-Path $root 'benchmarks')) {
+    $bad.Add('legacy top-level directory benchmarks/ must not exist (renamed to benches/)')
 }
 
 foreach ($rel in $tracked) {
