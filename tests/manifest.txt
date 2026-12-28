@@ -290,7 +290,7 @@ ok            enum_in_array                            tests/cases/core/enum_in_
 ok            extern_u8_argument_in_range              tests/cases/probes/extern_u8_argument_in_range.vel
 ok            extern_void_call_accepted                tests/cases/probes/extern_void_call_accepted.vel
 ok            run_tests_accepted                       tests/run_tests.vel
-ok            sieve_accepted                           benchmarks/sieve.vel
+ok            sieve_accepted                           benches/sieve.vel
 ok            vela_lexer_accepted                      compiler/src/lexer.vel
 ok            vm_accepted                              build/compiler.vel
 
@@ -307,7 +307,7 @@ dumps         int_width_literals                       tests/cases/core/int_widt
 dumps         python_floor_semantics                   tests/cases/core/python_floor_semantics.vel
 dumps         recursion_fib                            tests/cases/core/recursion_fib.vel
 dumps         run_tests                                tests/run_tests.vel
-dumps         sieve                                    benchmarks/sieve.vel
+dumps         sieve                                    benches/sieve.vel
 dumps         string_concat_append                     tests/cases/core/string_concat_append.vel
 dumps         string_concat_basic                      tests/cases/core/string_concat_basic.vel
 dumps         string_escapes                           tests/cases/core/string_escapes.vel

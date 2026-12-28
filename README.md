@@ -60,7 +60,7 @@ library/
                        demos or build outputs live here
 examples/              runnable showcase programs (modules, generics, text and
                        IO, async, native threads); see examples/README.md
-benchmarks/            runtime benchmark programs and harness
+benches/            runtime benchmark programs and harness
 tests/
   manifest.txt         every conformance case and its expected mode
   run_tests.vel        test runner, written in Vela
