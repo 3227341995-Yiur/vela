@@ -3,6 +3,11 @@
     Fetch a portable LLVM/Clang for the Vela native backend, without an installer.
 
 .DESCRIPTION
+    Optional one-time dependency fetch: tools/build.ps1 does not call this script
+    and the build does not depend on PowerShell for LLVM.  Run it only when no
+    portable LLVM 23.1.1 tree is available yet (set VELA_LLVM to use one that is
+    already unpacked somewhere else).
+
     The Vela native backend needs libLLVM, lld-link and the LLVM C headers for the
     in-process backend.  Neither is assumed to be on this machine: Visual Studio
     2022 Build Tools' `VC\Tools\Llvm\` holds only `clang-format` and `clang-tidy`,

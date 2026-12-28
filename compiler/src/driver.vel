@@ -328,32 +328,29 @@ def needs_shim(cfile: str) -> bool {
     return find_in(read_text(cfile), "vshim_") >= 0
 }
 
-def find_vcvars() -> str {
-    want: str = env("VELA_VCVARS")
-    if exists(want) {
-        return want
-    }
-    if exists("C:\\Program Files\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Auxiliary\\Build\\vcvars64.bat") {
-        return "C:\\Program Files\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Auxiliary\\Build\\vcvars64.bat"
-    }
-    if exists("C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Auxiliary\\Build\\vcvars64.bat") {
-        return "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Auxiliary\\Build\\vcvars64.bat"
-    }
-    if exists("C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat") {
-        return "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat"
-    }
-    if exists("C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat") {
-        return "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat"
-    }
-    if exists("C:\\Program Files (x86)\\Microsoft Visual Studio\\2019\\BuildTools\\VC\\Auxiliary\\Build\\vcvars64.bat") {
-        return "C:\\Program Files (x86)\\Microsoft Visual Studio\\2019\\BuildTools\\VC\\Auxiliary\\Build\\vcvars64.bat"
-    }
-    if exists("C:\\Program Files (x86)\\Microsoft Visual Studio\\2019\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat") {
-        return "C:\\Program Files (x86)\\Microsoft Visual Studio\\2019\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat"
-    }
-    return ""
+# ------------------------------------------------------- Windows CRT libraries
+#
+# `lld-link` needs the C runtime and the OS import libraries: `libcmt.lib`
+# (the static CRT startup and stdio), `libucrt.lib`/`libvcruntime.lib` (the
+# default libraries that `libcmt` names), and `kernel32.lib`, `user32.lib` and
+# friends.  The driver used to get them by calling `vcvars64.bat` in the
+# linker's batch file, which made every `vela build` depend on a Visual Studio
+# developer environment.  It no longer does.  The batch file the link step
+# already writes for lld-link also fills `LIB` from the installed toolset and
+# SDK: `for /d` enumerates the version directories of
+# `<VS>\VC\Tools\MSVC\<version>\lib\x64` and of
+# `<Windows Kits>\10\Lib\<version>\{ucrt,um}\x64`, and the first directory
+# holding the identifying library wins.  The newest SDK version is picked by
+# `dir /o-n`; the Visual Studio year is tried newest first.  `%ProgramFiles%`
+# and `%ProgramFiles(x86)%` keep the snippet short.
+#
+# `LIB` in the environment still works on its own: lld-link reads it, and the
+# discovered directories are prepended to it.  A toolset or SDK installed in a
+# non-standard place is served by setting `LIB` (or running from a developer
+# prompt); no vcvars script is invoked in any case.
+def windows_lib_env() -> str {
+    return "set \"VC_LIB=\"\r\nset \"KIT=\"\r\nfor %%Y in (2022 18 2019) do for %%P in (Community Professional Enterprise BuildTools) do for %%R in (\"%ProgramFiles%\\Microsoft Visual Studio\" \"%ProgramFiles(x86)%\\Microsoft Visual Studio\") do for /d %%V in (\"%%~R\\%%Y\\%%P\\VC\\Tools\\MSVC\\*\") do if not defined VC_LIB if exist \"%%~V\\lib\\x64\\libcmt.lib\" set \"VC_LIB=%%~V\\lib\\x64\"\r\nfor /f \"delims=\" %%V in ('dir /b /ad /o-n \"%ProgramFiles(x86)%\\Windows Kits\\10\\Lib\" 2^>nul') do if not defined KIT if exist \"%ProgramFiles(x86)%\\Windows Kits\\10\\Lib\\%%V\\ucrt\\x64\\ucrt.lib\" set \"KIT=%ProgramFiles(x86)%\\Windows Kits\\10\\Lib\\%%V\"\r\nif defined VC_LIB set \"LIB=%VC_LIB%;%LIB%\"\r\nif defined KIT set \"LIB=%KIT%\\ucrt\\x64;%KIT%\\um\\x64;%LIB%\"\r\n"
 }
-
 def flat_name(path: str) -> str {
     mut out: str = ""
     mut i: int = 0
@@ -489,11 +486,13 @@ def find_llvm_lib(lld: str) -> str {
 # compiler's own command line: "which linker did it actually run, with which
 # inputs?" is the first question any failure of this step asks.
 #
-# `vcvars64.bat` is called for one reason only: `lld-link` still has to find
-# the C runtime's import libraries (`libcmt.lib` and friends) on `LIB`, because
-# the program it links calls `printf`.  No C compiler is started by that, and
-# no `.c` file exists anywhere on this path.
-def link_llvm(vcv: str, lld: str, obj: str, exe: str,
+# The C runtime and the OS import libraries come from the `LIB` directory
+# `windows_lib_env` fills in the batch file below; no `vcvars64.bat`, no C
+# compiler, and no `.c` file is on this path.  `/brepro` makes the PE timestamp
+# a hash of the inputs instead of the wall clock, so building the same source
+# with the same compiler yields byte-identical executables (and a reproducible
+# seed when the build driver re-packs stage 2).
+def link_llvm(lld: str, obj: str, exe: str,
               tag: str, shimobj: str, lvmlib: str) -> int {
     mut c: str = f"{quoted(lld)}{" /nologo /subsystem:console /out:"}"
     c = f"{c}{quoted(exe)}"
@@ -517,6 +516,7 @@ def link_llvm(vcv: str, lld: str, obj: str, exe: str,
     # directive any more.
     if on_windows() {
         c = f"{c}{" libcmt.lib user32.lib gdi32.lib winmm.lib ws2_32.lib"}"
+        c = f"{c}{" /brepro"}"
     }
     log: str = f"{tag}{"_lld_cmd.txt"}"
     warn_str("vela: link: ")
@@ -529,10 +529,10 @@ def link_llvm(vcv: str, lld: str, obj: str, exe: str,
     }
     bat: str = f"{tag}{"_lld.bat"}"
     mut text: str = "@echo off\r\n"
-    if len(vcv) > 0 {
-        text = f"{text}{"call "}{quoted(vcv)}{" >nul 2>&1\r\n"}"
-    }
     text = f"{text}{"set VSLANG=1033\r\n"}"
+    if on_windows() {
+        text = f"{text}{windows_lib_env()}"
+    }
     text = f"{text}{c}"
     text = f"{text}{"\r\n"}"
     if not write_text(bat, text) {
@@ -606,8 +606,7 @@ def do_build_llvm(self: str, path: str, rt: str, nd: Array[int, 1761280],
             panic("build: this program calls the compiler's LLVM shim, so it must link LLVM-C.lib, and none was found beside lld-link.exe (set VELA_LLVM to an unpacked LLVM 23.x tree, or run tools\\get-llvm.ps1)")
         }
     }
-    mut rc: int = link_llvm(find_vcvars(), lld, obj, exe, obj, shim_obj,
-                            llvm_lib)
+    mut rc: int = link_llvm(lld, obj, exe, obj, shim_obj, llvm_lib)
     if rc != 0 {
         warn_str("vela: build: lld-link exited ")
         warn_int(rc)

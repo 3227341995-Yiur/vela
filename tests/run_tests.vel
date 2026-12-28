@@ -51,10 +51,15 @@ struct Tally {
     mut ncap: int
 }
 
+# The compiler under test.  `VELA_SELF` names one explicitly; without it the
+# suite tests the compiler a build just promoted to `build/vela.exe`, which is
+# why the test driver (build\build.exe -Tests / -TestOnly, or tests\run.ps1)
+# needs no environment variables of its own.  Every command the suite starts
+# runs from the repository root, so the relative path resolves there.
 def cli() -> str {
-    s: str = env("VELA_SELF")
+    mut s: str = env("VELA_SELF")
     if len(s) == 0 {
-        panic("VELA_SELF must be an absolute path to the compiler under test")
+        s = "build\\vela.exe"
     }
     return s
 }
@@ -111,6 +116,14 @@ def run_capture(mut t: Tally, cmd: str, step: str) -> int {
     write_text(outpath, "!")
     write_text(errpath, "!")
     mut c: str = cmd
+    if len(env("OS")) > 0 {
+        # Some cases are host programs that start the compiler under test
+        # themselves (tests/cases/pkg/pkg_cli.vel reads VELA_SELF).  The suite
+        # already knows which compiler it is testing, so hand it to every child
+        # instead of requiring the caller's environment to set it: the runner
+        # works when started directly from a built tree.
+        c = concat("set \"VELA_SELF=", concat(cli(), concat("\" && ", c)))
+    }
     c = concat(c, " > ")
     c = concat(c, q(outpath))
     c = concat(c, " 2> ")

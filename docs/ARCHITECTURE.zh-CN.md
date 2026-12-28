@@ -91,9 +91,9 @@ Vela 还没有完成的用户级模块系统。为了自举，`tools/link-compil
 
 ## 4. 自举与标记
 
-`compiler/bootstrap/vela-seed.exe.gz` 是已检入的原生编译器二进制种子：本仓库自己的 LLVM 后端口从 Vela 编译器源码生成的 Vela 编译器可执行文件（生成或使用它都不涉及 C 代码生成器或生成的 C 编译器）。它以 gzip 压缩形式入库（2,510,943 字节；0 C 运行时导出、无 runtime object），只负责让全新 checkout 启动；`build/vela.exe` 每次构建都由源码重新产生。
+`compiler/bootstrap/vela-seed.exe.gz` 是已检入的原生编译器二进制种子：本仓库自己的 LLVM 后端口从 Vela 编译器源码生成的 Vela 编译器可执行文件（生成或使用它都不涉及 C 代码生成器或生成的 C 编译器）。它以 gzip 压缩形式入库（2,510,869 字节；0 C 运行时导出、无 runtime object），只负责让全新 checkout 启动；`build/vela.exe` 每次构建都由源码重新产生。它是仓库唯一预编译产物、唯一可接受的 stage0；sha256、来源与可复现的重生成步骤见 [compiler/bootstrap/README.md](../compiler/bootstrap/README.md)。
 
-`tools/build.ps1` 的顺序：
+构建逻辑是 Vela（`tools/build.vel`，编译为 `build/build.exe`）。`tools/build.ps1` 只是 stage0 启动器：从种子恢复 `build/vela.exe`，再用它编译 `tools/build.vel`。驱动的顺序：
 
 1. 编译 `runtime/vela_llvm_shim.c`（唯一的 LLVM-C/CRT C 边界）；
 2. 解压原生引导种子到 `build/vela.exe`（没有 C 编译器引导步骤）；
@@ -103,18 +103,18 @@ Vela 还没有完成的用户级模块系统。为了自举，`tools/link-compil
 6. 两代编译器各自对 `build/compiler.vel` 生成 LLVM IR，逐字节比较；
 7. 把第二代复制为 `build/vela.exe`；加 `-RegenerateSeed` 时把第二代重新压缩写回 `compiler/bootstrap/vela-seed.exe.gz`（刷新入库种子资产的唯一方式）。
 
-LLVM-C.dll 和 shim 对象放在 `build/vela.exe` 旁边。C 编译器只用于编译 LLVM-C shim，不再参与编译器引导，也不实现任何 Vela 运行时语义；链接器不再接收 runtime object，改为显式 `libcmt.lib`。编译器把对象/IR scratch 写到 `build/tmp`（测试时 `tests/.work/tmp`）：脚本显式创建该目录并把 `TEMP`/`TMP` 指过去，不依赖系统 TEMP 的残留或写权限。
+LLVM-C.dll 和 shim 对象放在 `build/vela.exe` 旁边。C 源只剩 LLVM-C shim，`cl.exe` 只用于编译这一个对象：驱动按绝对路径调用它并显式传入 MSVC/Windows SDK 的 include 目录，不调用 `vcvars64.bat`，也不需要开发者命令提示符。链接和普通 `vela build` 完全不需要 C 编译器：链接批处理自行从已安装的 MSVC 工具集与 Windows SDK 目录填入 `LIB`，`lld-link` 以 `/brepro` 链接（PE 时间戳取输入哈希而非时钟），因此同源同编译器产出逐字节相同的可执行文件，这也是 `-RegenerateSeed` 可复现的原因。gzip 编解码是 `tools/seed.ps1`（Vela 语言没有压缩原语）；`-Quiet`、`-Tests`、`-TestOnly`、`-Fast`、`-Filter`、`-UpdateDigests`、`-Report` 都是驱动的开关。编译器把对象/IR scratch 写到 `build/tmp`（测试时 `tests/.work/tmp`）：每个步骤的批处理把 `TEMP`/`TMP` 指过去，不依赖系统 TEMP 的残留或写权限。
 
 ## 5. 测试
 
 - `tests/manifest.txt` 是唯一样本清单。模式：`run`（LLVM 编译并执行，且解释器输出一致）、`native`（只编译执行，用于宿主 FFI）、`interpret`、`refuse`、`refuse-interp`、`panic`、`ok`、`dumps`（lexer+parser digest）、`lex`、`parse`、`fixpoint`。
-- `tests/run_tests.vel` 是测试运行器；`tests/run.ps1` 仅设置绝对 `VELA_SELF`、准备 `tests/.work/` 并转发参数。
+- `tests/run_tests.vel` 是测试运行器；除非 `VELA_SELF` 指定别的编译器，它测试 `build/vela.exe`。测试驱动（`build\build.exe -TestOnly`，`tests/run.ps1` 调用它）负责准备 `tests/.work/`、构建运行器并转发参数；`tests/run.ps1` 只保证驱动存在。
 - `tests/cases/probes` 是测试输入；原来的 C 后端研究脚本与独立 safety 探针已删除。
 - `tests/golden/digests.txt` 只锁定 lexer/parser 输出；由 `tests/run.ps1 -UpdateDigests` 以只跑 digest 的模式显式更新，不会写入 `.out/.err` 期望。
 
 ## 6. 工具边界
 
-`tools/build.ps1`、`fetch-llvm.ps1`、`link-compiler.vel`、`gen-shim-decls.ps1`、`check-repository.ps1` 是仓库长期维护的脚本。编辑器插件、GUI/IDE 演示、一次性探针、历史计划文档与第二套后端已移出本树。`check-repository.ps1` 检查被跟踪/未跟踪的大文件和明显不应入库的文件。
+长期维护的工具：Vela 写的 `tools/build.vel`、`tools/link-compiler.vel`、`tools/check-repository.vel`、`tools/vela-pkg.vel`，以及薄的 PowerShell stage0/编解码包装 `tools/build.ps1`、`tools/seed.ps1`、`tools/check-repository.ps1`、`tests/run.ps1`；可选助手 `tools/fetch-llvm.ps1`（LLVM 下载）与 `tools/gen-shim-decls.ps1`（从 shim 头文件生成声明）。编辑器插件、GUI/IDE 演示、一次性探针、历史计划文档与第二套后端已移出本树。仓库卫生检查由 `tools/check-repository.vel`（`tools/check-repository.ps1` 启动）完成，检查被跟踪/未跟踪的大文件和明显不应入库的文件。
 
 ## 7. 下一版要动的边界
 
