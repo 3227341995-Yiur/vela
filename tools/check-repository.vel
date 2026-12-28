@@ -312,11 +312,12 @@ def main() -> None {
         k += 1
     }
 
-    # Required source directories.
-    dirs: Array[str, 8] = ["compiler/src", "library/std/src", "runtime", "tests",
-        "examples", "tools", "docs", ""]
+    # Required source directories.  `benches/` is the Rust/Cargo name the
+    # repository layout uses for benchmark programs and results.
+    dirs: Array[str, 10] = ["compiler/src", "library/std/src", "runtime", "tests",
+        "examples", "benches", "tools", "docs", ""]
     mut d: int = 0
-    while d < 8 {
+    while d < 10 {
         name: str = dirs[d]
         if len(name) == 0 {
             break
@@ -325,6 +326,12 @@ def main() -> None {
             bad = bump(bad, f"{"missing required source directory: "}{name}{"/"}")
         }
         d += 1
+    }
+
+    # The benchmark directory was renamed to the Rust/Cargo name `benches/`; a
+    # top-level `benchmarks/` directory is not kept as a compatibility alias.
+    if dir_exists("benchmarks") {
+        bad = bump(bad, "legacy top-level directory benchmarks/ must not exist (renamed to benches/)")
     }
 
     # Untracked, unignored files over the limit.  Their size is not in git, so

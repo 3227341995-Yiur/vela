@@ -44,6 +44,12 @@ rebuilding. `tests\run.ps1 -Fast` skips the self-build fixpoint,
   `compiler/src/llvm_shim.vel` is generated from `runtime/vela_llvm_shim.h`;
   use `tools/gen-shim-decls.ps1` (and its `-Check`).
 - Library code lives in `library/std/src/`; examples live only at top-level `examples/`.
+- Directory conventions follow Rust where Vela has no reason to differ: the
+  repository benchmark programs and harness live in `benches/`, and `vela new`
+  creates `src/main.vel` (or `src/lib.vel` with `--lib`), `tests/`, `examples/`,
+  `benches/` and `.gitignore`. Vela keeps its own package manager and formats
+  (`vela.pkg`, `vela.lock`, `[dependency.*]`, the `vela-pkg` tool); workspace
+  member directories are whatever `[workspace] members` lists.
 - Never commit `build/`, `tests/.work/`, object files, binaries or fetched LLVM.
   The one tracked binary is the native bootstrap seed above.
 - Add language features through the type system and standard library, not new

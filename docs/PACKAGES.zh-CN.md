@@ -19,9 +19,9 @@
 
 | 来源 | 借来的成熟做法 | Vela 的改造 / 不照搬之处 |
 |---|---|---|
-| Rust / Cargo（manifest、workspace、lock、new） | 一个清单描述包；`[package]` 元数据；`[lib]`/bin 目标；显式路径依赖；工作区成员共享一份 lock 和输出目录；`--locked` 拒绝隐式改写锁文件；`vela new` 生成项目；默认 `tests/`、`examples/` 目录约定 | 不实现 TOML 语法的一个子集：`vela.pkg` 是 Vela 自己的严格行式格式，避免一个半成品 TOML 解析器。v1 只支持**虚拟工作区**（根清单只有 `[workspace]`，不能同时是包）；版本要求是精确 `MAJOR.MINOR.PATCH`，没有 semver 区间/registry/checksum；没有 profile、feature、build script。目标自动发现只扫描 `tests/*.vel`、`examples/*.vel` 的直接文件，不递归。 |
+| Rust / Cargo（目录布局、manifest、workspace、lock、new） | 项目/包目录约定：`src/main.vel` 或 `src/lib.vel`（库）、`tests/`、`examples/`、`benches/`、`.gitignore`；仓库基准目录名 `benches/`；并借鉴一个清单描述包；`[package]` 元数据；`[lib]`/bin 目标；显式路径依赖；工作区成员共享一份 lock 和输出目录；`--locked` 拒绝隐式改写锁文件；`vela new` 生成项目 | 只对齐目录结构，不照搬 Cargo 配置：清单仍是 Vela 自己的严格行式 `vela.pkg`（不是 TOML，节名保留 `[dependency.<name>]`），锁仍是 `vela.lock`，工具体系仍是 `vela-pkg`；v1 只支持**虚拟工作区**（根清单只有 `[workspace]`，不能同时是包）；版本要求是精确 `MAJOR.MINOR.PATCH`，没有 semver 区间/registry/checksum；没有 profile、feature、build script。目标自动发现只扫描 `tests/*.vel`、`examples/*.vel`、`benches/*.vel` 的直接文件，不递归。工作区成员目录由根清单 `members` 显式列出，不强制 Cargo 的 `crates/`；夹具沿用 `packages/`。 |
 | Go modules / workspaces | `go mod` 的直白可读性；工作区把多个本地模块放进同一构建；import 可见性由显式依赖决定；单一依赖图、确定性排序；用显式构建配置（类似 `importcfg` / `-modfile`）把解析结果交给编译器，而不是把模块语义塞进编译器 | 不做模块路径/域名式包名；包名必须是 Vela 标识符 `[a-z][a-z0-9_]*`。没有 `replace/exclude/retract`、最小版本选择（MVS）、`go.sum`、代理/校验数据库。v1 依赖只有显式相对路径，且要求依赖包有 `[lib]`；所有依赖索引直接写进上下文文件，编译器无需知道锁与工作区。 |
-| Python `src/` 布局、标准库可发现性 | 把可导入源码与 `tests/`、`examples/`、`docs/`、`tools/` 分开；显式 `src/` 布局避免“当前目录碰巧可导入”；标准库有单一命名根并可被环境变量覆盖；项目本地扩展放在显式路径中，按确定优先级查找 | 不以 `sys.path` 式的多路径回退来猜包：裸模块名先看导入者同目录，再查显式解析出的包命名空间；`std.*` 先 `VELA_STD`，再工作区 `stdlib/` 覆盖层，最后工具链 `library/std/src`，没有 `site-packages`、隐式当前目录或 `.pth`。`stdlib/` 是工程级覆盖层，不进入依赖图，也不能被单个依赖注入。 |
+| Python `src/` 布局、标准库可发现性 | 把可导入源码与 `tests/`、`examples/` 分开；显式 `src/` 布局避免“当前目录碰巧可导入”；标准库有单一命名根并可被环境变量覆盖；项目本地扩展放在显式路径中，按确定优先级查找 | 不以 `sys.path` 式的多路径回退来猜包：裸模块名先看导入者同目录，再查显式解析出的包命名空间；`std.*` 先 `VELA_STD`，再工作区 `stdlib/` 覆盖层，最后工具链 `library/std/src`，没有 `site-packages`、隐式当前目录或 `.pth`。`stdlib/` 是工程级覆盖层，不进入依赖图，也不能被单个依赖注入；它和 `docs/`、`tools/` 一样是可选用户约定，不由 `vela new` 默认生成。 |
 | 本项目原有模块/布局规则 | 文件=模块、默认私有+`pub`、`import`/`from`、`std.` 显式命名空间、`library/std/src/<module>/mod.vel`、顶层 `examples/`、`tests/manifest.txt` 语料清单 | 保留这些语义并与包规则合成：包内 `src/` 仍按文件拆模块；`library/std/src` 路径和 `tests/manifest.txt` 不动，避免破坏自举链与并行分支；新增的包管理器是独立 Vela 程序，编译器前端只增加上下文装载和很少的解析钩子。 |
 
 参考资料（官方文档，仅作为设计对照）：
@@ -98,17 +98,18 @@ version = "0.1.0"       # 可选；存在时必须精确匹配依赖包版本
 
 ## 3. 项目目录布局
 
-新建包（`vela new <dir> [--lib]`）确定性生成：
+新建包（`vela new <dir> [--lib]`）按 Rust/Cargo 的标准目录约定确定性生成：
+默认是单 bin 包（只有 `src/main.vel`），`--lib` 是单 lib 包（只有
+`src/lib.vel`）；不再默认生成自创的 `docs/`、`stdlib/`、`tools/` 目录。
 
 ```text
 <path>/
-  vela.pkg            清单（默认含 [lib] 与 [bin.<name>]，--lib 只含 [lib]）
-  src/                库根 src/lib.vel、bin 根 src/main.vel；包内模块也在这里
-  tests/              tests/<target>.vel：每个文件是独立测试程序
-  examples/           examples/<target>.vel：每个文件是独立示例程序
-  docs/               文档（脚手架写入 README.md）
-  stdlib/             工程级标准库覆盖层：stdlib/<module>/mod.vel，可 import std.<module>
-  tools/              项目自己的 Vela 工具（脚手架写入 README.md）
+  vela.pkg            清单（默认只有 [bin.<name>]；--lib 只有 [lib]）
+  src/main.vel        bin 根（默认）；包内模块也放在 src/ 下
+  src/lib.vel         库根（--lib）；`import <name>` 加载它
+  tests/smoke.vel     集成测试：tests/<target>.vel，每个文件是独立测试程序
+  examples/demo.vel   示例：examples/<target>.vel，每个文件是独立示例程序
+  benches/bench.vel   基准：benches/<target>.vel，每个文件是独立基准程序
   .gitignore          忽略 /build/ 与二进制/IR 输出
 ```
 
@@ -117,18 +118,25 @@ version = "0.1.0"       # 可选；存在时必须精确匹配依赖包版本
 - `src/`：包源码。`import <pkg>` 加载声明的 `[lib]` 路径；`import <pkg>.<a>.<b>`
   依次尝试 `<root>/src/a/b.vel` 与 `<root>/src/a/b/mod.vel`。只有声明了 `[lib]`
   的包才可被当作包命名空间导入（只靠 bin 的包不能被测试复用内部代码）。
-- `tests/*.vel`、`examples/*.vel`：只扫描直接子文件，名字须匹配
+- `tests/*.vel`、`examples/*.vel`、`benches/*.vel`：只扫描直接子文件，名字须匹配
   `[a-z0-9][a-z0-9_-]*.vel`；按文件名字节序发现，与文件系统枚举顺序无关；目标
-  名是去掉 `.vel` 的文件名，路径记录为 `tests/<name>.vel` / `examples/<name>.vel`。
-  只有工作区成员（以及独立根包）会贡献发现目标；仅作为路径依赖被加载的包只
-  贡献其 `[lib]`。
-- `docs/`、`tools/`、`stdlib/` 不被包规则隐式编译；`docs/` 是文档位置，`tools/`
-  放项目工具源码，`stdlib/` 是下面的标准库覆盖层。
+  名是去掉 `.vel` 的文件名，路径记录为 `tests/<name>.vel` /
+  `examples/<name>.vel` / `benches/<name>.vel`。只有工作区成员（以及独立根包）
+  会贡献发现目标；仅作为路径依赖被加载的包只贡献其 `[lib]`。
+- `benches/` 的目标 kind 是 `bench`：出现在 `vela manifest` 的包图中，`vela check`
+  会校验全部 bench，`vela build --target <bench>` 构建其可执行文件；`vela test`
+  不运行 bench，`vela run --target <bench>` 也不接受它。目前没有 `vela bench`
+  命令（见 §9）；bench 程序可以 `vela build --target <bench>` 构建后直接运行
+  `<target-dir>/<package>/<bench>.exe`。
+- `docs/`、`tools/`、`stdlib/` 是可选用户约定，不被包规则隐式编译，也不由
+  `vela new` 默认生成：`docs/` 放文档，`tools/` 放项目工具源码，`stdlib/` 是
+  下面的标准库覆盖层。
 - `build/` 是默认输出根（`--target-dir` 可改）；包产物位于
   `<target-dir>/<package>/<target>.exe`，上下文文件与临时捕获也在该目录，全部
   可由构建重新生成，不入库。Vela 仓库自己的现有布局（`compiler/`、
-  `library/std/src`、`tests/`、`examples/`、`docs/`、`tools/`）未搬动；新的
-  包工具适用于新包/工作区，编译器仍由 `tools/link-compiler.vel` 拼接自举。
+  `library/std/src`、`tests/`、`examples/`、`benches/`、`docs/`、`tools/`）未搬动；
+  仓库顶层基准目录已按 Cargo 约定从 `benchmarks/` 改名为 `benches/`；新的包工具
+  适用于新包/工作区，编译器仍由 `tools/link-compiler.vel` 拼接自举。
 
 ## 4. 工作区、依赖解析与模块解析
 
@@ -149,8 +157,8 @@ version = "0.1.0"       # 可选；存在时必须精确匹配依赖包版本
    - 依赖图最多 128 个包；每个包直接依赖最多 32 个；每条边都经显式路径和清单
      解析，不访问网络。
 4. 依赖图做显式栈 DFS 环检测，错误打印完整环 `a -> b -> a`。
-5. 仅工作区成员/独立根包自动发现 `tests/`、`examples/`；重复的 run 类目标名
-   在发现时即报错。
+5. 仅工作区成员/独立根包自动发现 `tests/`、`examples/`、`benches/`；重复的
+   非 lib 目标名在发现时即报错。
 6. 模块解析（编译器侧，`compiler/src/pkgctx.vel`）按以下顺序：
    - `std.*`：标准库规则，见 §6；
    - 裸模块名先按原规则在**导入者同目录**找 `name.vel` / `name/mod.vel`；
@@ -250,17 +258,18 @@ vela test [<dir|vela.pkg>] [--package <name>] [--target <name>] [--filter <subst
 - 选择规则：
   - 无 `--package`：独立包选根包；工作区选全部成员（按包名排序）。`--package`
     必须指向成员，否则报 `not a workspace member` / `unknown package`。
-  - `check`：默认检查所选包的全部目标（lib/bin/test/example），并校验闭包中仅
-    作为依赖出现的包的 `[lib]`；`--target` 精确选择（同一包内 lib 与 bin 同名时
+  - `check`：默认检查所选包的全部目标（lib/bin/test/example/bench），并校验闭包中
+    仅作为依赖出现的包的 `[lib]`；`--target` 精确选择（同一包内 lib 与 bin 同名时
     两者都被选中）。
-  - `build`：默认校验所选包与依赖的 lib，并构建所选包的 bin；`--target <bin 或
-    example>` 构建该目标（要求唯一，跨包同名时报 ambiguous）。库目标没有独立
-    归档产物，仅做前端/类型检查（`--lib-root` 跳过入口检查）。示例用
-    `--target <example>` 构建或 `run --target <example>` 运行。
+  - `build`：默认校验所选包与依赖的 lib，并构建所选包的 bin；`--target <bin、
+    example 或 bench>` 构建该目标（要求唯一，跨包同名时报 ambiguous）。库目标
+    没有独立归档产物，仅做前端/类型检查（`--lib-root` 跳过入口检查）。示例用
+    `--target <example>` 构建或 `run --target <example>` 运行；bench 用
+    `--target <bench>` 构建后直接运行产物。
   - `run`：无 `--target` 时在所选包中找一个唯一 bin；`--target` 可指定唯一
-    bin 或 example。它**构建并运行本地可执行文件**（与 raw `vela run file.vel`
-    的解释执行不同）；程序参数从 `--` 之后原样转发。程序退出码通过 `_exit`
-    传播；只在成功时打印 `built <exe> …` 后接程序自身输出。
+    bin 或 example（不接受 bench，见 §3）。它**构建并运行本地可执行文件**（与
+    raw `vela run file.vel` 的解释执行不同）；程序参数从 `--` 之后原样转发。
+    程序退出码通过 `_exit` 传播；只在成功时打印 `built <exe> …` 后接程序自身输出。
   - `test`：构建并运行所选包 `tests/` 下发现（或 `--target` 指定）的测试程序；
     每个测试的 stdout/stderr 被捕获，成功打印 `test <pkg>::<target> ... ok`，
     失败打印 `FAILED (exit N)`、分隔的捕获输出与原因；最后打印
@@ -291,7 +300,10 @@ vela test [<dir|vela.pkg>] [--package <name>] [--target <name>] [--filter <subst
 - `tests/cases/pkg/pkg_cli.vel`（`tests/manifest.txt` 的 `native pkg_cli`；它驱动
   宿主编译器/链接器并运行生成的原生 exe，按 manifest 规则用 host-only 的
   `native` 模式）是自检语料：从仓库根运行 `build/vela.exe` 的包命令、检查
-  stdout/stderr/退出码/文件、运行真实生成的 exe 与测试；黄金输出
+  stdout/stderr/退出码/文件、运行真实生成的 exe 与测试，并覆盖 `vela new` 的
+  Cargo 式目录布局（默认只有 `src/main.vel`、`--lib` 只有 `src/lib.vel`，
+  自动生成 `tests/smoke.vel`、`examples/demo.vel`、`benches/bench.vel`，不生成
+  `docs/`、`stdlib/`、`tools/`）、bench 目标发现/校验/构建；黄金输出
   `tests/golden/pkg_cli.out` 只含成功摘要（失败时打印具体 `FAIL ...`）。
   解释器路径的包解析尚未接入，见 §9。
 - 手工证据命令（在仓库根）：
@@ -322,6 +334,11 @@ vela test [<dir|vela.pkg>] [--package <name>] [--target <name>] [--filter <subst
 - `stdlib/` 覆盖层可遮蔽工具链模块且无签名/版本/完整性约束；工具链标准库仍
   以 `library/std/src/` 和现有 `VELA_STD` 为根，尚未把标准库本身迁移成一个
   带清单的普通包，也没有 `std` 包的 lock/版本记录。
+- 目录约定只对齐 Rust 的 `benches/` 与项目脚手架（`src/`、`tests/`、`examples/`、
+  `benches/`）；清单/锁/CLI 仍是 Vela 自己的 `vela.pkg`/`vela.lock`/`vela-pkg`，
+  工作区成员目录仍由 `members` 显式给出（夹具用 `packages/`），不强制 `crates/`。
+  没有 `vela bench` 命令：bench 只做发现、`vela check` 校验和
+  `vela build --target <bench>` 构建，不由 `vela test`/`vela run` 执行。
 - Vela 仓库自身还没有根 `vela.pkg`/工作区清单：编译器仍由 `tools/link-compiler.vel`
   拼接，stdlib 仍是工具链根，`tests/manifest.txt` 仍是原测试语料清单；把仓库
   整体迁移到包图需要与自举链、并行分支和 C runtime 边界一起设计，未在本切片

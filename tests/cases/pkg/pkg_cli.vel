@@ -114,6 +114,19 @@ def expect_file(mut t: Tally, name: str, path: str) -> None {
     }
 }
 
+def path_exists(path: str) -> bool {
+    return run_command(concat("dir /b /a ", concat(q(path), " >nul 2>&1"))) == 0
+}
+
+def expect_absent(mut t: Tally, name: str, path: str) -> None {
+    if path_exists(path) {
+        t.nfail += 1
+        emit_str(f"FAIL {name}: unexpected path {path}\n")
+    } else {
+        t.npass += 1
+    }
+}
+
 def fixture_hello(extra: str) -> str {
     return concat("tests/fixtures/pkg/hello", extra)
 }
@@ -178,7 +191,7 @@ def main() -> None {
            2, "", "no test target named 'nope'")
     expect(t, "hello_build_missing",
            cli_cmd("build tests/fixtures/pkg/hello --target nope --locked --target-dir tests/.work/pkg/t_hello"),
-           2, "", "no bin or example target named 'nope'")
+           2, "", "no bin, example or bench target named 'nope'")
     expect(t, "hello_unknown_option",
            cli_cmd("build tests/fixtures/pkg/hello --bogus --locked"), 2, "",
            "unknown option '--bogus'")
@@ -252,39 +265,79 @@ def main() -> None {
            2, "", "no test target named 'nope'")
 
     # ------------------------------------------------------------ new projects
+    # Rust/Cargo-style directory layout: default is a single binary at
+    # src/main.vel; --lib is a single library at src/lib.vel. tests/, examples/
+    # and benches/ each hold one target per .vel file; the old custom docs/,
+    # stdlib/ and tools/ scaffold dirs are gone.
     expect(t, "new_demo", cli_cmd("new tests/.work/pkg/gen_demo"), 0,
            "created package gen_demo at ", "")
-    expect_file(t, "new_demo_src_lib", "tests/.work/pkg/gen_demo/src/lib.vel")
+    expect_file(t, "new_demo_manifest_file", "tests/.work/pkg/gen_demo/vela.pkg")
+    expect_file(t, "new_demo_gitignore", "tests/.work/pkg/gen_demo/.gitignore")
     expect_file(t, "new_demo_src_main", "tests/.work/pkg/gen_demo/src/main.vel")
+    expect_absent(t, "new_demo_src_lib_absent", "tests/.work/pkg/gen_demo/src/lib.vel")
     expect_file(t, "new_demo_test", "tests/.work/pkg/gen_demo/tests/smoke.vel")
     expect_file(t, "new_demo_example", "tests/.work/pkg/gen_demo/examples/demo.vel")
-    expect_file(t, "new_demo_docs", "tests/.work/pkg/gen_demo/docs/README.md")
-    expect_file(t, "new_demo_stdlib", "tests/.work/pkg/gen_demo/stdlib/README.md")
-    expect_file(t, "new_demo_tools", "tests/.work/pkg/gen_demo/tools/README.md")
+    expect_file(t, "new_demo_bench", "tests/.work/pkg/gen_demo/benches/bench.vel")
+    expect_absent(t, "new_demo_no_docs", "tests/.work/pkg/gen_demo/docs")
+    expect_absent(t, "new_demo_no_stdlib", "tests/.work/pkg/gen_demo/stdlib")
+    expect_absent(t, "new_demo_no_tools", "tests/.work/pkg/gen_demo/tools")
     expect4(t, "new_demo_manifest", cli_cmd("manifest tests/.work/pkg/gen_demo"), 0,
-            "target lib gen_demo src/lib.vel",
             "target bin gen_demo src/main.vel",
             "target test smoke tests/smoke.vel",
-            "target example demo examples/demo.vel", "")
+            "target example demo examples/demo.vel",
+            "target bench bench benches/bench.vel", "")
     expect(t, "new_demo_run", cli_cmd("run tests/.work/pkg/gen_demo --target-dir tests/.work/pkg/t_gen"),
            0, "hello from gen_demo", "")
+    expect(t, "new_demo_run_example",
+           cli_cmd("run tests/.work/pkg/gen_demo --target demo --target-dir tests/.work/pkg/t_gen"),
+           0, "example: gen_demo", "")
+    expect(t, "new_demo_run_bench_target",
+           cli_cmd("run tests/.work/pkg/gen_demo --target bench --target-dir tests/.work/pkg/t_gen"),
+           2, "", "is a bench; build it with `vela build --target bench`")
     expect(t, "new_demo_lock_check", cli_cmd("lock tests/.work/pkg/gen_demo --check"), 0,
            "is up to date", "")
+    expect4(t, "new_demo_check",
+            cli_cmd("check tests/.work/pkg/gen_demo --target-dir tests/.work/pkg/t_gen"), 0,
+            "checked gen_demo bin gen_demo",
+            "checked gen_demo test smoke",
+            "checked gen_demo example demo",
+            "checked gen_demo bench bench", "")
+    expect4(t, "new_demo_build",
+            cli_cmd("build tests/.work/pkg/gen_demo --target-dir tests/.work/pkg/t_gen"), 0,
+            "built ", "gen_demo.exe  (LLVM in-process", "", "", "")
+    expect4(t, "new_demo_build_bench",
+            cli_cmd("build tests/.work/pkg/gen_demo --target bench --target-dir tests/.work/pkg/t_gen"), 0,
+            "built ", "bench.exe  (LLVM in-process", "", "", "")
+    expect4(t, "new_demo_bench_exe", q("tests\\.work\\pkg\\t_gen\\gen_demo\\bench.exe"), 0,
+            "bench:", "499999500000", "", "", "")
     expect4(t, "new_demo_test", cli_cmd("test tests/.work/pkg/gen_demo --target-dir tests/.work/pkg/t_gen"), 0,
             "test gen_demo::smoke ... ok",
             "test result: ok. 1 passed; 0 failed",
             "", "", "")
     expect(t, "new_lib", cli_cmd("new tests/.work/pkg/gen_lib --lib"), 0,
            "created package gen_lib at ", "")
+    expect_file(t, "new_lib_src_lib", "tests/.work/pkg/gen_lib/src/lib.vel")
+    expect_absent(t, "new_lib_src_main_absent", "tests/.work/pkg/gen_lib/src/main.vel")
+    expect_file(t, "new_lib_test_file", "tests/.work/pkg/gen_lib/tests/smoke.vel")
+    expect_file(t, "new_lib_example_file", "tests/.work/pkg/gen_lib/examples/demo.vel")
+    expect_file(t, "new_lib_bench_file", "tests/.work/pkg/gen_lib/benches/bench.vel")
     expect4(t, "new_lib_manifest", cli_cmd("manifest tests/.work/pkg/gen_lib"), 0,
             "target lib gen_lib src/lib.vel",
             "target test smoke tests/smoke.vel",
             "target example demo examples/demo.vel",
-            "", "")
+            "target bench bench benches/bench.vel", "")
     expect(t, "new_lib_run", cli_cmd("run tests/.work/pkg/gen_lib --target-dir tests/.work/pkg/t_genlib"),
            2, "", "no bin target in the selected packages")
+    expect(t, "new_lib_run_example",
+           cli_cmd("run tests/.work/pkg/gen_lib --target demo --target-dir tests/.work/pkg/t_genlib"),
+           0, "example: hello from gen_lib", "")
     expect(t, "new_lib_build", cli_cmd("build tests/.work/pkg/gen_lib --target-dir tests/.work/pkg/t_genlib"),
            0, "checked gen_lib lib gen_lib", "")
+    expect4(t, "new_lib_test",
+            cli_cmd("test tests/.work/pkg/gen_lib --target-dir tests/.work/pkg/t_genlib"), 0,
+            "test gen_lib::smoke ... ok",
+            "test result: ok. 1 passed; 0 failed",
+            "", "", "")
 
     # ----------------------------------------------------- negative manifests
     expect(t, "bad_unknown_key", cli_cmd("manifest tests/fixtures/pkg/bad/unknown_key"), 2,

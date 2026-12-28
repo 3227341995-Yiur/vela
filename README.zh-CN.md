@@ -54,7 +54,7 @@ library/
                        path、str、sync、test、thread、time；不放示例、演示或产物
 examples/              可运行的展示程序（模块、泛型、文本/IO、异步、原生线程）；
                        索引见 examples/README.md
-benchmarks/            运行时基准程序与驱动
+benches/            运行时基准程序与驱动
 tests/
   manifest.txt         所有回归用例及其模式
   run_tests.vel        用 Vela 编写的测试运行器
