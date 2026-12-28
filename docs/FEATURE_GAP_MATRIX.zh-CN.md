@@ -18,15 +18,16 @@
   vshim_*`（87 个导出）；指针/handle 按 Windows x64 C ABI 以 `int` 承载
   （int-pointer bridge）——**FFI 债，不是成熟 FFI 设计**。
 - 编译器不再是扁平拼接：`compiler/vela.pkg` workspace（8 个包：core、lexer、
-  syntax、sema、interp、llvm_shim、llvm_backend、driver；18 个模块、约 4.3 万行，
+  syntax、sema、interp、llvm_shim、llvm_backend、driver；28 个模块、约 4.46 万行，
   `compiler/vela.lock`），真实 file=module、默认私有 + 显式 `pub`、`from ...
   import ...`，包级 DAG 无环（core/lexer/llvm_shim 为叶子；llvm_backend 只依赖
   core+llvm_shim；只有 driver 依赖所有阶段）。`tools/link-compiler.vel` 与
   `build/compiler.vel` 已删除。导入/pub 仍是"标识符出现"生成的过宽集合；
   `VM`/`Ctx`/`LG` 字段全 `pub` —— **不是成熟的可见性设计**。
 - 构建/测试/检查逻辑在 Vela：`tools/build.vel` 668 行、`tools/check-repository.vel`
-  438 行（含模块行数棘轮）、`tests/run_tests.vel` 916 行、`tools/vela-pkg.vel`
-  2,490 行；`tools/link-compiler.vel` 已删除。
+  444 行（含模块行数棘轮）、`tests/run_tests.vel` 931 行、`tools/vela-pkg.vel`
+  2,490 行；`tools/link-compiler.vel` 已删除。`llvm_backend` 包已拆为 10 模块 +
+  `lg.vel`（SCC 拓扑；`lower_expr.vel` 2,162 行，其余 ≤ 2,000 行）。
 - PowerShell 只剩 stage0/编解码/薄包装：`tools/build.ps1` 52 行、`tools/seed.ps1`
   38 行（gzip）、`tests/run.ps1` 26 行、`tools/check-repository.ps1` 37 行；
   `tools/fetch-llvm.ps1` 193 行可选。**构建/链接路径无 `cl.exe`/`vcvars`**；
@@ -34,13 +35,13 @@
   `find_vcvars`（不在构建路径）。
 - 标准库仍有 **47 个分散 `unsafe extern c def`**（net 18、mem 15、sync 9、thread 3、
   fs 2）；`sys/pal` 包未建；与 llvm-sys 包一起是 task-36 的 FFI 目标。
-- 构建 IR fixpoint **51,230,027 bytes identical**（包 workspace，含 `pkg_owner`
-  分隔符修复）；完整测试 **460 passed / 0 failed**（460 checks，868 captures，含
+- 构建 IR fixpoint **51,229,561 bytes identical**（包 workspace + `llvm_backend`
+  家族模块拆分）；完整测试 **460 passed / 0 failed**（460 checks，868 captures，含
   `selfhost_fixpoint`；最终数值以 team/arch 复核为准）；`checkrepo` ok（`compiler/pkgs`
-  布局 + 行数棘轮）；seed `compiler/bootstrap/vela-seed.exe.gz` **2,553,854 字节**，
-  SHA-256 `31A26121B0121A214DB3E8598B19236082D4A89CEAB3A42ED31D528384FD6ECF`；
+  布局 + 行数棘轮）；seed `compiler/bootstrap/vela-seed.exe.gz` **2,558,972 字节**，
+  SHA-256 `6811AFE5AA631AB8BAE8378D07FCEC82925CA30C7380497A7500C0144E5D39A2`；
   解压 `build/vela.exe` 7,919,616 字节，SHA-256
-  `019425C4F59D8FC23E4A0C256FCA13C777282C268C546B6DAC19B59A0FDABD20`；确定性
+  `8C3A867AEAEF90225741FB50BD8FF481B906A4494A483C7E4EC3AEDB80ED60BE`；确定性
   gzip + `/brepro`，`-RegenerateSeed`；仍是预编译 stage0。
 - 布局：Rust 风格已完成（task-34，合并 `db1ea07`）——仓库顶层 `benches/`（原
   `benchmarks/` 改名）、`compiler/`、`library/std/src/`、`examples/`、`tests/`、
@@ -198,8 +199,9 @@ scratch 放到仓内 `build/tmp` / `tests/.work/tmp` 并显式创建，修掉系
     （8 包、18 模块、`vela.lock`、无拼接、包级 DAG 无环）；`llvm_shim` 独立为
     llvm-sys 包；构建走 `vela-pkg` 的 `--pkg-context`（check、self-compile、
     fixpoint、`--out` 包构建冒烟）；`pkg_owner` 分隔符无关；checkrepo 增加
-    `compiler/pkgs` 布局与模块行数棘轮。**未完成/仍开放**：`llvm_backend` 等
-    大模块的包内家族拆分、`sys/pal` 包（47 个 std extern）、std/tools 包化与
+    `compiler/pkgs` 布局与模块行数棘轮。**未完成/仍开放**：`llvm_backend` 已拆为 10 模块 + `lg.vel`（Phase 3 第一刀）；仍开放 `checker`/
+    `interpreter`/`parser`/`llvm_shim` 的包内拆分、`lower_expr` 强连通簇重构、
+    `sys/pal` 包（47 个 std extern）、std/tools 包化与
     根 workspace、`pub`/import 精确化、增量/并行编译、x64 ABI 与跨平台。
     不得把 8 包 workspace 说成成熟最终设计。
   - **task-25 ref2-dev（暂停）**：安全 `&T`/`&mut T`、NLL/生命周期；raw pointers

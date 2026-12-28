@@ -32,7 +32,9 @@ compiler/vela.lock       canonical package graph lock (committed)
 compiler/pkgs/           core (state, support, modreg, tables, type_info),
                          lexer (+ bin vela-lexer), syntax (parser), sema
                          (resolver, generics, checker), interp (interpreter),
-                         llvm_shim (Vela LLVM-C bridge), llvm_backend,
+                         llvm_shim (Vela LLVM-C bridge), llvm_backend (lib root,
+                         lg, lower_expr, lower_stmt, emit_misc, emit_async,
+                         rt_async, rt_support, rt_helpers, rt_io_os, ir_builder),
                          driver (+ bin vela, dump, pkgctx)
 compiler/bootstrap/      native bootstrap seed (gzip Vela compiler executable)
 library/std/src/         standard-library packages, one directory per module:

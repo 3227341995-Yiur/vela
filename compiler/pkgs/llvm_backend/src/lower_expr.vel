@@ -1,0 +1,2162 @@
+# compiler/pkgs/llvm_backend/src/lower_expr.vel - expression lowering cluster (expr/call/binary/cmp/unary/try/construct/variant and async-call/combinator emission); one strongly connected cluster.
+#
+# Split out of llvm_backend.vel by the backend-module slice: the partition is
+# the SCC condensation of the lowering call graph in topological order (callers
+# first), so imports here go one way only.  No semantic change; the file only
+# groups the definitions listed in this module.
+#
+
+# A struct value's slot, and the address of a struct field.
+#
+# `self` is the C back end's own rule, not a new one: `mut self` arrives as a
+# pointer (`self->x`), every other struct binding is a value (`s.x`), and
+# `emit_field_base` decides it with exactly this bit test.
+#
+# `lit` here is the struct-type cache (`ll_sty_of`), which is the upper half of
+# the string-literal table.
+
+from core import B_ABS, B_ADDR, B_ARG, B_ARGC, B_BLOCK_ON, B_BYTES_AT, B_CANCEL, B_CONCAT, B_EMIT_FLT, B_EMIT_INT, B_EMIT_NL, B_EMIT_STR, B_ENV, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FABS, B_FAIL, B_FLAT_MAP, B_FLOOR, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_INTERN, B_INTERNED, B_LEN, B_MAP, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_PANIC, B_POW, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_EQ, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_OFFSET, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_READ_TEXT, B_RECOVER, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_RUN_CMD, B_SQRT, B_SUBSTR, B_THEN, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WARN_INT, B_WARN_NL, B_WARN_STR, B_WRITE_TEXT, FT_BODY, FT_NPARAM, FT_PARAM, FT_RETTY, K_BAD, K_BOOL, K_ENUM, K_F32, K_FLT, K_FN, K_FUTURE, K_INT, K_NONE, K_ST, K_STR, MET_FN, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_FOFF, VRB_NFIELD, elem_kind_of, ft_get, is_array, met_get, nd_kind, nd_line, nd_nx, nt_get, ptr_elem_pk, stb_get, ty_elem, ty_farity, ty_fparam, ty_fret, unpack_kind, unpack_len, vfl_get, vrb_get
+from core.support import join, trap
+from core.tables import find_method
+from core.type_info import enum_of_row, expr_kind, expr_packed, is_async_fn, local_kind, param_packed, type_kind, type_packed
+from emit_async import ll_a_emit_tramp, ll_a_value_word, ll_cmp_vals, ll_enum_put, ll_enum_take, ll_floor_int, ll_pow_int, ll_unescape_into
+from ir_builder import const_i32, const_i64, ll_at, ll_bounds, ll_br, ll_call0, ll_call1, ll_call2, ll_call3, ll_call4, ll_call_n, ll_cbr, ll_ck, ll_ckst, ll_closure_param_ir, ll_concat_into, ll_const_slot, ll_cstr_copy, ll_enum_of_var, ll_enum_sid, ll_fail, ll_int_text_value, ll_new, ll_null_ptr, ll_pfile, ll_ptr_bits, ll_substr_into, ll_type_of, ll_word_addr
+from lg import LG
+from llvm_shim import vshim_arglist_abandon, vshim_arglist_add, vshim_arglist_begin, vshim_build_and, vshim_build_entry_alloca, vshim_build_fadd, vshim_build_fcmp, vshim_build_fdiv, vshim_build_fmul, vshim_build_fpext, vshim_build_fptosi, vshim_build_fsub, vshim_build_gep, vshim_build_gep_field, vshim_build_icmp, vshim_build_inttoptr, vshim_build_load, vshim_build_or, vshim_build_ptrtoint, vshim_build_select, vshim_build_sitofp, vshim_build_store, vshim_build_xor, vshim_call_indirect, vshim_const_bool, vshim_const_f64, vshim_const_i64, vshim_sig_begin, vshim_sig_finish, vshim_sig_param
+from rt_async import ll_a_cb_ret_index, ll_builtin_name, ll_lambda_make, ll_shift_int
+from rt_helpers import ll_a_buf_for, ll_addr, ll_bool_text_into, ll_esize, ll_narrow, ll_payload_cell_of, ll_range_add, ll_range_sub
+from rt_io_os import ll_cell_addr, ll_closure_make, ll_const_text_value, ll_enum_cells, ll_enum_ty, ll_field_kind, ll_field_kind_at, ll_find_field, ll_fn_as_ptr, ll_iso_wide, ll_load_st, ll_open, ll_slot_for, ll_sty_of, ll_type_of_st, ll_variant_cells, ll_variant_lit, ll_variant_slot
+from rt_support import LL_THUNK, ll_a_payload_bytes, ll_a_unpack, ll_abs_int, ll_adapt, ll_array_ptr, ll_bytes_at, ll_char_at, ll_fit, ll_fn_name, ll_interned_into, ll_lit_into, ll_name, ll_range_mul, ll_sret_of, ll_wide
+
+pub def ll_field_addr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+                  mem: Array[int, 4429824], vm: VM, slots: Array[int, 4096],
+                  slotkind: Array[int, 4096], mut lit: Array[int, 263168],
+                  path: str, e: int, flt: Array[float, 524288], src: str,
+                  fns: Array[int, 8192]) -> int {
+    unsafe {
+        base: int = nd[e * 10 + 1]
+        if nd_kind(nd, base) == 31 {
+            # `xs[i].x`: the element's own (checked) address is where the field lives -- a
+            # struct value is an address in this back end, so one GEP on the element's type
+            # is the whole of it.  The type comes from the id the array carries.
+            bp1: int = expr_packed(nd, ty, mem, vm, base)
+            sid1: int = unpack_len(bp1)
+            if sid1 < 0 {
+                trap(path, nd_line(nd, e),
+                     "this array's element type has no struct id this back end knows")
+            }
+            st1: int = ll_sty_of(lg, mem, vm, lit, sid1, path, nd_line(nd, e))
+            ea1: int = ll_index_addr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                     slotkind, lit, fns, base)
+            idx1: int = ll_find_field(mem, sid1, nd[e * 10 + 2])
+            if idx1 < 0 {
+                trap(path, nd_line(nd, e), "this struct has no field of that name")
+            }
+            return ll_ck(lg, "a field's address",
+                         vshim_build_gep_field(lg.sh, lg.m, st1, ea1, idx1))
+        }
+        if nd_kind(nd, base) == 32 {
+            # `o.i.x`: the base is itself a field, so what this GEP starts from is the
+            # *address* of that field -- this same function one level down, which is what
+            # the C back end's `emit_field_base` does by taking the inner field's address
+            # first (`&o.i`).  Measured before this arm: `print(o.i.x)` compiled and printed
+            # `1` through the C back end and stopped here with "a field of a struct that is
+            # not a name", so the two back ends disagreed on a program one of them answered.
+            bp0: int = expr_packed(nd, ty, mem, vm, base)
+            sid0: int = unpack_len(bp0)
+            if sid0 < 0 or sid0 >= lg.nstruct {
+                trap(path, nd_line(nd, e), "this struct has no id this back end knows")
+            }
+            st0: int = ll_sty_of(lg, mem, vm, lit, sid0, path, nd_line(nd, e))
+            h0: int = ll_field_addr(lg, nd, ty, mem, vm, slots, slotkind, lit, path, base, flt, src, fns)
+            name0: int = nd[e * 10 + 2]
+            idx0: int = ll_find_field(mem, sid0, name0)
+            if idx0 < 0 {
+                trap(path, nd_line(nd, e), "this struct has no field of that name")
+            }
+            return ll_ck(lg, "a field's address",
+                         vshim_build_gep_field(lg.sh, lg.m, st0, h0, idx0))
+        }
+        if nd_kind(nd, base) != 25 {
+            trap(path, nd_line(nd, e),
+                 "a field of a struct that is not a name is not compiled by the LLVM back end yet: the base's address has to be a slot this back end reserved")
+        }
+        bp: int = expr_packed(nd, ty, mem, vm, base)
+        sid: int = unpack_len(bp)
+        if sid < 0 or sid >= lg.nstruct {
+            trap(path, nd_line(nd, e), "this struct has no id this back end knows")
+        }
+        name: int = nd[e * 10 + 2]
+        idx: int = ll_find_field(mem, sid, name)
+        if idx < 0 {
+            trap(path, nd_line(nd, e), "this struct has no field of that name")
+        }
+        st: int = ll_sty_of(lg, mem, vm, lit, sid, path, nd_line(nd, e))
+        # `NT_VAL` and not `NT_SLOT`: the base here is a *reference* to a binding, and
+        # a reference carries its frame slot in `NT_VAL` -- `NT_SLOT` is the
+        # *declaration*'s own slot, filled in only for a declaration or a `for`
+        # variable (resolve.vel:503, :602), and it is zero on a name node.  Reading
+        # zero there is not a refusal: slot 0 is a real slot whenever the function has
+        # any local at all, so the field would be addressed off the *first* local's
+        # storage and the program would print a wrong answer instead of stopping.
+        h: int = ll_addr(lg, slots, slotkind, nt_get(mem, base, NT_VAL()),
+                         K_ST(), bp, path, nd_line(nd, e))
+        return ll_ck(lg, "a field's address",
+                     vshim_build_gep_field(lg.sh, lg.m, st, h, idx))
+    }
+}
+
+# One store into a *place of a packed kind* -- a struct field or an array element,
+# which are the same problem: what `ll_expr` answers for the value is its *address*
+# when the destination is itself a struct or a `str` (both are addresses in this back
+# end) and its value otherwise.  Each of the three is C's own assignment spelled out:
+# `f = (struct vl_X){...}` copies the struct, `f = s` copies the 16 bytes of a string,
+# and `f = 3` converts and stores (through the narrow-store check, `ll_fit`).
+pub def ll_store_into(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+                  flt: Array[float, 524288], src: str, path: str,
+                  mem: Array[int, 4429824], vm: VM, slots: Array[int, 4096],
+                  slotkind: Array[int, 4096], lit: Array[int, 263168],
+                  fns: Array[int, 8192], fk: int, fa: int, v: int) -> None {
+    unsafe {
+        k: int = unpack_kind(fk)
+        if k == K_BAD() {
+            trap(path, nd_line(nd, v), "this struct has no field at that index")
+        }
+        val: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
+                           fns, v)
+        if k == K_STR() {
+            sv: int = ll_ck(lg, "reading a str to copy it",
+                            vshim_build_load(lg.sh, lg.m, lg.t_str, val))
+            ll_ckst(lg, "copying a str into a field",
+                    vshim_build_store(lg.sh, lg.m, sv, fa))
+            return
+        }
+        if k == K_ST() {
+            sv2: int = ll_load_st(lg, mem, vm, lit, unpack_len(fk), val, path,
+                                  nd_line(nd, v))
+            ll_ckst(lg, "copying a struct into a field",
+                    vshim_build_store(lg.sh, lg.m, sv2, fa))
+            return
+        }
+        if k == K_ENUM() {
+            # A field of enum type holds the enum *block* inline, so the value -- an address of
+            # the enum's own `{i64 tag, cells}` shape -- is loaded and stored: the same copy the
+            # struct case above makes, which is why the field needs no separate layout rule.
+            et_e: int = ll_enum_ty(lg, mem, vm, lit, unpack_len(fk), path, nd_line(nd, v))
+            sv_e: int = ll_ck(lg, "reading an enum to copy it",
+                              vshim_build_load(lg.sh, lg.m, et_e, val))
+            ll_ckst(lg, "copying an enum into a field",
+                    vshim_build_store(lg.sh, lg.m, sv_e, fa))
+            return
+        }
+        t: int = ll_type_of(lg, k)
+        if t == 0 {
+            trap(path, nd_line(nd, v),
+                 "this field's kind has no IR spelling in the LLVM back end")
+        }
+        ll_ckst(lg, "storing into a struct field",
+                vshim_build_store(lg.sh, lg.m,
+                                  ll_fit(lg, k, expr_kind(nd, ty, mem, vm, v), val,
+                                         path, nd_line(nd, v)),
+                                  fa))
+    }
+}
+
+# `P(1, 2)`: the arguments go into the fields in declaration order -- the C back
+# end's compound literal `(struct vl_P){ 1, 2 }` -- and what the expression is
+# worth is the *address* of the slot the reservation pass allocated for this very
+# node (`ll_reserve_expr`), which is this back end's spelling of a struct value.
+def ll_construct(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+                 flt: Array[float, 524288], src: str, path: str,
+                 mem: Array[int, 4429824], vm: VM, slots: Array[int, 4096],
+                 slotkind: Array[int, 4096], lit: Array[int, 263168],
+                 fns: Array[int, 8192], e: int) -> int {
+    unsafe {
+        line: int = nd_line(nd, e)
+        bp: int = expr_packed(nd, ty, mem, vm, e)
+        sid: int = unpack_len(bp)
+        dst: int = lit[e]
+        if dst == 0 {
+            trap(path, line,
+                 "this constructor was never given a slot in the entry block")
+        }
+        st: int = ll_sty_of(lg, mem, vm, lit, sid, path, line)
+        n: int = stb_get(mem, sid, STB_NFIELD())
+        mut i: int = 0
+        mut a: int = nd[e * 10 + 2]
+        while a > 0 {
+            if i >= n {
+                trap(path, line,
+                     "this constructor has more arguments than the struct has fields")
+            }
+            fa: int = ll_ck(lg, "a field's address",
+                            vshim_build_gep_field(lg.sh, lg.m, st, dst, i))
+            ll_store_into(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
+                           fns, ll_field_kind_at(mem, sid, i), fa, a)
+            i += 1
+            a = nd_nx(nd, a)
+        }
+        if i != n {
+            trap(path, line,
+                 "this constructor has fewer arguments than the struct has fields")
+        }
+        return dst
+    }
+}
+
+# `Circle(2.0)`: the tag, then every argument into the cells of the variant's own
+# field list -- in order, so a payload field's *index inside the variant* becomes a
+# cell offset through the field widths (`str` is two cells) rather than being
+# assumed equal to it.
+def ll_variant_make(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+                    flt: Array[float, 524288], src: str, path: str,
+                    mem: Array[int, 4429824], vm: VM, slots: Array[int, 4096],
+                    slotkind: Array[int, 4096], lit: Array[int, 263168],
+                    fns: Array[int, 8192], e: int) -> int {
+    line: int = nd_line(nd, e)
+    callee: int = nd[e * 10 + 1]
+    vi: int = nt_get(mem, callee, NT_VAL())
+    eid: int = ll_enum_of_var(mem, vi)
+    sid: int = ll_enum_sid(mem, eid)
+    et: int = ll_enum_ty(lg, mem, vm, lit, sid, path, line)
+    dst: int = ll_variant_slot(lg, nd, path, mem, vm, lit, e, vi)
+    nf: int = vrb_get(mem, vi, VRB_NFIELD())
+    foff: int = vrb_get(mem, vi, VRB_FOFF())
+    mut j: int = 0
+    mut a: int = nd[e * 10 + 2]
+    while a > 0 {
+        if j >= nf {
+            trap(path, line,
+                 "this variant takes fewer values than this construction has")
+        }
+        fpk: int = vfl_get(mem, foff + j * 2 + 1)
+        off: int = 1 + ll_payload_cell_of(mem, vm, vi, j, path, line)
+        # the argument is read *here*, in source order, and its value is what the
+        # cell writer gets -- see `ll_enum_put` for why the writer does not read it
+        av: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                          lit, fns, a)
+        ak: int = expr_kind(nd, ty, mem, vm, a)
+        ll_enum_put(lg, path, mem, vm, lit, et, dst, off, fpk, av, ak,
+                     nd_line(nd, a))
+        j += 1
+        a = nd_nx(nd, a)
+    }
+    if j != nf {
+        trap(path, line,
+             "this variant takes more values than this construction has")
+    }
+    return dst
+}
+
+# The address of `a[i]`, with the check made first: one place decides what an
+# out-of-range index means, and it is the runtime's, shared with the C back end.
+# `addr(a, i)`: the element's address as a number.  Three steps and no bounds check:
+# the array's pointer out of its slot (`ll_array_ptr`), the index as a value, and a GEP
+# on the element type -- which is exactly what `a[i]` does minus the load and minus the
+# runtime's bound check, because the caller asked for the address rather than the value.
+def ll_addr_of(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+               flt: Array[float, 524288], src: str, path: str,
+               mem: Array[int, 4429824], vm: VM, slots: Array[int, 4096],
+               slotkind: Array[int, 4096], lit: Array[int, 263168],
+               fns: Array[int, 8192], e: int) -> int {
+    unsafe {
+        line: int = nd_line(nd, e)
+        base: int = nd[e * 10 + 2]
+        if base <= 0 {
+            trap(path, line, "addr needs an array and an index")
+        }
+        idx: int = nd_nx(nd, base)
+        if idx <= 0 {
+            trap(path, line, "addr needs an array and an index")
+        }
+        bk: int = unpack_kind(expr_packed(nd, ty, mem, vm, base))
+        if not is_array(bk) {
+            trap(path, line,
+                 "addr takes an array, and this value is not one: the interpreter has no addresses, and the two back ends can only name the address of an element of a local array")
+        }
+        # A struct element's type is spelled from the id the array type carries: `ll_type_of`
+        # takes a bare kind and answers 0 for `K_ST`, which is what kept this shape out.
+        # the base name records the element's struct row as its shape (`NT_ROW`), which is
+        # what `bind_name` copied out of the scope cache at the declaration.
+        mut sid_e: int = -1
+        if nd_kind(nd, base) == 25 {
+            sid_e = nt_get(mem, base, NT_ROW())
+        }
+        mut et: int = 0
+        if sid_e >= 0 {
+            et = ll_sty_of(lg, mem, vm, lit, sid_e, path, line)
+        } else {
+            et = ll_type_of(lg, elem_kind_of(bk))
+        }
+        if et == 0 {
+            trap(path, line, "an array of this element kind has no IR type yet")
+        }
+        p: int = ll_array_ptr(lg, nd, mem, slots, slotkind, path, base)
+        iv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
+                          fns, idx)
+        return ll_ck(lg, "an element's address",
+                     vshim_build_ptrtoint(lg.sh, lg.m, lg.t_i64,
+                                          vshim_build_gep(lg.sh, lg.m, et, p, iv)))
+    }
+}
+
+pub def ll_index_addr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+                  flt: Array[float, 524288], src: str, path: str,
+                  mem: Array[int, 4429824], vm: VM, slots: Array[int, 4096],
+                  slotkind: Array[int, 4096], lit: Array[int, 263168],
+                  fns: Array[int, 8192], e: int) -> int {
+    unsafe {
+        base: int = nd[e * 10 + 1]
+        line: int = nd_line(nd, e)
+        bk: int = unpack_kind(expr_packed(nd, ty, mem, vm, base))
+        if not is_array(bk) {
+            trap(path, line,
+                 "indexing a value that is not an array is not compiled by the LLVM back end yet")
+        }
+        len: int = unpack_len(expr_packed(nd, ty, mem, vm, base))
+        p: int = ll_array_ptr(lg, nd, mem, slots, slotkind, path, base)
+        iv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
+                          fns, nd[e * 10 + 2])
+        ll_bounds(lg, iv, len, path, line)
+        # A struct element's type is spelled from the id the array type carries: `ll_type_of`
+        # takes a bare kind and answers 0 for `K_ST`, which is what kept this shape out.
+        # the base name records the element's struct row as its shape (`NT_ROW`), which is
+        # what `bind_name` copied out of the scope cache at the declaration.
+        mut sid_e: int = -1
+        if nd_kind(nd, base) == 25 {
+            sid_e = nt_get(mem, base, NT_ROW())
+        }
+        mut et: int = 0
+        if sid_e >= 0 {
+            et = ll_sty_of(lg, mem, vm, lit, sid_e, path, line)
+        } else {
+            et = ll_type_of(lg, elem_kind_of(bk))
+        }
+        if et == 0 {
+            trap(path, line, "an array of this element kind has no IR type yet")
+        }
+        return ll_ck(lg, "an element address", vshim_build_gep(lg.sh, lg.m, et, p, iv))
+    }
+}
+
+def ll_binop(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+             flt: Array[float, 524288], src: str, path: str,
+             mem: Array[int, 4429824], vm: VM, slots: Array[int, 4096],
+             slotkind: Array[int, 4096], lit: Array[int, 263168],
+             fns: Array[int, 8192], e: int) -> int {
+    unsafe {
+        op: int = nd[e * 10 + 1]
+        line: int = nd_line(nd, e)
+        lk: int = expr_kind(nd, ty, mem, vm, nd[e * 10 + 2])
+        # Each operand is widened according to *its own* kind, not the operator's:
+        # `b + 1` with `b: u8` has a `u8` on the left and an `int` literal on the
+        # right, and widening the literal by the left operand's kind would ask for a
+        # zero extension of something that is already i64.  The operator's kind is
+        # the left operand's, for the whole expression, because the checker has
+        # already made the two the same kind of arithmetic.
+        a: int = ll_wide(lg, lk, ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                         slotkind, lit, fns, nd[e * 10 + 2]))
+        b: int = ll_wide(lg, expr_kind(nd, ty, mem, vm, nd[e * 10 + 3]),
+                         ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                 slotkind, lit, fns, nd[e * 10 + 3]))
+        if lk == K_STR() {
+            # `a + b` on two `str`s.  This is the `concat` builtin's own lowering,
+            # written out rather than routed through the call node: the same
+            # `vela_llvm_concat`, the same hidden first argument, the same slot
+            # reserved in the entry block 鈥?so `+`, `concat` and `build`'s runtime
+            # cannot disagree about what a concatenation costs or where it lives.
+            # `ll_wide` above left both operands alone: a `str` operand is already
+            # the address of its 16 bytes, which is the argument this call takes.
+            if op == 1 {
+                dst: int = lit[e]
+                if dst == 0 {
+                    trap(path, line,
+                         "this concatenation's result was never given a slot in the entry block")
+                }
+                ll_concat_into(lg, dst, a, b)
+                return dst
+            }
+            trap(path, line,
+                 "only `+` is compiled by the LLVM back end for two strings")
+        }
+        if lk == K_INT() or ll_iso_wide(lk) {
+            # `u8` and `i32` take this path too, and it is the C back end's path:
+            # there, `vl_b + 55LL` is an `int` addition with an implicit conversion
+            # back into the byte, which is what the truncation at every `return` here
+            # is.  The one difference is that C's `int` arithmetic can overflow into
+            # undefined behaviour and this cannot -- a checked `i64` operation whose
+            # result is then truncated.  It is reachable only for values the narrow
+            # kinds cannot hold anyway.
+            lo: int = ll_ck(lg, "the lower bound", vshim_const_i64(lg.sh, lg.m, 0 - 9223372036854775807 - 1))
+            hi: int = ll_ck(lg, "the upper bound", vshim_const_i64(lg.sh, lg.m, 9223372036854775807))
+            if op == 1 {
+                return ll_narrow(lg, lk,
+                                 ll_range_add(lg, a, b, lo, hi, path, line))
+            }
+            if op == 2 {
+                return ll_narrow(lg, lk,
+                                 ll_range_sub(lg, a, b, lo, hi, path, line))
+            }
+            if op == 3 {
+                return ll_narrow(lg, lk,
+                                 ll_range_mul(lg, a, b, lo, hi, path, line))
+            }
+            if op == 20 {
+                return ll_narrow(lg, lk,
+                                 ll_floor_int(lg, a, b, False, path, line))
+            }
+            if op == 5 {
+                return ll_narrow(lg, lk,
+                                 ll_floor_int(lg, a, b, True, path, line))
+            }
+            if op == 21 {
+                # `x ** y` is the runtime's own power, overflow check and all: the C
+                # back end writes `vela_pow_int(a, b, file, line)` and this calls the
+                # same function under the name the IR can reach.  The result is narrowed
+                # like every other integer operator's here, because that is what C's
+                # implicit conversion at the store does with it.
+                return ll_narrow(lg, lk,
+                                 ll_pow_int(lg, a, b, path, line))
+            }
+            # `&`, `|`, `^`: the C back end emits the C operator itself, because there is
+            # no overflow to check -- so these are instructions here too, through the shim.
+            if op == 17 {
+                return ll_narrow(lg, lk,
+                                 ll_ck(lg, "an integer and",
+                                       vshim_build_and(lg.sh, lg.m, a, b)))
+            }
+            if op == 18 {
+                return ll_narrow(lg, lk,
+                                 ll_ck(lg, "an integer or",
+                                       vshim_build_or(lg.sh, lg.m, a, b)))
+            }
+            if op == 19 {
+                return ll_narrow(lg, lk,
+                                 ll_ck(lg, "an integer xor",
+                                       vshim_build_xor(lg.sh, lg.m, a, b)))
+            }
+            # `<<`/`>>`: *checked*, and the check is the runtime's -- `vela_shl_int` refuses
+            # a count outside 0..63, which is why the raw instruction was not an option
+            if op == 35 {
+                return ll_narrow(lg, lk,
+                                 ll_shift_int(lg, a, b, True, path, line))
+            }
+            if op == 36 {
+                return ll_narrow(lg, lk,
+                                 ll_shift_int(lg, a, b, False, path, line))
+            }
+            trap(path, line,
+                 "this integer operator is not compiled by the LLVM back end yet")
+        }
+        if lk == K_FLT() {
+            if op == 1 {
+                return ll_ck(lg, "a float add", vshim_build_fadd(lg.sh, lg.m, a, b))
+            }
+            if op == 2 {
+                return ll_ck(lg, "a float subtract", vshim_build_fsub(lg.sh, lg.m, a, b))
+            }
+            if op == 3 {
+                return ll_ck(lg, "a float multiply", vshim_build_fmul(lg.sh, lg.m, a, b))
+            }
+            if op == 4 {
+                return ll_ck(lg, "a float divide", vshim_build_fdiv(lg.sh, lg.m, a, b))
+            }
+            trap(path, line, "this operator has no LLVM lowering for two floats yet")
+        }
+        trap(path, line, "the LLVM back end has no arithmetic for this operand kind yet")
+        return 0
+    }
+}
+
+def ll_cmp(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+           flt: Array[float, 524288], src: str, path: str,
+           mem: Array[int, 4429824], vm: VM, slots: Array[int, 4096],
+           slotkind: Array[int, 4096], lit: Array[int, 263168],
+           fns: Array[int, 8192], e: int) -> int {
+    op: int = nd[e * 10 + 1]
+    line: int = nd_line(nd, e)
+    ln: int = nd[e * 10 + 2]
+    rn: int = nd[e * 10 + 3]
+    lk: int = expr_kind(nd, ty, mem, vm, ln)
+    rk: int = expr_kind(nd, ty, mem, vm, rn)
+    if lk == K_STR() and op != 22 and op != 23 {
+        trap(path, line,
+             "only `==` and `!=` compare two `str` values, and this operator is neither")
+    }
+    a: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                     lit, fns, ln)
+    b: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                     lit, fns, rn)
+    return ll_cmp_vals(lg, op, lk, a, rk, b, lit[e], path, line)
+}
+
+# `a < b < c`: the first operand is evaluated once; every later operand is
+# evaluated inside the block that is only reached when all previous tests held.
+# The chain's result slot starts false and is written with the last comparison
+# only on the path that reaches it, so a false link branches straight to the
+# exit (short circuit) and the middle operand is an SSA value used by both
+# comparisons rather than a re-evaluation of its expression.
+def ll_cmp_chain(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+                 flt: Array[float, 524288], src: str, path: str,
+                 mem: Array[int, 4429824], vm: VM, slots: Array[int, 4096],
+                 slotkind: Array[int, 4096], lit: Array[int, 263168],
+                 fns: Array[int, 8192], e: int) -> int {
+    unsafe {
+        line: int = nd_line(nd, e)
+        dst: int = lit[e]
+        if dst == 0 {
+            trap(path, line,
+                 "this comparison chain was never given a result slot in the entry block")
+        }
+        zero: int = ll_ck(lg, "a false", vshim_const_bool(lg.sh, lg.m, False))
+        ll_ckst(lg, "initialising a comparison chain",
+                vshim_build_store(lg.sh, lg.m, zero, dst))
+        first: int = nd[e * 10 + 1]
+        mut prev: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                lit, fns, first)
+        mut lk: int = expr_kind(nd, ty, mem, vm, first)
+        mut here0: int = lg.cur
+        exitb: int = ll_new(lg, "cmpchain-exit")
+        ll_at(lg, here0, "positioning the builder at the first chain link")
+        mut link: int = nd[e * 10 + 2]
+        while link > 0 {
+            op: int = nd[link * 10 + 1]
+            rhs: int = nd[link * 10 + 2]
+            rk: int = expr_kind(nd, ty, mem, vm, rhs)
+            rv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                              lit, fns, rhs)
+            cond: int = ll_cmp_vals(lg, op, lk, prev, rk, rv, lit[link], path,
+                                    nd_line(nd, link))
+            nxt: int = nd_nx(nd, link)
+            if nxt > 0 {
+                here: int = lg.cur
+                cont: int = ll_new(lg, "cmpchain-next")
+                ll_at(lg, here, "positioning the builder at the next chain link")
+                ll_cbr(lg, cond, cont, exitb)
+                ll_at(lg, cont, "positioning the builder in the next chain link")
+            } else {
+                ll_ckst(lg, "storing the last comparison",
+                        vshim_build_store(lg.sh, lg.m, cond, dst))
+                ll_br(lg, exitb)
+            }
+            prev = rv
+            lk = rk
+            link = nxt
+        }
+        ll_at(lg, exitb, "positioning the builder after the comparison chain")
+        return ll_ck(lg, "loading a comparison chain's result",
+                     vshim_build_load(lg.sh, lg.m, lg.t_i1, dst))
+    }
+}
+
+# `a if cond else b`: the condition is evaluated once, then only the chosen arm
+# runs.  The two arms both store their value into one entry-block slot of the
+# arm's type; a scalar is loaded back at the join, while a str/struct/enum --
+# whose value is the address of its storage in this back end -- is the slot
+# itself.  The arms are required by the checker to have the same type, so the
+# slot is exactly one arm's type and a store never needs a conversion.
+def ll_ifexpr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+              flt: Array[float, 524288], src: str, path: str,
+              mem: Array[int, 4429824], vm: VM, slots: Array[int, 4096],
+              slotkind: Array[int, 4096], lit: Array[int, 263168],
+              fns: Array[int, 8192], e: int) -> int {
+    unsafe {
+        line: int = nd_line(nd, e)
+        dst: int = lit[e]
+        if dst == 0 {
+            trap(path, line,
+                 "this conditional expression was never given a result slot in the entry block")
+        }
+        tn: int = nd[e * 10 + 1]
+        cn: int = nd[e * 10 + 2]
+        en: int = nd[e * 10 + 3]
+        rp: int = expr_packed(nd, ty, mem, vm, tn)
+        rk: int = unpack_kind(rp)
+        mut rt: int = 0
+        mut agg: int = 0
+        if rk == K_STR() {
+            rt = lg.t_str
+            agg = 1
+        } else if rk == K_ST() or rk == K_ENUM() {
+            rt = ll_type_of_st(lg, mem, vm, lit, path, line, rk, unpack_len(rp))
+            agg = 1
+        } else {
+            rt = ll_type_of(lg, rk)
+        }
+        if rt == 0 {
+            trap(path, line,
+                 "this conditional expression's value kind has no IR spelling in the LLVM back end")
+        }
+        cond: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                            lit, fns, cn)
+        here: int = lg.cur
+        thenb: int = ll_new(lg, "ifexpr-then")
+        elseb: int = ll_new(lg, "ifexpr-else")
+        join: int = ll_new(lg, "ifexpr-join")
+        ll_at(lg, here, "positioning the builder at the conditional expression")
+        ll_cbr(lg, cond, thenb, elseb)
+        ll_at(lg, thenb, "positioning the builder in the conditional expression's then arm")
+        va: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
+                          fns, tn)
+        if agg == 1 {
+            sav: int = ll_ck(lg, "loading a selected value",
+                             vshim_build_load(lg.sh, lg.m, rt, va))
+            ll_ckst(lg, "storing the then arm",
+                    vshim_build_store(lg.sh, lg.m, sav, dst))
+        } else {
+            ll_ckst(lg, "storing the then arm",
+                    vshim_build_store(lg.sh, lg.m, va, dst))
+        }
+        if lg.term == 0 {
+            ll_br(lg, join)
+        }
+        ll_at(lg, elseb, "positioning the builder in the conditional expression's else arm")
+        vb: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
+                          fns, en)
+        if agg == 1 {
+            sbv: int = ll_ck(lg, "loading a selected value",
+                             vshim_build_load(lg.sh, lg.m, rt, vb))
+            ll_ckst(lg, "storing the else arm",
+                    vshim_build_store(lg.sh, lg.m, sbv, dst))
+        } else {
+            ll_ckst(lg, "storing the else arm",
+                    vshim_build_store(lg.sh, lg.m, vb, dst))
+        }
+        if lg.term == 0 {
+            ll_br(lg, join)
+        }
+        ll_at(lg, join, "positioning the builder after the conditional expression")
+        if agg == 1 {
+            return dst
+        }
+        return ll_ck(lg, "loading a selected value",
+                     vshim_build_load(lg.sh, lg.m, rt, dst))
+    }
+}
+
+def ll_unary(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+             flt: Array[float, 524288], src: str, path: str,
+             mem: Array[int, 4429824], vm: VM, slots: Array[int, 4096],
+             slotkind: Array[int, 4096], lit: Array[int, 263168],
+             fns: Array[int, 8192], e: int) -> int {
+    unsafe {
+        op: int = nd[e * 10 + 1]
+        line: int = nd_line(nd, e)
+        k: int = expr_kind(nd, ty, mem, vm, nd[e * 10 + 2])
+        if op == 1 {
+            return ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                           lit, fns, nd[e * 10 + 2])
+        }
+        if op == 2 {
+            v: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                             lit, fns, nd[e * 10 + 2])
+            if k == K_FLT() {
+                # `to_float(0)` and not the literal `0.0`.  That was a workaround: the
+                # lexer stores a float literal's value in `tkf`, which is indexed by
+                # token number and used to be `Array[float, 65536]`, so a float literal
+                # past the 65536th token of the linked compiler panicked the compiler
+                # while it lexed itself (measured: `0.0` here was at token 85263 and
+                # every mode died with `index 85262 out of range`).  `tkf` is one slot
+                # per token now (524288, see `vela.vel`), so the spelling could go back;
+                # a cast and a literal are the same value, and this line is not worth
+                # churning.
+                z: int = ll_ck(lg, "a float zero", vshim_const_f64(lg.sh, lg.m, to_float(0)))
+                return ll_ck(lg, "a float negate", vshim_build_fsub(lg.sh, lg.m, z, v))
+            }
+            if k == K_INT() {
+                # `-x` is `0 - x`, which is the same checked subtraction the
+                # language means by it.  The one place the two back ends differ is
+                # the *message* for `-INT64_MIN`: the C back end calls
+                # `vela_neg_int` ("integer overflow (negation)") and this calls
+                # `vela_llvm_sub_range` ("integer overflow (subtraction)").  Both
+                # panic with status 2 and neither returns a wrong number.
+                z2: int = ll_ck(lg, "a zero", vshim_const_i64(lg.sh, lg.m, 0))
+                lo: int = ll_ck(lg, "the lower bound", vshim_const_i64(lg.sh, lg.m, 0 - 9223372036854775807 - 1))
+                hi: int = ll_ck(lg, "the upper bound", vshim_const_i64(lg.sh, lg.m, 9223372036854775807))
+                return ll_range_sub(lg, z2, v, lo, hi, path, line)
+            }
+            trap(path, line, "negating this value kind is not compiled by the LLVM back end yet")
+        }
+        if op == 15 {
+            v2: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                              lit, fns, nd[e * 10 + 2])
+            f: int = ll_ck(lg, "a false", vshim_const_bool(lg.sh, lg.m, False))
+            return ll_ck(lg, "a boolean not", vshim_build_icmp(lg.sh, lg.m, 0, v2, f))
+        }
+        if op == 32 {
+            # `~x` is `x ^ -1`: the C back end emits the C operator, there is nothing to
+            # check, and the shim's `xor` is the same instruction.  The operand is widened by
+            # its own kind and the result narrowed back, which is C's integer promotion (the
+            # discipline every binary operator in `ll_binop` already follows).
+            v3: int = ll_wide(lg, k, ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                             slotkind, lit, fns, nd[e * 10 + 2]))
+            ones: int = ll_ck(lg, "all ones", vshim_const_i64(lg.sh, lg.m, 0 - 1))
+            return ll_narrow(lg, k,
+                             ll_ck(lg, "a bitwise not",
+                                   vshim_build_xor(lg.sh, lg.m, v3, ones)))
+        }
+        trap(path, line,
+             "this unary operator is not compiled by the LLVM back end yet: only `+`, `-`, `~` and `not` have a lowering here")
+        return 0
+    }
+}
+
+def ll_logic(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+             flt: Array[float, 524288], src: str, path: str,
+             mem: Array[int, 4429824], vm: VM, slots: Array[int, 4096],
+             slotkind: Array[int, 4096], lit: Array[int, 263168],
+             fns: Array[int, 8192], e: int) -> int {
+    unsafe {
+        op: int = nd[e * 10 + 1]
+        line: int = nd_line(nd, e)
+        dst: int = lit[e]
+        if dst == 0 {
+            trap(path, line,
+                 "this short circuit was never given a result slot in the entry block")
+        }
+        # The left operand is unconditional, so it is emitted into the block the
+        # operator is already in; the right one lives in a block of its own, which is
+        # what makes the operator short-circuit rather than evaluate both sides.
+        # `and` and `or` differ in one way and this is it: which value of the left
+        # side skips the right one.
+        l: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
+                         fns, nd[e * 10 + 2])
+        ll_open(lg)
+        ll_ckst(lg, "storing a short circuit's left operand",
+                vshim_build_store(lg.sh, lg.m, l, dst))
+        here: int = lg.cur
+        rhs: int = ll_new(lg, "rhs")
+        join: int = ll_new(lg, "join")
+        ll_at(lg, here, "positioning the builder back at the short circuit")
+        if op == 13 {
+            # `and`: a false left side is the answer and the right side never runs
+            ll_cbr(lg, l, rhs, join)
+        } else {
+            # `or`: a true left side is the answer and the right side never runs
+            ll_cbr(lg, l, join, rhs)
+        }
+        ll_at(lg, rhs, "positioning the builder in a short circuit's right operand")
+        r: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
+                         fns, nd[e * 10 + 3])
+        # A right operand whose last expression calls a function that returns None
+        # leaves this block terminated, and LLVM refuses an instruction after a
+        # terminator.  The value cannot be stored in a block that is not there, so
+        # this is refused rather than quietly dropped: the C back end would store it.
+        if lg.term == 1 {
+            trap(path, line,
+                 "the right side of this `and` / `or` ends in a `return` or a panic, so this back end cannot store its value; the slot-and-block form needs the right side to fall through")
+        }
+        ll_ckst(lg, "storing a short circuit's right operand",
+                vshim_build_store(lg.sh, lg.m, r, dst))
+        ll_br(lg, join)
+        ll_at(lg, join, "positioning the builder after a short circuit")
+        return ll_ck(lg, "loading a short circuit's result",
+                     vshim_build_load(lg.sh, lg.m, lg.t_i1, dst))
+    }
+}
+
+def ll_call_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+                 flt: Array[float, 524288], src: str, path: str,
+                 mem: Array[int, 4429824], vm: VM, slots: Array[int, 4096],
+                 slotkind: Array[int, 4096], lit: Array[int, 263168],
+                 fns: Array[int, 8192], e: int) -> int {
+    unsafe {
+        callee: int = nd[e * 10 + 1]
+        if nd_kind(nd, callee) == 32 {
+            # `p.dot(q)`: which method it is depends on the receiver's *value*, and
+            # that is a resolved fact here rather than a runtime one -- the resolver
+            # recorded the owning struct on each method record, and the receiver's
+            # packed kind names the same struct, which is the whole of the dynamic
+            # dispatch this language has.
+            #
+            # The receiver is argument 0, exactly as in the C back end's
+            # `vl_Vec2__dot(&vl_p, vl_q)`, and it is passed the same way any struct
+            # argument is: the address of the storage that holds it, which is what
+            # `ll_expr` answers for a struct-valued expression whether the binding is a
+            # plain one (the slot itself) or a `mut self` (the pointer the slot holds).
+            # The callee decides what to do with it -- a `mut self` parameter stores
+            # the pointer, a plain one copies the pointee -- so mutability never has to
+            # be negotiated at the call site.
+            recv: int = nd[callee * 10 + 1]
+            sid: int = unpack_len(expr_packed(nd, ty, mem, vm, recv))
+            if sid < 0 or sid >= vm.nstruct {
+                trap(path, nd_line(nd, e), "this receiver's struct has no id this back end knows")
+            }
+            mi: int = find_method(mem, sid, nd[callee * 10 + 2])
+            if mi < 0 {
+                trap(path, nd_line(nd, e), "this struct has no method of that name")
+            }
+            mf: int = met_get(mem, mi, MET_FN())
+            if fns[mf] == 0 {
+                trap(path, nd_line(nd, e), "this method was never declared to the back end")
+            }
+            # A method whose result needs the hidden pointer is the *same* call shape as
+            # a free function's -- the hidden pointer is parameter 0, so it is argument 0
+            # here and the receiver shifts to 1, exactly as `ll_function` numbers them.
+            # Getting this wrong is not a refusal but a wrong answer (the callee would
+            # write through whatever happened to be in that register slot), which is why
+            # it is spelled out rather than assumed unreachable.
+            msrf: int = ll_sret_of(lg, nd, ty, mem, vm, lit, path, mf)
+            mut ms: Array[int, 16]
+            mut mn: int = 0
+            if msrf != 0 {
+                msdc: int = lit[e]
+                if msdc == 0 {
+                    trap(path, nd_line(nd, e),
+                         "this method call's result was never given a slot in the entry block")
+                }
+                ms[0] = msdc
+                mn = 1
+            }
+            ms[mn] = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                             lit, fns, recv)
+            mn += 1
+            mut ma: int = nd[e * 10 + 2]
+            while ma > 0 {
+                if mn >= 16 {
+                    trap(path, nd_line(nd, e),
+                         "the LLVM back end's argument list holds sixteen arguments")
+                }
+                ms[mn] = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                 lit, fns, ma)
+                mn += 1
+                ma = nd_nx(nd, ma)
+            }
+            mcall: int = ll_call_n(lg, fns[mf], ms, mn)
+            if msrf != 0 {
+                # a struct/str result: the call expression is worth the address of the
+                # storage the callee filled in, not the (void) call value
+                return ms[0]
+            }
+            return mcall
+        }
+        sk: int = nt_get(mem, callee, NT_SYM())
+        if sk == SYM_BUILTIN() {
+            b: int = nt_get(mem, callee, NT_VAL())
+            if b == B_BLOCK_ON() {
+                return ll_emit_block_on(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                        slotkind, lit, fns, e)
+            }
+            if b == B_THEN() or b == B_MAP() or b == B_FLAT_MAP() or b == B_RECOVER() {
+                return ll_emit_combinator(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                          slotkind, lit, fns, e, b)
+            }
+            if b == B_FAIL() {
+                mv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                  slotkind, lit, fns, nd[e * 10 + 2])
+                ll_call2(lg, lg.f_async_fail, mv, const_i64(lg, nd_line(nd, e)))
+                return const_i64(lg, 0)
+            }
+            if b == B_ERROR_KIND() or b == B_ERROR_LINE() or b == B_ERROR_MESSAGE() {
+                # The opaque Error handle is a pointer to the generated
+                # executor's {i64 kind, i64 line, ptr msg, i64 len} record;
+                # reading it directly keeps those accessors out of any runtime
+                # export surface.
+                ev: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                  slotkind, lit, fns, nd[e * 10 + 2])
+                evp: int = ll_ck(lg, "an Error handle",
+                                 vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, ev))
+                if b == B_ERROR_MESSAGE() {
+                    mut dstm: int = lit[e]
+                    if dstm == 0 {
+                        dstm = ll_ck(lg, "a message result slot",
+                                     vshim_build_entry_alloca(lg.sh, lg.m, lg.t_str, 8))
+                    }
+                    msgp: int = ll_ck(lg, "an Error message pointer",
+                                      vshim_build_load(lg.sh, lg.m, lg.t_ptr,
+                                                       ll_word_addr(lg, evp, 2)))
+                    msglen: int = ll_ck(lg, "an Error message length",
+                                        vshim_build_load(lg.sh, lg.m, lg.t_i64,
+                                                         ll_word_addr(lg, evp, 3)))
+                    ll_ckst(lg, "storing an Error message pointer",
+                            vshim_build_store(lg.sh, lg.m, msgp, ll_word_addr(lg, dstm, 0)))
+                    ll_ckst(lg, "storing an Error message length",
+                            vshim_build_store(lg.sh, lg.m, msglen, ll_word_addr(lg, dstm, 1)))
+                    return dstm
+                }
+                if b == B_ERROR_KIND() {
+                    return ll_ck(lg, "an Error kind",
+                                 vshim_build_load(lg.sh, lg.m, lg.t_i64,
+                                                  ll_word_addr(lg, evp, 0)))
+                }
+                return ll_ck(lg, "an Error line",
+                             vshim_build_load(lg.sh, lg.m, lg.t_i64,
+                                              ll_word_addr(lg, evp, 1)))
+            }
+            if b == B_CANCEL() or b == B_GROUP_NEW() or b == B_GROUP_ADOPT() or b == B_GROUP_CANCEL() or b == B_GROUP_WAIT() {
+                top: int = b - B_CANCEL()
+                ta1: int = nd[e * 10 + 2]
+                mut tx0: int = 0
+                if top == 1 {
+                    tx0 = const_i64(lg, 0)
+                } else {
+                    tx0 = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                  slotkind, lit, fns, ta1)
+                }
+                if top == 2 {
+                    tx1: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                       slotkind, lit, fns, nd_nx(nd, ta1))
+                    ll_call4(lg, lg.f_cancel, const_i64(lg, 2), tx0, tx1, const_i64(lg, 0))
+                    return const_i64(lg, 0)
+                }
+                trv: int = ll_call4(lg, lg.f_cancel, const_i64(lg, top), tx0,
+                                    const_i64(lg, nd_line(nd, e)), const_i64(lg, 0))
+                if top == 0 or top == 3 {
+                    return ll_ck(lg, "a task-control bool result",
+                                 vshim_build_icmp(lg.sh, lg.m, 1, trv, const_i64(lg, 0)))
+                }
+                return trv
+            }
+            if b == B_LEN() {
+                # `len(array)` is a compile-time constant: the length is in the packed
+                # kind, exactly as it is for the C back end's `len`
+                argpacked: int = expr_packed(nd, ty, mem, vm, nd[e * 10 + 2])
+                if is_array(unpack_kind(argpacked)) {
+                    return ll_ck(lg, "a length",
+                                 vshim_const_i64(lg.sh, lg.m, unpack_len(argpacked)))
+                }
+                if unpack_kind(argpacked) == K_STR() {
+                    # `len` of a `str` is the `.len` field of the 16-byte struct: the
+                    # C back end writes `((int64_t)x.len)`, and this is the same read
+                    # spelled as an address and a load.  The field index is 1, and
+                    # the layout it indexes is `vela_str`'s, read off
+                    # `the former C runtime header` -- `{ data, len }` -- not restated.
+                    p: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                     slotkind, lit, fns, nd[e * 10 + 2])
+                    fa: int = ll_ck(lg, "a string's length field",
+                                    vshim_build_gep_field(lg.sh, lg.m, lg.t_str, p, 1))
+                    return ll_ck(lg, "a string's length",
+                                 vshim_build_load(lg.sh, lg.m, lg.t_i64, fa))
+                }
+                trap(path, nd_line(nd, e),
+                     "`len` of this value kind is not compiled by the LLVM back end yet")
+            }
+            if b == B_TO_FLOAT() {
+                # `to_float(x)` is C's own `(double)x`, which is the cast the C back
+                # end writes and therefore the one conversion this has to be: `sitofp`
+                # from the *widened* source, so a `u8` argument widens unsigned first
+                # (200 -> 200.0, not -56.0) exactly as C's promotion of `uint8_t` does.
+                ak: int = expr_kind(nd, ty, mem, vm, nd[e * 10 + 2])
+                v: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                 lit, fns, nd[e * 10 + 2])
+                if ak == K_FLT() {
+                    return v
+                }
+                if ak == K_INT() or ll_iso_wide(ak) {
+                    return ll_ck(lg, "an integer-to-float conversion",
+                                 vshim_build_sitofp(lg.sh, lg.m, lg.t_f64, ll_wide(lg, ak, v)))
+                }
+                trap(path, nd_line(nd, e),
+                     "`to_float` of this value kind is not compiled by the LLVM back end yet")
+            }
+            if b == B_TO_INT() {
+                # C's `(int64_t)x`.  `to_int` of an `int` is the identity (`((int64_t)vl_x)`
+                # in the C back end's output, and it does not even appear in the IR here),
+                # and `to_int` of a `u8`/`i32` is the widening, which is the same
+                # `ll_wide` the arithmetic uses.
+                ak: int = expr_kind(nd, ty, mem, vm, nd[e * 10 + 2])
+                v: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                 lit, fns, nd[e * 10 + 2])
+                if ak == K_INT() {
+                    return v
+                }
+                if ll_iso_wide(ak) {
+                    return ll_wide(lg, ak, v)
+                }
+                if ak == K_FLT() {
+                    return ll_ck(lg, "a float-to-integer conversion",
+                                 vshim_build_fptosi(lg.sh, lg.m, lg.t_i64, v))
+                }
+                trap(path, nd_line(nd, e),
+                     "`to_int` of this value kind is not compiled by the LLVM back end yet")
+            }
+            if b == B_SQRT() {
+                v: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                 lit, fns, nd[e * 10 + 2])
+                return ll_call1(lg, lg.f_sqrt, v)
+            }
+            if b == B_FABS() {
+                v: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                 lit, fns, nd[e * 10 + 2])
+                return ll_call1(lg, lg.f_fabs, v)
+            }
+            if b == B_ABS() {
+                # `abs(x)` is the runtime's `vela_abs_int(x, file, line)`, which the C
+                # back end also calls -- so `abs(-INT64_MIN)` panics "integer overflow
+                # (negation)" on both paths instead of wrapping through an unchecked
+                # negation.  The argument is widened first, exactly as C promotes it.
+                ak: int = expr_kind(nd, ty, mem, vm, nd[e * 10 + 2])
+                av: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                  lit, fns, nd[e * 10 + 2])
+                return ll_abs_int(lg, ll_wide(lg, ak, av), path, nd_line(nd, e))
+            }
+            if b == B_MIN_INT() or b == B_MAX_INT() or b == B_MIN_FLT() or b == B_MAX_FLT() {
+                # `min_int(a, b)` is C's `a < b ? a : b` -- the C back end's own
+                # spelling, `emit_choice` -- so it is a comparison and a `select`, in
+                # that order: `min` picks the smaller with `<`, `max` the larger with
+                # `>`, and the arms are the two operands unchanged.
+                a1: int = nd[e * 10 + 2]
+                a2: int = nd_nx(nd, a1)
+                ak: int = expr_kind(nd, ty, mem, vm, a1)
+                x: int = ll_wide(lg, ak, ll_expr(lg, nd, ty, flt, src, path, mem, vm,
+                                                 slots, slotkind, lit, fns, a1))
+                y: int = ll_wide(lg, expr_kind(nd, ty, mem, vm, a2),
+                                 ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                         slotkind, lit, fns, a2))
+                mut ik: int = ak
+                if ll_iso_wide(ak) {
+                    ik = K_INT()
+                }
+                mut c: int = 0
+                if ik == K_INT() {
+                    if b == B_MIN_INT() {
+                        c = ll_ck(lg, "a comparison", vshim_build_icmp(lg.sh, lg.m, 2, x, y))
+                    } else {
+                        c = ll_ck(lg, "a comparison", vshim_build_icmp(lg.sh, lg.m, 4, x, y))
+                    }
+                } else if ik == K_FLT() {
+                    if b == B_MIN_FLT() {
+                        c = ll_ck(lg, "a float comparison", vshim_build_fcmp(lg.sh, lg.m, 2, x, y))
+                    } else {
+                        c = ll_ck(lg, "a float comparison", vshim_build_fcmp(lg.sh, lg.m, 4, x, y))
+                    }
+                } else {
+                    trap(path, nd_line(nd, e),
+                         "`min`/`max` of this value kind is not compiled by the LLVM back end yet")
+                }
+                return ll_narrow(lg, ak,
+                                 ll_ck(lg, "a choice between two values",
+                                       vshim_build_select(lg.sh, lg.m, c, x, y)))
+            }
+            if b == B_TOKEN_NEW() {
+                return const_i64(lg, 0)
+            }
+            if b == B_RT_NEW() {
+                mut rargs: Array[int, 16]
+                mut rn: int = 0
+                mut ra: int = nd[e * 10 + 2]
+                while ra > 0 {
+                    if rn >= 16 {
+                        trap(path, nd_line(nd, e),
+                             "the LLVM back end's argument list holds sixteen arguments")
+                    }
+                    rargs[rn] = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                        slotkind, lit, fns, ra)
+                    rn += 1
+                    ra = nd_nx(nd, ra)
+                }
+                return ll_call_n(lg, lg.f_rtnew, rargs, rn)
+            }
+            if b == B_RT_INT() {
+                mut rargs2: Array[int, 16]
+                mut rn2: int = 0
+                mut ra2: int = nd[e * 10 + 2]
+                while ra2 > 0 {
+                    if rn2 >= 16 {
+                        trap(path, nd_line(nd, e),
+                             "the LLVM back end's argument list holds sixteen arguments")
+                    }
+                    rargs2[rn2] = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                          slotkind, lit, fns, ra2)
+                    rn2 += 1
+                    ra2 = nd_nx(nd, ra2)
+                }
+                return ll_call_n(lg, lg.f_rtint, rargs2, rn2)
+            }
+            if b == B_RT_TEXT() {
+                rdst: int = lit[e]
+                if rdst == 0 {
+                    trap(path, nd_line(nd, e),
+                         "this call's string result was never given a slot in the entry block")
+                }
+                mut rargs3: Array[int, 16]
+                rargs3[0] = rdst
+                mut rn3: int = 1
+                mut ra3: int = nd[e * 10 + 2]
+                while ra3 > 0 {
+                    if rn3 >= 16 {
+                        trap(path, nd_line(nd, e),
+                             "the LLVM back end's argument list holds sixteen arguments")
+                    }
+                    rargs3[rn3] = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                          slotkind, lit, fns, ra3)
+                    rn3 += 1
+                    ra3 = nd_nx(nd, ra3)
+                }
+                ll_call_n(lg, lg.f_rttext, rargs3, rn3)
+                return rdst
+            }
+            if b == B_CONCAT() or b == B_SUBSTR() or b == B_READ_TEXT() {
+                # The three that *return* a `str`, and the shape is the ABI's: the
+                # caller supplies the storage as the hidden first argument, the callee
+                # fills it in, and what the expression evaluates to is the address of
+                # that storage -- which is also what `print` and `str_eq` want, so the
+                # result flows on as a pointer with no copy anywhere.  The slot was
+                # reserved in the entry block (`ll_reserve_expr`).
+                dst: int = lit[e]
+                if dst == 0 {
+                    trap(path, nd_line(nd, e),
+                         "this call's string result was never given a slot in the entry block")
+                }
+                mut args: Array[int, 16]
+                args[0] = dst
+                mut n: int = 1
+                mut a: int = nd[e * 10 + 2]
+                while a > 0 {
+                    if n >= 16 {
+                        trap(path, nd_line(nd, e),
+                             "the LLVM back end's argument list holds sixteen arguments")
+                    }
+                    args[n] = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                      slotkind, lit, fns, a)
+                    n += 1
+                    a = nd_nx(nd, a)
+                }
+                if b == B_CONCAT() {
+                    ll_concat_into(lg, args[0], args[1], args[2])
+                } else if b == B_SUBSTR() {
+                    ll_substr_into(lg, args[0], args[1], args[2], args[3])
+                } else {
+                    ll_call_n(lg, lg.f_readtext, args, n)
+                }
+                return dst
+            }
+            if b == B_BYTES_AT() {
+                # `vela_bytes_at(s, i, file, line)`: the string by reference and the
+                # index, then the same source location every other checked call carries,
+                # so an out-of-range byte panics with the program's own file and line
+                # in both back ends.
+                a1: int = nd[e * 10 + 2]
+                s: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                 lit, fns, a1)
+                i: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                 lit, fns, nd_nx(nd, a1))
+                return ll_bytes_at(lg, s, i, path, nd_line(nd, e))
+            }
+            if b == B_ADDR() {
+                return ll_addr_of(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                  slotkind, lit, fns, e)
+            }
+            if b == B_PTR_LOAD() {
+                a1: int = nd[e * 10 + 2]
+                p: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, a1)
+                ek: int = unpack_kind(ptr_elem_pk(expr_packed(nd, ty, mem, vm, a1)))
+                v: int = ll_ck(lg, "loading through a raw pointer",
+                               vshim_build_load(lg.sh, lg.m, ll_type_of(lg, ek), p))
+                return v
+            }
+            if b == B_PTR_STORE() {
+                a1: int = nd[e * 10 + 2]
+                p: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, a1)
+                v0: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns,
+                                  nd_nx(nd, a1))
+                ek: int = unpack_kind(ptr_elem_pk(expr_packed(nd, ty, mem, vm, a1)))
+                sk: int = unpack_kind(expr_packed(nd, ty, mem, vm, nd_nx(nd, a1)))
+                v: int = ll_adapt(lg, ek, sk, v0)
+                vshim_build_store(lg.sh, lg.m, v, p)
+                return vshim_const_i64(lg.sh, lg.m, 0)
+            }
+            if b == B_PTR_OFFSET() {
+                a1: int = nd[e * 10 + 2]
+                p: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, a1)
+                n: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns,
+                                 nd_nx(nd, a1))
+                ek: int = unpack_kind(ptr_elem_pk(expr_packed(nd, ty, mem, vm, a1)))
+                return ll_ck(lg, "offsetting a raw pointer",
+                             vshim_build_gep(lg.sh, lg.m, ll_type_of(lg, ek), p, n))
+            }
+            if b == B_PTR_EQ() {
+                a1: int = nd[e * 10 + 2]
+                x: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, a1)
+                y: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns,
+                                 nd_nx(nd, a1))
+                x64: int = ll_ck(lg, "comparing raw pointers",
+                                 vshim_build_ptrtoint(lg.sh, lg.m, lg.t_i64, x))
+                y64: int = ll_ck(lg, "comparing raw pointers",
+                                 vshim_build_ptrtoint(lg.sh, lg.m, lg.t_i64, y))
+                return ll_ck(lg, "comparing raw pointers", vshim_build_icmp(lg.sh, lg.m, 0, x64, y64))
+            }
+            if b == B_PTR_IS_NULL() {
+                a1: int = nd[e * 10 + 2]
+                p: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, a1)
+                p64: int = ll_ck(lg, "testing a raw pointer for null",
+                                 vshim_build_ptrtoint(lg.sh, lg.m, lg.t_i64, p))
+                z: int = vshim_const_i64(lg.sh, lg.m, 0)
+                return ll_ck(lg, "testing a raw pointer for null", vshim_build_icmp(lg.sh, lg.m, 0, p64, z))
+            }
+            if b == B_PTR_TO_INT() {
+                a1: int = nd[e * 10 + 2]
+                p: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, a1)
+                return ll_ck(lg, "converting a raw pointer to int",
+                             vshim_build_ptrtoint(lg.sh, lg.m, lg.t_i64, p))
+            }
+            if b == B_PTR_SIZE_OF() or b == B_PTR_ALIGN_OF() {
+                a1: int = nd[e * 10 + 2]
+                ek: int = unpack_kind(ptr_elem_pk(expr_packed(nd, ty, mem, vm, a1)))
+                return vshim_const_i64(lg.sh, lg.m, ll_esize(ek))
+            }
+            if b == B_PTR_ADDR_OF() or b == B_PTR_ADDR_OF_MUT() {
+                a1: int = nd[e * 10 + 2]
+                pk0: int = local_kind(mem, a1)
+                k0: int = unpack_kind(pk0)
+                slot0: int = nt_get(mem, a1, NT_VAL())
+                h0: int = ll_slot_for(lg, slots, slotkind, slot0, k0, path, nd_line(nd, e))
+                return h0
+            }
+            if b == B_WRITE_TEXT() {
+                a1: int = nd[e * 10 + 2]
+                p: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                 lit, fns, a1)
+                q: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                 lit, fns, nd_nx(nd, a1))
+                return ll_call2(lg, lg.f_writetext, p, q)
+            }
+            if b == B_RUN_CMD() {
+                c: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                 lit, fns, nd[e * 10 + 2])
+                return ll_call1(lg, lg.f_runcmd, c)
+            }
+            if b == B_TO_STR() {
+                # int and bool become text in the runtime, a str is already text, and a
+                # float is refused by name -- the same three answers the C back end and
+                # the interpreter give, from the same static kind.
+                ak2: int = expr_kind(nd, ty, mem, vm, nd[e * 10 + 2])
+                v2: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                  lit, fns, nd[e * 10 + 2])
+                if ak2 == K_STR() {
+                    return v2
+                }
+                if ak2 == K_FLT() {
+                    trap(path, nd_line(nd, e),
+                         "`to_str` of a float has no spelling: Vela's one float formatting rule names the precision, so write `to_str_f(x, 2)`")
+                }
+                se: int = lit[e]
+                if se == 0 {
+                    trap(path, nd_line(nd, e),
+                         "this `to_str` result was never given a slot in the entry block")
+                }
+                if ak2 == K_INT() {
+                    ll_call2(lg, lg.f_inttext, se, v2)
+                    return se
+                }
+                if ak2 == K_BOOL() {
+                    ll_bool_text_into(lg, se, v2)
+                    return se
+                }
+                trap(path, nd_line(nd, e),
+                     "`to_str` is defined for int, bool and str (and a float through `to_str_f`)")
+            }
+            # ---- the host output surface.  The Vela-written backend emits
+            # `vl$write_stdout` and `vl$warn_text`/`vl$warn_newline` once per module;
+            # those helpers call UCRT streams directly, so the compiler and its
+            # diagnostics no longer link an output wrapper from the C runtime.
+            if b == B_EMIT_STR() {
+                v: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                 lit, fns, nd[e * 10 + 2])
+                ll_call1(lg, lg.f_stdout_write, v)
+                return v
+            }
+            if b == B_EMIT_INT() {
+                v: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                 lit, fns, nd[e * 10 + 2])
+                wk: int = expr_kind(nd, ty, mem, vm, nd[e * 10 + 2])
+                wv: int = ll_wide(lg, wk, v)
+                ts: int = ll_int_text_value(lg, wv)
+                ll_call1(lg, lg.f_stdout_write, ts)
+                return v
+            }
+            if b == B_EMIT_FLT() {
+                v: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                 lit, fns, nd[e * 10 + 2])
+                ll_call1(lg, lg.f_float_write, v)
+                return v
+            }
+            if b == B_EMIT_NL() {
+                ts2: int = ll_const_text_value(lg, "\n", 27,
+                                               "an emit newline text slot")
+                ll_call1(lg, lg.f_stdout_write, ts2)
+                return ll_ck(lg, "a zero", vshim_const_i64(lg.sh, lg.m, 0))
+            }
+            if b == B_WARN_STR() {
+                v2: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                  lit, fns, nd[e * 10 + 2])
+                ll_call1(lg, lg.f_warn_text, v2)
+                return v2
+            }
+            if b == B_WARN_INT() {
+                v3: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                  lit, fns, nd[e * 10 + 2])
+                wk3: int = expr_kind(nd, ty, mem, vm, nd[e * 10 + 2])
+                wv3: int = ll_wide(lg, wk3, v3)
+                ts3: int = ll_int_text_value(lg, wv3)
+                ll_call1(lg, lg.f_warn_text, ts3)
+                return v3
+            }
+            if b == B_WARN_NL() {
+                ll_call0(lg, lg.f_warn_newline)
+                return ll_ck(lg, "a zero", vshim_const_i64(lg.sh, lg.m, 0))
+            }
+            if b == B_INTERN() {
+                return ll_call1(lg, lg.f_intern,
+                                ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                        slotkind, lit, fns, nd[e * 10 + 2]))
+            }
+            if b == B_NOW() {
+                return ll_call0(lg, lg.f_now)
+            }
+            if b == B_ARGC() {
+                return ll_call0(lg, lg.f_argc)
+            }
+            if b == B_PANIC() {
+                msg: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                   slotkind, lit, fns, nd[e * 10 + 2])
+                prefix: int = ll_const_slot(lg, "\nvela: panic: ", 20,
+                                            "the panic prefix")
+                ll_call1(lg, lg.f_warn_text, prefix)
+                ll_call1(lg, lg.f_warn_text, msg)
+                ll_call0(lg, lg.f_warn_newline)
+                ll_call1(lg, lg.f_exit, const_i32(lg, 2))
+                # `exit` does not return, but the caller still needs a value in the IR.
+                return ll_ck(lg, "a zero", vshim_const_i64(lg.sh, lg.m, 0))
+            }
+            if b == B_FLOOR() {
+                return ll_call1(lg, lg.f_floor,
+                                ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                        slotkind, lit, fns, nd[e * 10 + 2]))
+            }
+            if b == B_POW() {
+                a1p: int = nd[e * 10 + 2]
+                x: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                 lit, fns, a1p)
+                y: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                 lit, fns, nd_nx(nd, a1p))
+                return ll_call2(lg, lg.f_powflt, x, y)
+            }
+            if b == B_INTERNED() or b == B_ARG() or b == B_UNESCAPE() or b == B_ENV() {
+                # the four that return a `str`: the caller's storage is the hidden first
+                # argument (`ll_reserve_expr` reserved it for this node), and what the
+                # expression is worth is its address -- the same rule a `str`-returning
+                # *function* follows
+                dst: int = lit[e]
+                if dst == 0 {
+                    trap(path, nd_line(nd, e),
+                         "this builtin's string result was never given a slot in the entry block")
+                }
+                mut bs: Array[int, 16]
+                bs[0] = dst
+                mut bn: int = 1
+                mut ba: int = nd[e * 10 + 2]
+                while ba > 0 {
+                    if bn >= 16 {
+                        trap(path, nd_line(nd, e),
+                             "the LLVM back end's argument list holds sixteen arguments")
+                    }
+                    bs[bn] = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                     slotkind, lit, fns, ba)
+                    bn += 1
+                    ba = nd_nx(nd, ba)
+                }
+                if b == B_ARG() {
+                    # `vela_arg(i, file, line)` carries the source location, like every
+                    # other checked call
+                    bs[1] = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                    slotkind, lit, fns, nd[e * 10 + 2])
+                    bs[2] = ll_pfile(lg, path, nd_line(nd, e))
+                    bs[3] = const_i32(lg, nd_line(nd, e))
+                    bn = 4
+                }
+                if b == B_INTERNED() {
+                    bs[2] = ll_pfile(lg, path, nd_line(nd, e))
+                    bs[3] = const_i32(lg, nd_line(nd, e))
+                    bn = 4
+                }
+                if b == B_UNESCAPE() {
+                    ll_unescape_into(lg, bs[0], bs[1])
+                } else if b == B_ENV() {
+                    ll_call_n(lg, lg.f_env, bs, bn)
+                } else if b == B_INTERNED() {
+                    ll_interned_into(lg, dst, bs[1], path, nd_line(nd, e))
+                } else {
+                    ll_call_n(lg, lg.f_arg, bs, bn)
+                }
+                return dst
+            }
+            trap(path, nd_line(nd, e),
+                 f"{"this builtin (`"}{ll_builtin_name(b)}{"`) is not compiled by the LLVM back end yet"}")
+        }
+        if sk == SYM_LOCAL() {
+            return ll_call_value(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                 slotkind, lit, fns, e, callee)
+        }
+        if sk == SYM_STRUCT() {
+            # `P(1)`: a struct call is a value of that very struct, and `ll_construct`
+            # builds it field by field into the slot reserved for this node.
+            return ll_construct(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                lit, fns, e)
+        }
+        if sk != SYM_FUNC() {
+            trap(path, nd_line(nd, e),
+                 "this call is neither a function, a builtin, nor a struct constructor")
+        }
+        f: int = nt_get(mem, callee, NT_VAL())
+        if fns[f] == 0 {
+            trap(path, nd_line(nd, e), "this function was never declared to the back end")
+        }
+        mut callfn: int = fns[f]
+        if ft_get(mem, f, FT_BODY()) < 0 {
+            # The raw-memory primitives `std.mem` declares `extern c`
+            # (vela_alloc/release/load_i64/store_i64/load_u8/store_u8/copy) were C
+            # runtime exports; they are now internal helpers this back end generates,
+            # calling only the UCRT's malloc/free/memmove.  Redirect by symbol name.
+            sym: str = ll_fn_name(nd, mem, vm, path, f)
+            if sym == "vela_alloc" {
+                callfn = lg.f_mem_alloc
+            } else if sym == "vela_release" {
+                callfn = lg.f_mem_release
+            } else if sym == "vela_load_i64" {
+                callfn = lg.f_mem_load_i64
+            } else if sym == "vela_store_i64" {
+                callfn = lg.f_mem_store_i64
+            } else if sym == "vela_load_u8" {
+                callfn = lg.f_mem_load_u8
+            } else if sym == "vela_store_u8" {
+                callfn = lg.f_mem_store_u8
+            } else if sym == "vela_copy" {
+                callfn = lg.f_mem_copy
+            } else if sym == "vela_ptr_alloc_int" {
+                callfn = lg.f_ptr_alloc_int
+            } else if sym == "vela_ptr_alloc_u8" {
+                callfn = lg.f_ptr_alloc_u8
+            } else if sym == "vela_ptr_alloc_i32" {
+                callfn = lg.f_ptr_alloc_i32
+            } else if sym == "vela_ptr_alloc_float" {
+                callfn = lg.f_ptr_alloc_float
+            } else if sym == "vela_ptr_null_int" or sym == "vela_ptr_null_u8" or sym == "vela_ptr_null_i32" or sym == "vela_ptr_null_float" {
+                callfn = lg.f_ptr_null
+            } else if sym == "vela_ptr_sum_i64" {
+                callfn = lg.f_ptr_sum_i64
+            } else if sym == "vela_thread_spawn" {
+                callfn = lg.f_os_spawn
+            } else if sym == "vela_thread_join" {
+                callfn = lg.f_os_join
+            } else if sym == "vela_lock_new" {
+                callfn = lg.f_os_new
+            } else if sym == "vela_lock_enter" {
+                callfn = lg.f_os_acquire
+            } else if sym == "vela_lock_leave" {
+                callfn = lg.f_os_release
+            } else if sym == "vela_lock_free" {
+                callfn = lg.f_os_free
+            } else if sym == "vela_cond_new" {
+                callfn = lg.f_os_new
+            } else if sym == "vela_cond_free" {
+                callfn = lg.f_os_free
+            } else if sym == "vela_cond_wait" {
+                callfn = lg.f_os_wait
+            } else if sym == "vela_cond_wake_one" {
+                callfn = lg.f_os_wake_one
+            } else if sym == "vela_cond_wake_all" {
+                callfn = lg.f_os_wake_all
+            } else if sym == "vela_cpu_count" {
+                callfn = lg.f_os_cpu
+            } else if sym == "vela_llvm_file_remove" {
+                callfn = lg.f_file_remove
+            } else if sym == "vela_llvm_file_rename" {
+                callfn = lg.f_file_rename
+            }
+        }
+        if is_async_fn(nd, mem, f) {
+            return ll_emit_async_call(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                      slotkind, lit, fns, e, f)
+        }
+        srf: int = ll_sret_of(lg, nd, ty, mem, vm, lit, path, f)
+        mut ps: Array[int, 16]
+        mut n: int = 0
+        # A function that returns `str` returns it through a hidden first pointer, so
+        # the caller's first argument is the storage the callee writes into -- and the
+        # caller's storage is the slot the reservation pass gave this very call node
+        # (`ll_reserve_expr` reserves one for any call whose kind is `str`, which is
+        # what makes a call inside a loop reuse one slot).  What the call expression is
+        # then worth is the address of that storage, which is what every `str` consumer
+        # in this back end wants: `print`, a `str` copy, another call's argument, or a
+        # `return` that copies it on through its own hidden pointer.
+        if srf != 0 {
+            dstc: int = lit[e]
+            if dstc == 0 {
+                trap(path, nd_line(nd, e),
+                     "this call's string result was never given a slot in the entry block")
+            }
+            ps[0] = dstc
+            n = 1
+        }
+        mut pnode: int = ft_get(mem, f, FT_PARAM())
+        mut a: int = nd[e * 10 + 2]
+        while a > 0 {
+            if n >= 16 {
+                trap(path, nd_line(nd, e), "the LLVM back end's argument list holds sixteen arguments")
+            }
+            mut ppk: int = 0
+            if pnode > 0 {
+                ppk = param_packed(nd, ty, mem, vm, pnode)
+                pnode = nd_nx(nd, pnode)
+            }
+            if is_array(unpack_kind(ppk)) {
+                # an array *argument* is the array's address, which is what the C back
+                # end's `int64_t* a` parameter is and what `ll_param_type` declares here.
+                # `ll_array_ptr` is the same read `a[i]` makes, so a parameter array
+                # passed on to another function works as well as a local one.
+                ps[n] = ll_array_ptr(lg, nd, mem, slots, slotkind, path, a)
+            } else {
+                av: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                  lit, fns, a)
+                # ... and a scalar argument is converted to the *parameter's* kind, which
+                # C does implicitly and LLVM will not: `vshim_buf_byte(lg.sh, b: i32)` called with
+                # an `int` is an i32 parameter against an i64 argument, and the shim refuses
+                # that in as many words ("the callee takes i32 but the list has i64") --
+                # which is where `build-llvm build/compiler.vel` stopped next.  `ll_adapt` is
+                # the same conversion the C back end gets from C itself, including the
+                # narrowing an `int` into an `i32` parameter performs there.
+                mut arg: int = ll_adapt(lg, unpack_kind(ppk), expr_kind(nd, ty, mem, vm, a), av)
+                if ft_get(mem, f, FT_BODY()) < 0 {
+                    if unpack_kind(ppk) == K_STR() {
+                        # an `extern c` `str` parameter is C's `const char *`, so what
+                        # crosses is a NUL-terminated copy of the bytes
+                        arg = ll_cstr_copy(lg, arg)
+                    }
+                }
+                ps[n] = arg
+            }
+            n += 1
+            a = nd_nx(nd, a)
+        }
+        v: int = ll_call_n(lg, callfn, ps, n)
+        if srf != 0 {
+            return ps[0]
+        }
+        return v
+    }
+}
+
+# `g(2)`: a call through a value.  The signature is the binding's declared type
+# (`ty_fret`/`ty_fparam`), the callee is the function pointer the slot holds, and
+# the call is `vshim_call_indirect` -- the shim's one addition for this feature,
+# because `vshim_call` reads a signature out of a *declared* function and a value
+# has no global to read one from.
+#
+# A result that comes back through a hidden pointer (`str`, a struct, an enum) is
+# refused here by name: the caller would have to supply storage of a type this
+# expression does not name, and inventing one for a case the corpus does not have
+# is how a back end acquires a silent wrong answer.  A scalar and a function
+# pointer come back in a register and are what this arm supports.
+# `g(2)`: a call through a value.  The callee loads its closure record, takes
+# the closure entry and environment from words 1 and 2, and calls an explicit
+# signature whose parameters are the declared ones followed by the environment
+# pointer.  A str/struct/enum result comes back through the caller's result
+# slot, reserved by `ll_reserve_expr` for this call node; scalar results come
+# back in a register.
+def ll_call_value(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+                  flt: Array[float, 524288], src: str, path: str,
+                  mem: Array[int, 4429824], vm: VM, slots: Array[int, 4096],
+                  slotkind: Array[int, 4096], lit: Array[int, 263168],
+                  fns: Array[int, 8192], e: int, callee: int) -> int {
+    unsafe {
+        line: int = nd_line(nd, e)
+        pk: int = local_kind(mem, callee)
+        if unpack_kind(pk) != K_FN() {
+            trap(path, line, "this is not something that can be called")
+        }
+        ft: int = unpack_len(pk)
+        if ft < 0 {
+            trap(path, line, "this function value has no signature")
+        }
+        retty: int = ty_fret(ty, ft)
+        rk: int = type_kind(ty, retty, mem, vm)
+        rp: int = type_packed(ty, retty, mem, vm)
+        if is_array(rk) {
+            trap(path, line,
+                 "a call through a function value that returns an array is not compiled by the LLVM back end yet")
+        }
+        mut sret_ty: int = 0
+        if rk == K_STR() {
+            sret_ty = lg.t_str
+        } else if rk == K_ST() {
+            sret_ty = ll_sty_of(lg, mem, vm, lit, unpack_len(rp), path, line)
+        } else if rk == K_ENUM() {
+            sret_ty = ll_enum_ty(lg, mem, vm, lit, unpack_len(rp), path, line)
+        }
+        mut ret_ir: int = lg.t_void
+        if sret_ty == 0 and rk != K_NONE() {
+            ret_ir = ll_type_of(lg, rk)
+            if ret_ir == 0 {
+                trap(path, line, "this function value's result type has no IR spelling")
+            }
+        }
+        npar: int = ty_farity(ty, ft)
+        mut sig: int = vshim_sig_begin(lg.sh, lg.m, ret_ir)
+        if sig == 0 {
+            ll_fail(lg, "starting a closure call's signature")
+        }
+        if sret_ty != 0 {
+            if vshim_sig_param(lg.sh, sig, lg.t_ptr) != 0 {
+                ll_fail(lg, "a closure call's hidden result pointer")
+            }
+        }
+        mut j: int = 0
+        while j < npar {
+            pkk: int = type_kind(ty, ty_fparam(ty, ft, j), mem, vm)
+            pir: int = ll_closure_param_ir(lg, pkk)
+            if pir == 0 {
+                trap(path, line, "a parameter of this function value has no IR spelling")
+            }
+            if vshim_sig_param(lg.sh, sig, pir) != 0 {
+                ll_fail(lg, "a parameter type of a closure call")
+            }
+            j += 1
+        }
+        if vshim_sig_param(lg.sh, sig, lg.t_ptr) != 0 {
+            ll_fail(lg, "a closure call's environment pointer")
+        }
+        fnty: int = vshim_sig_finish(lg.sh, sig)
+        if fnty == 0 {
+            ll_fail(lg, "finishing a closure call's signature")
+        }
+        cv: int = ll_name(lg, nd, ty, mem, vm, slots, slotkind, path, callee)
+        mut cvp: int = cv
+        if ll_type_of(lg, K_FN()) == lg.t_ptr {
+            # `ll_name` already yields the slot's pointer; the record pointer is
+            # what the two loads below index into
+            cvp = cv
+        }
+        fn_bits: int = ll_ck(lg, "a closure's closure entry",
+                             vshim_build_load(lg.sh, lg.m, lg.t_i64,
+                                              ll_word_addr(lg, cvp, 1)))
+        env_bits: int = ll_ck(lg, "a closure's environment word",
+                              vshim_build_load(lg.sh, lg.m, lg.t_i64,
+                                               ll_word_addr(lg, cvp, 2)))
+        fnptr: int = ll_ck(lg, "a closure's function pointer",
+                           vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, fn_bits))
+        envptr: int = ll_ck(lg, "a closure's environment pointer",
+                            vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, env_bits))
+        mut l: int = vshim_arglist_begin(lg.sh, lg.m)
+        if l == 0 {
+            ll_fail(lg, "starting a closure call's argument list")
+        }
+        mut outslot: int = 0
+        if sret_ty != 0 {
+            outslot = lit[e]
+            if outslot == 0 {
+                trap(path, line,
+                     "this function-value call's result was never given a slot in the entry block")
+            }
+            if vshim_arglist_add(lg.sh, l, outslot) != 0 {
+                vshim_arglist_abandon(lg.sh, l)
+                ll_fail(lg, "adding a closure call's result slot")
+            }
+        }
+        mut n: int = 0
+        mut a: int = nd[e * 10 + 2]
+        while a > 0 {
+            if n >= npar {
+                vshim_arglist_abandon(lg.sh, l)
+                trap(path, line,
+                     "this function value takes fewer arguments than the call has")
+            }
+            pkk2: int = type_kind(ty, ty_fparam(ty, ft, n), mem, vm)
+            if is_array(pkk2) {
+                av2: int = ll_array_ptr(lg, nd, mem, slots, slotkind, path, a)
+                if vshim_arglist_add(lg.sh, l, av2) != 0 {
+                    vshim_arglist_abandon(lg.sh, l)
+                    ll_fail(lg, "adding an array argument to a closure call")
+                }
+            } else {
+                mut av: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                      slotkind, lit, fns, a)
+                av = ll_adapt(lg, pkk2, expr_kind(nd, ty, mem, vm, a), av)
+                if vshim_arglist_add(lg.sh, l, av) != 0 {
+                    vshim_arglist_abandon(lg.sh, l)
+                    ll_fail(lg, "adding an argument to a closure call")
+                }
+            }
+            n += 1
+            a = nd_nx(nd, a)
+        }
+        if n != npar {
+            vshim_arglist_abandon(lg.sh, l)
+            trap(path, line,
+                 "this function value takes more arguments than the call has")
+        }
+        if vshim_arglist_add(lg.sh, l, envptr) != 0 {
+            vshim_arglist_abandon(lg.sh, l)
+            ll_fail(lg, "adding a closure's environment argument")
+        }
+        res: int = ll_ck(lg, "a call through a function value",
+                         vshim_call_indirect(lg.sh, l, fnty, fnptr))
+        if sret_ty != 0 {
+            return outslot
+        }
+        return res
+    }
+}
+
+# `expr?`: a tag test, an early `ret` that builds the function's result enum
+# from the failure payload, and a success path that extracts the payload.
+def ll_try_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+                flt: Array[float, 524288], src: str, path: str,
+                mem: Array[int, 4429824], vm: VM, slots: Array[int, 4096],
+                slotkind: Array[int, 4096], lit: Array[int, 263168],
+                fns: Array[int, 8192], e: int) -> int {
+    unsafe {
+        line: int = nd_line(nd, e)
+        op: int = nd[e * 10 + 1]
+        opaddr: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                              lit, fns, op)
+        opck: int = expr_packed(nd, ty, mem, vm, op)
+        if unpack_kind(opck) != K_ENUM() {
+            trap(path, line, "`?` needs an Option or Result value")
+            return 0
+        }
+        sid: int = unpack_len(opck)
+        et: int = ll_enum_ty(lg, mem, vm, lit, sid, path, line)
+        okvi: int = nt_get(mem, e, NT_LIT())
+        retvi: int = nt_get(mem, e, NT_ROW())
+        retrow: int = unpack_len(lg.retk)
+        ret_eid: int = enum_of_row(mem, vm, retrow)
+        ert: int = ll_enum_ty(lg, mem, vm, lit, retrow, path, line)
+        tag: int = ll_ck(lg, "loading an Option/Result tag",
+                         vshim_build_load(lg.sh, lg.m, lg.t_i64,
+                                          ll_cell_addr(lg, et, opaddr, 0, path, line)))
+        here: int = lg.cur
+        okb: int = ll_new(lg, "try-ok")
+        badb: int = ll_new(lg, "try-return")
+        ll_at(lg, here, "positioning the builder at the try test")
+        cond: int = ll_ck(lg, "comparing the try tag",
+                          vshim_build_icmp(lg.sh, lg.m, 0, tag, const_i64(lg, okvi + 1)))
+        ll_cbr(lg, cond, okb, badb)
+        ll_at(lg, badb, "positioning the builder in the early return")
+        rslot: int = ll_ck(lg, "the hidden return pointer",
+                           vshim_build_load(lg.sh, lg.m, lg.t_ptr, lg.rslot))
+        ll_ckst(lg, "storing the early-return tag",
+                vshim_build_store(lg.sh, lg.m, const_i64(lg, retvi + 1),
+                                  ll_cell_addr(lg, ert, rslot, 0, path, line)))
+        npay: int = ll_variant_cells(mem, vm, retvi, path, line)
+        ncells: int = 1 + ll_enum_cells(mem, vm, ret_eid, path, line)
+        mut ci: int = 1
+        while ci < ncells {
+            mut cellv: int = const_i64(lg, 0)
+            if ci <= npay {
+                cellv = ll_ck(lg, "loading an error payload cell",
+                              vshim_build_load(lg.sh, lg.m, lg.t_i64,
+                                               ll_cell_addr(lg, et, opaddr, ci, path, line)))
+            }
+            ll_ckst(lg, "storing an early-return cell",
+                    vshim_build_store(lg.sh, lg.m, cellv,
+                                      ll_cell_addr(lg, ert, rslot, ci, path, line)))
+            ci += 1
+        }
+        ll_br(lg, lg.exitb)
+        ll_at(lg, okb, "positioning the builder in the try success")
+        dst: int = lit[e]
+        if dst == 0 {
+            trap(path, line, "this `?` result was never given a slot in the entry block")
+            return 0
+        }
+        payload: int = nt_get(mem, e, NT_TY())
+        ll_enum_take(lg, path, mem, vm, lit, et, opaddr, 1, payload, dst, line)
+        pk: int = unpack_kind(payload)
+        # A struct, a str and an enum value are all represented by the address of
+        # their cells in this backend (the reserve pass made `dst` an alloca of the
+        # payload's own type), so the slot the extraction just filled is the value.
+        if pk == K_ST() or pk == K_STR() or pk == K_ENUM() {
+            return dst
+        }
+        ft: int = ll_type_of(lg, pk)
+        if ft == 0 {
+            trap(path, line, "this `?` payload kind has no IR spelling in the LLVM back end")
+            return 0
+        }
+        return ll_ck(lg, "loading the try result", vshim_build_load(lg.sh, lg.m, ft, dst))
+    }
+}
+
+pub def ll_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+            flt: Array[float, 524288], src: str, path: str,
+            mem: Array[int, 4429824], vm: VM, slots: Array[int, 4096],
+            slotkind: Array[int, 4096], lit: Array[int, 263168],
+            fns: Array[int, 8192], e: int) -> int {
+    unsafe {
+        k: int = nd_kind(nd, e)
+        if k == 51 {
+            return ll_try_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                               lit, fns, e)
+        }
+        if k == 44 {
+            return ll_emit_await(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                 slotkind, lit, fns, e)
+        }
+        if k == 48 {
+            # a lambda expression builds its closure record and environment here
+            return ll_lambda_make(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                  slotkind, lit, fns, e)
+        }
+        if k == 20 {
+            return ll_ck(lg, "an integer constant",
+                         vshim_const_i64(lg.sh, lg.m, nd[e * 10 + 1]))
+        }
+        if k == 21 {
+            return ll_ck(lg, "a float constant",
+                         vshim_const_f64(lg.sh, lg.m, flt[nd[e * 10 + 1]]))
+        }
+        if k == 22 {
+            dst: int = lit[e]
+            if dst == 0 {
+                trap(path, nd_line(nd, e),
+                     "this string literal was never given a slot in the entry block")
+            }
+            ll_lit_into(lg, dst, nd, src, path, e)
+            return dst
+        }
+        if k == 23 {
+            return ll_ck(lg, "a boolean constant",
+                         vshim_const_bool(lg.sh, lg.m, nd[e * 10 + 1] == 1))
+        }
+        if k == 25 {
+            if nt_get(mem, e, NT_SYM()) == SYM_VARIANT() {
+                # a bare variant name is a value: `Empty`, `Red`.  Its value is the
+                # address of the tagged block the reservation pass gave this node.
+                return ll_variant_lit(lg, nd, path, mem, vm, lit, e)
+            }
+            if nt_get(mem, e, NT_SYM()) == SYM_FUNC() {
+                # a `def` used as a value: a closure record whose direct entry is
+                # the function itself and whose closure entry is its generated thunk
+                # (same parameters plus an unused environment pointer)
+                fnid: int = nt_get(mem, e, NT_VAL())
+                th: int = fns[LL_THUNK() + fnid]
+                if th == 0 {
+                    trap(path, nd_line(nd, e),
+                         "this function cannot be used as a value: only a `def` with a body and no `async` has a closure entry")
+                }
+                mut direct: int = ll_ptr_bits(lg, fns[fnid])
+                return ll_closure_make(lg, direct, ll_ptr_bits(lg, th),
+                                       const_i64(lg, 0))
+            }
+            return ll_name(lg, nd, ty, mem, vm, slots, slotkind, path, e)
+        }
+        if k == 26 {
+            callee: int = nd[e * 10 + 1]
+            if nd_kind(nd, callee) == 25 {
+                if nt_get(mem, callee, NT_SYM()) == SYM_VARIANT() {
+                    return ll_variant_make(lg, nd, ty, flt, src, path, mem, vm,
+                                           slots, slotkind, lit, fns, e)
+                }
+            }
+            return ll_call_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                slotkind, lit, fns, e)
+        }
+        if k == 27 {
+            return ll_binop(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                            lit, fns, e)
+        }
+        if k == 28 {
+            return ll_unary(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                            lit, fns, e)
+        }
+        if k == 29 {
+            return ll_logic(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                            lit, fns, e)
+        }
+        if k == 30 {
+            return ll_cmp(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                          lit, fns, e)
+        }
+        if k == 52 {
+            return ll_ifexpr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                             lit, fns, e)
+        }
+        if k == 53 {
+            return ll_cmp_chain(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                lit, fns, e)
+        }
+        if k == 31 {
+            if expr_kind(nd, ty, mem, vm, nd[e * 10 + 1]) == K_STR() {
+                # `s[i]`: the runtime's own check, blamed on this line, writing a
+                # one-byte str through the slot reserved in the entry block.  The
+                # address of that slot *is* the value, the way every str in this back
+                # end is a pointer to its 16 bytes.
+                dst: int = lit[e]
+                if dst == 0 {
+                    trap(path, nd_line(nd, e),
+                         "this character's result was never given a slot in the entry block")
+                }
+                cs: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                  lit, fns, nd[e * 10 + 1])
+                ci: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                  lit, fns, nd[e * 10 + 2])
+                ll_char_at(lg, dst, cs, ci, path, nd_line(nd, e))
+                return dst
+            }
+            ep: int = ll_index_addr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                    slotkind, lit, fns, e)
+            bk: int = unpack_kind(expr_packed(nd, ty, mem, vm, nd[e * 10 + 1]))
+            ek: int = elem_kind_of(bk)
+            if ek == K_STR() {
+                # a `str` *value* in this back end is the address of its 16 bytes, so an
+                # element of `Array[str, N]` is a value the moment its address is known --
+                # loading the 16 bytes here would hand `print` a struct where it wants a
+                # pointer (the same rule a `str` field follows in `ll_expr`'s k == 32)
+                return ep
+            }
+            et: int = ll_type_of(lg, ek)
+            if ek == K_ST() {
+                return ep
+            }
+            mut lv: int = ll_ck(lg, "loading an element", vshim_build_load(lg.sh, lg.m, et, ep))
+            if ek == K_F32() {
+                # an `Array[f32, N]` element is 32 bits in memory and worth a `float`
+                # where it is read: one explicit widening, so no consumer downstream has
+                # to know the element was narrower than the value.
+                lv = ll_ck(lg, "widening an f32 element",
+                            vshim_build_fpext(lg.sh, lg.m, lg.t_f64, lv))
+            }
+            return lv
+        }
+        if k == 34 {
+            # `s[a:b]` is `vela_llvm_substr`, the runtime's clamped view: the same
+            # function `substr(s, a, b)` calls, and the same hidden-pointer shape.  A
+            # missing bound becomes a constant the clamp resolves -- 0 in front, and
+            # `max_int()` behind, because writing the base's `.len` would evaluate the
+            # base a second time and a base can be a call.
+            dst: int = lit[e]
+            if dst == 0 {
+                trap(path, nd_line(nd, e),
+                     "this slice's result was never given a slot in the entry block")
+            }
+            mut sargs: Array[int, 16]
+            sargs[0] = dst
+            sargs[1] = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                               lit, fns, nd[e * 10 + 1])
+            if nd[e * 10 + 2] > 0 {
+                sargs[2] = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                   lit, fns, nd[e * 10 + 2])
+            } else {
+                sargs[2] = const_i64(lg, 0)
+            }
+            if nd[e * 10 + 3] > 0 {
+                sargs[3] = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                                   lit, fns, nd[e * 10 + 3])
+            } else {
+                # `max_int()` would be the constant, but it is `max_int(a, b)` -- the
+                # *maximum of two ints* -- so the largest int is written out here.
+                # `vela_substr` clamps anything past the end, which is the whole point.
+                sargs[3] = const_i64(lg, 9223372036854775807)
+            }
+            ll_substr_into(lg, sargs[0], sargs[1], sargs[2], sargs[3])
+            return dst
+        }
+        if k == 32 {
+            # `s.f`: the field's address (a two-index GEP on the struct's named type),
+            # then a load -- unless the field is itself a struct or a `str`, whose
+            # *value* in this back end is already the address of its storage, so the
+            # GEP's answer is the whole expression and loading it would load 8 bytes
+            # of somebody else's pointer.
+            fk: int = ll_field_kind(mem,
+                                    unpack_len(expr_packed(nd, ty, mem, vm,
+                                                           nd[e * 10 + 1])),
+                                    nd[e * 10 + 2])
+            if unpack_kind(fk) == K_BAD() {
+                trap(path, nd_line(nd, e), "this struct has no field of that name")
+            }
+            fa: int = ll_field_addr(lg, nd, ty, mem, vm, slots, slotkind, lit, path, e, flt, src, fns)
+            fkind: int = unpack_kind(fk)
+            if fkind == K_ST() or fkind == K_STR() or fkind == K_ENUM() {
+                return fa
+            }
+            ft: int = ll_type_of_st(lg, mem, vm, lit, path, nd_line(nd, e), fkind,
+                                    unpack_len(fk))
+            if ft == 0 {
+                trap(path, nd_line(nd, e),
+                     "this field's kind has no IR spelling in the LLVM back end")
+            }
+            return ll_ck(lg, "loading a field", vshim_build_load(lg.sh, lg.m, ft, fa))
+        }
+        if k == 33 {
+            trap(path, nd_line(nd, e), "an array literal is not compiled by the LLVM back end yet")
+        }
+        if k == 24 {
+            trap(path, nd_line(nd, e), "`None` is not a value the LLVM back end can build")
+        }
+        trap(path, nd_line(nd, e), "the LLVM back end has no lowering for this expression yet")
+        return 0
+    }
+}
+
+def ll_emit_async_call(mut lg: LG, nd: Array[int, 2621440],
+                       ty: Array[int, 1048576], flt: Array[float, 524288],
+                       src: str, path: str, mem: Array[int, 4429824], vm: VM,
+                       slots: Array[int, 4096], slotkind: Array[int, 4096],
+                       lit: Array[int, 263168], fns: Array[int, 8192], e: int,
+                       f: int) -> int {
+    unsafe {
+        line: int = nd_line(nd, e)
+        nparam: int = ft_get(mem, f, FT_NPARAM())
+        mut nwords: int = nparam
+        if nwords < 1 {
+            nwords = 1
+        }
+        envp: int = ll_call1(lg, lg.f_malloc, const_i64(lg, nwords * 8))
+        mut ap: int = nd[e * 10 + 2]
+        mut p: int = ft_get(mem, f, FT_PARAM())
+        mut i: int = 0
+        while ap > 0 {
+            pk: int = param_packed(nd, ty, mem, vm, p)
+            av: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                              lit, fns, ap)
+            av2: int = ll_adapt(lg, unpack_kind(pk),
+                                expr_kind(nd, ty, mem, vm, ap), av)
+            word: int = ll_a_value_word(lg, ty, mem, vm, lit, path, line, pk, av2)
+            addr: int = ll_word_addr(lg, envp, i)
+            ll_ckst(lg, "storing an async argument word",
+                    vshim_build_store(lg.sh, lg.m, word, addr))
+            ap = nd_nx(nd, ap)
+            p = nd_nx(nd, p)
+            i += 1
+        }
+        reti: int = ft_get(mem, f, FT_RETTY())
+        raw: int = ll_a_payload_bytes(lg, ty, mem, vm, lit, path, line, reti)
+        prom: int = ll_call1(lg, lg.f_promise_new, const_i64(lg, raw))
+        runner: int = ll_fn_as_ptr(lg, fns[LL_THUNK() + f])
+        ll_call3(lg, lg.f_async_start, runner, prom, envp)
+        return prom
+    }
+}
+
+def ll_emit_await(mut lg: LG, nd: Array[int, 2621440],
+                  ty: Array[int, 1048576], flt: Array[float, 524288],
+                  src: str, path: str, mem: Array[int, 4429824], vm: VM,
+                  slots: Array[int, 4096], slotkind: Array[int, 4096],
+                  lit: Array[int, 263168], fns: Array[int, 8192], e: int) -> int {
+    inner: int = nd[e * 10 + 1]
+    ip: int = expr_packed(nd, ty, mem, vm, inner)
+    if unpack_kind(ip) != K_FUTURE() {
+        trap(path, nd_line(nd, e), "`await` needs a Future[T] value")
+        return const_i64(lg, 0)
+    }
+    pv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                      lit, fns, inner)
+    ti: int = unpack_len(ip)
+    k: int = type_kind(ty, ti, mem, vm)
+    if k == K_NONE() {
+        ll_call2(lg, lg.f_future_await, pv, ll_null_ptr(lg))
+        return const_i64(lg, 0)
+    }
+    buf: int = ll_a_buf_for(lg, ty, mem, vm, lit, path, nd_line(nd, e), ti)
+    ll_call2(lg, lg.f_future_await, pv, buf)
+    return ll_a_unpack(lg, ty, mem, vm, lit, path, nd_line(nd, e), ti, buf)
+}
+
+def ll_emit_block_on(mut lg: LG, nd: Array[int, 2621440],
+                     ty: Array[int, 1048576], flt: Array[float, 524288],
+                     src: str, path: str, mem: Array[int, 4429824], vm: VM,
+                     slots: Array[int, 4096], slotkind: Array[int, 4096],
+                     lit: Array[int, 263168], fns: Array[int, 8192], e: int) -> int {
+    arg: int = nd[e * 10 + 2]
+    ip: int = expr_packed(nd, ty, mem, vm, arg)
+    if unpack_kind(ip) != K_FUTURE() {
+        trap(path, nd_line(nd, e), "`block_on` needs a Future[T] value")
+        return const_i64(lg, 0)
+    }
+    pv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
+                      fns, arg)
+    ti: int = unpack_len(ip)
+    k: int = type_kind(ty, ti, mem, vm)
+    if k == K_NONE() {
+        ll_call2(lg, lg.f_block_on, pv, ll_null_ptr(lg))
+        return const_i64(lg, 0)
+    }
+    buf: int = ll_a_buf_for(lg, ty, mem, vm, lit, path, nd_line(nd, e), ti)
+    ll_call2(lg, lg.f_block_on, pv, buf)
+    return ll_a_unpack(lg, ty, mem, vm, lit, path, nd_line(nd, e), ti, buf)
+}
+
+def ll_emit_combinator(mut lg: LG, nd: Array[int, 2621440],
+                       ty: Array[int, 1048576], flt: Array[float, 524288],
+                       src: str, path: str, mem: Array[int, 4429824], vm: VM,
+                       slots: Array[int, 4096], slotkind: Array[int, 4096],
+                       lit: Array[int, 263168], fns: Array[int, 8192], e: int,
+                       b: int) -> int {
+    line: int = nd_line(nd, e)
+    a1: int = nd[e * 10 + 2]
+    a2: int = nd_nx(nd, a1)
+    pp: int = expr_packed(nd, ty, mem, vm, a1)
+    if unpack_kind(pp) != K_FUTURE() {
+        trap(path, line, "this combinator needs a Future[T] first argument")
+    }
+    ti: int = unpack_len(pp)
+    mut uti: int = 0
+    mut rti: int = 0
+    if b == B_THEN() {
+        uti = ll_a_cb_ret_index(nd, ty, mem, vm, a2, path, line)
+        rti = uti
+    } else if b == B_MAP() {
+        uti = ll_a_cb_ret_index(nd, ty, mem, vm, a2, path, line)
+        rti = uti
+    } else if b == B_FLAT_MAP() {
+        rti = ll_a_cb_ret_index(nd, ty, mem, vm, a2, path, line)
+        uti = ty_elem(ty, rti)
+    } else {
+        uti = ti
+        rti = ti
+    }
+    mut tok: int = 0
+    mut terr: int = 0
+    if b == B_THEN() {
+        tok = ll_a_emit_tramp(lg, nd, ty, mem, vm, lit, path, line, e, 0, ti,
+                              uti)
+        terr = ll_a_emit_tramp(lg, nd, ty, mem, vm, lit, path, line, e, 1, -1,
+                               uti)
+    } else if b == B_MAP() or b == B_FLAT_MAP() {
+        tok = ll_a_emit_tramp(lg, nd, ty, mem, vm, lit, path, line, e, 0, ti,
+                              rti)
+    } else {
+        terr = ll_a_emit_tramp(lg, nd, ty, mem, vm, lit, path, line, e, 1, -1,
+                               rti)
+    }
+    pv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
+                      fns, a1)
+    raw_out: int = ll_a_payload_bytes(lg, ty, mem, vm, lit, path, line, uti)
+    if b == B_THEN() {
+        a3: int = nd_nx(nd, a2)
+        mut okv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                               slotkind, lit, fns, a2)
+        mut errv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                slotkind, lit, fns, a3)
+        okc: int = ll_ptr_bits(lg, okv)
+        errc: int = ll_ptr_bits(lg, errv)
+        mut as: Array[int, 16]
+        as[0] = pv
+        as[1] = okc
+        as[2] = ll_fn_as_ptr(lg, tok)
+        as[3] = errc
+        as[4] = ll_fn_as_ptr(lg, terr)
+        as[5] = const_i64(lg, raw_out)
+        return ll_call_n(lg, lg.f_then, as, 6)
+    }
+    mut cbv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                           lit, fns, a2)
+    cbc: int = ll_ptr_bits(lg, cbv)
+    mut as2: Array[int, 16]
+    as2[0] = pv
+    as2[1] = cbc
+    if b == B_RECOVER() {
+        as2[2] = ll_fn_as_ptr(lg, terr)
+    } else {
+        as2[2] = ll_fn_as_ptr(lg, tok)
+    }
+    as2[3] = const_i64(lg, raw_out)
+    if b == B_MAP() {
+        return ll_call_n(lg, lg.f_map, as2, 4)
+    }
+    if b == B_FLAT_MAP() {
+        return ll_call_n(lg, lg.f_flat_map, as2, 4)
+    }
+    return ll_call_n(lg, lg.f_recover, as2, 4)
+}

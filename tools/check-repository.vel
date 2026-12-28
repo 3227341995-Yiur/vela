@@ -220,8 +220,8 @@ def is_artifact(rel: str) -> bool {
 # an explicit, non-growing allowance; the allowances must go away as the
 # Phase 3 splits land.  A new module gets no exemption.
 def module_line_allowance(rel: str) -> int {
-    if ends_with(rel, "/llvm_backend.vel") {
-        return 16000
+    if ends_with(rel, "/lower_expr.vel") {
+        return 2300
     }
     if ends_with(rel, "/checker.vel") {
         return 5900

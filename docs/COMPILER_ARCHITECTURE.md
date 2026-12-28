@@ -80,12 +80,20 @@ the compiler's only FFI package. Stdlib still has **47** scattered
 `unsafe extern c def` (mem 15, net 18, sync 9, thread 3, fs 2); the target is
 a separate std `sys` package, not moving them into the compiler.
 
-Later internal splits (Phase 3): `llvm_backend` by family — lowering ~7,266
-lines, async helper bodies 2,864, runtime helper bodies 1,473, ABI/declarations
-821, aggregate lowering 778, helper emitters 738, reserve 595, closures 373,
-mini IR builders 233, patterns 105 — targeting ≤ 2,000 lines/module. Then
-`checker` (5,811), `interpreter` (5,169), `parser` (3,678), `llvm_shim`
-(3,562) toward ≤ 2,500 lines/module.
+**Phase 3 first slice (delivered):** `llvm_backend` (15,748 lines) is now
+`lg.vel` (332) + 10 modules: `llvm_backend.vel` (lib root, 1,231),
+`lower_expr.vel` (2,162), `lower_stmt.vel` (1,736), `emit_misc.vel` (597),
+`emit_async.vel` (1,706), `rt_async.vel` (1,748), `rt_support.vel` (1,293),
+`rt_helpers.vel` (1,757), `rt_io_os.vel` (1,745), `ir_builder.vel` (1,617).
+The partition is the SCC condensation of the 361-def call graph in topological
+order (callers first), then greedy 1,750-line chunks — prefix/family cuts
+would create import cycles. Every module is ≤ 2,000 lines except
+`lower_expr.vel`, which is one 20-function strongly connected cluster
+(`ll_expr ↔ ll_call_expr`, async-call/combinator emission); it has a
+transitional allowance of 2,300 until its call shape is refactored. Remaining
+Phase 3 work: `checker` (5,811), `interpreter` (5,169), `parser` (3,678),
+`llvm_shim` (3,562), and tightening the widened intra-package `pub` surface
+(`ir_builder.vel` 101 `pub def`, `rt_io_os.vel` 51; there is no `pub(package)`).
 
 ## 4. Migration and gates
 
@@ -112,6 +120,14 @@ mini IR builders 233, patterns 105 — targeting ≤ 2,000 lines/module. Then
   line-count allowances, tighten `pub`/imports from actual resolved use,
   migrate std/tools to packages, move the 47 std externs behind a `sys` package,
   add package-graph checks and incremental/parallel compilation.
+- **Verification on the final tree:** `vela check compiler --locked` (8
+  packages, both bins), IR fixpoint **51,229,561 bytes identical**, seed
+  **2,558,972 bytes** (SHA-256 `6811AFE5AA631AB8BAE8378D07FCEC82925CA30C7380497A7500C0144E5D39A2`,
+  inflated 7,919,616 bytes SHA-256 `8C3A867AEAEF90225741FB50BD8FF481B906A4494A483C7E4EC3AEDB80ED60BE`),
+  package `--out` build smoke, full suite 460/0 (868 captures), checkrepo ok
+  (1,039 tracked files; `compiler/pkgs` layout + line ratchet). The transitory
+  first package-workspace build was 51,230,027 bytes identical with seed
+  2,553,854 bytes (SHA-256 `31A26121...`).
 
 Seed order matters: the old seed cannot build package-qualified imports, so
 Phase 1's module-only tree (built with the old seed, with the driver fixes) is
@@ -127,8 +143,10 @@ tree. Roll back source and seed together through git; do not keep
   comments may widen them); tighten via resolved references next.
 - Package contexts depend on matching path spelling between context roots and
   importer paths; `run`/`debug` do not accept `--pkg-context`.
-- Whole-program compilation only; fixed pool caps; no incrementality; large
-  files remain (`llvm_backend.vel` 15,748 lines is the main one).
+- Whole-program compilation only; fixed pool caps; no incrementality;
+  `lower_expr.vel` (2,162) and the not-yet-split `checker`/`interpreter`/
+  `parser`/`llvm_shim` remain large; no `pub(package)` exists, so the backend's
+  module split widens its public `pub` surface inside the package.
 - `tests/manifest.txt` compiler-source cases depend on
   `build/compiler-pkg-context.txt` produced by a build; `dumps vm` now digests
   the merged multi-module AST, so its recorded digest changed.

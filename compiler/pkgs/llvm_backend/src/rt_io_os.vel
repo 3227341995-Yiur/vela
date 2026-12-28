@@ -1,0 +1,1745 @@
+# compiler/pkgs/llvm_backend/src/rt_io_os.vel - LLVM-C declaration/signature helpers, helper emitters for mem/ptr/io/os/output, and the OS/file/process/panic helper bodies.
+#
+# Split out of llvm_backend.vel by the backend-module slice: the partition is
+# the SCC condensation of the lowering call graph in topological order (callers
+# first), so imports here go one way only.  No semantic change; the file only
+# groups the definitions listed in this module.
+#
+
+# The IR type of one struct, built on the first mention of it.
+
+from core import ENB_NVAR, ENB_VOFF, K_BAD, K_BOOL, K_ENUM, K_FLT, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, K_U8, NT_VAL, STB_FOFF, STB_NAME, STB_NFIELD, VM, VRB_FOFF, VRB_NFIELD, enb_get, nd_line, nt_get, pack_kind, sfl_get, stb_get, unpack_kind, unpack_len, vfl_get, vrb_get
+from core.support import join, trap
+from core.type_info import enum_of_row
+from ir_builder import LL_SLOTS, LL_STY_MAX, const_i32, const_i64, ll_a_callv, ll_a_put, ll_at, ll_br, ll_buf, ll_call0, ll_call1, ll_call2, ll_call3, ll_call4, ll_call_n, ll_cbr, ll_ck, ll_ckst, ll_const_cstr, ll_const_slot, ll_const_text_into, ll_cstr_copy, ll_enum_of_var, ll_enum_sid, ll_eq0, ll_fail, ll_imp, ll_new, ll_null_ptr, ll_ok, ll_ptr_bits, ll_ret, ll_ret_void, ll_set_str_slice, ll_str_len, ll_str_ptr, ll_sty_slot, ll_type_of, ll_warn_newline_body, ll_word_addr, rt_cmp, rt_ld32, rt_sel, rt_zx64
+from lg import LG
+from llvm_shim import vshim_arglist_abandon, vshim_arglist_add, vshim_arglist_begin, vshim_build_add, vshim_build_alloca, vshim_build_entry_alloca, vshim_build_fcmp, vshim_build_gep, vshim_build_gep_field, vshim_build_icmp, vshim_build_inttoptr, vshim_build_load, vshim_build_mul, vshim_build_or, vshim_build_ptrtoint, vshim_build_select, vshim_build_sext, vshim_build_store, vshim_build_trunc, vshim_build_zext, vshim_call_indirect, vshim_const_bool, vshim_const_i32, vshim_const_i64, vshim_fn_declare_buf, vshim_fn_param, vshim_fn_set_internal, vshim_optimize_module, vshim_sig_begin, vshim_sig_finish, vshim_sig_param, vshim_sig_vararg, vshim_struct_set_body, vshim_struct_type_opaque_buf
+
+pub def ll_sty_of(mut lg: LG, mem: Array[int, 4429824], vm: VM,
+              mut sty: Array[int, 263168], sid: int, path: str, line: int) -> int {
+    unsafe {
+        if sid < 0 or sid >= LL_STY_MAX() {
+            trap(path, line,
+                 "this struct id is past the back end's struct-type cache")
+        }
+        s: int = ll_sty_slot(sid)
+        if sty[s] != 0 {
+            return sty[s]
+        }
+        if not ll_buf(lg, f"{"vl_"}{interned(stb_get(mem, sid, STB_NAME()))}") {
+            ll_fail(lg, "naming a struct type")
+        }
+        t: int = ll_ck(lg, "an opaque struct type", vshim_struct_type_opaque_buf(lg.sh, lg.m))
+        sty[s] = t
+        n: int = stb_get(mem, sid, STB_NFIELD())
+        off: int = stb_get(mem, sid, STB_FOFF())
+        mut i: int = 0
+        while i < n {
+            fk: int = sfl_get(mem, off + i * 2 + 1)
+            # `unpack_kind`, not the packed word: `pack_kind(K_ST(), sid)` differs from
+            # `K_ST()` as soon as `sid > 0`, so passing it whole made every struct field
+            # whose type is *not the first struct in the table* look like an unknown kind --
+            # the answer was "a struct field's type has no IR spelling" for a field the C
+            # back end compiles happily.  Measured before this: `struct Wrap { l: Leaf }`
+            # laid out when `Leaf` was struct 0 and refused when it was struct 1.
+            ft: int = ll_type_of_st(lg, mem, vm, sty, path, line, unpack_kind(fk),
+                                    unpack_len(fk))
+            if ft == 0 {
+                trap(path, line,
+                     "a struct field's type has no IR spelling, so this struct has no IR layout")
+            }
+            ll_ckst(lg, "setting a struct field type",
+                    vshim_struct_set_body(lg.sh, lg.m, t, ft))
+            i += 1
+        }
+        return t
+    }
+}
+
+pub def ll_find_field(mem: Array[int, 4429824], sid: int, name: int) -> int {
+    n: int = stb_get(mem, sid, STB_NFIELD())
+    off: int = stb_get(mem, sid, STB_FOFF())
+    mut i: int = 0
+    while i < n {
+        if sfl_get(mem, off + i * 2) == name {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+pub def ll_field_kind(mem: Array[int, 4429824], sid: int, name: int) -> int {
+    idx: int = ll_find_field(mem, sid, name)
+    if idx < 0 {
+        return K_BAD()
+    }
+    return sfl_get(mem, stb_get(mem, sid, STB_FOFF()) + idx * 2 + 1)
+}
+
+# The IR type of a value kind.  0 means "this back end has no spelling for it",
+# and every caller refuses rather than building something.  A struct is the one
+# kind whose spelling needs the struct table, which is why `ll_type_of_st` exists
+# and this is the no-struct-table form of it.
+pub def ll_type_of_st(mut lg: LG, mem: Array[int, 4429824], vm: VM,
+                  mut sty: Array[int, 263168], path: str, line: int,
+                  k: int, sid: int) -> int {
+    if k == K_INT() { return lg.t_i64 }
+    if k == K_TOKEN() { return lg.t_i64 }
+    if k == K_FLT() { return lg.t_f64 }
+    if k == K_BOOL() { return lg.t_i1 }
+    if k == K_STR() { return lg.t_str }
+    if k == K_I32() { return lg.t_i32 }
+    if k == K_U8() { return lg.t_i8 }
+    if k == K_ST() {
+        if sid < 0 or sid >= lg.nstruct {
+            return 0
+        }
+        # An enum owns a row of the same table, and its IR shape is the tagged block
+        # `ll_enum_ty` builds -- not a struct of the row's fields.  A caller that only has
+        # the row (an `Array[E, N]` element, whose array kind says "struct row" for both)
+        # gets the right type from here rather than having to know which it is.
+        if enum_of_row(mem, vm, sid) >= 0 {
+            return ll_enum_ty(lg, mem, vm, sty, sid, path, line)
+        }
+        return ll_sty_of(lg, mem, vm, sty, sid, path, line)
+    }
+    if k == K_ENUM() {
+        # An enum owns a row of the same struct table (the resolver registers one for
+        # its widest payload), so the type cache is shared: a row is either a struct or
+        # an enum, never both, and the two builders cannot collide.
+        if sid < 0 or sid >= LL_STY_MAX() {
+            return 0
+        }
+        return ll_enum_ty(lg, mem, vm, sty, sid, path, line)
+    }
+    return 0
+}
+
+# --------------------------------------------------------------- enum layout
+#
+# The IR type of an enum is `{ i64, i64, ... }`: the tag in field 0 and one `i64`
+# per payload **cell** after it, where a cell is what one payload field takes --
+# one for `int`, `float`, `i32`, `u8` and `bool`, and two for `str`, whose value is
+# a pointer and a length.  The field count is the widest variant's, so every
+# variant fits in the same block and the tag decides which one is live.
+#
+# That is this back end's own layout and deliberately not the other two's: the
+# interpreter keeps `stride` *cells* of its own (each a `K_ST`-tagged record) and
+# the C back end writes a real tagged union.  What the three have to agree on is
+# what a program prints, not what its bytes look like.  What they *do* share is
+# the tag's value: the variant's record index **+ 1**, so 0 means "no variant was
+# ever written here" in all three, which is what `errdefer` (`vl_tag == Err`) and
+# a zero-filled array element depend on.
+#
+# A payload field that is itself a struct or an enum is refused by name, and the
+# reason is not laziness: an aggregate has no cell width here -- a struct value in
+# this back end *is* the address of the storage that holds it -- so a cell could
+# only hold that address, and an address into a frame that has since returned is a
+# value that would print a wrong answer instead of stopping the program.
+def ll_field_cells(k: int) -> int {
+    if k == K_STR() { return 2 }
+    if k == K_ST() { return -1 }
+    if k == K_ENUM() { return -1 }
+    if k == K_INT() { return 1 }
+    if k == K_FLT() { return 1 }
+    if k == K_I32() { return 1 }
+    if k == K_U8() { return 1 }
+    if k == K_BOOL() { return 1 }
+    if k == K_TOKEN() { return 1 }
+    return -1
+}
+
+pub def ll_payload_cells(mem: Array[int, 4429824], vm: VM, packed: int,
+                     path: str, line: int) -> int {
+    k: int = unpack_kind(packed)
+    if k == K_ST() {
+        # A struct payload is *flattened* into cells, one per field (a `str` is two): a payload
+        # cell is one i64 and an aggregate has no cell of its own.  Flattening is also why
+        # copying an enum value stays a flat copy.
+        sid: int = unpack_len(packed)
+        if sid < 0 or sid >= 1024 {
+            trap(path, line, "this struct has no row this back end knows")
+        }
+        n: int = stb_get(mem, sid, STB_NFIELD())
+        off: int = stb_get(mem, sid, STB_FOFF())
+        mut total: int = 0
+        mut i: int = 0
+        while i < n {
+            total += ll_payload_cells(mem, vm, sfl_get(mem, off + i * 2 + 1), path, line)
+            i += 1
+        }
+        return total
+    }
+    if k == K_ENUM() {
+        # An enum payload that is itself an enum gets its own block inside the
+        # cells: tag first, then its widest payload.  `ll_enum_cells` already
+        # counts the widest payload, so the value is `1 + that`, recursively.
+        # The resolver refuses cycles, so this recursion terminates.
+        sid: int = unpack_len(packed)
+        eid: int = enum_of_row(mem, vm, sid)
+        if eid < 0 {
+            trap(path, line, "this enum payload has no enum row")
+        }
+        return 1 + ll_enum_cells(mem, vm, eid, path, line)
+    }
+    w: int = ll_field_cells(k)
+    if w < 0 {
+        trap(path, line,
+             "this payload field has no cell width in the LLVM back end")
+    }
+    return w
+}
+
+pub def ll_variant_cells(mem: Array[int, 4429824], vm: VM, vi: int, path: str,
+                     line: int) -> int {
+    nf: int = vrb_get(mem, vi, VRB_NFIELD())
+    off: int = vrb_get(mem, vi, VRB_FOFF())
+    mut n: int = 0
+    mut f: int = 0
+    while f < nf {
+        n += ll_payload_cells(mem, vm, vfl_get(mem, off + f * 2 + 1), path,
+                              line)
+        f += 1
+    }
+    return n
+}
+
+pub def ll_enum_cells(mem: Array[int, 4429824], vm: VM, eid: int, path: str,
+                  line: int) -> int {
+    nv: int = enb_get(mem, eid, ENB_NVAR())
+    voff: int = enb_get(mem, eid, ENB_VOFF())
+    if voff < 0 {
+        trap(path, line, "this enum has no variant list")
+    }
+    mut widest: int = 0
+    mut i: int = 0
+    while i < nv {
+        n: int = ll_variant_cells(mem, vm, voff + i, path, line)
+        if n > widest {
+            widest = n
+        }
+        i += 1
+    }
+    return widest
+}
+
+pub def ll_enum_ty(mut lg: LG, mem: Array[int, 4429824], vm: VM,
+               mut sty: Array[int, 263168], sid: int, path: str,
+               line: int) -> int {
+    unsafe {
+        s: int = ll_sty_slot(sid)
+        if sty[s] != 0 {
+            return sty[s]
+        }
+        eid: int = enum_of_row(mem, vm, sid)
+        if eid < 0 {
+            trap(path, line, "this enum has no layout row")
+        }
+        if not ll_buf(lg, f"{"vl_"}{interned(stb_get(mem, sid, STB_NAME()))}") {
+            ll_fail(lg, "naming an enum type")
+        }
+        t: int = ll_ck(lg, "an opaque enum type", vshim_struct_type_opaque_buf(lg.sh, lg.m))
+        sty[s] = t
+        cells: int = 1 + ll_enum_cells(mem, vm, eid, path, line)
+        mut i: int = 0
+        while i < cells {
+            ll_ckst(lg, "setting an enum field type",
+                    vshim_struct_set_body(lg.sh, lg.m, t, lg.t_i64))
+            i += 1
+        }
+        return t
+    }
+}
+
+# The packed kind of a struct's field number `i`, which is the *positional* form
+# of `ll_field_kind`: a constructor's arguments are in declaration order, so it
+# knows a field's type by its index rather than by its name.
+pub def ll_field_kind_at(mem: Array[int, 4429824], sid: int, i: int) -> int {
+    if i < 0 or i >= stb_get(mem, sid, STB_NFIELD()) {
+        return K_BAD()
+    }
+    return sfl_get(mem, stb_get(mem, sid, STB_FOFF()) + i * 2 + 1)
+}
+
+# One `load` of a struct, spelled as a helper because both the field reader and
+# the assignment path want it and a struct load has to name the same type in both
+# places or LLVM refuses the module.
+pub def ll_load_st(mut lg: LG, mem: Array[int, 4429824], vm: VM,
+               mut sty: Array[int, 263168],
+               sid: int, addr: int, path: str, line: int) -> int {
+    unsafe {
+        return ll_ck(lg, "loading a struct",
+                     vshim_build_load(lg.sh, lg.m,
+                                      ll_sty_of(lg, mem, vm, sty, sid, path, line),
+                                      addr))
+    }
+}
+
+# One `load` of an *enum* value, which is a block of `i64` cells: the same rule as
+# `ll_load_st` -- the type has to be named in one place or LLVM refuses the module
+# -- with the enum's own builder behind it.
+pub def ll_load_enum(mut lg: LG, mem: Array[int, 4429824], vm: VM,
+                 mut sty: Array[int, 263168], sid: int, addr: int, path: str,
+                 line: int) -> int {
+    unsafe {
+        return ll_ck(lg, "loading an enum",
+                     vshim_build_load(lg.sh, lg.m,
+                                      ll_enum_ty(lg, mem, vm, sty, sid, path, line),
+                                      addr))
+    }
+}
+
+# ------------------------------------------------------- building an enum value
+#
+# An enum value in this back end is the same kind of thing a struct value is: the
+# *address* of a block the reservation pass reserved in the entry block.  So
+# `Circle(2.0)`, `Empty` and `r` all answer with an address of the enum's own IR
+# type, and every consumer -- a copy, a parameter, a `return`, a `match` subject --
+# reads cells through it.
+#
+# The block is `[tag, payload cells...]`, and the payload cells of the variant that
+# is *not* live are zeroed rather than left undefined: a program cannot read them
+# (`match` decides by the tag), but a re-used slot would otherwise carry the
+# previous iteration's bytes into an optimisation-visible place, and the corpus
+# compares printed output, not intent.
+pub def ll_cell_addr(mut lg: LG, et: int, base: int, off: int, path: str,
+                 line: int) -> int {
+    unsafe {
+        if off < 0 {
+            trap(path, line, "this payload cell is before the block")
+        }
+        return ll_ck(lg, "an enum cell's address",
+                     vshim_build_gep_field(lg.sh, lg.m, et, base, off))
+    }
+}
+
+pub def ll_cell_store(mut lg: LG, et: int, base: int, off: int, v: int, what: str,
+                  path: str, line: int) -> None {
+    unsafe {
+        ll_ckst(lg, what,
+                vshim_build_store(lg.sh, lg.m, v, ll_cell_addr(lg, et, base, off, path, line)))
+    }
+}
+
+# The slot this node was given, cleared and tagged with `vi + 1`.
+pub def ll_variant_slot(mut lg: LG, nd: Array[int, 2621440], path: str,
+                    mem: Array[int, 4429824], vm: VM, mut lit: Array[int, 263168],
+                    e: int, vi: int) -> int {
+    line: int = nd_line(nd, e)
+    eid: int = ll_enum_of_var(mem, vi)
+    sid: int = ll_enum_sid(mem, eid)
+    et: int = ll_enum_ty(lg, mem, vm, lit, sid, path, line)
+    dst: int = lit[e]
+    if dst == 0 {
+        trap(path, line,
+             "this variant value was never given a slot in the entry block")
+    }
+    cells: int = 1 + ll_enum_cells(mem, vm, eid, path, line)
+    mut i: int = 0
+    while i < cells {
+        ll_cell_store(lg, et, dst, i, const_i64(lg, 0),
+                      "clearing an enum payload cell", path, line)
+        i += 1
+    }
+    ll_cell_store(lg, et, dst, 0, const_i64(lg, vi + 1), "tagging a variant",
+                  path, line)
+    return dst
+}
+
+# `Empty`: the tag and nothing else.
+pub def ll_variant_lit(mut lg: LG, nd: Array[int, 2621440], path: str,
+                   mem: Array[int, 4429824], vm: VM, mut lit: Array[int, 263168],
+                   e: int) -> int {
+    return ll_variant_slot(lg, nd, path, mem, vm, lit, e,
+                           nt_get(mem, e, NT_VAL()))
+}
+
+# One alloca, in the entry block, of a kind's type.
+pub def ll_alloca(mut lg: LG, k: int, path: str, line: int) -> int {
+    unsafe {
+        t: int = ll_type_of(lg, k)
+        if t == 0 {
+            trap(path, line, "the LLVM back end has no IR type for this value kind")
+        }
+        return ll_ck(lg, "an alloca", vshim_build_alloca(lg.sh, lg.m, t, 8))
+    }
+}
+
+# A slot that holds an *address*: what an array declaration reserves, and what an
+# array parameter's incoming pointer is stored into.  `t_ptr` is 8 bytes and
+# `align 8`, the same slot the C back end gives an array pointer.
+pub def ll_alloca_ptr(mut lg: LG, what: str) -> int {
+    unsafe {
+        return ll_ck(lg, what, vshim_build_alloca(lg.sh, lg.m, lg.t_ptr, 8))
+    }
+}
+
+pub def ll_iso_wide(k: int) -> bool {
+    if k == K_U8() {
+        return True
+    }
+    if k == K_I32() {
+        return True
+    }
+    return False
+}
+
+# `slots` says which alloca a frame slot is, and `slotkind` says which kind was
+# put there.  The second table is not bookkeeping: a frame slot that resolved to
+# another variable's storage would be a silently wrong program, so a reference
+# whose kind disagrees with the reservation is refused here.
+pub def ll_note(mut lg: LG, mut slots: Array[int, 4096],
+            mut slotkind: Array[int, 4096], slot: int, k: int, h: int,
+            path: str, line: int) -> None {
+    if slot < 0 or slot >= LL_SLOTS() {
+        trap(path, line,
+             "this function has more locals than the LLVM back end's slot table holds")
+    }
+    slots[slot] = h
+    slotkind[slot] = k
+}
+
+pub def ll_slot_for(lg: LG, slots: Array[int, 4096],
+                slotkind: Array[int, 4096], slot: int, k: int,
+                path: str, line: int) -> int {
+    if slot < 0 or slot >= LL_SLOTS() {
+        trap(path, line, "this local has no frame slot the LLVM back end can name")
+    }
+    h: int = slots[slot]
+    if h == 0 {
+        trap(path, line, "this local was never reserved a slot in the entry block")
+    }
+    if slotkind[slot] != k {
+        trap(path, line,
+             "this local's frame slot holds a different kind than the reference expects")
+    }
+    return h
+}
+
+# A statement after a `return` still has to be put somewhere, and LLVM refuses
+# an instruction after a terminator.  A fresh block is the honest answer: the
+# statements are emitted, and the block is unreachable, exactly as dead C is.
+pub def ll_open(mut lg: LG) -> None {
+    if lg.term == 1 {
+        ll_new(lg, "dead")
+    }
+}
+
+# ------------------------------------------------------------------ signatures
+
+pub def ll_sig_of(lg: LG, ret: int, ps: Array[int, 16], n: int, what: str) -> int {
+    unsafe {
+        mut sig: int = vshim_sig_begin(lg.sh, lg.m, ret)
+        if sig == 0 {
+            ll_fail(lg, what)
+        }
+        mut i: int = 0
+        while i < n {
+            if vshim_sig_param(lg.sh, sig, ps[i]) != 0 {
+                ll_fail(lg, what)
+            }
+            i += 1
+        }
+        mut t: int = vshim_sig_finish(lg.sh, sig)
+        if t == 0 {
+            ll_fail(lg, what)
+        }
+        return t
+    }
+}
+
+pub def ll_declare(lg: LG, name: str, ret: int, ps: Array[int, 16], n: int,
+               what: str) -> int {
+    unsafe {
+        mut t: int = ll_sig_of(lg, ret, ps, n, what)
+        if not ll_buf(lg, name) {
+            ll_fail(lg, what)
+        }
+        return ll_ck(lg, what, vshim_fn_declare_buf(lg.sh, lg.m, t))
+    }
+}
+
+# A signature whose fixed parameters are followed by a C variadic tail.  Only
+# the ABI shape is different; the fixed arguments are still checked by the shim.
+def ll_sig_vararg_of(lg: LG, ret: int, ps: Array[int, 16], n: int,
+                     what: str) -> int {
+    unsafe {
+        mut sig: int = vshim_sig_begin(lg.sh, lg.m, ret)
+        if sig == 0 {
+            ll_fail(lg, what)
+        }
+        mut i: int = 0
+        while i < n {
+            if vshim_sig_param(lg.sh, sig, ps[i]) != 0 {
+                ll_fail(lg, what)
+            }
+            i += 1
+        }
+        if vshim_sig_vararg(lg.sh, sig) != 0 {
+            ll_fail(lg, what)
+        }
+        mut t: int = vshim_sig_finish(lg.sh, sig)
+        if t == 0 {
+            ll_fail(lg, what)
+        }
+        return t
+    }
+}
+
+pub def ll_declare_vararg(lg: LG, name: str, ret: int, ps: Array[int, 16],
+                      n: int, what: str) -> int {
+    unsafe {
+        mut t: int = ll_sig_vararg_of(lg, ret, ps, n, what)
+        if not ll_buf(lg, name) {
+            ll_fail(lg, what)
+        }
+        return ll_ck(lg, what, vshim_fn_declare_buf(lg.sh, lg.m, t))
+    }
+}
+
+# A display slot holding a compiler-owned constant, for output separators and
+# newlines.  The slot is reserved in the entry block so a loop reuses it.
+pub def ll_const_text_value(mut lg: LG, text: str, id: int, what: str) -> int {
+    unsafe {
+        s: int = ll_ck(lg, what, vshim_build_entry_alloca(lg.sh, lg.m, lg.t_str, 8))
+        ll_const_text_into(lg, s, text, id)
+        return s
+    }
+}
+
+# Each output helper is emitted once per module.  UCRT is the minimal stream
+# ABI; the language decisions (which stream, flush order, NaN spelling and
+# "%.6f" formatting) are the generated instructions here.
+def ll_write_stdout_body(mut lg: LG) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = lg.f_stdout_write
+        lg.retk = pack_kind(K_NONE(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated stdout helper internal",
+                vshim_fn_set_internal(lg.sh, lg.f_stdout_write))
+        ll_new(lg, "stdout-write-entry")
+        s: int = ll_ck(lg, "the generated stdout input string",
+                       vshim_fn_param(lg.sh, lg.f_stdout_write, 0))
+        data: int = ll_str_ptr(lg, s)
+        ln: int = ll_str_len(lg, s)
+        one: int = ll_ck(lg, "one", vshim_const_i64(lg.sh, lg.m, 1))
+        one32: int = ll_ck(lg, "stdout stream id", vshim_const_i32(lg.sh, lg.m, 1))
+        out: int = ll_call1(lg, lg.f_iob, one32)
+        ll_call4(lg, lg.f_fwrite, data, one, ln, out)
+        ll_ret_void(lg)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_warn_text_body(mut lg: LG) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = lg.f_warn_text
+        lg.retk = pack_kind(K_NONE(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated warning text helper internal",
+                vshim_fn_set_internal(lg.sh, lg.f_warn_text))
+        ll_new(lg, "warn-text-entry")
+        s: int = ll_ck(lg, "the generated warning input string",
+                       vshim_fn_param(lg.sh, lg.f_warn_text, 0))
+        data: int = ll_str_ptr(lg, s)
+        ln: int = ll_str_len(lg, s)
+        one: int = ll_ck(lg, "one", vshim_const_i64(lg.sh, lg.m, 1))
+        one32: int = ll_ck(lg, "stdout stream id", vshim_const_i32(lg.sh, lg.m, 1))
+        two32: int = ll_ck(lg, "stderr stream id", vshim_const_i32(lg.sh, lg.m, 2))
+        out: int = ll_call1(lg, lg.f_iob, one32)
+        err: int = ll_call1(lg, lg.f_iob, two32)
+        ll_call1(lg, lg.f_fflush, out)
+        ll_call4(lg, lg.f_fwrite, data, one, ln, err)
+        ll_ret_void(lg)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_float_write_body(mut lg: LG) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = lg.f_float_write
+        lg.retk = pack_kind(K_NONE(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated float output helper internal",
+                vshim_fn_set_internal(lg.sh, lg.f_float_write))
+        ll_new(lg, "float-output-entry")
+        v: int = ll_ck(lg, "the generated float output value",
+                       vshim_fn_param(lg.sh, lg.f_float_write, 0))
+        nan_slot: int = ll_ck(lg, "a NaN output string slot",
+                              vshim_build_entry_alloca(lg.sh, lg.m, lg.t_str, 8))
+        fmt: int = ll_const_cstr(lg, "%.6f", 30, "a float format string")
+        isnan: int = ll_ck(lg, "a NaN test", vshim_build_fcmp(lg.sh, lg.m, 1, v, v))
+        here: int = lg.cur
+        nanb: int = ll_new(lg, "float-output-nan")
+        numb: int = ll_new(lg, "float-output-number")
+        done: int = ll_new(lg, "float-output-done")
+        ll_at(lg, here, "positioning the builder at the NaN output test")
+        ll_cbr(lg, isnan, nanb, numb)
+        ll_at(lg, nanb, "positioning the builder in the NaN output block")
+        ll_const_text_into(lg, nan_slot, "nan", 28)
+        ll_call1(lg, lg.f_stdout_write, nan_slot)
+        ll_br(lg, done)
+        ll_at(lg, numb, "positioning the builder in the numeric output block")
+        ll_call2(lg, lg.f_printf, fmt, v)
+        ll_br(lg, done)
+        ll_at(lg, done, "positioning the builder after float output")
+        ll_ret_void(lg)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+pub def ll_emit_output_helpers(mut lg: LG) -> None {
+    ll_write_stdout_body(lg)
+    ll_warn_text_body(lg)
+    ll_warn_newline_body(lg)
+    ll_float_write_body(lg)
+}
+
+# ------------------------------------------------- generated raw-memory helpers
+#
+# `library/std/src/mem/mod.vel` declares seven `extern c` primitives --
+# vela_alloc, vela_release, vela_load_i64, vela_store_i64, vela_load_u8,
+# vela_store_u8, vela_copy.  Those used to be C runtime exports; now each is an
+# internal function generated once per module by `ll_mem_helper_body`, and the
+# only external symbols left are the UCRT's own malloc/free/memmove.  The
+# semantics are the removed wrappers', unchanged: a null pointer answers 0 and
+# stores nothing; a store answers 1; a byte store keeps v's low byte; a copy with
+# a null side or non-positive length answers 0 and otherwise memmoves and returns
+# dst.  `op` selects the helper: 0 alloc, 1 release, 2 load_i64, 3 store_i64,
+# 4 load_u8, 5 store_u8, 6 copy.
+def ll_mem_helper_body(mut lg: LG, fh: int, op: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_INT(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making a generated memory helper internal",
+                vshim_fn_set_internal(lg.sh, fh))
+        eb: int = ll_new(lg, "mem-entry")
+        zb: int = ll_new(lg, "mem-zero")
+        ab: int = ll_new(lg, "mem-action")
+        ll_at(lg, eb, "positioning the builder in a memory helper's entry block")
+        zero: int = const_i64(lg, 0)
+        one: int = const_i64(lg, 1)
+        a0: int = ll_ck(lg, "a memory helper argument", vshim_fn_param(lg.sh, fh, 0))
+        mut a1: int = 0
+        mut a2: int = 0
+        mut bad: int = 0
+        if op == 0 {
+            # alloc(n): n <= 0 answers 0, otherwise malloc(n) as an integer address
+            bad = ll_ck(lg, "a non-positive allocation size test",
+                        vshim_build_icmp(lg.sh, lg.m, 3, a0, zero))
+        }
+        if op == 1 {
+            # release(p): a null pointer is a no-op; either way the answer is 0
+            bad = ll_ck(lg, "a null release pointer test",
+                        vshim_build_icmp(lg.sh, lg.m, 0, a0, zero))
+        }
+        if op == 2 {
+            bad = ll_ck(lg, "a null i64 load test",
+                        vshim_build_icmp(lg.sh, lg.m, 0, a0, zero))
+        }
+        if op == 3 {
+            a1 = ll_ck(lg, "a memory helper argument", vshim_fn_param(lg.sh, fh, 1))
+            bad = ll_ck(lg, "a null i64 store test",
+                        vshim_build_icmp(lg.sh, lg.m, 0, a0, zero))
+        }
+        if op == 4 {
+            bad = ll_ck(lg, "a null byte load test",
+                        vshim_build_icmp(lg.sh, lg.m, 0, a0, zero))
+        }
+        if op == 5 {
+            a1 = ll_ck(lg, "a memory helper argument", vshim_fn_param(lg.sh, fh, 1))
+            bad = ll_ck(lg, "a null byte store test",
+                        vshim_build_icmp(lg.sh, lg.m, 0, a0, zero))
+        }
+        if op == 6 {
+            a1 = ll_ck(lg, "a memory helper argument", vshim_fn_param(lg.sh, fh, 1))
+            a2 = ll_ck(lg, "a memory helper argument", vshim_fn_param(lg.sh, fh, 2))
+            z1: int = ll_ck(lg, "a null copy destination test",
+                            vshim_build_icmp(lg.sh, lg.m, 0, a0, zero))
+            z2: int = ll_ck(lg, "a null copy source test",
+                            vshim_build_icmp(lg.sh, lg.m, 0, a1, zero))
+            z3: int = ll_ck(lg, "a non-positive copy length test",
+                            vshim_build_icmp(lg.sh, lg.m, 3, a2, zero))
+            z12: int = ll_ck(lg, "a null copy side test",
+                             vshim_build_or(lg.sh, lg.m, z1, z2))
+            bad = ll_ck(lg, "a refused copy test", vshim_build_or(lg.sh, lg.m, z12, z3))
+        }
+        ll_cbr(lg, bad, zb, ab)
+        ll_at(lg, zb, "positioning the builder in a memory helper's zero block")
+        ll_ret(lg, zero)
+        ll_at(lg, ab, "positioning the builder in a memory helper's action block")
+        mut res: int = zero
+        if op == 0 {
+            mp: int = ll_call1(lg, lg.f_malloc, a0)
+            res = ll_ck(lg, "an allocated raw memory address",
+                        vshim_build_ptrtoint(lg.sh, lg.m, lg.t_i64, mp))
+        }
+        if op == 1 {
+            pv: int = ll_ck(lg, "a raw memory address",
+                            vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, a0))
+            ll_call1(lg, lg.f_free, pv)
+        }
+        if op == 2 {
+            pv2: int = ll_ck(lg, "a raw memory address",
+                             vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, a0))
+            res = ll_ck(lg, "a loaded i64 word", vshim_build_load(lg.sh, lg.m, lg.t_i64, pv2))
+        }
+        if op == 3 {
+            pv3: int = ll_ck(lg, "a raw memory address",
+                             vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, a0))
+            ll_ckst(lg, "storing an i64 word", vshim_build_store(lg.sh, lg.m, a1, pv3))
+            res = one
+        }
+        if op == 4 {
+            pv4: int = ll_ck(lg, "a raw memory address",
+                             vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, a0))
+            bv: int = ll_ck(lg, "a raw byte", vshim_build_load(lg.sh, lg.m, lg.t_i8, pv4))
+            res = ll_ck(lg, "a loaded byte widened to int",
+                        vshim_build_zext(lg.sh, lg.m, lg.t_i64, bv))
+        }
+        if op == 5 {
+            pv5: int = ll_ck(lg, "a raw memory address",
+                             vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, a0))
+            tv: int = ll_ck(lg, "a stored byte", vshim_build_trunc(lg.sh, lg.m, lg.t_i8, a1))
+            ll_ckst(lg, "storing a byte", vshim_build_store(lg.sh, lg.m, tv, pv5))
+            res = one
+        }
+        if op == 6 {
+            dp: int = ll_ck(lg, "a raw destination address",
+                            vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, a0))
+            sp: int = ll_ck(lg, "a raw source address",
+                            vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, a1))
+            ll_call3(lg, lg.f_memmove, dp, sp, a2)
+            res = a0
+        }
+        ll_ret(lg, res)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+pub def ll_emit_mem_helpers(mut lg: LG) -> None {
+    ll_mem_helper_body(lg, lg.f_mem_alloc, 0)
+    ll_mem_helper_body(lg, lg.f_mem_release, 1)
+    ll_mem_helper_body(lg, lg.f_mem_load_i64, 2)
+    ll_mem_helper_body(lg, lg.f_mem_store_i64, 3)
+    ll_mem_helper_body(lg, lg.f_mem_load_u8, 4)
+    ll_mem_helper_body(lg, lg.f_mem_store_u8, 5)
+    ll_mem_helper_body(lg, lg.f_mem_copy, 6)
+}
+
+# --------------------------------------------- generated typed raw-pointer helpers
+#
+# `library/std/src/mem/mod.vel` (and `tests/cases/core/ptr_basic.vel` for the
+# sum) declare nine `unsafe extern c` helpers: vela_ptr_alloc_int/u8/i32/float,
+# vela_ptr_null_int/u8/i32/float and vela_ptr_sum_i64.  They used to be C runtime
+# exports; the LLVM back end now generates them as internal helpers:
+#   * `vl$ptr_alloc_*`: n <= 0 answers a null pointer, otherwise malloc(n * size)
+#     with the scalar layout int 8, u8 1, i32 4, float 8 bytes.
+#   * `vl$ptr_null`: the null pointer (inttoptr i64 0), shared by the four null
+#     spellings.
+#   * `vl$ptr_sum_i64`: p == null or n <= 0 answers 0, otherwise the signed sum
+#     of p[0..n) read as i64 words (the C wrapper's loop, unchanged).
+# Only the UCRT malloc call remains external.
+def ll_ptr_alloc_body(mut lg: LG, fh: int, scale: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_PTR(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making a generated typed allocation helper internal",
+                vshim_fn_set_internal(lg.sh, fh))
+        eb: int = ll_new(lg, "ptr-alloc-entry")
+        nb: int = ll_new(lg, "ptr-alloc-null")
+        ab: int = ll_new(lg, "ptr-alloc-block")
+        ll_at(lg, eb, "positioning the builder in a typed allocation helper's entry block")
+        zero: int = const_i64(lg, 0)
+        n: int = ll_ck(lg, "a typed allocation element count", vshim_fn_param(lg.sh, fh, 0))
+        bad: int = ll_ck(lg, "a non-positive typed allocation count test",
+                         vshim_build_icmp(lg.sh, lg.m, 3, n, zero))
+        ll_cbr(lg, bad, nb, ab)
+        ll_at(lg, nb, "positioning the builder in a typed allocation helper's null block")
+        np: int = ll_ck(lg, "a null typed pointer",
+                        vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, zero))
+        ll_ret(lg, np)
+        ll_at(lg, ab, "positioning the builder in a typed allocation helper's alloc block")
+        sz: int = const_i64(lg, scale)
+        bytes: int = ll_ck(lg, "a typed allocation byte count",
+                           vshim_build_mul(lg.sh, lg.m, n, sz))
+        mp: int = ll_call1(lg, lg.f_malloc, bytes)
+        ll_ret(lg, mp)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_ptr_null_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_PTR(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated null pointer helper internal",
+                vshim_fn_set_internal(lg.sh, fh))
+        ll_new(lg, "ptr-null-entry")
+        zero: int = const_i64(lg, 0)
+        np: int = ll_ck(lg, "a null typed pointer",
+                        vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, zero))
+        ll_ret(lg, np)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_ptr_sum_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_INT(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated typed pointer sum helper internal",
+                vshim_fn_set_internal(lg.sh, fh))
+        eb: int = ll_new(lg, "ptr-sum-entry")
+        lb: int = ll_new(lg, "ptr-sum-loop")
+        bb: int = ll_new(lg, "ptr-sum-body")
+        xb: int = ll_new(lg, "ptr-sum-exit")
+        ll_at(lg, eb, "positioning the builder in the typed sum helper's entry block")
+        zero: int = const_i64(lg, 0)
+        one: int = const_i64(lg, 1)
+        p: int = ll_ck(lg, "a typed pointer argument", vshim_fn_param(lg.sh, fh, 0))
+        n: int = ll_ck(lg, "a typed pointer element count", vshim_fn_param(lg.sh, fh, 1))
+        islot: int = ll_ck(lg, "the typed sum index slot",
+                           vshim_build_entry_alloca(lg.sh, lg.m, lg.t_i64, 8))
+        sslot: int = ll_ck(lg, "the typed sum accumulator slot",
+                           vshim_build_entry_alloca(lg.sh, lg.m, lg.t_i64, 8))
+        ll_ckst(lg, "initialising the typed sum index",
+                vshim_build_store(lg.sh, lg.m, zero, islot))
+        ll_ckst(lg, "initialising the typed sum accumulator",
+                vshim_build_store(lg.sh, lg.m, zero, sslot))
+        pi: int = ll_ck(lg, "the typed sum pointer as an integer",
+                        vshim_build_ptrtoint(lg.sh, lg.m, lg.t_i64, p))
+        pnull: int = ll_ck(lg, "a null typed sum pointer test",
+                           vshim_build_icmp(lg.sh, lg.m, 0, pi, zero))
+        nneg: int = ll_ck(lg, "a non-positive typed sum count test",
+                          vshim_build_icmp(lg.sh, lg.m, 3, n, zero))
+        bad: int = ll_ck(lg, "a refused typed sum test", vshim_build_or(lg.sh, lg.m, pnull, nneg))
+        ll_cbr(lg, bad, xb, lb)
+        ll_at(lg, lb, "positioning the builder in the typed sum helper's loop block")
+        i: int = ll_ck(lg, "the typed sum index", vshim_build_load(lg.sh, lg.m, lg.t_i64, islot))
+        more: int = ll_ck(lg, "a typed sum loop test", vshim_build_icmp(lg.sh, lg.m, 2, i, n))
+        ll_cbr(lg, more, bb, xb)
+        ll_at(lg, bb, "positioning the builder in the typed sum helper's body block")
+        addr: int = ll_ck(lg, "a typed sum element address",
+                          vshim_build_gep(lg.sh, lg.m, lg.t_i64, p, i))
+        v: int = ll_ck(lg, "a typed sum element", vshim_build_load(lg.sh, lg.m, lg.t_i64, addr))
+        s: int = ll_ck(lg, "the typed sum accumulator",
+                       vshim_build_load(lg.sh, lg.m, lg.t_i64, sslot))
+        ns: int = ll_ck(lg, "the next typed sum accumulator", vshim_build_add(lg.sh, lg.m, s, v))
+        ll_ckst(lg, "storing the typed sum accumulator",
+                vshim_build_store(lg.sh, lg.m, ns, sslot))
+        ni: int = ll_ck(lg, "the next typed sum index", vshim_build_add(lg.sh, lg.m, i, one))
+        ll_ckst(lg, "storing the typed sum index", vshim_build_store(lg.sh, lg.m, ni, islot))
+        ll_br(lg, lb)
+        ll_at(lg, xb, "positioning the builder in the typed sum helper's exit block")
+        res: int = ll_ck(lg, "the typed pointer sum", vshim_build_load(lg.sh, lg.m, lg.t_i64, sslot))
+        ll_ret(lg, res)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+pub def ll_emit_ptr_helpers(mut lg: LG) -> None {
+    ll_ptr_alloc_body(lg, lg.f_ptr_alloc_int, 8)
+    ll_ptr_alloc_body(lg, lg.f_ptr_alloc_u8, 1)
+    ll_ptr_alloc_body(lg, lg.f_ptr_alloc_i32, 4)
+    ll_ptr_alloc_body(lg, lg.f_ptr_alloc_float, 8)
+    ll_ptr_null_body(lg, lg.f_ptr_null)
+    ll_ptr_sum_body(lg, lg.f_ptr_sum_i64)
+}
+
+pub def ll_obegin(mut lg: LG, fh: int) -> None {
+    unsafe {
+        lg.fnn = fh
+        lg.retk = pack_kind(K_INT(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making a generated OS helper internal", vshim_fn_set_internal(lg.sh, fh))
+    }
+}
+
+def ll_os_new_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        ll_obegin(lg, fh)
+        eb: int = ll_new(lg, "os-new-entry")
+        zb: int = ll_new(lg, "os-new-null")
+        ib: int = ll_new(lg, "os-new-init")
+        ll_at(lg, eb, "an OS object helper's entry block")
+        zero: int = const_i64(lg, 0)
+        p: int = ll_call1(lg, lg.f_malloc, const_i64(lg, 8))
+        pi: int = ll_ptr_bits(lg, p)
+        ll_cbr(lg, ll_eq0(lg, pi), zb, ib)
+        ll_at(lg, zb, "an OS object helper's null block")
+        ll_ret(lg, zero)
+        ll_at(lg, ib, "an OS object helper's init block")
+        ll_ckst(lg, "initialising a generated OS object",
+                vshim_build_store(lg.sh, lg.m, zero, ll_word_addr(lg, p, 0)))
+        ll_ret(lg, pi)
+    }
+}
+
+# op 0 AcquireSRWLockExclusive, 1 ReleaseSRWLockExclusive, 2 free, 3
+# WakeConditionVariable, 4 WakeAllConditionVariable, 5 join (wait INFINITE then
+# close on WAIT_OBJECT_0).  A zero handle answers 0 and does nothing.
+def ll_os_guard_body(mut lg: LG, fh: int, op: int) -> None {
+    unsafe {
+        ll_obegin(lg, fh)
+        eb: int = ll_new(lg, "os-guard-entry")
+        zb: int = ll_new(lg, "os-guard-zero")
+        ab: int = ll_new(lg, "os-guard-action")
+        mut cb: int = 0
+        if op == 5 {
+            cb = ll_new(lg, "os-guard-close")
+        }
+        ll_at(lg, eb, "a generated OS guard helper's entry block")
+        zero: int = const_i64(lg, 0)
+        one: int = const_i64(lg, 1)
+        a: int = ll_ok(lg, vshim_fn_param(lg.sh, fh, 0))
+        ll_cbr(lg, ll_eq0(lg, a), zb, ab)
+        ll_at(lg, zb, "a generated OS guard helper's zero block")
+        ll_ret(lg, zero)
+        ll_at(lg, ab, "a generated OS guard helper's action block")
+        p: int = ll_imp(lg, a)
+        if op == 0 {
+            ll_call1(lg, lg.f_win_lock, p)
+        }
+        if op == 1 {
+            ll_call1(lg, lg.f_win_unlock, p)
+        }
+        if op == 2 {
+            ll_call1(lg, lg.f_free, p)
+        }
+        if op == 3 {
+            ll_call1(lg, lg.f_win_wake, p)
+        }
+        if op == 4 {
+            ll_call1(lg, lg.f_win_wakeall, p)
+        }
+        if op == 5 {
+            r: int = ll_call2(lg, lg.f_win_wait, p, const_i32(lg, 0 - 1))
+            ll_cbr(lg, ll_ok(lg, vshim_build_icmp(lg.sh, lg.m, 1, r, const_i32(lg, 0))), zb, cb)
+            ll_at(lg, cb, "a generated thread join helper's close block")
+            ll_call1(lg, lg.f_win_close, p)
+        }
+        ll_ret(lg, one)
+    }
+}
+
+def ll_os_spawn_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        ll_obegin(lg, fh)
+        eb: int = ll_new(lg, "os-spawn-entry")
+        zb: int = ll_new(lg, "os-spawn-zero")
+        ab: int = ll_new(lg, "os-spawn-alloc")
+        sb: int = ll_new(lg, "os-spawn-start")
+        fb: int = ll_new(lg, "os-spawn-failed")
+        db: int = ll_new(lg, "os-spawn-done")
+        ll_at(lg, eb, "the thread spawn helper's entry block")
+        zero: int = const_i64(lg, 0)
+        fn: int = ll_ok(lg, vshim_fn_param(lg.sh, fh, 0))
+        arg: int = ll_ok(lg, vshim_fn_param(lg.sh, fh, 1))
+        ll_cbr(lg, ll_eq0(lg, fn), zb, ab)
+        ll_at(lg, zb, "the thread spawn helper's zero block")
+        ll_ret(lg, zero)
+        ll_at(lg, ab, "the thread spawn helper's allocation block")
+        s: int = ll_call1(lg, lg.f_malloc, const_i64(lg, 16))
+        ll_cbr(lg, ll_eq0(lg, ll_ptr_bits(lg, s)), zb, sb)
+        ll_at(lg, sb, "the thread spawn helper's start block")
+        ll_ckst(lg, "a thread start entry",
+                vshim_build_store(lg.sh, lg.m, fn, ll_word_addr(lg, s, 0)))
+        ll_ckst(lg, "a thread start argument",
+                vshim_build_store(lg.sh, lg.m, arg, ll_word_addr(lg, s, 1)))
+        mut ca: Array[int, 16]
+        ca[0] = ll_null_ptr(lg)
+        ca[1] = zero
+        ca[2] = ll_fn_as_ptr(lg, lg.f_os_tbody)
+        ca[3] = s
+        ca[4] = const_i32(lg, 0)
+        ca[5] = ll_null_ptr(lg)
+        hi: int = ll_ptr_bits(lg, ll_call_n(lg, lg.f_win_create, ca, 6))
+        ll_cbr(lg, ll_eq0(lg, hi), fb, db)
+        ll_at(lg, fb, "the thread spawn helper's failure block")
+        ll_call1(lg, lg.f_free, s)
+        ll_ret(lg, zero)
+        ll_at(lg, db, "the thread spawn helper's done block")
+        ll_ret(lg, hi)
+    }
+}
+
+# The Win32 thread proc: DWORD WINAPI body(LPVOID record).  x86_64 WinAPI is the
+# default C calling convention, so `i32(ptr)` is the right LLVM signature.
+def ll_os_trampoline_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        ll_obegin(lg, fh)
+        ll_new(lg, "os-tbody-entry")
+        p: int = ll_ok(lg, vshim_fn_param(lg.sh, fh, 0))
+        fn: int = ll_ok(lg, vshim_build_load(lg.sh, lg.m, lg.t_i64, ll_word_addr(lg, p, 0)))
+        arg: int = ll_ok(lg, vshim_build_load(lg.sh, lg.m, lg.t_i64, ll_word_addr(lg, p, 1)))
+        ll_call1(lg, lg.f_free, p)
+        fp: int = ll_imp(lg, fn)
+        mut sig: int = vshim_sig_begin(lg.sh, lg.m, lg.t_void)
+        if sig == 0 {
+            ll_fail(lg, "a thread entry signature")
+        }
+        if vshim_sig_param(lg.sh, sig, lg.t_i64) != 0 {
+            ll_fail(lg, "a thread entry parameter")
+        }
+        fnty: int = vshim_sig_finish(lg.sh, sig)
+        if fnty == 0 {
+            ll_fail(lg, "a thread entry signature")
+        }
+        mut l: int = vshim_arglist_begin(lg.sh, lg.m)
+        if l == 0 {
+            ll_fail(lg, "a thread entry argument list")
+        }
+        if vshim_arglist_add(lg.sh, l, arg) != 0 {
+            vshim_arglist_abandon(lg.sh, l)
+            ll_fail(lg, "adding a thread entry argument")
+        }
+        ll_ok(lg, vshim_call_indirect(lg.sh, l, fnty, fp))
+        ll_ret(lg, const_i32(lg, 0))
+    }
+}
+
+def ll_os_wait_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        ll_obegin(lg, fh)
+        eb: int = ll_new(lg, "os-wait-entry")
+        zb: int = ll_new(lg, "os-wait-zero")
+        wb: int = ll_new(lg, "os-wait-block")
+        ob: int = ll_new(lg, "os-wait-ok")
+        ll_at(lg, eb, "the condition wait helper's entry block")
+        zero: int = const_i64(lg, 0)
+        one: int = const_i64(lg, 1)
+        c: int = ll_ok(lg, vshim_fn_param(lg.sh, fh, 0))
+        k: int = ll_ok(lg, vshim_fn_param(lg.sh, fh, 1))
+        ll_cbr(lg, ll_ok(lg, vshim_build_or(lg.sh, lg.m, ll_eq0(lg, c), ll_eq0(lg, k))), zb, wb)
+        ll_at(lg, zb, "the condition wait helper's zero block")
+        ll_ret(lg, zero)
+        ll_at(lg, wb, "the condition wait helper's wait block")
+        r: int = ll_call4(lg, lg.f_win_sleep, ll_imp(lg, c), ll_imp(lg, k),
+                          const_i32(lg, 0 - 1), const_i32(lg, 0))
+        ll_cbr(lg, ll_ok(lg, vshim_build_icmp(lg.sh, lg.m, 0, r, const_i32(lg, 0))), zb, ob)
+        ll_at(lg, ob, "the condition wait helper's ok block")
+        ll_ret(lg, one)
+    }
+}
+
+def ll_os_cpu_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        ll_obegin(lg, fh)
+        ll_new(lg, "os-cpu-entry")
+        if not ll_buf(lg, "vl$sysinfo") {
+            ll_fail(lg, "naming the SYSTEM_INFO mirror type")
+        }
+        ty: int = ll_ok(lg, vshim_struct_type_opaque_buf(lg.sh, lg.m))
+        mut fld: int = 0
+        while fld < 6 {
+            ll_ckst(lg, "a SYSTEM_INFO mirror field",
+                    vshim_struct_set_body(lg.sh, lg.m, ty, lg.t_i64))
+            fld += 1
+        }
+        slot: int = ll_ok(lg, vshim_build_entry_alloca(lg.sh, lg.m, ty, 8))
+        ll_call1(lg, lg.f_win_sysinfo, slot)
+        n32: int = ll_ok(lg, vshim_build_load(lg.sh, lg.m, lg.t_i32,
+                         ll_ok(lg, vshim_build_gep_field(lg.sh, lg.m, ty, slot, 4))))
+        ll_ret(lg, ll_ok(lg, vshim_build_zext(lg.sh, lg.m, lg.t_i64, n32)))
+    }
+}
+
+pub def ll_emit_os_helpers(mut lg: LG) -> None {
+    ll_os_new_body(lg, lg.f_os_new)
+    ll_os_guard_body(lg, lg.f_os_acquire, 0)
+    ll_os_guard_body(lg, lg.f_os_release, 1)
+    ll_os_guard_body(lg, lg.f_os_free, 2)
+    ll_os_guard_body(lg, lg.f_os_wake_one, 3)
+    ll_os_guard_body(lg, lg.f_os_wake_all, 4)
+    ll_os_guard_body(lg, lg.f_os_join, 5)
+    ll_os_spawn_body(lg, lg.f_os_spawn)
+    ll_os_trampoline_body(lg, lg.f_os_tbody)
+    ll_os_wait_body(lg, lg.f_os_wait)
+    ll_os_cpu_body(lg, lg.f_os_cpu)
+}
+
+# ------------------------------------- generated file/process IO helpers
+#
+# `vela_llvm_read_text`, `vela_llvm_write_text`, `vela_llvm_run_command`,
+# `vela_llvm_file_remove` and `vela_llvm_file_rename` are no longer C runtime
+# exports.  The LLVM back end emits the internal helpers vl$read_text,
+# vl$write_text, vl$run_command, vl$file_remove and vl$file_rename instead,
+# keeping the old C semantics: the UCRT stdio calls (fopen/fread/fwrite/fclose/
+# fseek/ftell/fflush) with `system` for commands, and the Win32
+# RemoveDirectoryA/DeleteFileA/MoveFileExA for the two filesystem questions.
+#
+# The string returns are allocated with malloc (the old read_text used the
+# permanent string arena); both live for the life of the process.  Empty or
+# oversized paths answer the empty string / false / -1 exactly like the C did.
+def ll_read_text_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_NONE(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated file read helper internal",
+                vshim_fn_set_internal(lg.sh, fh))
+        eb: int = ll_new(lg, "read-entry")
+        ob: int = ll_new(lg, "read-open")
+        sb: int = ll_new(lg, "read-seek")
+        tb: int = ll_new(lg, "read-tell")
+        wb: int = ll_new(lg, "read-rewind")
+        cb: int = ll_new(lg, "read-close-empty")
+        kb: int = ll_new(lg, "read-ok")
+        xb: int = ll_new(lg, "read-empty")
+        ll_at(lg, eb, "positioning the builder in the file read helper's entry block")
+        dst: int = ll_ck(lg, "the file read result slot", vshim_fn_param(lg.sh, fh, 0))
+        ps: int = ll_ck(lg, "the file read path slot", vshim_fn_param(lg.sh, fh, 1))
+        zero: int = const_i64(lg, 0)
+        lim: int = const_i64(lg, 4096)
+        plen: int = ll_str_len(lg, ps)
+        b1: int = ll_ck(lg, "an empty read path test", vshim_build_icmp(lg.sh, lg.m, 3, plen, zero))
+        b2: int = ll_ck(lg, "an overlong read path test", vshim_build_icmp(lg.sh, lg.m, 5, plen, lim))
+        bad: int = ll_ck(lg, "a refused read path test", vshim_build_or(lg.sh, lg.m, b1, b2))
+        ll_cbr(lg, bad, xb, ob)
+        ll_at(lg, ob, "positioning the builder in the file read helper's open block")
+        cstr: int = ll_cstr_copy(lg, ps)
+        mrbs: int = ll_const_slot(lg, "rb", 30, "the file read mode text")
+        mrb: int = ll_cstr_copy(lg, mrbs)
+        f: int = ll_call2(lg, lg.f_fopen, cstr, mrb)
+        fi: int = ll_ck(lg, "the file read handle as an integer",
+                        vshim_build_ptrtoint(lg.sh, lg.m, lg.t_i64, f))
+        isnull: int = ll_ck(lg, "a missing file test", vshim_build_icmp(lg.sh, lg.m, 0, fi, zero))
+        ll_cbr(lg, isnull, xb, sb)
+        ll_at(lg, sb, "positioning the builder in the file read helper's seek block")
+        z32: int = const_i32(lg, 0)
+        whence: int = const_i32(lg, 2)
+        sr: int = ll_call3(lg, lg.f_fseek, f, z32, whence)
+        sbad: int = ll_ck(lg, "a failed read seek test", vshim_build_icmp(lg.sh, lg.m, 1, sr, z32))
+        ll_cbr(lg, sbad, cb, tb)
+        ll_at(lg, tb, "positioning the builder in the file read helper's tell block")
+        n32: int = ll_ck(lg, "the file read size", ll_call1(lg, lg.f_ftell, f))
+        n: int = ll_ck(lg, "the file read size widened",
+                       vshim_build_sext(lg.sh, lg.m, lg.t_i64, n32))
+        t1: int = ll_ck(lg, "an empty read size test", vshim_build_icmp(lg.sh, lg.m, 3, n, zero))
+        big: int = const_i64(lg, 268435456)
+        t2: int = ll_ck(lg, "an overlong read size test", vshim_build_icmp(lg.sh, lg.m, 4, n, big))
+        tbad: int = ll_ck(lg, "a refused read size test", vshim_build_or(lg.sh, lg.m, t1, t2))
+        ll_cbr(lg, tbad, cb, wb)
+        ll_at(lg, wb, "positioning the builder in the file read helper's rewind block")
+        ll_call3(lg, lg.f_fseek, f, z32, z32)
+        size1: int = ll_ck(lg, "the file read allocation size",
+                           vshim_build_add(lg.sh, lg.m, n, const_i64(lg, 1)))
+        mem: int = ll_call1(lg, lg.f_malloc, size1)
+        one: int = const_i64(lg, 1)
+        rd: int = ll_call4(lg, lg.f_fread, mem, one, n, f)
+        short: int = ll_ck(lg, "a short file read test", vshim_build_icmp(lg.sh, lg.m, 1, rd, n))
+        ll_cbr(lg, short, cb, kb)
+        ll_at(lg, cb, "positioning the builder in the file read helper's close block")
+        ll_call1(lg, lg.f_fclose, f)
+        ll_br(lg, xb)
+        ll_at(lg, kb, "positioning the builder in the file read helper's ok block")
+        ll_call1(lg, lg.f_fclose, f)
+        ll_set_str_slice(lg, dst, mem, n)
+        ll_ret_void(lg)
+        ll_at(lg, xb, "positioning the builder in the file read helper's empty block")
+        np: int = ll_ck(lg, "an empty read result pointer",
+                        vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, zero))
+        ll_set_str_slice(lg, dst, np, zero)
+        ll_ret_void(lg)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_write_text_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_BOOL(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated file write helper internal",
+                vshim_fn_set_internal(lg.sh, fh))
+        eb: int = ll_new(lg, "write-entry")
+        ob: int = ll_new(lg, "write-open")
+        wb: int = ll_new(lg, "write-body")
+        cb: int = ll_new(lg, "write-close")
+        fb: int = ll_new(lg, "write-false")
+        ub: int = ll_new(lg, "write-write")
+        ll_at(lg, eb, "positioning the builder in the file write helper's entry block")
+        ps: int = ll_ck(lg, "the file write path slot", vshim_fn_param(lg.sh, fh, 0))
+        bs: int = ll_ck(lg, "the file write body slot", vshim_fn_param(lg.sh, fh, 1))
+        zero: int = const_i64(lg, 0)
+        lim: int = const_i64(lg, 4096)
+        plen: int = ll_str_len(lg, ps)
+        b1: int = ll_ck(lg, "an empty write path test", vshim_build_icmp(lg.sh, lg.m, 3, plen, zero))
+        b2: int = ll_ck(lg, "an overlong write path test", vshim_build_icmp(lg.sh, lg.m, 5, plen, lim))
+        bad: int = ll_ck(lg, "a refused write path test", vshim_build_or(lg.sh, lg.m, b1, b2))
+        ll_cbr(lg, bad, fb, ob)
+        ll_at(lg, ob, "positioning the builder in the file write helper's open block")
+        cstr: int = ll_cstr_copy(lg, ps)
+        mwbs: int = ll_const_slot(lg, "wb", 31, "the file write mode text")
+        mwb: int = ll_cstr_copy(lg, mwbs)
+        f: int = ll_call2(lg, lg.f_fopen, cstr, mwb)
+        fi: int = ll_ck(lg, "the file write handle as an integer",
+                        vshim_build_ptrtoint(lg.sh, lg.m, lg.t_i64, f))
+        isnull: int = ll_ck(lg, "a missing write file test", vshim_build_icmp(lg.sh, lg.m, 0, fi, zero))
+        ll_cbr(lg, isnull, fb, wb)
+        ll_at(lg, wb, "positioning the builder in the file write helper's body block")
+        blen: int = ll_str_len(lg, bs)
+        empty: int = ll_ck(lg, "an empty write body test", vshim_build_icmp(lg.sh, lg.m, 3, blen, zero))
+        ll_cbr(lg, empty, cb, ub)
+        ll_at(lg, ub, "positioning the builder in the file write helper's write block")
+        bptr: int = ll_str_ptr(lg, bs)
+        one: int = const_i64(lg, 1)
+        wr: int = ll_call4(lg, lg.f_fwrite, bptr, one, blen, f)
+        short: int = ll_ck(lg, "a short file write test", vshim_build_icmp(lg.sh, lg.m, 1, wr, blen))
+        ll_cbr(lg, short, fb, cb)
+        ll_at(lg, cb, "positioning the builder in the file write helper's close block")
+        cr: int = ll_call1(lg, lg.f_fclose, f)
+        z32: int = const_i32(lg, 0)
+        ok: int = ll_ck(lg, "the file write close result", vshim_build_icmp(lg.sh, lg.m, 0, cr, z32))
+        ll_ret(lg, ok)
+        ll_at(lg, fb, "positioning the builder in the file write helper's false block")
+        nope: int = ll_ck(lg, "the false file write result", vshim_const_bool(lg.sh, lg.m, False))
+        ll_ret(lg, nope)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_run_command_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_INT(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated command helper internal",
+                vshim_fn_set_internal(lg.sh, fh))
+        eb: int = ll_new(lg, "run-entry")
+        rb: int = ll_new(lg, "run-run")
+        mb: int = ll_new(lg, "run-minus-one")
+        ll_at(lg, eb, "positioning the builder in the command helper's entry block")
+        cs: int = ll_ck(lg, "the command text slot", vshim_fn_param(lg.sh, fh, 0))
+        zero: int = const_i64(lg, 0)
+        lim: int = const_i64(lg, 4096)
+        clen: int = ll_str_len(lg, cs)
+        b1: int = ll_ck(lg, "an empty command test", vshim_build_icmp(lg.sh, lg.m, 3, clen, zero))
+        b2: int = ll_ck(lg, "an overlong command test", vshim_build_icmp(lg.sh, lg.m, 5, clen, lim))
+        bad: int = ll_ck(lg, "a refused command test", vshim_build_or(lg.sh, lg.m, b1, b2))
+        ll_cbr(lg, bad, mb, rb)
+        ll_at(lg, rb, "positioning the builder in the command helper's run block")
+        cstr: int = ll_cstr_copy(lg, cs)
+        one32: int = const_i32(lg, 1)
+        two32: int = const_i32(lg, 2)
+        out: int = ll_call1(lg, lg.f_iob, one32)
+        err: int = ll_call1(lg, lg.f_iob, two32)
+        ll_call1(lg, lg.f_fflush, out)
+        ll_call1(lg, lg.f_fflush, err)
+        rc32: int = ll_call1(lg, lg.f_system, cstr)
+        ll_call1(lg, lg.f_fflush, out)
+        rc: int = ll_ck(lg, "the command status widened",
+                        vshim_build_sext(lg.sh, lg.m, lg.t_i64, rc32))
+        ll_ret(lg, rc)
+        ll_at(lg, mb, "positioning the builder in the command helper's refused block")
+        m1: int = const_i64(lg, -1)
+        ll_ret(lg, m1)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_file_remove_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_INT(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated file removal helper internal",
+                vshim_fn_set_internal(lg.sh, fh))
+        eb: int = ll_new(lg, "rm-entry")
+        cb: int = ll_new(lg, "rm-check")
+        db: int = ll_new(lg, "rm-delete")
+        yb: int = ll_new(lg, "rm-one")
+        nb: int = ll_new(lg, "rm-zero")
+        rb2: int = ll_new(lg, "rm-delete-file")
+        ll_at(lg, eb, "positioning the builder in the file removal helper's entry block")
+        p: int = ll_ck(lg, "the removal path", vshim_fn_param(lg.sh, fh, 0))
+        zero: int = const_i64(lg, 0)
+        pi: int = ll_ck(lg, "the removal path as an integer",
+                        vshim_build_ptrtoint(lg.sh, lg.m, lg.t_i64, p))
+        isnull: int = ll_ck(lg, "a null removal path test", vshim_build_icmp(lg.sh, lg.m, 0, pi, zero))
+        ll_cbr(lg, isnull, nb, cb)
+        ll_at(lg, cb, "positioning the builder in the file removal helper's check block")
+        fc: int = ll_ck(lg, "the removal path first byte", vshim_build_load(lg.sh, lg.m, lg.t_i8, p))
+        z8: int = ll_ck(lg, "a zero byte", vshim_const_i32(lg.sh, lg.m, 0))
+        # i8 compare needs an i8 zero: truncate the i32 zero
+        zbyte: int = ll_ck(lg, "a zero byte in the path type",
+                           vshim_build_trunc(lg.sh, lg.m, lg.t_i8, z8))
+        emptyc: int = ll_ck(lg, "an empty removal path test", vshim_build_icmp(lg.sh, lg.m, 0, fc, zbyte))
+        ll_cbr(lg, emptyc, nb, db)
+        ll_at(lg, db, "positioning the builder in the file removal helper's delete block")
+        rr: int = ll_call1(lg, lg.f_rmdir_a, p)
+        rok: int = ll_ck(lg, "a removed directory test", vshim_build_icmp(lg.sh, lg.m, 1, rr, const_i32(lg, 0)))
+        ll_cbr(lg, rok, yb, rb2)
+        ll_at(lg, rb2, "positioning the builder in the file removal helper's delete-file block")
+        dr: int = ll_call1(lg, lg.f_delete_a, p)
+        dok: int = ll_ck(lg, "a deleted file test", vshim_build_icmp(lg.sh, lg.m, 1, dr, const_i32(lg, 0)))
+        ll_cbr(lg, dok, yb, nb)
+        ll_at(lg, yb, "positioning the builder in the file removal helper's one block")
+        one: int = const_i64(lg, 1)
+        ll_ret(lg, one)
+        ll_at(lg, nb, "positioning the builder in the file removal helper's zero block")
+        ll_ret(lg, zero)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+def ll_file_rename_body(mut lg: LG, fh: int) -> None {
+    unsafe {
+        old_cur: int = lg.cur
+        old_fnn: int = lg.fnn
+        old_term: int = lg.term
+        old_retk: int = lg.retk
+        old_rslot: int = lg.rslot
+        old_exitb: int = lg.exitb
+        old_brkb: int = lg.brkb
+        old_contb: int = lg.contb
+        lg.fnn = fh
+        lg.retk = pack_kind(K_INT(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making the generated file rename helper internal",
+                vshim_fn_set_internal(lg.sh, fh))
+        eb: int = ll_new(lg, "mv-entry")
+        c1: int = ll_new(lg, "mv-from-check")
+        c2: int = ll_new(lg, "mv-to-check")
+        db: int = ll_new(lg, "mv-do")
+        yb: int = ll_new(lg, "mv-one")
+        nb: int = ll_new(lg, "mv-zero")
+        ll_at(lg, eb, "positioning the builder in the file rename helper's entry block")
+        from: int = ll_ck(lg, "the rename source path", vshim_fn_param(lg.sh, fh, 0))
+        to: int = ll_ck(lg, "the rename target path", vshim_fn_param(lg.sh, fh, 1))
+        zero: int = const_i64(lg, 0)
+        fi: int = ll_ck(lg, "the rename source as an integer",
+                        vshim_build_ptrtoint(lg.sh, lg.m, lg.t_i64, from))
+        ti: int = ll_ck(lg, "the rename target as an integer",
+                        vshim_build_ptrtoint(lg.sh, lg.m, lg.t_i64, to))
+        fnull: int = ll_ck(lg, "a null rename source test", vshim_build_icmp(lg.sh, lg.m, 0, fi, zero))
+        tnull: int = ll_ck(lg, "a null rename target test", vshim_build_icmp(lg.sh, lg.m, 0, ti, zero))
+        anynull: int = ll_ck(lg, "a null rename path test", vshim_build_or(lg.sh, lg.m, fnull, tnull))
+        ll_cbr(lg, anynull, nb, c1)
+        ll_at(lg, c1, "positioning the builder in the file rename helper's source check block")
+        fc: int = ll_ck(lg, "the rename source first byte", vshim_build_load(lg.sh, lg.m, lg.t_i8, from))
+        zbyte: int = ll_ck(lg, "a zero byte in the source path type",
+                           vshim_build_trunc(lg.sh, lg.m, lg.t_i8, vshim_const_i32(lg.sh, lg.m, 0)))
+        fempty: int = ll_ck(lg, "an empty rename source test", vshim_build_icmp(lg.sh, lg.m, 0, fc, zbyte))
+        ll_cbr(lg, fempty, nb, c2)
+        ll_at(lg, c2, "positioning the builder in the file rename helper's target check block")
+        tc: int = ll_ck(lg, "the rename target first byte", vshim_build_load(lg.sh, lg.m, lg.t_i8, to))
+        zbyte2: int = ll_ck(lg, "a zero byte in the target path type",
+                            vshim_build_trunc(lg.sh, lg.m, lg.t_i8, vshim_const_i32(lg.sh, lg.m, 0)))
+        tempty: int = ll_ck(lg, "an empty rename target test", vshim_build_icmp(lg.sh, lg.m, 0, tc, zbyte2))
+        ll_cbr(lg, tempty, nb, db)
+        ll_at(lg, db, "positioning the builder in the file rename helper's move block")
+        z32: int = const_i32(lg, 0)
+        mr: int = ll_call3(lg, lg.f_movefile_a, from, to, z32)
+        ok: int = ll_ck(lg, "a moved file test", vshim_build_icmp(lg.sh, lg.m, 1, mr, const_i32(lg, 0)))
+        ll_cbr(lg, ok, yb, nb)
+        ll_at(lg, yb, "positioning the builder in the file rename helper's one block")
+        ll_ret(lg, const_i64(lg, 1))
+        ll_at(lg, nb, "positioning the builder in the file rename helper's zero block")
+        ll_ret(lg, zero)
+        lg.cur = old_cur
+        lg.fnn = old_fnn
+        lg.term = old_term
+        lg.retk = old_retk
+        lg.rslot = old_rslot
+        lg.exitb = old_exitb
+        lg.brkb = old_brkb
+        lg.contb = old_contb
+    }
+}
+
+pub def ll_emit_io_helpers(mut lg: LG) -> None {
+    ll_read_text_body(lg, lg.f_readtext)
+    ll_write_text_body(lg, lg.f_writetext)
+    ll_run_command_body(lg, lg.f_runcmd)
+    ll_file_remove_body(lg, lg.f_file_remove)
+    ll_file_rename_body(lg, lg.f_file_rename)
+}
+
+pub def rt_st8(lg: LG, p: int, v: int) -> None {
+    unsafe {
+        z: int = const_i32(lg, 0)
+        b: int = ll_ck(lg, "a generated handle-table byte narrowed", vshim_build_trunc(lg.sh, lg.m, lg.t_i8, v))
+        ll_ckst(lg, "storing a generated handle-table byte", vshim_build_store(lg.sh, lg.m, b, p))
+    }
+}
+
+# Void-returning generated helpers start here; the i64 helpers reuse `ll_obegin`.
+pub def rt_vbegin(mut lg: LG, fh: int) -> None {
+    unsafe {
+        lg.fnn = fh
+        lg.retk = pack_kind(K_NONE(), 0)
+        lg.rslot = 0
+        ll_ckst(lg, "making a generated runtime helper internal", vshim_fn_set_internal(lg.sh, fh))
+    }
+}
+
+# A scalar global (`vela.rt.*`) is an array of one i64 or one ptr; loading the
+# element type from the global's address is the same read.
+pub def rt_gg(lg: LG, g: int) -> int {
+    unsafe {
+        return ll_ck(lg, "a generated runtime global word", vshim_build_load(lg.sh, lg.m, lg.t_i64, g))
+    }
+}
+
+def rt_call5(lg: LG, fn: int, x0: int, x1: int, x2: int, x3: int, x4: int) -> int {
+    mut a: Array[int, 16]
+    a[0] = x0
+    a[1] = x1
+    a[2] = x2
+    a[3] = x3
+    a[4] = x4
+    return ll_call_n(lg, fn, a, 5)
+}
+
+# The UCRT `errno` as an i64: `errno` is `*_errno()`, so read the int it points
+# at.  Only read after a stdio call failed, exactly where the C old helper read
+# it, and zeroed through the same accessor before fopen/fread (`errno = 0`).
+pub def rt_errno(lg: LG) -> int {
+    unsafe {
+        ep: int = ll_call0(lg, lg.f_errno)
+        ev: int = rt_ld32(lg, ep)
+        return rt_zx64(lg, ev)
+    }
+}
+
+pub def rt_errno_code(lg: LG, e: int) -> int {
+    unsafe {
+        ez: int = rt_cmp(lg, 0, e, const_i64(lg, 0))
+        mapped: int = ll_call1(lg, lg.f_rt_map, e)
+        return rt_sel(lg, ez, const_i64(lg, 3), mapped)
+    }
+}
+
+# The process exit the old persistent-string allocator reached when its region
+# was exhausted: `rt_copy_str` has no error channel, so a failed malloc there
+# leaves with the runtime's panic status (2) instead of returning a short copy.
+pub def rt_oom(lg: LG) -> None {
+    unsafe {
+        ll_call1(lg, lg.f_exit, const_i32(lg, 2))
+    }
+}
+
+pub def ll_raw_byte_load(mut lg: LG, data: int, i: int) -> int {
+    unsafe {
+        p: int = ll_ck(lg, "a raw byte address",
+                       vshim_build_gep(lg.sh, lg.m, lg.t_i8, data, i))
+        b: int = ll_ck(lg, "a raw byte", vshim_build_load(lg.sh, lg.m, lg.t_i8, p))
+        return ll_ck(lg, "a raw byte widened to int", vshim_build_zext(lg.sh, lg.m, lg.t_i64, b))
+    }
+}
+
+pub def ll_raw_byte_store(mut lg: LG, data: int, i: int, v: int) -> None {
+    unsafe {
+        p: int = ll_ck(lg, "a raw byte store address",
+                       vshim_build_gep(lg.sh, lg.m, lg.t_i8, data, i))
+        b: int = ll_ck(lg, "a raw byte value", vshim_build_trunc(lg.sh, lg.m, lg.t_i8, v))
+        ll_ckst(lg, "storing a raw byte", vshim_build_store(lg.sh, lg.m, b, p))
+    }
+}
+# Simple backslash escapes as select instructions; anything else stands for
+# itself (that is the header's `default: mem[o++] = c`).
+pub def ll_unesc_select(mut lg: LG, c: int, r: int, ch: int, val: int) -> int {
+    unsafe {
+        cv: int = ll_ck(lg, "an escape character", vshim_const_i64(lg.sh, lg.m, ch))
+        cond: int = ll_ck(lg, "an escape test", vshim_build_icmp(lg.sh, lg.m, 0, c, cv))
+        v: int = ll_ck(lg, "an escape byte", vshim_const_i64(lg.sh, lg.m, val))
+        return ll_ck(lg, "an escape mapping", vshim_build_select(lg.sh, lg.m, cond, v, r))
+    }
+}
+
+pub def ll_closure_make(mut lg: LG, direct: int, closure: int, env: int) -> int {
+    unsafe {
+        p: int = ll_call1(lg, lg.f_malloc, const_i64(lg, 24))
+        ll_ckst(lg, "storing a closure's direct entry",
+                vshim_build_store(lg.sh, lg.m, direct, ll_word_addr(lg, p, 0)))
+        ll_ckst(lg, "storing a closure's closure entry",
+                vshim_build_store(lg.sh, lg.m, closure, ll_word_addr(lg, p, 1)))
+        ll_ckst(lg, "storing a closure's environment",
+                vshim_build_store(lg.sh, lg.m, env, ll_word_addr(lg, p, 2)))
+        return p
+    }
+}
+
+# Run LLVM's standard release (`default<O2>`) pipeline over the module the
+# emitter just built.  The emitter writes direct IR: every local is an alloca,
+# every source operator is its own instruction, and every check is explicit
+# control flow.  Optimising here removes the alloca traffic, constant range
+# tests and dead panic paths while keeping every check that can still fail;
+# without it every native program runs the unoptimised translation.
+pub def ll_optimize(lg: LG) -> None {
+    unsafe {
+        ll_ckst(lg, "optimising the module with LLVM -O2", vshim_optimize_module(lg.sh, lg.m))
+    }
+}
+
+pub def ll_a_zero(mut lg: LG, p: int, n: int) -> None {
+    mut i: int = 0
+    while i < n {
+        ll_a_put(lg, p, i, const_i64(lg, 0))
+        i += 1
+    }
+}
+
+# --- builder shorthands for the generated async executor tail.  The front half
+# above only needed equality-to-zero, record loads/stores and straight calls; the
+# waiting half also branches on signed lengths/priorities, calls through runner
+# and callback pointers, and builds the same runtime Errors the C half did.
+
+pub def ll_a_i32is(mut lg: LG, v: int, k: int) -> int {
+    unsafe {
+        return ll_ok(lg, vshim_build_icmp(lg.sh, lg.m, 0, v, const_i32(lg, k)))
+    }
+}
+
+pub def ll_a_call_ok(mut lg: LG, ok_bits: int, okc: int, data: int, out: int) -> None {
+    mut a: Array[int, 16]
+    a[0] = okc
+    a[1] = data
+    a[2] = out
+    ll_a_callv(lg, lg.t_a_cb, ok_bits, a, 3)
+}
+
+pub def ll_a_call_err(mut lg: LG, err_bits: int, errc: int, in_ptr: int,
+                  out: int) -> None {
+    mut a: Array[int, 16]
+    a[0] = errc
+    a[1] = in_ptr
+    a[2] = out
+    ll_a_callv(lg, lg.t_a_cb, err_bits, a, 3)
+}
+
+pub def ll_a_call5(mut lg: LG, fn: int, a0: int, a1: int, a2: int, a3: int,
+               a4: int) -> int {
+    mut a: Array[int, 16]
+    a[0] = a0
+    a[1] = a1
+    a[2] = a2
+    a[3] = a3
+    a[4] = a4
+    return ll_call_n(lg, fn, a, 5)
+}
+
+# va_error_new with a kind-0, line-0 compiler-literal message and its byte
+# length (or with strlen for the two long TaskGroup sentences, exactly as the C
+# half did).  These are the only Error constructors the waiting half needs; the
+# task/cancel paths go through `vl$async_cancelled_error`/`task_cancel_error`.
+pub def ll_a_err_const(mut lg: LG, msg: str, id: int, ln: int) -> int {
+    unsafe {
+        mp: int = ll_const_cstr(lg, msg, id, "an async runtime error message")
+        return ll_call4(lg, lg.f_a_err_new, const_i64(lg, 0), const_i64(lg, 0),
+                        mp, const_i64(lg, ln))
+    }
+}
+
+pub def ll_a_err_strlen(mut lg: LG, msg: str, id: int) -> int {
+    unsafe {
+        mp: int = ll_const_cstr(lg, msg, id, "an async runtime error message")
+        ln: int = ll_call1(lg, lg.f_strlen, mp)
+        return ll_call4(lg, lg.f_a_err_new, const_i64(lg, 0), const_i64(lg, 0),
+                        mp, ln)
+    }
+}
+
+# ------------------------------------------------------ shared async lowering
+#
+# The single-thread FIFO executor is generated IR, emitted by
+# `ll_emit_async_helpers`.  At the IR boundary every payload is type-erased: the
+# generated code knows T's LLVM type and byte size and copies its bytes; the
+# generated helpers move opaque buffers and invoke generated callback
+# trampolines.  An `async def` call allocates a Promise, boxes its arguments into
+# an i64 env array by value, and enqueues the per-function runner; the runner
+# restores the parameters, calls the ordinary direct function body, and fulfills
+# the Promise with the result bytes.
+
+pub def ll_fn_as_ptr(mut lg: LG, h: int) -> int {
+    unsafe {
+        bits: int = ll_ptr_bits(lg, h)
+        return ll_ck(lg, "a function address as a pointer",
+                     vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, bits))
+    }
+}
+
+pub def ll_a_ir_type(mut lg: LG, ty: Array[int, 1048576],
+                 mem: Array[int, 4429824], vm: VM, lit: Array[int, 263168],
+                 path: str, line: int, packed: int) -> int {
+    k: int = unpack_kind(packed)
+    if k == K_STR() {
+        return lg.t_str
+    }
+    if k == K_ST() or k == K_ENUM() {
+        return ll_type_of_st(lg, mem, vm, lit, path, line, k, unpack_len(packed))
+    }
+    return ll_type_of(lg, k)
+}

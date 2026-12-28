@@ -1,0 +1,597 @@
+# compiler/pkgs/llvm_backend/src/emit_misc.vel - function declarations, array declarations, closures/store slots, unpack and print/async-runner emission helpers.
+#
+# Split out of llvm_backend.vel by the backend-module slice: the partition is
+# the SCC condensation of the lowering call graph in topological order (callers
+# first), so imports here go one way only.  No semantic change; the file only
+# groups the definitions listed in this module.
+#
+
+from core import FT_BODY, FT_DEF, FT_NPARAM, FT_OWNER, FT_PARAM, FT_RETTY, K_BOOL, K_ENUM, K_ERROR, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_ST, K_STR, K_TOKEN, K_U8, NT_LIT, NT_ROW, NT_SLOT, NT_SYM, SYM_LOCAL, VM, elem_kind_of, ft_get, is_array, nd_kind, nd_line, nd_nx, nt_get, pack_kind, ty_elem, unpack_kind, unpack_len
+from core.support import trap
+from core.type_info import expr_kind, param_packed, type_packed
+from ir_builder import const_i64, ll_br, ll_buf, ll_call1, ll_call3, ll_call_n, ll_ck, ll_ckst, ll_fail, ll_int_text_value, ll_new, ll_null_ptr, ll_ret_void, ll_type_of, ll_word_addr
+from lg import LG
+from llvm_shim import vshim_build_bitcast, vshim_build_entry_alloca, vshim_build_gep, vshim_build_gep_field, vshim_build_icmp, vshim_build_inttoptr, vshim_build_load, vshim_build_ptrtoint, vshim_build_store, vshim_build_trunc, vshim_const_i64, vshim_fn_declare_buf, vshim_fn_define_buf, vshim_fn_param, vshim_fn_sret_param, vshim_global_zero_buf, vshim_sig_begin, vshim_sig_finish, vshim_sig_param, vshim_struct_set_body, vshim_struct_type_opaque_buf
+from lower_expr import ll_expr, ll_store_into
+from rt_async import ll_fn_ret_type, ll_param_type
+from rt_helpers import ll_a_load_packed, ll_bool_text_into
+from rt_io_os import ll_alloca, ll_const_text_value, ll_enum_ty, ll_load_enum, ll_load_st, ll_slot_for, ll_sty_of, ll_type_of_st
+from rt_support import LL_THUNK, ll_a_payload_bytes, ll_adapt, ll_array_ptr, ll_capture_slot_alloc, ll_esize_of, ll_fn_name, ll_sret_of, ll_wide
+
+pub def ll_declare_fn(lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+                  mem: Array[int, 4429824], vm: VM, mut lit: Array[int, 263168],
+                  path: str, f: int) -> int {
+    unsafe {
+        sr: int = ll_sret_of(lg, nd, ty, mem, vm, lit, path, f)
+        mut sig: int = vshim_sig_begin(lg.sh, lg.m, ll_fn_ret_type(lg, nd, ty, mem, vm,
+                                                             path, f, sr))
+        if sig == 0 {
+            ll_fail(lg, "starting a function signature")
+        }
+        if sr != 0 {
+            # the hidden return pointer is parameter 0, which is where the ABI puts it
+            # and where `ll_function` and every call site expect it
+            if vshim_sig_param(lg.sh, sig, lg.t_ptr) != 0 {
+                ll_fail(lg, "the hidden struct/str return pointer")
+            }
+        }
+        mut p: int = ft_get(mem, f, FT_PARAM())
+        while p > 0 {
+            pk: int = param_packed(nd, ty, mem, vm, p)
+            if ft_get(mem, f, FT_BODY()) < 0 {
+                # an `extern c` symbol's ABI is the C ABI, and this back end's two
+                # decisions about how a `str` or a struct crosses a call are *not* it,
+                # so both are refused here rather than guessed at
+                if unpack_kind(pk) == K_ST() {
+                    trap(path, nd_line(nd, p),
+                         "an `extern c` function with a struct parameter is not compiled by the LLVM back end: this back end passes a struct by address, and the C ABI would pass this one in registers, so the call would be to a symbol with a different signature")
+                }
+                # A `str` parameter is the one C ABI shape this back end can meet:
+                # C's `const char *` and this back end's `ptr` are the same register, and
+                # the *argument* is wrapped in `vela_llvm_cstr` at the call site, so what
+                # crosses is a NUL-terminated copy of the bytes rather than this back
+                # end's pointer to a `{data, len}` pair.
+            }
+            if vshim_sig_param(lg.sh, sig, ll_param_type(lg, nd, ty, mem, vm, path, p)) != 0 {
+                ll_fail(lg, "a parameter type")
+            }
+            p = nd_nx(nd, p)
+        }
+        if ft_get(mem, f, FT_OWNER()) == -2 {
+            # a lambda's value carries its captured environment; the closure ABI
+            # passes that pointer as the last parameter
+            if vshim_sig_param(lg.sh, sig, lg.t_ptr) != 0 {
+                ll_fail(lg, "a lambda's environment pointer")
+            }
+        }
+        mut t: int = vshim_sig_finish(lg.sh, sig)
+        if t == 0 {
+            ll_fail(lg, "finishing a function signature")
+        }
+        if not ll_buf(lg, ll_fn_name(nd, mem, vm, path, f)) {
+            ll_fail(lg, "naming a function")
+        }
+        mut fn: int = 0
+        if ft_get(mem, f, FT_BODY()) < 0 {
+            fn = ll_ck(lg, "declaring a function", vshim_fn_declare_buf(lg.sh, lg.m, t))
+        } else {
+            fn = ll_ck(lg, "defining a function", vshim_fn_define_buf(lg.sh, lg.m, t))
+        }
+        if sr != 0 {
+            ll_ckst(lg, "the sret on a `str`-returning function",
+                    vshim_fn_sret_param(lg.sh, fn, 0, sr))
+        }
+        return fn
+    }
+}
+
+# `mut xs: Array[int, 8] = [1, 2, 3]` -- the arena call, the address stored in the
+# binding's slot, and the written elements stored one by one.  The elements the
+# literal does not mention are zeroed by the arena, which is what the C back end
+# relies on too.
+pub def ll_array_decl(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+                  flt: Array[float, 524288], src: str, path: str,
+                  mem: Array[int, 4429824], vm: VM, slots: Array[int, 4096],
+                  slotkind: Array[int, 4096], lit: Array[int, 263168],
+                  fns: Array[int, 8192], s: int, h: int, kp: int) -> None {
+    unsafe {
+        line: int = nd_line(nd, s)
+        # `kp` is the *packed* binding kind, not the kind: the length is the whole
+        # point of packing it (`kind + n * 256`), and reading the length out of a
+        # value that has already been through `unpack_kind` gives 0 for every array
+        # there is.  That is what this function did, so every local array asked the
+        # arena for `arena_alloc(0)` -- and `vela_arena_alloc` is a bump allocator
+        # that advances by `n`, so all of a function's arrays came back at the *same
+        # address*: `mut a: Array[int, 3]` and `mut b: Array[int, 3]` in one body
+        # were one array, and the compiler's own `main` -- five arrays, the token
+        # pool among them -- parsed its token stream out of the node pool.  See
+        # `tests/cases/llvm/two_arrays.vel`.
+        n: int = unpack_len(kp)
+        if n <= 0 {
+            trap(path, line, "this array declaration has no declared length")
+        }
+        v: int = nd[s * 10 + 2]
+        if v > 0 {
+            if nd_kind(nd, v) != 33 {
+                # A move: the initialiser is another array value.  An array binding's
+                # slot holds the pointer to its storage, so the move is a load of the
+                # source's pointer and a store into this binding's slot; no new
+                # storage is allocated.  The checker has already marked the source
+                # moved, so the two bindings never both name the storage.
+                if nd_kind(nd, v) == 25 {
+                    if nt_get(mem, v, NT_SYM()) == SYM_LOCAL() {
+                        srcp: int = ll_array_ptr(lg, nd, mem, slots, slotkind, path, v)
+                        ll_ckst(lg, "storing a moved array's address",
+                                vshim_build_store(lg.sh, lg.m, srcp, h))
+                        return
+                    }
+                }
+                trap(path, line, "an array declaration needs an array literal")
+            }
+        }
+        ek: int = elem_kind_of(unpack_kind(kp))
+        # `Array[S, N]`: the element's struct row is on the declaration node's type row, and
+        # the byte count is `n * sizeof`, which a GEP's scaled index *is* -- so `ll_esize_of`
+        # (the scalar path, with no width for `K_ST`) is not asked at all.
+        tl: int = nd[s * 10 + 3]
+        mut et: int = 0
+        mut ep1: int = 0
+        if tl > 0 {
+            ep1 = type_packed(ty, ty_elem(ty, tl), mem, vm)
+        }
+        mut p: int = 0
+        if unpack_kind(ep1) == K_ST() or unpack_kind(ep1) == K_ENUM() {
+            et = ll_type_of_st(lg, mem, vm, lit, path, line, unpack_kind(ep1), unpack_len(ep1))
+            zv: int = vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, vshim_const_i64(lg.sh, lg.m, 0))
+            p = ll_call1(lg, lg.f_alloc,
+                         ll_ck(lg, "an array's size",
+                               vshim_build_ptrtoint(lg.sh, lg.m, lg.t_i64,
+                                                    vshim_build_gep(lg.sh, lg.m, et, zv,
+                                                                    vshim_const_i64(lg.sh, lg.m, n)))))
+        } else {
+            esz: int = ll_esize_of(ek, path, line)
+            et = ll_type_of(lg, ek)
+            p = ll_call1(lg, lg.f_alloc,
+                         ll_ck(lg, "an array's size",
+                               vshim_const_i64(lg.sh, lg.m, n * esz)))
+        }
+        ll_ckst(lg, "storing an array's address", vshim_build_store(lg.sh, lg.m, p, h))
+        if v <= 0 {
+            return
+        }
+        if nd_kind(nd, v) != 33 {
+            trap(path, line, "an array declaration needs an array literal")
+        }
+        mut i: int = 0
+        mut a: int = nd[v * 10 + 1]
+        while a > 0 {
+            ep: int = ll_ck(lg, "an element address",
+                            vshim_build_gep(lg.sh, lg.m, et, p,
+                                            ll_ck(lg, "an element index",
+                                                  vshim_const_i64(lg.sh, lg.m, i))))
+            # the same store rule as `a[i] = v`: `["x", "y"]` into an `Array[str, N]` is a
+            # 16-byte copy per element, not a pointer written into an element-sized hole.
+            # The *element's* packed kind, not `pack_kind(ek, 0)`: the row was hard-coded to 0,
+            # which is a real struct row -- so `[Dot, Sized(7)]` into an `Array[Shape, 2]` was
+            # stored as whatever struct row 0 happened to be, and the program printed the wrong
+            # tag instead of failing.  Measured: with `struct Leaf` declared first,
+            # `Array[Shape, 2]` printed `0` where the interpreter and the C back end print `7`.
+            mut epk_s: int = pack_kind(ek, 0)
+            if ep1 != 0 {
+                epk_s = ep1
+            }
+            ll_store_into(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
+                          fns, epk_s, ep, a)
+            i += 1
+            a = nd_nx(nd, a)
+        }
+    }
+}
+
+# The slot record type and the generated globals.  Called once per module from
+# `ll_program`, after `ll_declare_rt` and the other global emitters.
+pub def ll_rt_globals(mut lg: LG) -> None {
+    unsafe {
+        sty: int = ll_ck(lg, "opening the generated runtime slot type",
+                         vshim_struct_type_opaque_buf(lg.sh, lg.m))
+        mut fi: int = 0
+        while fi < 9 {
+            mut ft: int = lg.t_i64
+            if fi == 5 or fi == 8 {
+                ft = lg.t_ptr
+            }
+            ll_ckst(lg, "a generated runtime slot field type",
+                    vshim_struct_set_body(lg.sh, lg.m, sty, ft))
+            fi += 1
+        }
+        lg.t_rtslot = sty
+        if not ll_buf(lg, "vela.rt.tab") {
+            ll_fail(lg, "naming the generated runtime table global")
+        }
+        lg.g_rt_tab = ll_ck(lg, "the generated runtime table global", vshim_global_zero_buf(lg.sh, lg.m, lg.t_ptr, 1))
+        if not ll_buf(lg, "vela.rt.n") {
+            ll_fail(lg, "naming the generated runtime count global")
+        }
+        lg.g_rt_n = ll_ck(lg, "the generated runtime count global", vshim_global_zero_buf(lg.sh, lg.m, lg.t_i64, 1))
+        if not ll_buf(lg, "vela.rt.cap") {
+            ll_fail(lg, "naming the generated runtime capacity global")
+        }
+        lg.g_rt_cap = ll_ck(lg, "the generated runtime capacity global", vshim_global_zero_buf(lg.sh, lg.m, lg.t_i64, 1))
+        if not ll_buf(lg, "vela.rt.gen") {
+            ll_fail(lg, "naming the generated runtime generation global")
+        }
+        lg.g_rt_gen = ll_ck(lg, "the generated runtime generation global", vshim_global_zero_buf(lg.sh, lg.m, lg.t_i64, 1))
+        if not ll_buf(lg, "vela.rt.inited") {
+            ll_fail(lg, "naming the generated runtime init global")
+        }
+        lg.g_rt_inited = ll_ck(lg, "the generated runtime init global", vshim_global_zero_buf(lg.sh, lg.m, lg.t_i64, 1))
+        if not ll_buf(lg, "vela.rt.free") {
+            ll_fail(lg, "naming the generated runtime free-list global")
+        }
+        lg.g_rt_free = ll_ck(lg, "the generated runtime free-list global", vshim_global_zero_buf(lg.sh, lg.m, lg.t_ptr, 1))
+        if not ll_buf(lg, "vela.rt.nfree") {
+            ll_fail(lg, "naming the generated runtime free-count global")
+        }
+        lg.g_rt_nfree = ll_ck(lg, "the generated runtime free-count global", vshim_global_zero_buf(lg.sh, lg.m, lg.t_i64, 1))
+        if not ll_buf(lg, "vela.rt.freecap") {
+            ll_fail(lg, "naming the generated runtime free-capacity global")
+        }
+        lg.g_rt_freecap = ll_ck(lg, "the generated runtime free-capacity global", vshim_global_zero_buf(lg.sh, lg.m, lg.t_i64, 1))
+        if not ll_buf(lg, "vela.rt.lock") {
+            ll_fail(lg, "naming the generated runtime lock global")
+        }
+        lg.g_rt_lock = ll_ck(lg, "the generated runtime lock global", vshim_global_zero_buf(lg.sh, lg.m, lg.t_i64, 1))
+        if not ll_buf(lg, "vela.rt.tls") {
+            ll_fail(lg, "naming the generated runtime TLS global")
+        }
+        lg.g_rt_tls = ll_ck(lg, "the generated runtime TLS global", vshim_global_zero_buf(lg.sh, lg.m, lg.t_i64, 1))
+        if not ll_buf(lg, "vela.rt.fb") {
+            ll_fail(lg, "naming the generated runtime fallback-error global")
+        }
+        lg.g_rt_fb = ll_ck(lg, "the generated runtime fallback-error global", vshim_global_zero_buf(lg.sh, lg.m, lg.t_i64, 1))
+    }
+}
+
+pub def ll_capture_store_slot(mut lg: LG, ty: Array[int, 1048576],
+                          mem: Array[int, 4429824], vm: VM,
+                          lit: Array[int, 263168], path: str, line: int,
+                          packed: int, h: int, word: int) -> None {
+    unsafe {
+        k: int = unpack_kind(packed)
+        if k == K_INT() {
+            ll_ckst(lg, "restoring an int capture", vshim_build_store(lg.sh, lg.m, word, h))
+            return
+        }
+    if k == K_FUTURE() or k == K_ERROR() or k == K_GROUP() or k == K_TOKEN() {
+        ll_ckst(lg, "restoring a handle capture", vshim_build_store(lg.sh, lg.m, word, h))
+        return
+        }
+        if k == K_FLT() {
+            v: int = ll_ck(lg, "restoring a float capture",
+                           vshim_build_bitcast(lg.sh, lg.m, lg.t_f64, word))
+            ll_ckst(lg, "storing a float capture", vshim_build_store(lg.sh, lg.m, v, h))
+            return
+        }
+        if k == K_BOOL() {
+            v2: int = ll_ck(lg, "restoring a bool capture",
+                            vshim_build_icmp(lg.sh, lg.m, 1, word, const_i64(lg, 0)))
+            ll_ckst(lg, "storing a bool capture", vshim_build_store(lg.sh, lg.m, v2, h))
+            return
+        }
+        if k == K_I32() {
+            v3: int = ll_ck(lg, "restoring an i32 capture",
+                            vshim_build_trunc(lg.sh, lg.m, lg.t_i32, word))
+            ll_ckst(lg, "storing an i32 capture", vshim_build_store(lg.sh, lg.m, v3, h))
+            return
+        }
+        if k == K_U8() {
+            v4: int = ll_ck(lg, "restoring a u8 capture",
+                            vshim_build_trunc(lg.sh, lg.m, lg.t_i8, word))
+            ll_ckst(lg, "storing a u8 capture", vshim_build_store(lg.sh, lg.m, v4, h))
+            return
+        }
+        if k == K_STR() {
+            p: int = ll_ck(lg, "a string capture's address",
+                           vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, word))
+            sv: int = ll_ck(lg, "reading a string capture",
+                            vshim_build_load(lg.sh, lg.m, lg.t_str, p))
+            ll_ckst(lg, "storing a string capture", vshim_build_store(lg.sh, lg.m, sv, h))
+            return
+        }
+        if k == K_ST() {
+            p2: int = ll_ck(lg, "a struct capture's address",
+                            vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, word))
+            st: int = ll_sty_of(lg, mem, vm, lit, unpack_len(packed), path, line)
+            sv2: int = ll_ck(lg, "reading a struct capture",
+                             vshim_build_load(lg.sh, lg.m, st, p2))
+            ll_ckst(lg, "storing a struct capture", vshim_build_store(lg.sh, lg.m, sv2, h))
+            return
+        }
+        if k == K_ENUM() {
+            p3: int = ll_ck(lg, "an enum capture's address",
+                            vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, word))
+            et: int = ll_enum_ty(lg, mem, vm, lit, unpack_len(packed), path, line)
+            sv3: int = ll_ck(lg, "reading an enum capture",
+                             vshim_build_load(lg.sh, lg.m, et, p3))
+            ll_ckst(lg, "storing an enum capture", vshim_build_store(lg.sh, lg.m, sv3, h))
+            return
+        }
+        if is_array(k) or k == K_FN() {
+            p4: int = ll_ck(lg, "a pointer capture's address",
+                            vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, word))
+            ll_ckst(lg, "storing a pointer capture", vshim_build_store(lg.sh, lg.m, p4, h))
+            return
+        }
+        trap(path, line, "this captured binding kind has no closure prologue")
+    }
+}
+
+# An expression-bodied lambda (`lambda(x: int) -> int: x * 2`) has an expression where
+# a block function has a statement chain; this writes its value through the
+# same hidden-pointer / return-slot discipline `ll_return_stmt` uses.
+pub def ll_emit_expr_return(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+                        flt: Array[float, 524288], src: str, path: str,
+                        mem: Array[int, 4429824], vm: VM,
+                        slots: Array[int, 4096], slotkind: Array[int, 4096],
+                        lit: Array[int, 263168], fns: Array[int, 8192],
+                        vnode: int, line: int) -> None {
+    unsafe {
+        rk: int = unpack_kind(lg.retk)
+        if rk == K_NONE() {
+            ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns,
+                    vnode)
+            ll_br(lg, lg.exitb)
+            return
+        }
+        if rk == K_STR() {
+            dst: int = ll_ck(lg, "the hidden return pointer",
+                             vshim_build_load(lg.sh, lg.m, lg.t_ptr, lg.rslot))
+            sv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                              lit, fns, vnode)
+            strv: int = ll_ck(lg, "reading a str to return it",
+                              vshim_build_load(lg.sh, lg.m, lg.t_str, sv))
+            ll_ckst(lg, "returning a str through the hidden pointer",
+                    vshim_build_store(lg.sh, lg.m, strv, dst))
+            ll_br(lg, lg.exitb)
+            return
+        }
+        if rk == K_ST() {
+            dst2: int = ll_ck(lg, "the hidden return pointer",
+                              vshim_build_load(lg.sh, lg.m, lg.t_ptr, lg.rslot))
+            sv2: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                               lit, fns, vnode)
+            stv: int = ll_load_st(lg, mem, vm, lit, unpack_len(lg.retk), sv2, path,
+                                  line)
+            ll_ckst(lg, "returning a struct through the hidden pointer",
+                    vshim_build_store(lg.sh, lg.m, stv, dst2))
+            ll_br(lg, lg.exitb)
+            return
+        }
+        if rk == K_ENUM() {
+            dst3: int = ll_ck(lg, "the hidden return pointer",
+                              vshim_build_load(lg.sh, lg.m, lg.t_ptr, lg.rslot))
+            sv3: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                               lit, fns, vnode)
+            ev: int = ll_load_enum(lg, mem, vm, lit, unpack_len(lg.retk), sv3, path,
+                                   line)
+            ll_ckst(lg, "returning an enum through the hidden pointer",
+                    vshim_build_store(lg.sh, lg.m, ev, dst3))
+            ll_br(lg, lg.exitb)
+            return
+        }
+        val: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
+                           fns, vnode)
+        ll_ckst(lg, "storing an expression lambda's return value",
+                vshim_build_store(lg.sh, lg.m,
+                                  ll_adapt(lg, rk, expr_kind(nd, ty, mem, vm, vnode),
+                                           val),
+                                  lg.rslot))
+        ll_br(lg, lg.exitb)
+    }
+}
+
+# -------------------------------------------------------------------- print
+
+pub def ll_print(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+             flt: Array[float, 524288], src: str, path: str,
+             mem: Array[int, 4429824], vm: VM, slots: Array[int, 4096],
+             slotkind: Array[int, 4096], lit: Array[int, 263168],
+             fns: Array[int, 8192], e: int) -> None {
+    unsafe {
+        space: int = ll_const_text_value(lg, " ", 26, "a print separator text slot")
+        newline: int = ll_const_text_value(lg, "\n", 27, "a print newline text slot")
+        mut a: int = nd[e * 10 + 2]
+        mut n: int = 0
+        while a > 0 {
+            if n > 0 {
+                ll_call1(lg, lg.f_stdout_write, space)
+            }
+            k: int = expr_kind(nd, ty, mem, vm, a)
+            if k == K_ENUM() {
+                # The C back end refuses this in its checker ("an enum or struct value
+                # cannot be printed in Vela 0.1"), and the value here is an *address*,
+                # so falling through would print a heap offset and call it the enum.
+                trap(path, nd_line(nd, a),
+                     "an enum or struct value cannot be printed in Vela 0.1")
+            }
+            if k == K_ST() {
+                # A struct has no `print` lowering in either back end (the C back end
+                # would write `vela_print_i64(vl_p)` and the C compiler would refuse
+                # it), and the value here is an *address*, so falling through to the
+                # integer print would print a heap offset and call it the struct.
+                trap(path, nd_line(nd, a),
+                     "printing a whole struct is not compiled by the LLVM back end yet; print a field")
+            }
+            v: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                             lit, fns, a)
+            if k == K_STR() {
+                ll_call1(lg, lg.f_stdout_write, v)
+            } else if k == K_FLT() {
+                ll_call1(lg, lg.f_float_write, v)
+            } else if k == K_BOOL() {
+                btxt: int = ll_ck(lg, "a boolean print text slot",
+                                  vshim_build_entry_alloca(lg.sh, lg.m, lg.t_str, 8))
+                ll_bool_text_into(lg, btxt, v)
+                ll_call1(lg, lg.f_stdout_write, btxt)
+            } else {
+                # `u8` and `i32` are widened first: printing the raw i8 would print
+                # 200 as -56, and an i32 is sign-extended, matching the C values.
+                wv: int = ll_wide(lg, k, v)
+                itxt: int = ll_int_text_value(lg, wv)
+                ll_call1(lg, lg.f_stdout_write, itxt)
+            }
+            a = nd_nx(nd, a)
+            n += 1
+        }
+        ll_call1(lg, lg.f_stdout_write, newline)
+    }
+}
+
+# `a, b = f()`: the value's storage first, then one `getelementptr` + `load` per
+# name.
+#
+# What `ll_expr` answers for a struct-returning call is the *address* of the slot
+# the reservation pass gave that call -- the "a struct value is an address" rule
+# this whole back end follows -- so the fields are read through that address and
+# each target is a store into its own entry-block slot.  Reading from the call's
+# slot rather than from a temporary of this statement's is what keeps the call made
+# once: the slot belongs to the call site and is reused where the call is emitted,
+# the way the string-literal slots are.
+pub def ll_unpack(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+              flt: Array[float, 524288], src: str, path: str,
+              mut mem: Array[int, 4429824], vm: VM, slots: Array[int, 4096],
+              slotkind: Array[int, 4096], mut lit: Array[int, 263168],
+              fns: Array[int, 8192], s: int) -> None {
+    unsafe {
+        line: int = nd_line(nd, s)
+        sid: int = nt_get(mem, s, NT_ROW())
+        if sid < 0 {
+            trap(path, line, "this unpacking has no struct row")
+        }
+        st: int = ll_sty_of(lg, mem, vm, lit, sid, path, line)
+        base: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
+                            fns, nd[s * 10 + 2])
+        mut t: int = nd[s * 10 + 1]
+        mut i: int = 0
+        while t > 0 {
+            if nd[t * 10 + 1] != 0 {
+                pk: int = nt_get(mem, t, NT_LIT())
+                k: int = unpack_kind(pk)
+                h: int = ll_slot_for(lg, slots, slotkind, nt_get(mem, t, NT_SLOT()), k,
+                                     path, line)
+                fa: int = ll_ck(lg, "an unpacked field's address",
+                                vshim_build_gep_field(lg.sh, lg.m, st, base, i))
+                if k == K_ST() {
+                    sv: int = ll_load_st(lg, mem, vm, lit, unpack_len(pk), fa, path, line)
+                    ll_ckst(lg, "copying a struct out of an unpacking",
+                            vshim_build_store(lg.sh, lg.m, sv, h))
+                } else if k == K_STR() {
+                    svs: int = ll_ck(lg, "reading a str to copy it",
+                                     vshim_build_load(lg.sh, lg.m, lg.t_str, fa))
+                    ll_ckst(lg, "copying a str out of an unpacking",
+                            vshim_build_store(lg.sh, lg.m, svs, h))
+                } else if k == K_ENUM() {
+                    trap(path, line,
+                         "a struct field of enum type is not compiled by the LLVM back end yet: the C back end refuses the same struct definition")
+                } else {
+                    vt: int = ll_type_of(lg, k)
+                    if vt == 0 {
+                        trap(path, line,
+                             "this field's kind has no IR spelling in the LLVM back end")
+                    }
+                    val: int = ll_ck(lg, "reading an unpacked field",
+                                     vshim_build_load(lg.sh, lg.m, vt, fa))
+                    ll_ckst(lg, "storing an unpacked field",
+                            vshim_build_store(lg.sh, lg.m, val, h))
+                }
+            }
+            t = nd_nx(nd, t)
+            i += 1
+        }
+    }
+}
+
+pub def ll_emit_async_runner(mut lg: LG, nd: Array[int, 2621440],
+                         ty: Array[int, 1048576], mem: Array[int, 4429824],
+                         vm: VM, mut lit: Array[int, 263168], path: str,
+                         fns: Array[int, 8192], f: int) -> None {
+    unsafe {
+        run: int = fns[LL_THUNK() + f]
+        lg.fnn = run
+        ll_new(lg, "entry")
+        prom: int = ll_ck(lg, "an async runner's promise parameter",
+                          vshim_fn_param(lg.sh, run, 0))
+        envp: int = ll_ck(lg, "an async runner's environment parameter",
+                          vshim_fn_param(lg.sh, run, 1))
+        nparam: int = ft_get(mem, f, FT_NPARAM())
+        if nparam > 15 {
+            trap(path, nd_line(nd, ft_get(mem, f, FT_DEF())),
+                 "this async function has more than fifteen parameters")
+        }
+        mut pslots: Array[int, 16]
+        mut ppacks: Array[int, 16]
+        mut p: int = ft_get(mem, f, FT_PARAM())
+        mut i: int = 0
+        while p > 0 {
+            pk: int = param_packed(nd, ty, mem, vm, p)
+            ppacks[i] = pk
+            slot: int = ll_capture_slot_alloc(lg, ty, mem, vm, lit, path,
+                                              nd_line(nd, p), pk)
+            pslots[i] = slot
+            addr: int = ll_word_addr(lg, envp, i)
+            word: int = ll_ck(lg, "reading an async argument word",
+                              vshim_build_load(lg.sh, lg.m, lg.t_i64, addr))
+            ll_capture_store_slot(lg, ty, mem, vm, lit, path, nd_line(nd, p), pk,
+                                  slot, word)
+            p = nd_nx(nd, p)
+            i += 1
+        }
+        mut args: Array[int, 16]
+        sr: int = ll_sret_of(lg, nd, ty, mem, vm, lit, path, f)
+        reti: int = ft_get(mem, f, FT_RETTY())
+        rp: int = type_packed(ty, reti, mem, vm)
+        rk: int = unpack_kind(rp)
+        mut nbase: int = 0
+        mut rslot: int = 0
+        if sr != 0 {
+            rslot = ll_capture_slot_alloc(lg, ty, mem, vm, lit, path,
+                                          nd_line(nd, ft_get(mem, f, FT_DEF())), rp)
+            args[0] = rslot
+            nbase = 1
+        } else if rk != K_NONE() {
+            rslot = ll_alloca(lg, rk, path, nd_line(nd, ft_get(mem, f, FT_DEF())))
+        }
+        mut k: int = 0
+        while k < nparam {
+            args[nbase + k] = ll_a_load_packed(lg, ty, mem, vm, lit, path,
+                                               nd_line(nd, ft_get(mem, f, FT_DEF())),
+                                               ppacks[k], pslots[k])
+            k += 1
+        }
+        res: int = ll_call_n(lg, fns[f], args, nbase + nparam)
+        raw: int = ll_a_payload_bytes(lg, ty, mem, vm, lit, path,
+                                      nd_line(nd, ft_get(mem, f, FT_DEF())), reti)
+        mut data: int = 0
+        if raw == 0 {
+            data = ll_null_ptr(lg)
+        } else if sr != 0 {
+            data = rslot
+        } else {
+            mut rk2: int = rk
+            if rk2 == K_NONE() {
+                rk2 = K_INT()
+            }
+            mut rt: int = ll_type_of(lg, rk2)
+            if rt == 0 {
+                trap(path, nd_line(nd, ft_get(mem, f, FT_DEF())),
+                     "this async result has no IR spelling")
+                return
+            }
+            ll_ckst(lg, "storing an async return value",
+                    vshim_build_store(lg.sh, lg.m, res, rslot))
+            data = rslot
+        }
+        ll_call3(lg, lg.f_promise_fulfill, prom, data, const_i64(lg, raw))
+        ll_ret_void(lg)
+    }
+}

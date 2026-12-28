@@ -1,0 +1,332 @@
+# compiler/pkgs/llvm_backend/src/lg.vel - the LLVM emitter state record.
+#
+# Moved out of llvm_backend.vel when that file was split into modules.  Vela
+# has no globals and a struct may not hold an array, so the module handle, the
+# type/function handles and the current block all travel in this one record
+# (mutated through a `mut` parameter).  Every field is `pub` because each
+# lowering module reads or assigns it; `ll_zero` builds it positionally.
+#
+# ------------------------------------------------------------------- the state
+#
+# Vela has no globals and a struct may not hold an array, so the module, the
+# handles and the current block all travel in one struct, mutated through a
+# `mut` parameter, and the three tables travel beside it as array parameters.
+#
+# Every field is assigned by name after construction (`ll_zero`), so the
+# constructor's argument count is the only thing that has to be right - and a
+# wrong count is a type error, not a silent one.
+
+
+pub struct LG {
+    pub m: int            # the module handle
+    pub tbl: str          # byte index -> one-character str, for output
+    pub t_void: int
+    pub t_i1: int
+    pub t_i8: int
+    pub t_i32: int
+    pub t_i64: int
+    pub t_f64: int
+    pub t_ptr: int
+    pub t_str: int
+    pub t_f32: int       # the element type of `Array[f32, N]`
+    pub f_setargs: int    # void(i32, ptr)
+    pub f_init: int       # void()
+    pub f_stdout_write: int   # generated void(ptr): bytes to stdout
+    pub f_iob: int            # ptr(i32): UCRT __acrt_iob_func
+    pub f_printf: int         # i32(ptr, ...): UCRT printf (variadic)
+    pub f_fwrite: int         # i64(ptr, i64, i64, ptr): UCRT fwrite
+    pub f_fflush: int         # i32(ptr): UCRT fflush
+    pub f_fputc: int          # i32(i32, ptr): UCRT fputc
+    pub f_malloc: int     # ptr(i64) -- UCRT malloc for persistent string copies
+    pub f_memcpy: int     # ptr(ptr, ptr, i64) -- UCRT byte copy for dynamic panic messages
+    pub f_add: int        # i64(i64, i64, i64, i64, ptr, i32)
+    pub f_sub: int
+    pub f_mul: int
+    pub f_floordiv: int   # i64(i64, i64, ptr, i32)
+    pub f_floormod: int
+    pub f_alloc: int      # ptr(i64) -- vela_llvm_arena_alloc, for every array
+    pub pfile: int        # the source path as a NUL-terminated C string
+    pub cur: int          # the block the builder is positioned at
+    pub fnn: int          # the LLVM function being emitted
+    pub retk: int         # that function's packed return type
+    pub rslot: int        # where `return` stores its value (0 when it returns None)
+    pub exitb: int        # the block every `return` branches to
+    pub brkb: int         # the exit block of the innermost loop (0 outside one)
+    pub contb: int        # ... and its continue block
+    pub term: int         # 1 when `cur` already ends in a terminator
+    pub nstruct: int      # how many structs the program declares
+    # The three runtime symbols the string and math builtins call.  They are
+    # declared beside the others in `ll_declare_rt` and named in a comment there
+    # rather than here; they sit at the *end* of this struct on purpose, because
+    # `ll_zero` builds it positionally and inserting a field in the middle is a
+    # miscount waiting to happen.
+    pub f_memcmp: int     # i32(ptr, ptr, i64) -- UCRT's byte comparison, used by the
+                      # back end's inline string equality; no custom runtime symbol
+    pub f_sqrt: int       # f64(f64) -- the C library's own sqrt, as `<math.h>` gives it
+    pub f_fabs: int       # f64(f64) -- likewise
+    # The string builtins and the host surface, all of which take a `str` by
+    # reference (a pointer to the 16 bytes in some slot) and three of which
+    # *return* one through a hidden pointer: `void(ptr sret(%vela_str), ...)`, the
+    # shape `vela_llvm_str_lit` has and the one `vshim_fn_sret_param` marks.
+    pub f_concat: int     # void(ptr sret, ptr, ptr)
+    pub f_substr: int     # void(ptr sret, ptr, i64, i64)
+    pub f_readtext: int   # void(ptr sret, ptr)
+    pub f_writetext: int  # i1(ptr, ptr)  -- the language's `bool`, the header's `int`
+    pub f_runcmd: int     # i64(ptr)
+    pub f_bytes: int      # i64(ptr, i64, ptr, i32) -- bytes_at carries file and line
+    # The narrow-store check, appended here rather than inserted above for the
+    # reason the comment further up this struct gives: `ll_zero` builds it
+    # positionally.  `vela_llvm_fit_u8(i64, ptr, i32) -> i64` is the header's own
+    # `vela_fit_u8` (the former C runtime), so a value that does not fit a
+    # `u8`/`i32` slot stops all three paths with one sentence.
+    pub f_fit_u8: int
+    pub f_fit_i32: int
+    # `x ** y` and `abs(x)`: the header's `vela_pow_int`/`vela_abs_int` re-exported
+    # under names the emitted IR can call (they are `static inline` in
+    # the former C runtime header, and IR cannot call a static).
+    pub f_pow: int
+    pub f_abs: int
+    # `vela_llvm_cstr(str) -> char *`: the NUL-terminated view of a `str`, which is
+    # what an `extern c` call's `str` argument has to be.
+    pub f_cstr: int
+    # The remaining host surface: `vela_llvm_unescape`, `env`, `now`, `argc`,
+    # `arg` and the exit primitive.  Output helpers and `f_intern`/`f_inttext`
+    # name internal functions this back end generates itself.  Retired C-slot
+    # names below stay zero while the positional zero-builder is kept stable.
+    pub f_error_kind: int
+    pub f_error_line: int
+    pub f_float_write: int
+    pub f_error_message: int
+    pub f_warn_text: int
+    pub f_async_set_file: int
+    pub f_warn_newline: int
+    pub f_intern: int
+    pub g_intern_tab: int
+    pub f_unescape: int
+    pub f_env: int
+    pub f_now: int
+    pub f_argc: int
+    pub f_arg: int
+    pub f_exit: int
+    # the C library's own `pow`/`floor`, like `sqrt`/`fabs` above: same symbol, same
+    # reason (the C back end calls the library's function and the corpus compares the
+    # two back ends byte for byte)
+    pub f_powflt: int
+    pub f_floor: int
+    # `<<` and `>>`: the header's checked shifts (`vela_shl_int`/`vela_shr_int` refuse a
+    # count outside 0..63).  `&`, `|`, `^` are instructions instead -- there is nothing
+    # to check -- and they live in the shim (`vshim_build_and/or/xor`).
+    pub f_shl: int
+    pub f_shr: int
+    # `s[i]`: `vela_llvm_str_at(s, i, file, line) -> str`, the header's
+    # `vela_str_at` under a name IR can call.  Appended here for the reason the
+    # comment above `f_fit_u8` gives: `ll_zero` builds this record positionally.
+    pub f_strat: int
+    # `f_inttext` is the generated shared integer formatter, used by `to_str`,
+    # `print`, `emit_int`, `warn_int` and panic line numbers.  The neighbouring
+    # `f_panic` slot is retired and stays zero; the positional zero-builder is
+    # kept stable while all generated helpers live in dedicated slots below.
+    pub f_inttext: int
+    pub f_panic: int
+    # The shared Promise executor API: all of these are generated internal
+    # helpers now (`ll_emit_async_helpers`); the four former C entry points are
+    # `vl$promise_fulfill`, `vl$future_await`, `vl$block_on`, `vl$task_ctl`.
+    pub f_async_start: int
+    pub f_future_await: int
+    pub f_promise_new: int
+    pub f_promise_fulfill: int
+    pub f_async_fail: int
+    pub f_then: int
+    pub f_map: int
+    pub f_flat_map: int
+    pub f_recover: int
+    pub f_block_on: int
+    pub g_intern_count: int
+    # Raw-memory helpers (appended; `ll_zero` counts them).  The seven C runtime
+    # exports `vela_alloc`/`vela_release`/`vela_load_i64`/`vela_store_i64`/
+    # `vela_load_u8`/`vela_store_u8`/`vela_copy` are now internal helpers this
+    # back end generates; only the UCRT `malloc`/`free`/`memmove` remain external.
+    pub f_free: int
+    pub f_memmove: int
+    pub f_mem_alloc: int
+    pub f_mem_release: int
+    pub f_mem_load_i64: int
+    pub f_mem_store_i64: int
+    pub f_mem_load_u8: int
+    pub f_mem_store_u8: int
+    pub f_mem_copy: int
+    # task-18 structured cancellation / TaskGroup: the generated control entry
+    # `vl$task_ctl(op,a,b,c)` (the former C export `vela_task_ctl`).
+    pub f_cancel: int
+    pub f_rtnew: int
+    pub f_rtint: int
+    pub f_rttext: int
+    # Typed raw-pointer helpers (appended; `ll_zero` counts them).  The C runtime
+    # exports vela_ptr_alloc_int/u8/i32/float, vela_ptr_null_int/u8/i32/float and
+    # vela_ptr_sum_i64 are replaced by internal helpers generated here; only the
+    # UCRT `malloc` remains external.
+    pub f_ptr_alloc_int: int
+    pub f_ptr_alloc_u8: int
+    pub f_ptr_alloc_i32: int
+    pub f_ptr_alloc_float: int
+    pub f_ptr_null: int
+    pub f_ptr_sum_i64: int
+    # Host/startup family helpers (appended; `ll_zero` counts them).  The five C
+    # runtime exports vela_llvm_set_args/argc/arg/env/now are replaced by the
+    # generated helpers vl$argc/vl$arg/vl$env/vl$now plus the argc/argv globals
+    # `g_argc`/`g_argv` that the generated entry point fills from main's arguments;
+    # only the UCRT getenv/strlen/timespec_get calls remain external.
+    pub f_getenv: int
+    pub f_strlen: int
+    pub f_timespec_get: int
+    pub g_argc: int
+    pub g_argv: int
+    # File/process IO family (appended; `ll_zero` counts them).  The five C runtime
+    # exports vela_llvm_read_text/write_text/run_command/file_remove/file_rename are
+    # replaced by the generated helpers vl$read_text/vl$write_text/vl$run_command/
+    # vl$file_remove/vl$file_rename; the only external calls are UCRT stdio
+    # (fopen/fread/fwrite/fclose/fseek/ftell/fflush) and system, plus the Win32
+    # RemoveDirectoryA/DeleteFileA/MoveFileExA and the existing arena/malloc.
+    pub f_file_remove: int
+    pub f_file_rename: int
+    pub f_fopen: int
+    pub f_fread: int
+    pub f_fclose: int
+    pub f_fseek: int
+    pub f_ftell: int
+    pub f_system: int
+    pub f_rmdir_a: int
+    pub f_delete_a: int
+    pub f_movefile_a: int
+    # OS concurrency family (appended; `ll_zero` counts them).  The 12 raw C
+    # runtime exports vela_thread_spawn/join, vela_lock_new/enter/leave/free,
+    # vela_cond_new/free/wait/wake_one/wake_all and vela_cpu_count are replaced
+    # by the generated internal helpers `vl$os_new`, `vl$os_free`,
+    # `vl$os_acquire`, `vl$os_release`, `vl$os_wake_one`, `vl$os_wake_all`,
+    # `vl$os_join`, `vl$os_wait`, `vl$os_spawn`, `vl$os_tbody` and `vl$os_cpu`
+    # (`ll_emit_os_helpers`) plus the 9 Win32 entry points they call;
+    # `ll_call_expr` redirects an extern-c call to one of the old spellings.
+    pub f_os_new: int
+    pub f_os_free: int
+    pub f_os_acquire: int
+    pub f_os_release: int
+    pub f_os_wake_one: int
+    pub f_os_wake_all: int
+    pub f_os_join: int
+    pub f_os_wait: int
+    pub f_os_spawn: int
+    pub f_os_tbody: int
+    pub f_os_cpu: int
+    pub f_win_create: int
+    pub f_win_wait: int
+    pub f_win_close: int
+    pub f_win_lock: int
+    pub f_win_unlock: int
+    pub f_win_sleep: int
+    pub f_win_wake: int
+    pub f_win_wakeall: int
+    pub f_win_sysinfo: int
+    # Generated async executor state and helpers (appended; `ll_zero` counts
+    # them).  Every former async/Promise C export is a generated internal helper
+    # under the `vl$` prefix (`ll_emit_async_helpers`); the scheduler's queue,
+    # frame, depth, source-file and task words are module-private zeroed globals
+    # (`ll_async_globals`).  `f_longjmp`/`f_setjmp` are the UCRT unwinder pair
+    # the generated raise and job runner call directly; `_setjmp` is marked
+    # returns_twice and takes the caller RSP as its x64 hidden second argument.
+    pub g_a_job_head: int
+    pub g_a_job_tail: int
+    pub g_a_frame: int
+    pub g_a_dept: int
+    pub g_a_file: int
+    pub g_a_task: int
+    pub f_a_oom: int
+    pub f_a_enq: int
+    pub f_a_enq_handler: int
+    pub f_a_err_new: int
+    pub f_a_fatal: int
+    pub f_a_raise: int
+    pub f_a_expect: int
+    pub f_a_observe: int
+    pub f_longjmp: int
+    # Generated runtime init + arena helpers (appended; `ll_zero` counts them).
+    # `vela_llvm_runtime_init` / `vela_llvm_arena_alloc` are no longer C runtime
+    # exports: vl$runtime_init and vl$arena_alloc are internal helpers this back
+    # end generates once per module (`ll_emit_arena_helpers`), reading the BSS
+    # region `g_arena_bss` and state words `g_arena_state` (`ll_arena_globals`).
+    # Only UCRT getenv/atol/memset and kernel32 VirtualAlloc remain external.
+    pub g_arena_bss: int
+    pub g_arena_state: int
+    pub f_atol: int
+    pub f_valloc: int
+    pub f_memset: int
+    # Runtime handle-table family (appended; `ll_zero` counts them).  The three C
+    # exports vela_llvm_rt_new/int/text and the eight static `vela_rt_*` helpers
+    # are now generated internal helpers (`ll_emit_rt_helpers`), with their state
+    # in `vela.rt.*` globals emitted by `ll_rt_globals`.
+    pub t_rtslot: int
+    pub g_rt_tab: int
+    pub g_rt_n: int
+    pub g_rt_cap: int
+    pub g_rt_gen: int
+    pub g_rt_inited: int
+    pub g_rt_free: int
+    pub g_rt_nfree: int
+    pub g_rt_freecap: int
+    pub g_rt_lock: int
+    pub g_rt_tls: int
+    pub g_rt_fb: int
+    pub f_rt_map: int
+    pub f_rt_pack: int
+    pub f_rt_find: int
+    pub f_rt_allocslot: int
+    pub f_rt_retire: int
+    pub f_rt_reserve: int
+    pub f_rt_copy: int
+    pub f_rt_ready: int
+    pub f_rt_errget: int
+    pub f_rt_errset: int
+    pub f_realloc: int
+    pub f_memchr: int
+    pub f_errno: int
+    pub f_ferror: int
+    pub f_feof: int
+    pub f_tls_alloc: int
+    pub f_tls_get: int
+    pub f_tls_set: int
+    # Generated async executor tail (appended; `ll_zero` counts them).  The four
+    # C exports vela_promise_fulfill, vela_future_await, vela_block_on and
+    # vela_task_ctl, plus the observer runner, cancellation cascade, TaskGroup
+    # bookkeeping and the job `_setjmp` frame they shared, are now internal
+    # helpers emitted by `ll_emit_async_helpers` (`vl$promise_fulfill`,
+    # `vl$future_await`, `vl$block_on`, `vl$task_ctl` and the `vl$async_*`
+    # sub-helpers).  `f_setjmp` is the UCRT `_setjmp` ABI (marked
+    # returns_twice); `f_calloc` is UCRT calloc for zeroed observer/group/out
+    # buffers; `t_a_run`/`t_a_cb` are the runner and callback function types
+    # for indirect calls; `t_a_frame` is the 34-word aligned frame type.
+    pub f_a_fatal_bare: int
+    pub f_a_notify: int
+    pub f_a_fulfill: int
+    pub f_a_reject: int
+    pub f_a_cancel_err: int
+    pub f_a_task_cancel_err: int
+    pub f_a_groups_pending: int
+    pub f_a_group_cancel: int
+    pub f_a_cancel_promise: int
+    pub f_a_group_child_done: int
+    pub f_a_group_new: int
+    pub f_a_group_adopt: int
+    pub f_a_adopt: int
+    pub f_a_run_observer: int
+    pub f_a_run_job: int
+    pub f_a_drain_one: int
+    pub f_a_task_complete: int
+    pub f_a_group_wait: int
+    pub f_a_raise_if_cancelled: int
+    pub f_setjmp: int
+    pub f_calloc: int
+    pub f_stacksave: int
+    pub t_a_run: int
+    pub t_a_cb: int
+    pub t_a_frame: int
+    pub sh: int
+}
