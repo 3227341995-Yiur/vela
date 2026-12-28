@@ -3,22 +3,22 @@
 # This file owns the toolchain build.  tools/build.ps1 is only the stage0
 # launcher: it restores build/vela.exe from the one checked-in bootstrap seed
 # and compiles this file with it.  Everything that used to be PowerShell logic
-# lives here: the LLVM-C shim object, the source linker, linking and checking
-# the compiler source, self-compilation, the LLVM IR fixpoint, re-packing the
-# seed, the package tool, the standalone lexer and the test-suite driver.
+# lives here: the source linker, linking and checking the compiler source,
+# self-compilation, the LLVM IR fixpoint, re-packing the seed, the package
+# tool, the standalone lexer and the test-suite driver.
 #
-#     build\build.exe                    full build (shim .. lexer, fixpoint)
+#     build\build.exe                    full build (seed .. lexer, fixpoint)
 #     build\build.exe -RegenerateSeed    ... and re-pack the verified stage2
 #     build\build.exe -Tests             ... and run the full suite
 #     build\build.exe -TestOnly          run the suite against build/vela.exe
 #     build\build.exe -Fast -Filter x -UpdateDigests -Quiet -Report p
 #
 # The native compiler is a Vela executable that carries libLLVM in process,
-# writes its own COFF object and links with lld-link.  The single C source is
-# runtime/vela_llvm_shim.c (the LLVM-C shim); cl.exe is invoked for that one
-# object only, by absolute path, with the MSVC and Windows SDK include
-# directories passed explicitly.  No vcvars64.bat is called and no other step
-# needs cl.exe: linking gets the CRT and SDK libraries through /libpath.
+# writes its own COFF object and links with lld-link.  There is no C source in
+# the repository and no C compiler step: a program that carries the compiler's
+# LLVM-C bridge (now Vela, compiler/src/llvm_shim.vel) links LLVM-C.lib, and
+# every program gets the CRT and SDK libraries from the `LIB` the generated
+# link batch fills itself.  No vcvars64.bat or cl.exe is involved.
 #
 # The build scratch (TEMP/TMP for child processes) is pinned to build/tmp by
 # the batch file each step runs in, so compiler objects never land in the
@@ -150,14 +150,11 @@ struct Job {
     mut build: str
     mut logdir: str
     mut llvm: str
-    mut llvm_inc: str
     mut llvm_lib: str
     mut llvm_dll: str
     mut lld: str
     mut seed_pkg: str
     mut seed_exe: str
-    mut shim_c: str
-    mut shim_obj: str
 }
 
 def append_report(mut j: Job, text: str) -> None {
@@ -288,139 +285,6 @@ def run_step(mut j: Job, name: str, cmd: str, stdout_file: str, announce: bool) 
         }
     }
     return rc
-}
-
-# `dir /b /ad /o-n` of a directory, one name per line (newest-looking first).
-# Empty when the directory does not exist.  Used only during toolset discovery.
-def listing_dirs(mut j: Job, parent: str) -> str {
-    scratch: str = f"{j.tmp}{"\\list-"}{slug("x")}{".txt"}"
-    mut c: str = concat3("dir /b /ad /o-n ", quoted(parent), " > ")
-    c = concat(c, quoted(scratch))
-    c = concat(c, " 2>nul")
-    run_command(shell(c))
-    return read_text(scratch)
-}
-
-# The MSVC tools directory (`...\VC\Tools\MSVC\<version>`) of the newest
-# installed toolset that carries an x64 libcmt.lib.  `VELA_MSVC` pins it.
-# Only the LLVM-C shim's cl.exe needs this; linking and every other step find
-# their libraries through the compiler's own /libpath discovery.
-def find_msvc_tools(mut j: Job) -> str {
-    want: str = env("VELA_MSVC")
-    if len(want) > 0 {
-        if exists(f"{want}{"\\lib\\x64\\libcmt.lib"}") {
-            return want
-        }
-    }
-    roots: Array[str, 12] = [
-        "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community",
-        "C:\\Program Files\\Microsoft Visual Studio\\2022\\Professional",
-        "C:\\Program Files\\Microsoft Visual Studio\\2022\\Enterprise",
-        "C:\\Program Files\\Microsoft Visual Studio\\2022\\BuildTools",
-        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools",
-        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\Community",
-        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\Professional",
-        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\Enterprise",
-        "C:\\Program Files (x86)\\Microsoft Visual Studio\\18\\BuildTools",
-        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2019\\BuildTools",
-        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2019\\Community",
-        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2017\\Community"
-    ]
-    mut r: int = 0
-    while r < 12 {
-        tools: str = f"{roots[r]}{"\\VC\\Tools\\MSVC"}"
-        vers: str = listing_dirs(j, tools)
-        mut k: int = 0
-        while k < 16 {
-            v: str = nth_line(vers, k)
-            if len(v) == 0 {
-                break
-            }
-            t: str = f"{tools}{"\\"}{v}"
-            if exists(f"{t}{"\\lib\\x64\\libcmt.lib"}") {
-                return t
-            }
-            k += 1
-        }
-        r += 1
-    }
-    return ""
-}
-
-# The Windows SDK version directory (`...\Include\<version>`) holding the UCRT
-# headers; `VELA_WINSDK` (e.g. C:\Program Files (x86)\Windows Kits\10) pins it.
-def find_kit_include(mut j: Job) -> str {
-    mut base: str = env("VELA_WINSDK")
-    if len(base) == 0 {
-        base = "C:\\Program Files (x86)\\Windows Kits\\10"
-    }
-    parent: str = f"{base}{"\\Include"}"
-    vers: str = listing_dirs(j, parent)
-    mut k: int = 0
-    while k < 32 {
-        v: str = nth_line(vers, k)
-        if len(v) == 0 {
-            break
-        }
-        inc: str = f"{parent}{"\\"}{v}"
-        if exists(f"{inc}{"\\ucrt\\stdio.h"}") {
-            return inc
-        }
-        k += 1
-    }
-    return ""
-}
-
-# ------------------------------------------------------------------ the steps
-
-# Compile the LLVM-C shim object.  The only cl.exe use in the build, and only
-# while runtime/vela_llvm_shim.c exists: cl is invoked by absolute path with
-# its standard includes passed as /I, so no vcvars64.bat and no developer
-# command prompt are involved.  (shim-dev's task-32 moves this C source to a
-# generated form; when it is gone this step is skipped and the remaining
-# object is used as-is.)
-def build_shim(mut j: Job) -> bool {
-    if not exists(j.shim_c) {
-        if exists(j.shim_obj) {
-            say(j, "[ ok ] LLVM-C shim source is absent; using the existing shim object")
-            return True
-        }
-        alert(j, "no LLVM-C shim source (runtime/vela_llvm_shim.c) and no shim object in build/")
-        return False
-    }
-    msvc: str = find_msvc_tools(j)
-    if len(msvc) == 0 {
-        alert(j, "no MSVC toolset found for the LLVM-C shim object (set VELA_MSVC to ...\\VC\\Tools\\MSVC\\<version>)")
-        return False
-    }
-    cl: str = f"{msvc}{"\\bin\\Hostx64\\x64\\cl.exe"}"
-    if not exists(cl) {
-        alert(j, f"cl.exe not found at {cl} (needed only for the LLVM-C shim object)")
-        return False
-    }
-    inc: str = find_kit_include(j)
-    if len(inc) == 0 {
-        alert(j, "no Windows SDK UCRT include directory found (set VELA_WINSDK)")
-        return False
-    }
-    mut c: str = quoted(cl)
-    c = qarg(c, "/nologo")
-    c = qarg(c, "/std:c11")
-    c = qarg(c, "/O2")
-    c = qarg(c, "/utf-8")
-    c = qarg(c, f"/I{j.llvm_inc}")
-    c = qarg(c, "/Iruntime")
-    c = qarg(c, f"/I{msvc}\\include")
-    c = qarg(c, f"/I{inc}\\ucrt")
-    c = qarg(c, f"/I{inc}\\shared")
-    c = qarg(c, "/c")
-    c = qarg(c, "runtime\\vela_llvm_shim.c")
-    c = qarg(c, f"/Fo:{j.shim_obj}")
-    rc: int = run_step(j, "compile shim", c, "", True)
-    if rc != 0 or not exists(j.shim_obj) {
-        return False
-    }
-    return True
 }
 
 # The gzip codec is the one thing Vela cannot do itself; tools/seed.ps1 is
@@ -634,10 +498,8 @@ def main() -> None {
         lld = f"{llvm}{"\\bin\\lld-link.exe"}"
     }
     mut j: Job = Job(quiet, report, "build\\tmp", "build", "build\\logs", llvm,
-        f"{llvm}{"\\include"}", f"{llvm}{"\\lib\\LLVM-C.lib"}",
-        f"{llvm}{"\\bin\\LLVM-C.dll"}", lld,
-        "compiler\\bootstrap\\vela-seed.exe.gz", "build\\vela.exe",
-        "runtime\\vela_llvm_shim.c", "build\\vela_llvm_shim.obj")
+        f"{llvm}{"\\lib\\LLVM-C.lib"}", f"{llvm}{"\\bin\\LLVM-C.dll"}", lld,
+        "compiler\\bootstrap\\vela-seed.exe.gz", "build\\vela.exe")
     write_text(report, "")
 
     if test_only {
@@ -661,13 +523,10 @@ def main() -> None {
     if not exists(lld) {
         fail(j, f"{"LLVM dependency missing: "}{lld}{"\nRun tools\\fetch-llvm.ps1 or set VELA_LLVM."}")
     }
-    if not exists(j.llvm_lib) or not exists(j.llvm_dll) or not exists(f"{j.llvm_inc}{"\\llvm-c\\Core.h"}") {
+    if not exists(j.llvm_lib) or not exists(j.llvm_dll) {
         fail(j, f"{"LLVM dependency missing under "}{llvm}{"\nRun tools\\fetch-llvm.ps1 or set VELA_LLVM."}")
     }
 
-    if not build_shim(j) {
-        fail(j, "could not compile the LLVM-C shim object.")
-    }
     run_command(f"{"copy /y "}{quoted(j.llvm_dll)}{" "}{quoted("build\\LLVM-C.dll")}{" >nul"}")
     if not exists("build\\LLVM-C.dll") {
         fail(j, "could not copy LLVM-C.dll into build/.")

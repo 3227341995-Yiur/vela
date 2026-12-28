@@ -16,7 +16,7 @@
 
 unsafe extern c def _exit(code: int) -> None
 
-def dump_tokens(tk: Array[int, 2359296], cx: Ctx) -> None {
+def dump_tokens(tk: Array[int, 3145728], cx: Ctx) -> None {
     mut i: int = 0
     while i < cx.ntok {
         emit_int(tk_kind(tk, i))
@@ -59,7 +59,7 @@ def usage() -> None {
 # The raw pool, one line per node, in index order.  The canonical dump shows the
 # tree as it should be read; this shows the ten words it is actually made of 閳?# two words per number, which is what a disagreement about a chain or a
 # terminator has to be debugged against.
-def dump_nodes(nd: Array[int, 1761280], n: int) -> None {
+def dump_nodes(nd: Array[int, 2621440], n: int) -> None {
     mut i: int = 0
     while i < n {
         emit_int(i)
@@ -288,7 +288,7 @@ def shell(c: str) -> str {
 # asks the same question of the name `main`; this asks it of a name given here,
 # because the debug driver's exit event has to be reached by the number the
 # resolver handed out 閳?Vela 0.1 has no function values to pass instead.
-def find_function(nd: Array[int, 1761280], mem: Array[int, 3741696], vm: VM,
+def find_function(nd: Array[int, 2621440], mem: Array[int, 4429824], vm: VM,
                   name: str) -> int {
     h: int = intern(name)
     mut f: int = 0
@@ -324,8 +324,11 @@ def find_function(nd: Array[int, 1761280], mem: Array[int, 3741696], vm: VM,
 # there is a second one: the two modes share one emitter, so the text a human
 # reads and the object that gets linked cannot come from different code.
 
-def needs_shim(cfile: str) -> bool {
-    return find_in(read_text(cfile), "vshim_") >= 0
+# Does this program carry the compiler's LLVM backend?  The LLVM-C bridge is
+# Vela source now, so its calls are direct `LLVM*` imports; a program that
+# contains one needs LLVM-C.lib on the link line and nothing else.
+def needs_llvm_c(cfile: str) -> bool {
+    return find_in(read_text(cfile), "LLVMContextCreate") >= 0
 }
 
 # ------------------------------------------------------- Windows CRT libraries
@@ -442,31 +445,10 @@ def find_lld() -> str {
     return ""
 }
 
-# The two inputs a program that calls the shim has to be linked against.
-#
-# `vela_llvm_shim.obj` is built by `tools\build.ps1` and copied beside every
-# `vm.exe` it writes (step 1 and step 8 there), so it is looked for exactly where
-# the runtime object and the DLL are looked for: next to the compiler, or one
-# directory up.  `LLVM-C.lib` is found from the *linker*, which `find_lld` already
-# located -- `<llvm>\bin\lld-link.exe` means the import library is at
+# `LLVM-C.lib` is found from the *linker*, which `find_lld` already located --
+# `<llvm>\bin\lld-link.exe` means the import library is at
 # `<llvm>\lib\LLVM-C.lib` -- or from `VELA_LLVM`, the same override `find_lld`
 # honours.  Nothing here is a path baked into this file.
-def find_shim_obj() -> str {
-    want: str = env("VELA_LLVM_SHIM")
-    if exists(want) {
-        return want
-    }
-    c1: str = join_with(exe_dir(), "vela_llvm_shim.obj")
-    if exists(c1) {
-        return c1
-    }
-    c2: str = join_with(join(exe_dir(), ".."), "vela_llvm_shim.obj")
-    if exists(c2) {
-        return c2
-    }
-    return ""
-}
-
 def find_llvm_lib(lld: str) -> str {
     want: str = env("VELA_LLVM")
     if len(want) > 0 {
@@ -493,19 +475,14 @@ def find_llvm_lib(lld: str) -> str {
 # with the same compiler yields byte-identical executables (and a reproducible
 # seed when the build driver re-packs stage 2).
 def link_llvm(lld: str, obj: str, exe: str,
-              tag: str, shimobj: str, lvmlib: str) -> int {
+              tag: str, lvmlib: str) -> int {
     mut c: str = f"{quoted(lld)}{" /nologo /subsystem:console /out:"}"
     c = f"{c}{quoted(exe)}"
     c = f"{c}{" "}"
     c = f"{c}{quoted(obj)}"
-    # The two inputs a program that calls the shim needs and nobody else does.  Empty
-    # strings mean "this program does not call the shim", and then the command is
-    # character for character what it always was -- which matters: a program that does
-    # not need the shim must not pay for it, and that is a claim about this line.
-    if len(shimobj) > 0 {
-        c = f"{c}{" "}"
-        c = f"{c}{quoted(shimobj)}"
-    }
+    # The one extra input a program that calls LLVM-C needs and nobody else
+    # does.  An empty string means "this program does not call it", and then the
+    # command is character for character what it always was.
     if len(lvmlib) > 0 {
         c = f"{c}{" "}"
         c = f"{c}{quoted(lvmlib)}"
@@ -542,9 +519,9 @@ def link_llvm(lld: str, obj: str, exe: str,
     return rc
 }
 
-def do_build_llvm(self: str, path: str, rt: str, nd: Array[int, 1761280],
-                  ty: Array[int, 1048576], flt: Array[float, 393216], src: str,
-                  mut mem: Array[int, 3741696], mut vm: VM,
+def do_build_llvm(self: str, path: str, rt: str, nd: Array[int, 2621440],
+                  ty: Array[int, 1048576], flt: Array[float, 524288], src: str,
+                  mut mem: Array[int, 4429824], mut vm: VM,
                   out_exe: str, emit_ir: int) -> None {
     mut exe: str = out_exe
     if len(exe) == 0 {
@@ -576,37 +553,18 @@ def do_build_llvm(self: str, path: str, rt: str, nd: Array[int, 1761280],
     if len(lld) == 0 {
         panic("build: no lld-link.exe found (set VELA_LLD, or run tools\\get-llvm.ps1)")
     }
-    # Does this program call the *shim* -- the compiler's own code generator?  It is
-    # asked of the artifact, not of a flag, and it is the same question the C path asks
-    # of the emitted C (`needs_shim` above, and `msvc_build` below): the module is text
-    # by the time this runs, because `write_ll` wrote it a line ago.
-    #
-    # The two answers are the whole of the rule, and the reason it is a rule rather than
-    # an extra argument: `vm.exe build x.vel` is supposed to be one command whose
-    # only external tool is a linker, so an ordinary program must not have to know that a
-    # shim exists -- it gets the runtime and nothing else, exactly as before.  A program
-    # that *is* a code generator (the compiler) calls `vshim_*`, and then the shim object
-    # and `LLVM-C.lib` go on the link line, because without them the link fails with a
-    # page of `undefined symbol: vshim_...` that says nothing about what to do.
-    #
-    # The 5th word belongs to `build-c` and is not read here: that mechanism exists for
-    # *bootstrapping* (build.ps1 drives the compiler building itself, and `msvc_build`
-    # receives the extra input from the script), and taking it on this path instead would
-    # put the compiler's problem on every user of `build` -- the answer to "does this
-    # program need the shim" is in the module, which is text on disk by this point.
-    mut shim_obj: str = ""
+    # Does this program call LLVM-C?  It is asked of the artifact, not of a
+    # flag: the module is text by the time this runs, because `write_ll` wrote
+    # it a line ago.  An ordinary program gets the C runtime and nothing else;
+    # a program that carries the compiler's LLVM bridge links LLVM-C.lib.
     mut llvm_lib: str = ""
-    if needs_shim(ir) {
-        shim_obj = find_shim_obj()
-        if len(shim_obj) == 0 {
-            panic("build: this program calls the compiler's LLVM shim, and vela_llvm_shim.obj was not found beside the compiler (tools\\build.ps1 writes it there; VELA_LLVM_SHIM names one)")
-        }
+    if needs_llvm_c(ir) {
         llvm_lib = find_llvm_lib(lld)
         if len(llvm_lib) == 0 {
-            panic("build: this program calls the compiler's LLVM shim, so it must link LLVM-C.lib, and none was found beside lld-link.exe (set VELA_LLVM to an unpacked LLVM 23.x tree, or run tools\\get-llvm.ps1)")
+            panic("build: this program calls LLVM-C, so it must link LLVM-C.lib, and none was found beside lld-link.exe (set VELA_LLVM to an unpacked LLVM 23.x tree, or run tools\\get-llvm.ps1)")
         }
     }
-    mut rc: int = link_llvm(lld, obj, exe, obj, shim_obj, llvm_lib)
+    mut rc: int = link_llvm(lld, obj, exe, obj, llvm_lib)
     if rc != 0 {
         warn_str("vela: build: lld-link exited ")
         warn_int(rc)
@@ -666,11 +624,11 @@ def load_fail(path: str, line: int, msg: str) -> None {
     panic("the program could not be loaded")
 }
 
-def src_count(mem: Array[int, 3741696]) -> int {
+def src_count(mem: Array[int, 4429824]) -> int {
     return mem[MEM_SRCS()]
 }
 
-def src_path(mem: Array[int, 3741696], i: int) -> str {
+def src_path(mem: Array[int, 4429824], i: int) -> str {
     return interned(mem[MEM_SRCS() + 2 + i * 2])
 }
 
@@ -679,7 +637,7 @@ def src_path(mem: Array[int, 3741696], i: int) -> str {
 # are equal integers and `./x.vel` and `x.vel` are two different files -- which is
 # what "resolved against the importing file's directory" means, and why the
 # resolver is `resolve_import` and not a guess at normalising separators.
-def loaded_before(mem: Array[int, 3741696], name: int) -> int {
+def loaded_before(mem: Array[int, 4429824], name: int) -> int {
     mut i: int = 0
     mut n: int = mem[MEM_SRCS()]
     while i < n {
@@ -691,7 +649,7 @@ def loaded_before(mem: Array[int, 3741696], name: int) -> int {
     return -1
 }
 
-def stack_at(mem: Array[int, 3741696], name: int) -> int {
+def stack_at(mem: Array[int, 4429824], name: int) -> int {
     mut i: int = 0
     mut n: int = mem[MEM_LSTK()]
     while i < n {
@@ -703,7 +661,7 @@ def stack_at(mem: Array[int, 3741696], name: int) -> int {
     return -1
 }
 
-def stack_push(mut mem: Array[int, 3741696], name: int) -> None {
+def stack_push(mut mem: Array[int, 4429824], name: int) -> None {
     mut n: int = mem[MEM_LSTK()]
     if n >= LSTK_MAX() {
         panic("vela: compiler: the import chain is too deep")
@@ -712,12 +670,12 @@ def stack_push(mut mem: Array[int, 3741696], name: int) -> None {
     mem[MEM_LSTK()] = n + 1
 }
 
-def stack_pop(mut mem: Array[int, 3741696]) -> None {
+def stack_pop(mut mem: Array[int, 4429824]) -> None {
     mem[MEM_LSTK()] = mem[MEM_LSTK()] - 1
 }
 
 # `a.vel -> b.vel -> a.vel`, from the stack entry the cycle closed on.
-def cycle_text(mem: Array[int, 3741696], from: int, name: int) -> str {
+def cycle_text(mem: Array[int, 4429824], from: int, name: int) -> str {
     mut s: str = ""
     mut i: int = from
     mut n: int = mem[MEM_LSTK()]
@@ -731,7 +689,7 @@ def cycle_text(mem: Array[int, 3741696], from: int, name: int) -> str {
     return f"{s}{" -> "}{interned(name)}"
 }
 
-def decl_owner(mem: Array[int, 3741696], name: int) -> int {
+def decl_owner(mem: Array[int, 4429824], name: int) -> int {
     mut i: int = 0
     mut n: int = mem[MEM_LDECL()]
     while i < n {
@@ -752,7 +710,7 @@ def decl_owner(mem: Array[int, 3741696], name: int) -> int {
 # A local variable that happens to be spelled `same` is renamed too, with its
 # declaration, so what a program *means* does not change: the rename is a
 # consistent substitution inside one file, not a scope-aware pass.
-def rename_refs(mut nd: Array[int, 1761280], first: int, last: int, old: int,
+def rename_refs(mut nd: Array[int, 2621440], first: int, last: int, old: int,
                 fresh: int) -> None {
     mut i: int = first
     while i < last {
@@ -765,7 +723,7 @@ def rename_refs(mut nd: Array[int, 1761280], first: int, last: int, old: int,
     }
 }
 
-def rename_params(mut nd: Array[int, 1761280], first: int, last: int,
+def rename_params(mut nd: Array[int, 2621440], first: int, last: int,
                   old: int, fresh: int) -> None {
     mut i: int = first
     while i < last {
@@ -782,7 +740,7 @@ def rename_params(mut nd: Array[int, 1761280], first: int, last: int,
     }
 }
 
-def rename_arm_refs(mut nd: Array[int, 1761280], first: int, last: int,
+def rename_arm_refs(mut nd: Array[int, 2621440], first: int, last: int,
                     old: int, fresh: int) -> None {
     mut i: int = first
     while i < last {
@@ -805,7 +763,7 @@ def rename_arm_refs(mut nd: Array[int, 1761280], first: int, last: int,
 # the same rule functions and types follow, so those two places are rewritten
 # here -- and the from-import pass uses the same helper when a local imported
 # spelling is bound to the target module's name.
-def rename_trait_refs(mut nd: Array[int, 1761280], first: int, last: int,
+def rename_trait_refs(mut nd: Array[int, 2621440], first: int, last: int,
                       old: int, fresh: int) -> None {
     mut i: int = first
     while i < last {
@@ -848,7 +806,7 @@ def rename_ty(mut ty: Array[int, 1048576], first: int, last: int, old: int,
     }
 }
 
-def decl_record(mut mem: Array[int, 3741696], name: int, file: int, kind: int,
+def decl_record(mut mem: Array[int, 4429824], name: int, file: int, kind: int,
                 exported: int) -> None {
     mut i: int = mem[MEM_LDECL()]
     if i >= LDECL_MAX() {
@@ -860,7 +818,7 @@ def decl_record(mut mem: Array[int, 3741696], name: int, file: int, kind: int,
     mem[MEM_LDECL()] = i + 1
 }
 
-def decl_pub(mem: Array[int, 3741696], name: int) -> bool {
+def decl_pub(mem: Array[int, 4429824], name: int) -> bool {
     mut i: int = 0
     mut n: int = mem[MEM_LDECL()]
     while i < n {
@@ -872,7 +830,7 @@ def decl_pub(mem: Array[int, 3741696], name: int) -> bool {
     return False
 }
 
-def decl_kind(mem: Array[int, 3741696], name: int) -> int {
+def decl_kind(mem: Array[int, 4429824], name: int) -> int {
     mut i: int = 0
     mut n: int = mem[MEM_LDECL()]
     while i < n {
@@ -884,7 +842,7 @@ def decl_kind(mem: Array[int, 3741696], name: int) -> int {
     return 0
 }
 
-def decl_kind_name(mem: Array[int, 3741696], name: int) -> str {
+def decl_kind_name(mem: Array[int, 4429824], name: int) -> str {
     k: int = decl_kind(mem, name)
     if k == NK_TRAIT() {
         return "trait"
@@ -909,7 +867,7 @@ def decl_kind_name(mem: Array[int, 3741696], name: int) -> str {
 # (`extern_conflicting_prototypes` in the corpus), which is a better diagnostic than
 # "duplicate definition" could be.  This pass only adds the question a file could
 # not ask before: is this name already taken by a file I imported?
-def note_decl(nd: Array[int, 1761280], mut mem: Array[int, 3741696],
+def note_decl(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
               path: str, s: int, file: int) -> None {
     name: int = nd[s * 10 + 1]
     owner: int = decl_owner(mem, name)
@@ -936,8 +894,8 @@ def note_decl(nd: Array[int, 1761280], mut mem: Array[int, 3741696],
 # (`Ord$<target file>`), refusing a private trait by name.  Bounds and impl
 # heads are the only places a trait is named; from-import bindings are handled
 # later by the from-import pass through `rename_trait_refs`.
-def resolve_qualified_traits(mut nd: Array[int, 1761280],
-                             mem: Array[int, 3741696], path: str, src: str,
+def resolve_qualified_traits(mut nd: Array[int, 2621440],
+                             mem: Array[int, 4429824], path: str, src: str,
                              m: int, first: int, last: int) -> None {
     mut n: int = first
     while n < last {
@@ -1067,7 +1025,7 @@ def module_rel(name: str) -> str {
 # contains str.vel, net.vel, ...), else the `library/std/src/` directory below
 # the root program or an ancestor.  A bare name searches only the importing file's directory, so a
 # project's own module is never silently replaced by a standard one.
-def module_path(mem: Array[int, 3741696], importer: str, name: str) -> str {
+def module_path(mem: Array[int, 4429824], importer: str, name: str) -> str {
     mut lib: int = 0
     mut bare: str = name
     if len(name) > 4 {
@@ -1158,7 +1116,7 @@ def alias_name(name: str, alias: str) -> str {
 # every file into one scope, so an unqualified `read(...)` also resolves, and two
 # modules exporting the same name still collide.  Real namespacing is mangling, and it
 # is the next step; the syntax and the call shape are this one's.
-def bind_alias(mut nd: Array[int, 1761280], mem: Array[int, 3741696],
+def bind_alias(mut nd: Array[int, 2621440], mem: Array[int, 4429824],
                path: str, alias: int,
                from: int, to: int, target: int) -> None {
     # Descending: the outermost member of `vela.io.read` is the node created last, and
@@ -1214,7 +1172,7 @@ def bind_alias(mut nd: Array[int, 1761280], mem: Array[int, 3741696],
 # out of two files is refused *by name* rather than compiled as the one file the
 # back end was handed. A program that says it is two files and is compiled as one
 # is a semantic lie this repository refuses to ship.
-def refuse_multifile(mem: Array[int, 3741696], path: str, mode: str) -> None {
+def refuse_multifile(mem: Array[int, 4429824], path: str, mode: str) -> None {
     if mem[MEM_SRCS()] <= 1 {
         return
     }
@@ -1232,7 +1190,7 @@ def refuse_multifile(mem: Array[int, 3741696], path: str, mode: str) -> None {
 # `path_for_line` (vm_state.vel) reads.  A one-file program never calls this --
 # `main` keeps handing the plain path, because a plain path is what every golden
 # and every emitted C byte already contains.
-def encode_sources(mem: Array[int, 3741696]) -> str {
+def encode_sources(mem: Array[int, 4429824]) -> str {
     mut s: str = ""
     mut i: int = 0
     mut n: int = mem[MEM_SRCS()]
@@ -1249,10 +1207,10 @@ def encode_sources(mem: Array[int, 3741696]) -> str {
 }
 
 def load_file(path: str, src: str, base: int, depth: int, file: int,
-              mut tk: Array[int, 2359296], mut tkf: Array[float, 393216],
-              mut nd: Array[int, 1761280], mut ty: Array[int, 1048576],
-              mut flt: Array[float, 393216], mut cx: Ctx,
-              mut mem: Array[int, 3741696], mut ld: Load) -> None {
+              mut tk: Array[int, 3145728], mut tkf: Array[float, 524288],
+              mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+              mut flt: Array[float, 524288], mut cx: Ctx,
+              mut mem: Array[int, 4429824], mut ld: Load) -> None {
     # D7: this file's first line number, and the path every diagnostic about it
     # will print.  The root's base is 1, so a one-file program's table has one
     # entry and `path_for_line` answers exactly the path it was already given.
@@ -1738,16 +1696,16 @@ def main() -> None {
         panic("the front end could not read the file")
     }
 
-    mut tk: Array[int, 2359296]
-    mut tkf: Array[float, 393216]
-    mut nd: Array[int, 1761280]
+    mut tk: Array[int, 3145728]
+    mut tkf: Array[float, 524288]
+    mut nd: Array[int, 2621440]
     mut ty: Array[int, 1048576]
-    mut flt: Array[float, 393216]
+    mut flt: Array[float, 524288]
     mut cx: Ctx = Ctx(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0)
     # the arena is allocated here rather than inside each mode, because the
     # loader's tables live in it (vm_state.vel MEM_SRCS/MEM_LDECL/MEM_LSTK) and
     # the stages that print locations read them from there
-    mut mem: Array[int, 3741696]
+    mut mem: Array[int, 4429824]
     mut ld: Load = Load(-1, -1, 0, 1, "")
     if len(ctx_file) > 0 {
         pkg_ctx_load(mem, ctx_file)

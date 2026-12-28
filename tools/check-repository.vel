@@ -314,7 +314,7 @@ def main() -> None {
 
     # Required source directories.  `benches/` is the Rust/Cargo name the
     # repository layout uses for benchmark programs and results.
-    dirs: Array[str, 10] = ["compiler/src", "library/std/src", "runtime", "tests",
+    dirs: Array[str, 10] = ["compiler/src", "library/std/src", "tests",
         "examples", "benches", "tools", "docs", ""]
     mut d: int = 0
     while d < 10 {

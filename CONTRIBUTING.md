@@ -6,11 +6,14 @@ before changing the language surface.
 
 ## Setup
 
-1. Install Windows PowerShell and the Git command line. A Visual Studio C++
-   toolset is needed only while `runtime/vela_llvm_shim.c` is the one remaining
-   C source: `cl.exe` is invoked by absolute path for that shim object alone.
-   No developer command prompt is required, and linking/building programs does
-   not use `cl.exe` or `vcvars64.bat`.
+1. Install Windows PowerShell and the Git command line (2.32 or newer for the
+   repository check). A Visual Studio C++ toolset is needed only for its
+   MSVC/UCRT library directories (`libcmt.lib` and friends, which `lld-link`
+   links against). There is no C source in the repository and no C compiler is
+   invoked: no developer command prompt is required, `vcvars64.bat` is never
+   called, and the generated link batch fills `LIB` from the installed toolset
+   and Windows SDK directories itself. The harness has been checked without
+   `LIB`/`INCLUDE` or Visual Studio on `PATH`.
 2. Fetch the pinned LLVM next to this checkout (only if you do not already have
    an LLVM 23.1.1 tree; `VELA_LLVM` points at one):
    `powershell -ExecutionPolicy Bypass -File tools\fetch-llvm.ps1`
@@ -41,8 +44,11 @@ rebuilding. `tests\run.ps1 -Fast` skips the self-build fixpoint,
   `compiler/bootstrap/README.md` must be updated in the same commit. The
   generated C bootstrap (`bootstrap/vela.c`) and the old-emitter C path are
   retired -- do not add a C compiler seed or a C code generator back.
-  `compiler/src/llvm_shim.vel` is generated from `runtime/vela_llvm_shim.h`;
-  use `tools/gen-shim-decls.ps1` (and its `-Check`).
+  `compiler/src/llvm_shim.vel` is the hand-written Vela LLVM-C bridge: its
+  `unsafe extern c def` block is the whole foreign surface (opaque handles and
+  C strings cross as `int`), and the `vshim_*` functions with the handle
+  table, validation and error messages are Vela. Do not reintroduce a C shim
+  or a header-driven declaration generator.
 - Library code lives in `library/std/src/`; examples live only at top-level `examples/`.
 - Directory conventions follow Rust where Vela has no reason to differ: the
   repository benchmark programs and harness live in `benches/`, and `vela new`

@@ -6,15 +6,15 @@ Vela 是一门自举的系统级编程语言：显式静态类型、花括号语
 
 ## 快速开始
 
-环境：Windows、Windows PowerShell（stage0 启动器与 bootstrap 种子的 gzip 编解码）、固定版本的 LLVM 23.1.1 包，以及在 `runtime/vela_llvm_shim.c` 仍是唯一 C 源期间用于编译 LLVM-C shim 对象的 Visual Studio C++ 工具集——**只用于 shim**。不需要开发者命令提示符：构建驱动以绝对路径调用 `cl.exe` 并显式传入 include 目录；链接所需的 C 运行时与 SDK 库由生成的链接批处理自行发现并填入 `LIB`。链接和构建普通程序从不调用 `cl.exe` 或 `vcvars64.bat`。运行时语义全部由编译器生成 LLVM IR，C 运行时导出为 0；编译器引导是原生二进制种子。
+环境：Windows、Windows PowerShell（stage0 启动器与 bootstrap 种子的 gzip 编解码）、固定版本的 LLVM 23.1.1 包，以及 Visual Studio C++ 工具集——只用其 MSVC/UCRT 库目录（`libcmt.lib` 等，`lld-link` 链接程序需要）。仓库里没有 C 源：编译器的 LLVM-C 桥（`compiler/src/llvm_shim.vel`）是 Vela，运行时语义已全部由编译器生成 LLVM IR，C 运行时导出为 0；编译器引导是原生二进制种子。不调用 C 编译器，也不需要开发者命令提示符或 `vcvars64.bat`：生成的链接批处理自行从已安装的 MSVC 工具集与 Windows SDK 目录填入 `LIB`。
 
 ```powershell
 # 一次性：在 checkout 同级目录下载并解压 LLVM 23.1.1。
 powershell -ExecutionPolicy Bypass -File tools\fetch-llvm.ps1
 
 # 构建：stage0 启动器（解压种子并编译 tools/build.vel）-> Vela 构建驱动
-# （LLVM-C shim 对象、源码链接器、自举编译器、LLVM IR 不动点、包工具、lexer）。
-# 没有生成的 C 编译器，也没有 cl.exe 引导步骤。
+# （源码链接器、自举编译器、LLVM IR 不动点、包工具、lexer）。
+# 没有 C 编译器、shim 对象或 cl.exe 步骤。
 powershell -ExecutionPolicy Bypass -File tools\build.ps1
 
 # 驱动本身是 Vela 程序（build\build.exe），开关：
@@ -32,7 +32,7 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Tests
 ```
 
-运行需要的依赖（`LLVM-C.dll`、shim 对象）和编译器可执行文件都在 `build/`。构建、测试驱动与仓库卫生检查逻辑已全部是 Vela：`tools/build.vel`（构建、不动点、种子重打包、测试驱动）、`tests/run_tests.vel`（回归）、`tools/check-repository.vel`（卫生门禁）。PowerShell 只保留薄包装或可选助手：`tools/build.ps1` 恢复种子并启动 Vela 驱动，`tools/seed.ps1` 是 gzip 编解码，`tests/run.ps1` 与 `tools/check-repository.ps1` 转发给 Vela 工具，`tools/fetch-llvm.ps1` 是可选的 LLVM 下载脚本，`tools/gen-shim-decls.ps1` 从 shim 头文件生成 `compiler/src/llvm_shim.vel`。
+运行需要的依赖（`LLVM-C.dll`）和编译器可执行文件都在 `build/`。构建、测试驱动与仓库卫生检查逻辑已全部是 Vela：`tools/build.vel`（构建、不动点、种子重打包、测试驱动）、`tests/run_tests.vel`（回归）、`tools/check-repository.vel`（卫生门禁）。PowerShell 只保留薄包装或可选助手：`tools/build.ps1` 恢复种子并启动 Vela 驱动，`tools/seed.ps1` 是 gzip 编解码，`tests/run.ps1` 与 `tools/check-repository.ps1` 转发给 Vela 工具，`tools/fetch-llvm.ps1` 是可选的 LLVM 下载脚本。
 
 除压缩的原生编译器种子外构建产物不入库；构建/测试 scratch 在 ignored 的仓内临时目录。种子的 sha256、来源与可复现的重生成步骤记录在 [compiler/bootstrap/README.md](compiler/bootstrap/README.md)。管线与目录职责见 [docs/ARCHITECTURE.zh-CN.md](docs/ARCHITECTURE.zh-CN.md)。
 
@@ -41,13 +41,13 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Tests
 ```text
 compiler/
   src/                 Vela 编译器：lexer、parser、resolver、checker、
-                       interpreter、LLVM 后端、driver 和诊断
+                       interpreter、Vela LLVM-C 桥（llvm_shim.vel）、
+                       LLVM 后端、driver 和诊断
   bootstrap/vela-seed.exe.gz
                        入库的原生 bootstrap 种子：由本仓库 LLVM 后端口从 Vela 源码
                        生成的 Vela 编译器可执行文件（gzip 压缩，只用于引导，
                        构建时解压到 build/vela.exe）
   bootstrap/README.md  种子记录：sha256、来源、可复现的重生成步骤
-runtime/               LLVM-C shim（唯一剩余 C 源；运行时语义由编译器生成 LLVM IR，0 C 运行时导出）
 library/
   std/src/
     <module>/mod.vel   std.* 模块：bytes、encoding、fs、io、math、mem、net、
@@ -63,8 +63,8 @@ tests/
 tools/                 Vela 构建驱动（build.vel）、源码链接器、仓库卫生检查
                        （check-repository.vel）、包工具源码（vela-pkg.vel）；薄
                        PowerShell stage0 包装（build.ps1、seed.ps1、
-                       check-repository.ps1；tests/run.ps1 在 tests/ 下）与可选
-                       助手（fetch-llvm.ps1、gen-shim-decls.ps1）
+                       check-repository.ps1；tests/run.ps1 在 tests/ 下）与可选的
+                       fetch-llvm.ps1 助手
 docs/                  架构、重设计、路线图（英文 + 中文）
 build/                 构建产物（已忽略）
 ```

@@ -13,24 +13,23 @@ is used for direct execution and differential tests.
 ## Quick start
 
 Requirements: Windows, Windows PowerShell (the stage0 launcher and the gzip
-codec for the bootstrap seed), the pinned LLVM 23.1.1 package, and -- while
-`runtime/vela_llvm_shim.c` is the one remaining C source -- a Visual Studio C++
-toolset used **only** to compile the LLVM-C shim object. No developer command
-prompt is needed: the build driver finds `cl.exe` by absolute path with its
-include directories passed explicitly, and linking gets the C runtime and SDK
-libraries from the `LIB` directory the generated link batch discovers itself.
-Linking and building ordinary programs never invoke `cl.exe` or `vcvars64.bat`.
-All Vela runtime semantics are generated LLVM IR with zero C runtime exports;
-the compiler bootstrap is a native binary seed.
+codec for the bootstrap seed), the pinned LLVM 23.1.1 package, and the Visual
+Studio C++ build tools for their MSVC/UCRT library directories only
+(`libcmt.lib` and friends, which `lld-link` needs to link a program). There is
+no C source in the repository: the compiler's LLVM-C bridge
+(`compiler/src/llvm_shim.vel`) is Vela, all Vela runtime semantics are
+generated LLVM IR with zero C runtime exports, and the compiler bootstrap is a
+native binary seed. No C compiler is invoked and no developer command prompt or
+`vcvars64.bat` is needed: the generated link batch fills `LIB` from the
+installed MSVC toolset and Windows SDK directories itself.
 
 ```powershell
 # One-time: fetch the portable LLVM 23.1.1 package beside this checkout.
 powershell -ExecutionPolicy Bypass -File tools\fetch-llvm.ps1
 
 # Build: stage0 launcher (inflate the seed, compile tools/build.vel) ->
-# Vela driver (LLVM-C shim object, source linker, self-hosted compiler, LLVM
-# IR fixpoint, package tool, lexer).  No generated C compiler and no cl.exe
-# bootstrap step are involved.
+# Vela driver (source linker, self-hosted compiler, LLVM IR fixpoint, package
+# tool, lexer).  No C compiler, shim object or cl.exe step is involved.
 powershell -ExecutionPolicy Bypass -File tools\build.ps1
 
 # The driver is itself Vela (build\build.exe); its switches are:
@@ -48,16 +47,14 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Tests
 ```
 
-The compiler is a single binary plus its shim object and `LLVM-C.dll` in
-`build/`. The build, test-suite and repository-check logic is Vela:
-`tools/build.vel` (build, fixpoint, seed re-pack, test driver),
-`tests/run_tests.vel` (suite) and `tools/check-repository.vel` (hygiene gate).
-The PowerShell files are thin stage0 wrappers or optional helpers:
-`tools/build.ps1` restores the seed and launches the Vela driver,
-`tools/seed.ps1` is the gzip codec, `tests/run.ps1` and
-`tools/check-repository.ps1` forward to the Vela tools, `tools/fetch-llvm.ps1`
-is an optional LLVM downloader, and `tools/gen-shim-decls.ps1` regenerates
-`compiler/src/llvm_shim.vel` from the shim header.
+The compiler is a single binary plus `LLVM-C.dll` in `build/`. The build,
+test-suite and repository-check logic is Vela: `tools/build.vel` (build,
+fixpoint, seed re-pack, test driver), `tests/run_tests.vel` (suite) and
+`tools/check-repository.vel` (hygiene gate). The PowerShell files are thin
+stage0 wrappers or optional helpers: `tools/build.ps1` restores the seed and
+launches the Vela driver, `tools/seed.ps1` is the gzip codec, `tests/run.ps1`
+and `tools/check-repository.ps1` forward to the Vela tools, and
+`tools/fetch-llvm.ps1` is an optional LLVM downloader.
 
 Build and test scratch lives under ignored repo-local temp directories
 (`build/tmp`, `tests/.work/tmp`). Build outputs are never checked in; the one
@@ -71,14 +68,14 @@ sha256, origin and reproducible regeneration steps are recorded in
 ```text
 compiler/
   src/                 Vela compiler: lexer, parser, resolver, checker,
-                       interpreter, LLVM backend, driver, diagnostics and
-                       pkgctx.vel (package-context loader / package imports)
+                       interpreter, the Vela LLVM-C bridge (`llvm_shim.vel`),
+                       LLVM backend, driver, diagnostics and pkgctx.vel
+                       (package-context loader / package imports)
   bootstrap/vela-seed.exe.gz
                        checked-in native bootstrap seed: a gzip-compressed Vela
                        compiler executable built by this LLVM backend from Vela
                        sources (bootstrap only; inflated into build/vela.exe)
   bootstrap/README.md  seed record: sha256, origin, reproducible regeneration
-runtime/               LLVM-C shim (the only remaining C source; runtime semantics are generated LLVM IR; zero C runtime exports)
 library/
   std/src/
     <module>/mod.vel   std.* packages: bytes, encoding, fs, io, math, mem,
@@ -98,7 +95,7 @@ tools/                 Vela-native build driver (build.vel), source linker,
                        source (vela-pkg.vel, built as build/vela-pkg.exe);
                        thin PowerShell stage0 wrappers (build.ps1, seed.ps1,
                        check-repository.ps1; tests/run.ps1 lives under tests/)
-                       and optional helpers (fetch-llvm.ps1, gen-shim-decls.ps1)
+                       and the optional helper fetch-llvm.ps1
 docs/                  architecture, redesign, roadmap (English + 中文)
 build/                 generated outputs (ignored)
 ```

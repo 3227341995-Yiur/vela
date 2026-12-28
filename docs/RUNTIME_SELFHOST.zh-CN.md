@@ -1,11 +1,15 @@
 # Vela 运行时自举审计
 
-状态：**C 运行时语义与导出已清零；仍不是“零 C 文件”的完整自举。** 编译器由
-Vela 源码自编译，生成程序的运行期语义（边界/算术/arena/IO/OS/rt/async）全部由
-LLVM 后端的 `vl$*` internal helper 生成；`runtime/vela_runtime.h` 与空的
-`runtime/vela_llvm_runtime.c` 已删除，链接不再带 runtime object。剩下的 C 只有
-LLVM-C ABI 薄绑定 `runtime/vela_llvm_shim.c/.h`（编译器调用 libLLVM 所需），外加
-原生 bootstrap seed 和构建工具链。以下按事实划边界，不把 LLVM-C 边界说成 Vela。
+状态：**运行时 C 源与 LLVM-C shim C 源都已删除（仓库无 C 源）；仍不是“无预编译
+seed / 无外部 ABI”的完整自举。** 编译器由 Vela 源码自编译，生成程序的运行期语义
+（边界/算术/arena/IO/OS/rt/async）全部由 LLVM 后端的 `vl$*` internal helper 生成；
+`runtime/vela_runtime.h` 与 `runtime/vela_llvm_runtime.c` 已删除，链接不再带 runtime
+object。最后的 C 源 `runtime/vela_llvm_shim.c/.h` 也已删除，LLVM-C 绑定改由
+`compiler/src/llvm_shim.vel` 的 Vela 实现承担：它用一块 `unsafe extern c def`
+声明 LLVM-C 入口，不透明 handle 与 C 指针按 x86-64 ABI 以 `int` 传递，句柄表、
+种类校验、错误消息和字节缓冲都在 Vela 里。剩下的外部依赖是 libLLVM（`LLVM-C.lib`
+/ `LLVM-C.dll`）、UCRT/Win32 导入库、原生 bootstrap seed 与 PowerShell 构建入口。
+以下按事实划边界，不把 LLVM-C 的外部 ABI 说成 Vela。
 
 ## 现状：哪些是 Vela，哪些不是
 
@@ -16,7 +20,8 @@ LLVM-C ABI 薄绑定 `runtime/vela_llvm_shim.c/.h`（编译器调用 libLLVM 所
 | `compiler/bootstrap/vela-seed.exe.gz` | 二进制（LLVM 后端从 Vela 源码生成的编译器可执行文件，gzip 压缩） | 冷启动引导种子 | 已不是 C 生成物；但仍是入库的预编译二进制种子，且依赖 `LLVM-C.dll`，不等于完整自举 |
 | `runtime/vela_runtime.h` | **已删除** | 原 static 语义 helper 与 `vela_str` ABI；`vela_str` 两字段布局现只定义在 shim 头 | 不再存在 |
 | `runtime/vela_llvm_runtime.c` | **已删除** | 原 46 行仅有注释的空占位；删除后 runtime object 彻底不再生成/链接 | 不再存在 |
-| `runtime/vela_llvm_shim.c/.h` | C（合计约 3915 行） | LLVM-C API 的 C ABI 绑定和编译器调用适配 | LLVM 后端的 FFI 薄边界；不实现 Vela 语义 |
+| `runtime/` | **已删除（无 C 源）** | 原 `vela_llvm_shim.c/.h`（3925 行）已由 `compiler/src/llvm_shim.vel` 取代 | 不再是 C 边界 |
+| `compiler/src/llvm_shim.vel` | Vela（约 3560 行） | LLVM-C 入口的 `unsafe extern c def` 声明 + `vshim_*` Vela 实现（句柄表、校验、错误缓冲、字节缓冲、target/context/module/IR builder 适配） | LLVM-C 的 FFI 边界在 Vela 源码里，语言语义（字符串/容器/错误/调度等）不在其中；外部 ABI 的入口仍是 libLLVM |
 | 系统库（UCRT、Windows API、`ws2_32` 等） | OS/C ABI | 内核/平台能力 | 任何原生语言都有这层外部边界，必须隔离，不算语言运行时实现 |
 
 编译器自己生成的 LLVM IR 调用模块内 `vl$*` runtime helper，不再链接任何 `vela_*` 运行时符号。bootstrap seed 现在是
@@ -1343,3 +1348,79 @@ compiler 源，所以逐步换种子（每步仍用旧 C 运行时仅在需要�
   `tools/check-repository.ps1` → **RESULT: ok**（1017 tracked files, limit 5 MB）。
   最终 `runtime/` 仅 `vela_llvm_shim.c`/`vela_llvm_shim.h`；`git ls-files` 中无
   `runtime/vela_runtime.h`、`runtime/vela_llvm_runtime.c`、`benches/*.cpp`。
+
+### task-32：LLVM-C shim 迁入 Vela，删除最后 C 源（2026-12-28）
+
+- **删除**：`runtime/vela_llvm_shim.c`（3162 行 / 109,572 字节）、
+  `runtime/vela_llvm_shim.h`（763 行 / 44,016 字节），合计 **3925 行 /
+  153,588 字节**，`runtime/` 目录随之消失；`tools/gen-shim-decls.ps1`
+  （246 行 / 12,474 字节）一并删除——不再有 C 头到 Vela 的声明生成器。
+  仓库当前 `git ls-files` 无 `.c`/`.h` 源（bootstrap seed 除外，它是压缩的
+  原生可执行文件）。
+- **新 Vela shim**：`compiler/src/llvm_shim.vel`（3562 行 / 114,764 字节）：
+  - 顶部一块 `unsafe extern c def` 声明实际调用的 LLVM-C 入口（X86 target
+    初始化的五个导出函数与 90 余个 LLVM-C API）；不透明 handle、C 指针、
+    `char **` 输出参数按 x86-64 Windows C ABI 以 `int`（64 位寄存器）承载，
+    C `int`/枚举也以 `int` 传，`double` 用 `float`。这是文件头注明的 ABI 契约。
+  - 原 91 个 `vshim_*` 导出全部保留，另增 `vshim_state_new()`。语义按原 C shim
+    移植：`(module_id << 32) | slot` 句柄与 slot 0 的 module handle、kind 表
+    （type/value/block/signature/args）、consume、跨 module/越界/空 handle
+    校验及错误句子；模块/类型/签名/参数表/常量/全局/基本块/IR builder/
+    cmp/cast/select/GEP/结构体 layout/调用/verify/O2 passes/object 输出；
+    64 MiB 字节缓冲、最后错误回读、host triple、module IR 输出。
+  - Vela 没有模块级可变变量，所以进程状态是一个堆上的 state 块，首参
+    `sh: int` 显式穿过每个调用；后端 `LG` 尾部增加 `sh` 字段，
+    `llvm_backend.vel` 的每个 `vshim_*` 调用点加 `lg.sh`，`ll_buf(lg, s)`
+    多带 `lg` 以重置/填充字节缓冲。`vshim_buf_*` 仍保留原字节协议，
+    `vshim_open`/`vshim_shutdown`/`vshim_module_close` 仍保留。
+  - 明确不再保留的：C 侧仅供 C 调用者使用的 `str` 拼写（`vshim_module_open`、
+    `vshim_last_error`、`vshim_host_triple`、`vshim_module_ir`、`vshim_fn_declare`、
+    `vshim_fn_define`、`vshim_string_global`、`vshim_global_zero`、
+    `vshim_global_ext`、`vshim_block_append`）——这些从未出现在 Vela 侧声明中，
+    编译器只用 `_buf` 形式；也没有任何 C 调用者剩余。错误路径的 OOM 状态码在
+    `vshim_buf_byte`/`vshim_module_ir_buf` 上统一记为 `VSHIM_ERR_TOO_LONG(7)`
+    而非 `VSHIM_ERR_NO_MEMORY(8)`；正常/失败校验路径与 C shim 一致。
+- **driver / build**：
+  - `driver.vel` 的 `needs_shim`（在 IR 文本里搜 `vshim_`）改为
+    `needs_llvm_c`（搜 `LLVMContextCreate`）；`find_shim_obj` 与
+    `VELA_LLVM_SHIM` 删除；`link_llvm` 不再接收 shim object，只在程序调用
+    LLVM-C 时把 `LLVM-C.lib` 加到链接行。普通程序仍不链接它。
+  - `tools/build.ps1` 删除 `Invoke-Cl`、`cl` 编译 shim 对象与 vcvars 查找步骤
+    （driver 运行 `lld-link` 时仍用 vcvars 的 LIB 路径找 `libcmt.lib`），
+    不再检查 LLVM 头。`tools/check-repository.ps1` 的必需目录去掉 `runtime`。
+  - **容量**：新 Vela shim 使 linked compiler 超过原 parked 容量。提升为
+    `NODE_MAX 262144`、`nd 2621440`、`lit/sty 263168`、token 上限 `524288`、
+    `tk 3145728`、`tkf/flt 524288`；MEM 布局相应上移：`MEM_FT 4358144`、
+    `MEM_STB 4390912`、`MEM_SFLD 4397056`、`MEM_MET 4413440`、
+    `MEM_SIZE 4429824`，所有 `Array[int, ...]` 签名/局部同步替换。
+  - **引导过渡**（全部在 ignored `build/` 内，未入库）：先用原基线 seed 编译
+    “仅提升容量”的旧源，得到 interim seed（capacity 构建 fixpoint
+    49,987,422 一致）；再用它编译含 Vela shim 的新源。旧 driver 会把新 IR 里
+    定义的 `vshim_*` 当作需要 shim object，因此链接 stage2 时在 `build/` 放一个
+    **空占位 `vela_llvm_shim.obj`**（无符号，不属于 C shim 源码）；fixpoint 通过
+    后用新编译器 `-RegenerateSeed` 重打最终 seed，删除占位 obj，再用最终 seed
+    做一次从零干净构建。任何临时符号/兼容 C 包装都未入库。
+- **验证**：
+  - `tools/build.ps1 -Quiet`（最终 seed 干净重建，`build/vela_llvm_shim.obj`
+    不存在）：`RESULT: ok`，LLVM IR fixpoint **51,027,175 字节逐字节一致**
+    （基线 49,987,422 字节；新 IR 增大来自 Vela shim 自身代码进入编译器源）。
+  - 最终 seed `compiler/bootstrap/vela-seed.exe.gz` **2,551,720 字节**，sha256
+    `3BFE6FA37DB7EA5E4A70317A5DA47EAF98217B68A52FE402476E972E5ACAEF27`；
+    干净重建的 `build/vela.exe` **7,907,840 字节**，sha256
+    `1338CFE123E79D73527DD709CEF356741F10B0E636A5423CCE28267A19BE6F5D`。
+  - **完整套件 460 passed / 0 failed（460 checks，868 captures）**，包含
+    `selfhost_fixpoint (generation 2 reproduces the LLVM IR byte for byte)`。
+    `compiler/src` 源变化后先跑 `tests/run.ps1 -UpdateDigests` 刷新摘要锁：
+    只更新了 18 行 lexer/parser digest（`vela_lexer`、`vm` 的 lex+parse，
+    `check`/`dump`/`eval`/`parser`/`resolve`/`vm_main`/`vm_state` 的 lex+parse），
+    没有 `.out`/`.err` golden 变化。
+  - `tools/check-repository.ps1` → **RESULT: ok**（1011 tracked files, limit 5 MB；
+    唯一 tracked 二进制仍是原生 seed，`git ls-files` 里已无 `runtime/` 与
+    `tools/gen-shim-decls.ps1`）。
+  - **明确剩余边界**：libLLVM 的 `LLVM-C.lib`/`LLVM-C.dll` 与 UCRT/Win32 导入库
+    仍是外部 ABI；`llvm_shim.vel` 里 90 余个 LLVM-C 入口与 X86 target 初始化是
+    `unsafe extern c def`，其调用约定是 Windows x64（指针/`int` 同寄存器，故用
+    `int` 承载），不是跨平台 ABI 层；shim 状态通过显式 `sh` 参数传递（单线程、
+    每进程一个 shim state 的既有约束不变）；bootstrap seed 仍是预编译二进制；
+    构建入口仍是 PowerShell + LLVM 工具链（不调用 C 编译器）。仓库无 C 源，
+    但这不是“无外部 ABI、无 seed、无脚本”的完整自举。
