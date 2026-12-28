@@ -1,0 +1,186 @@
+﻿# library/std/src/sys/windows.vel -- the raw Windows x64 ABI layer of Vela's std.
+#
+# Every raw `extern c` declaration in the standard library lives in this file.  It is
+# the only file allowed to name a Win32, UCRT or Winsock symbol, and its raw
+# declarations are private: another module cannot call `socket`, `send` or
+# `vela_alloc` directly even by importing this module.  What this module exports
+# is a set of `unsafe def win_*` bridge functions whose signatures are the
+# narrow ABI plane (machine-word handles, raw addresses, `str` as a C string /
+# byte pointer, C `int` as `i32`); the safe, typed interface is `std.sys` in
+# `sys/mod.vel`.  Calling a bridge still needs an `unsafe` context, so this file
+# adds no new safe capability; it only keeps the ABI details in one audited
+# place.  See docs/FFI_SYS_BOUNDARY.zh-CN.md for the symbol-by-symbol audit.
+#
+# The declarations are grouped by where the code comes from:
+#   * Winsock (ws2_32): 18 entry points declared by the Windows SDK headers.
+#   * Vela runtime helpers: 29 `vela_*` / `vela_llvm_*` symbols that the LLVM
+#     back end generates per program (see compiler/pkgs/llvm_backend/src/
+#     rt_io_os.vel).  They are still C ABI functions, and they are the only
+#     route std has to raw memory, typed allocation, the OS lock/condition
+#     variable/thread primitives and Win32 file removal/rename; the compiler
+#     emits those helpers instead of C runtime exports.
+#
+# x86-64 Windows ABI facts this layer carries (all hidden from std's callers):
+#   * SOCKET, HANDLE, SRWLOCK/CONDITION_VARIABLE storage and raw addresses are
+#     64-bit machine words; Vela `int` is 64 bits, so they cross as `int`.
+#   * C `int` (lengths, flags, error codes, `socklen_t`-sized values) is `i32`.
+#   * `str` arguments passed to a C string parameter cross as the address of
+#     the launcher's NUL-terminated text (Vela's own `str` is immutable).
+#   * `buf: str` to `send`/`sendto` is a pointer + explicit length; it is not a
+#     NUL-terminated contract and binary bytes are allowed.
+#
+# Platform limitation: this is Windows x64 only.  Vela has no target cfg or
+# conditional compilation yet, so when a Unix/macOS `sys/posix.vel` exists the
+# selection between this file and it has to be made by the build/manifest or by
+# a compiler-provided target constant; std currently assumes Windows.
+
+# ---------------------------------------------------------------- raw memory
+# UCRT malloc/free/memmove behind compiler-generated helpers (docs/MEMORY_MODEL
+# is the language-level contract).  vela_alloc/release/load/store/copy are the
+# seven symbols `std.mem` used before the sys boundary; the LLVM back end emits
+# them as internal helpers per module.
+unsafe extern c def vela_alloc(n: int) -> int
+unsafe extern c def vela_release(p: int) -> int
+unsafe extern c def vela_load_i64(p: int) -> int
+unsafe extern c def vela_store_i64(p: int, v: int) -> int
+unsafe extern c def vela_load_u8(p: int) -> int
+unsafe extern c def vela_store_u8(p: int, v: int) -> int
+unsafe extern c def vela_copy(dst: int, src: int, n: int) -> int
+
+# Generated typed-allocation helpers (UCRT malloc): n <= 0 answers a null
+# pointer of the matching `*mut T`; `vela_ptr_null_*` is the typed null.
+unsafe extern c def vela_ptr_alloc_int(n: int) -> *mut int
+unsafe extern c def vela_ptr_alloc_u8(n: int) -> *mut u8
+unsafe extern c def vela_ptr_alloc_i32(n: int) -> *mut i32
+unsafe extern c def vela_ptr_alloc_float(n: int) -> *mut float
+unsafe extern c def vela_ptr_null_int() -> *const int
+unsafe extern c def vela_ptr_null_u8() -> *const u8
+unsafe extern c def vela_ptr_null_i32() -> *const i32
+unsafe extern c def vela_ptr_null_float() -> *const float
+
+# ---------------------------------------------------------------- synchronization
+# Generated Win32 helpers (task-27): SRWLOCK for the lock, CONDITION_VARIABLE
+# for the condition variable, heap blocks from UCRT malloc/free.  A zero handle
+# answers 0 and performs no OS call.  These helpers hold no queue and no policy.
+unsafe extern c def vela_lock_new() -> int
+unsafe extern c def vela_lock_enter(lock: int) -> int
+unsafe extern c def vela_lock_leave(lock: int) -> int
+unsafe extern c def vela_lock_free(lock: int) -> int
+unsafe extern c def vela_cond_new() -> int
+unsafe extern c def vela_cond_free(cond: int) -> int
+unsafe extern c def vela_cond_wait(cond: int, lock: int) -> int
+unsafe extern c def vela_cond_wake_one(cond: int) -> int
+unsafe extern c def vela_cond_wake_all(cond: int) -> int
+
+# ---------------------------------------------------------------- threads
+# Generated Win32 helpers (CreateThread / WaitForSingleObject / CloseHandle for
+# spawn/join, GetSystemInfo for the CPU count).  The worker entry carries one
+# 64-bit word, which is the language's `(int) -> None` trampoline.
+unsafe extern c def vela_thread_spawn(fn: int, arg: int) -> int
+unsafe extern c def vela_thread_join(handle: int) -> int
+unsafe extern c def vela_cpu_count() -> int
+
+# ---------------------------------------------------------------- files
+# Generated helpers over Win32 RemoveDirectoryA / DeleteFileA / MoveFileExA.
+# A null, empty (or here, NUL-containing) path is refused by std.sys before the
+# call; the helper itself also refuses a null or empty first byte.
+unsafe extern c def vela_llvm_file_remove(path: str) -> int
+unsafe extern c def vela_llvm_file_rename(from: str, to: str) -> int
+
+# ---------------------------------------------------------------- Winsock (ws2_32)
+# 18 Winsock entry points.  Constants such as AF_INET=2, SOCK_STREAM=1,
+# IPPROTO_TCP=6, SOL_SOCKET=0xffff and the SO_RCVTIMEO/SO_SNDTIMEO option ids
+# are part of the ABI and live at their call sites in sys/mod.vel; the Windows
+# ADDRINFOA/WSADATA/sockaddr_in layouts are built there too.
+unsafe extern c def WSAStartup(version: i32, data: int) -> i32
+unsafe extern c def WSACleanup() -> i32
+unsafe extern c def WSAGetLastError() -> i32
+unsafe extern c def socket(af: i32, kind: i32, protocol: i32) -> int
+unsafe extern c def connect(s: int, name: int, name_len: i32) -> i32
+unsafe extern c def bind(s: int, name: int, name_len: i32) -> i32
+unsafe extern c def listen(s: int, backlog: i32) -> i32
+unsafe extern c def accept(s: int, name: int, name_len: int) -> int
+unsafe extern c def getsockname(s: int, name: int, name_len: int) -> i32
+unsafe extern c def closesocket(s: int) -> i32
+unsafe extern c def send(s: int, buf: str, length: i32, flags: i32) -> i32
+unsafe extern c def recv(s: int, buf: int, length: i32, flags: i32) -> i32
+unsafe extern c def sendto(s: int, buf: str, length: i32, flags: i32, to: int, to_len: i32) -> i32
+unsafe extern c def recvfrom(s: int, buf: int, length: i32, flags: i32, from: int, from_len: int) -> i32
+unsafe extern c def setsockopt(s: int, level: i32, optname: i32, optval: int, optlen: i32) -> i32
+unsafe extern c def inet_pton(family: i32, text: str, out: int) -> i32
+unsafe extern c def getaddrinfo(name: str, service: int, hints: int, result: int) -> i32
+unsafe extern c def freeaddrinfo(result: int) -> None
+
+# ================================================================ ABI bridges
+# Thin `unsafe def` forwards.  They do no validation and own no resource: all
+# checks, error mapping and close/free/ownership decisions live in sys/mod.vel's
+# safe wrappers, which are the only intended callers.  Their parameters are the
+# ABI plane (`int` machine words and raw addresses), never std's typed handles.
+
+# ---- raw memory
+pub unsafe def win_alloc(n: int) -> int { return vela_alloc(n) }
+pub unsafe def win_release(p: int) -> int { return vela_release(p) }
+pub unsafe def win_load_i64(p: int) -> int { return vela_load_i64(p) }
+pub unsafe def win_store_i64(p: int, v: int) -> int { return vela_store_i64(p, v) }
+pub unsafe def win_load_u8(p: int) -> int { return vela_load_u8(p) }
+pub unsafe def win_store_u8(p: int, v: int) -> int { return vela_store_u8(p, v) }
+pub unsafe def win_copy(dst: int, src: int, n: int) -> int { return vela_copy(dst, src, n) }
+
+pub unsafe def win_ptr_alloc_int(n: int) -> *mut int { return vela_ptr_alloc_int(n) }
+pub unsafe def win_ptr_alloc_u8(n: int) -> *mut u8 { return vela_ptr_alloc_u8(n) }
+pub unsafe def win_ptr_alloc_i32(n: int) -> *mut i32 { return vela_ptr_alloc_i32(n) }
+pub unsafe def win_ptr_alloc_float(n: int) -> *mut float { return vela_ptr_alloc_float(n) }
+pub unsafe def win_ptr_null_int() -> *const int { return vela_ptr_null_int() }
+pub unsafe def win_ptr_null_u8() -> *const u8 { return vela_ptr_null_u8() }
+pub unsafe def win_ptr_null_i32() -> *const i32 { return vela_ptr_null_i32() }
+pub unsafe def win_ptr_null_float() -> *const float { return vela_ptr_null_float() }
+
+# ---- synchronization
+pub unsafe def win_lock_new() -> int { return vela_lock_new() }
+pub unsafe def win_lock_enter(lock: int) -> int { return vela_lock_enter(lock) }
+pub unsafe def win_lock_leave(lock: int) -> int { return vela_lock_leave(lock) }
+pub unsafe def win_lock_free(lock: int) -> int { return vela_lock_free(lock) }
+pub unsafe def win_cond_new() -> int { return vela_cond_new() }
+pub unsafe def win_cond_free(cond: int) -> int { return vela_cond_free(cond) }
+pub unsafe def win_cond_wait(cond: int, lock: int) -> int { return vela_cond_wait(cond, lock) }
+pub unsafe def win_cond_wake_one(cond: int) -> int { return vela_cond_wake_one(cond) }
+pub unsafe def win_cond_wake_all(cond: int) -> int { return vela_cond_wake_all(cond) }
+
+# ---- threads
+pub unsafe def win_thread_spawn(entry: (int) -> None, arg: int) -> int {
+    return vela_thread_spawn(entry, arg)
+}
+pub unsafe def win_thread_join(handle: int) -> int { return vela_thread_join(handle) }
+pub unsafe def win_cpu_count() -> int { return vela_cpu_count() }
+
+# ---- files
+pub unsafe def win_file_remove(path: str) -> int { return vela_llvm_file_remove(path) }
+pub unsafe def win_file_rename(from: str, to: str) -> int { return vela_llvm_file_rename(from, to) }
+
+# ---- Winsock
+pub unsafe def win_wsa_startup(version: i32, data: int) -> i32 { return WSAStartup(version, data) }
+pub unsafe def win_wsa_cleanup() -> i32 { return WSACleanup() }
+pub unsafe def win_wsagetlasterror() -> i32 { return WSAGetLastError() }
+pub unsafe def win_socket(af: i32, kind: i32, protocol: i32) -> int { return socket(af, kind, protocol) }
+pub unsafe def win_connect(s: int, name: int, name_len: i32) -> i32 { return connect(s, name, name_len) }
+pub unsafe def win_bind(s: int, name: int, name_len: i32) -> i32 { return bind(s, name, name_len) }
+pub unsafe def win_listen(s: int, backlog: i32) -> i32 { return listen(s, backlog) }
+pub unsafe def win_accept(s: int, name: int, name_len: int) -> int { return accept(s, name, name_len) }
+pub unsafe def win_getsockname(s: int, name: int, name_len: int) -> i32 { return getsockname(s, name, name_len) }
+pub unsafe def win_closesocket(s: int) -> i32 { return closesocket(s) }
+pub unsafe def win_send(s: int, buf: str, length: i32, flags: i32) -> i32 { return send(s, buf, length, flags) }
+pub unsafe def win_recv(s: int, buf: int, length: i32, flags: i32) -> i32 { return recv(s, buf, length, flags) }
+pub unsafe def win_sendto(s: int, buf: str, length: i32, flags: i32, to: int, to_len: i32) -> i32 {
+    return sendto(s, buf, length, flags, to, to_len)
+}
+pub unsafe def win_recvfrom(s: int, buf: int, length: i32, flags: i32, from: int, from_len: int) -> i32 {
+    return recvfrom(s, buf, length, flags, from, from_len)
+}
+pub unsafe def win_setsockopt(s: int, level: i32, optname: i32, optval: int, optlen: i32) -> i32 {
+    return setsockopt(s, level, optname, optval, optlen)
+}
+pub unsafe def win_inet_pton(family: i32, text: str, out: int) -> i32 { return inet_pton(family, text, out) }
+pub unsafe def win_getaddrinfo(name: str, service: int, hints: int, result: int) -> i32 {
+    return getaddrinfo(name, service, hints, result)
+}
+pub unsafe def win_freeaddrinfo(result: int) -> None { freeaddrinfo(result) }

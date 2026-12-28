@@ -1,56 +1,63 @@
 # library/std/src/thread/mod.vel -- real OS threads on top of three `extern c`
 # operations that the LLVM back end lowers to its generated `vl$os_*` helpers
-# (task-27; no C runtime export remains).
+# (task-27; no C runtime export remains).  The declarations and the `unsafe`
+# calls are in `std.sys`; this module contains no raw `extern c` declaration and no
+# `unsafe` block.
 #
 # A thread is handed a function value `(int) -> None` and one word of `arg`.
 # That single word is all the runtime trampoline carries: a worker that shares
 # state receives a `std.sync` handle (a bounded channel, mutex or condition
-# variable) or the address of a record in `mem`.  A named top-level function
-# works as the entry; a capturing lambda cannot cross the C trampoline (its
-# direct entry word is zero, see docs/LAMBDAS.md).
+# variable), a word-encoded handle, or the address of a record in `mem`.  A
+# named top-level function works as the entry; a capturing lambda cannot cross
+# the C trampoline (its direct entry word is zero, see docs/LAMBDAS.md).
 #
 # Mutexes, condition variables and channels live in `std.sync`; keeping thread
 # creation separate lets a program use no synchronization at all when each
-# worker has private input and output.  Handles are plain ints: there is no
-# static Send/Sync, ownership or lifetime checking.  The caller joins every
-# worker before closing or freeing anything those workers can still reach.
+# worker has private input and output.  Thread handles are the named type
+# `Thread` (a copyable wrapper around the OS handle, not a linear type): Vela
+# has no static Send/Sync, ownership or lifetime checking.  The caller joins
+# every worker before closing or freeing anything those workers can still reach.
 #
 # `examples/thread.vel` is the worked example: three workers share one bounded
 # channel that carries jobs in and squared results out; main joins all three,
 # drains the six results, and only then closes and frees the channel.
 #
-# `spawn` answers a handle (the OS thread handle, as an `int`) or 0 when the OS
-# refused.  `join` blocks until the worker returns, closes the OS handle and
-# answers True; joining the same handle again answers False.  A worker returns
-# no value in this slice: an `async def` is the result-carrying form and `await`
-# consumes its runtime record.  A program that never joins leaks the OS handle
-# until the process exits.
-unsafe extern c def vela_thread_spawn(fn: int, arg: int) -> int
-unsafe extern c def vela_thread_join(handle: int) -> int
-unsafe extern c def vela_cpu_count() -> int
+# `spawn` answers a `Thread` handle or an invalid one (`thread_valid` is False)
+# when the OS refused.  `join` blocks until the worker returns, closes the OS
+# handle and answers True; joining the same handle again answers False.  A
+# worker returns no value in this slice: an `async def` is the result-carrying
+# form and `await` consumes its runtime record.  A program that never joins
+# leaks the OS handle until the process exits.
+import std.sys as sys
+from std.sys import ThreadHandle
+
+# An OS thread handle.  The machine word is inside the `std.sys` handle and is
+# not visible here, so a program can hold, pass and array it but not forge it.
+pub struct Thread {
+    inner: ThreadHandle
+}
+
+pub def thread_valid(handle: Thread) -> bool {
+    return sys.thread_valid(handle.inner)
+}
 
 # Start `entry` on a new thread with `arg`.  The value handed across is one
 # `int` because that is what the runtime trampoline carries; a program that
-# needs more puts it behind an address.  The `unsafe` block is this module's
-# business: a caller of `spawn` writes ordinary code, and the one raw call this
-# wrapper is made of stays inside the module's own boundary (task-13).
-pub def spawn(entry: (int) -> None, arg: int) -> int {
-    unsafe {
-        return vela_thread_spawn(entry, arg)
-    }
+# needs more puts it behind an address (or uses the explicit handle word codecs
+# in `std.sync` for a lock/condvar handle).  A caller of `spawn` writes ordinary
+# code; the one raw call this wrapper is made of stays inside `std.sys`'s
+# boundary.
+pub def spawn(entry: (int) -> None, arg: int) -> Thread {
+    return Thread(sys.thread_spawn(entry, arg))
 }
 
 # Wait for and release `handle`.  True means the worker was joined; False means
 # the OS wait failed or the handle was already consumed or invalid.
-pub def join(handle: int) -> bool {
-    unsafe {
-        return vela_thread_join(handle) != 0
-    }
+pub def join(handle: Thread) -> bool {
+    return sys.thread_join(handle.inner)
 }
 
 # How many threads the machine can run at once: the number a pool sizes itself by.
 pub def cpus() -> int {
-    unsafe {
-        return vela_cpu_count()
-    }
+    return sys.cpu_count()
 }

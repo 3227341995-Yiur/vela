@@ -3,7 +3,7 @@ import std.str as str
 
 def main() -> None {
     boot: net.StartupResult = net.startup()
-    mut ctx: int = 0
+    mut ctx: net.Startup = net.no_startup()
     match boot {
         net.Started(context) {
             ctx = context
@@ -15,7 +15,7 @@ def main() -> None {
         }
     }
     lr: net.SocketResult = net.tcp_listen("127.0.0.1", 0, 16)
-    mut listener: int = -1
+    mut listener: net.Socket = net.no_socket()
     match lr {
         net.Opened(handle) {
             listener = handle
@@ -29,7 +29,7 @@ def main() -> None {
     port: int = net.local_port(listener)
     print(f"port positive {to_str(port > 0)}")
     cr: net.SocketResult = net.tcp_connect("127.0.0.1", port)
-    mut client: int = -1
+    mut client: net.Socket = net.no_socket()
     match cr {
         net.Opened(handle) {
             client = handle
@@ -42,7 +42,7 @@ def main() -> None {
         }
     }
     ar: net.SocketResult = net.tcp_accept(listener)
-    mut server: int = -1
+    mut server: net.Socket = net.no_socket()
     match ar {
         net.Opened(handle) {
             server = handle

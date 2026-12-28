@@ -3,8 +3,10 @@
 #
 # A thread entry is a top-level function `(int) -> None` reached through the
 # runtime's C trampoline, so it carries one int.  Here that int is the channel
-# handle.  Capturing lambdas cannot cross this C boundary.  Channel and thread
-# handles are plain ints with no static Send/Sync or lifetime checks: join every
+# handle.  Capturing lambdas cannot cross this C boundary.  Thread handles are
+# the named `thread.Thread` type; the channel handle stays an int word because
+# the trampoline carries one word.  There are no static Send/Sync or lifetime
+# checks: join every
 # worker before closing and freeing the channel.
 import std.iter as iter
 import std.sync as sync
@@ -57,7 +59,7 @@ def main() -> None {
         }
     }
 
-    mut handles: Array[int, 3]
+    mut handles: Array[thread.Thread, 3]
     for i in range(0, 3) {
         handles[i] = thread.spawn(worker, queue)
     }
