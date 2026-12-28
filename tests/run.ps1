@@ -1,104 +1,26 @@
-# tests/run.ps1 - build and run the Vela conformance suite.
+# tests/run.ps1 - run the Vela conformance suite (tests/run_tests.vel).
 #
-#     .\tests\run.ps1                 run everything, including the IR fixpoint
-#     .\tests\run.ps1 -Fast           skip the self-build fixpoint
+# The orchestration moved into the Vela build driver: `build\build.exe
+# -TestOnly` prepares the scratch directories, builds tests/run_tests.vel with
+# build\vela.exe, maps the switches to the runner's mode, runs it and reports
+# the failures.  This script only makes sure that driver exists and forwards
+# the arguments unchanged:
+#
+#     .\tests\run.ps1                 full suite (with the self-build fixpoint)
+#     .\tests\run.ps1 -Fast           skip the fixpoint
 #     .\tests\run.ps1 -Filter arrays  cases whose name matches
 #     .\tests\run.ps1 -UpdateDigests  regenerate lexer/parser digest locks only
+#     .\tests\run.ps1 -Quiet
 #
-# The runner is written in Vela (tests/run_tests.vel). This script only prepares
-# the absolute compiler path and scratch directory that the runner needs.
+# If build\build.exe is missing, a full quiet build is run first.
 
-[CmdletBinding()]
-param(
-    [switch] $Fast,
-    [switch] $UpdateDigests,
-    [string] $Filter = '',
-    [switch] $Quiet
-)
-
-$ErrorActionPreference = 'Continue'
+$ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $root
-$work = Join-Path $root 'tests\.work'
-New-Item -ItemType Directory -Force -Path $work | Out-Null
-
-# `build_scratch` in compiler/src/driver.vel writes objects under
-# `$TEMP\vela-build`; keep it inside the ignored tests/.work tree instead of a
-# system TEMP directory that the OS may have cleaned.
-$scratchTemp = Join-Path $work 'tmp'
-New-Item -ItemType Directory -Force -Path $scratchTemp | Out-Null
-$env:TEMP = $scratchTemp
-$env:TMP = $scratchTemp
-
-$compiler = Join-Path $root 'build\vela.exe'
-if (-not (Test-Path -LiteralPath $compiler)) {
-    Write-Host 'tests: build/vela.exe is missing; run tools/build.ps1 first.'
-    exit 1
+$driver = Join-Path $root 'build\build.exe'
+if (-not (Test-Path -LiteralPath $driver)) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\build.ps1') -Quiet
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
-$env:VELA_SELF = (Resolve-Path -LiteralPath $compiler).Path
-
-$llvmDir = if ($env:VELA_LLVM) { $env:VELA_LLVM } else {
-    Join-Path (Split-Path -Parent $root) 'llvm\clang+llvm-23.1.1-x86_64-pc-windows-msvc'
-}
-if (Test-Path -LiteralPath (Join-Path $llvmDir 'bin\lld-link.exe')) {
-    $env:VELA_LLVM = $llvmDir
-    $env:VELA_LLD = Join-Path $llvmDir 'bin\lld-link.exe'
-}
-
-function Quote-Arg([string] $a) {
-    if ($a -match '[\s"]') { return '"' + ($a -replace '"', '\"') + '"' }
-    return $a
-}
-
-function Invoke-WithLog([string] $name, [string] $exe, [string[]] $argv, [string] $log) {
-    $argText = ($argv | ForEach-Object { Quote-Arg $_ }) -join ' '
-    $bat = Join-Path $work ('_' + $name + '.bat')
-    $body = "@echo off`r`n`"$exe`" $argText > `"$log`" 2>&1`r`nset RC=%ERRORLEVEL%`r`nexit /b %RC%`r`n"
-    [IO.File]::WriteAllText($bat, $body, (New-Object System.Text.ASCIIEncoding))
-    & cmd.exe /d /c "`"$bat`""
-    return $LASTEXITCODE
-}
-
-$suite = Join-Path $root 'tests\run_tests.exe'
-$buildLog = Join-Path $work 'build-tests.log'
-$code = Invoke-WithLog 'build-tests' $compiler @('build', 'tests\run_tests.vel') $buildLog
-if ($code -ne 0 -or -not (Test-Path -LiteralPath $suite)) {
-    Write-Host 'tests: could not build tests/run_tests.vel'
-    if (Test-Path -LiteralPath $buildLog) { Get-Content -LiteralPath $buildLog -Tail 25 }
-    exit 1
-}
-
-if ($UpdateDigests) {
-    $golden = Join-Path $root 'tests\golden'
-    $recordLog = Join-Path $work 'record-digests.log'
-    $digestCode = Invoke-WithLog 'record-digests' $suite @('digests') $recordLog
-    if ($digestCode -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $golden 'digests.txt'))) {
-        Write-Host 'tests: digest-only pass failed to write tests/golden/digests.txt'
-        if (Test-Path -LiteralPath $recordLog) { Get-Content -LiteralPath $recordLog -Tail 25 }
-        exit 1
-    }
-    if (-not $Quiet) { Write-Host 'tests: regenerated only lexer/parser digest locks; no output/error golden was touched.' }
-}
-
-$argsForSuite = @()
-if ($Filter) {
-    $argsForSuite += $Filter
-} elseif ($Fast) {
-    $argsForSuite += 'fast'
-} else {
-    $argsForSuite += 'all'
-}
-$runLog = Join-Path $work 'last-run.log'
-$code = Invoke-WithLog 'run-tests' $suite $argsForSuite $runLog
-if (-not $Quiet -and (Test-Path -LiteralPath $runLog)) {
-    Get-Content -LiteralPath $runLog | Select-Object -Last 12
-}
-if ($code -ne 0) {
-    if (-not $Quiet -and (Test-Path -LiteralPath $runLog)) {
-        Write-Host ''
-        Write-Host '--- failures ---'
-        Select-String -LiteralPath $runLog -Pattern '^\s*FAIL' | ForEach-Object { Write-Host $_.Line }
-    }
-    exit $code
-}
-exit 0
+& $driver -TestOnly @args
+exit $LASTEXITCODE

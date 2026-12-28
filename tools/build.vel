@@ -1,0 +1,650 @@
+# tools/build.vel - Vela-native build and self-host driver.
+#
+# This file owns the toolchain build.  tools/build.ps1 is only the stage0
+# launcher: it restores build/vela.exe from the one checked-in bootstrap seed
+# and compiles this file with it.  Everything that used to be PowerShell logic
+# lives here: the source linker, linking and checking the compiler source,
+# self-compilation, the LLVM IR fixpoint, re-packing the seed, the package
+# tool, the standalone lexer and the test-suite driver.
+#
+#     build\build.exe                    full build (seed .. lexer, fixpoint)
+#     build\build.exe -RegenerateSeed    ... and re-pack the verified stage2
+#     build\build.exe -Tests             ... and run the full suite
+#     build\build.exe -TestOnly          run the suite against build/vela.exe
+#     build\build.exe -Fast -Filter x -UpdateDigests -Quiet -Report p
+#
+# The native compiler is a Vela executable that carries libLLVM in process,
+# writes its own COFF object and links with lld-link.  There is no C source in
+# the repository and no C compiler step: a program that carries the compiler's
+# LLVM-C bridge (now Vela, compiler/src/llvm_shim.vel) links LLVM-C.lib, and
+# every program gets the CRT and SDK libraries from the `LIB` the generated
+# link batch fills itself.  No vcvars64.bat or cl.exe is involved.
+#
+# The build scratch (TEMP/TMP for child processes) is pinned to build/tmp by
+# the batch file each step runs in, so compiler objects never land in the
+# system TEMP and directory listings stay out of the source tree.
+
+# `_exit` is the CRT's immediate process exit; the language has no `exit`
+# builtin.  Every exit path flushes through warn_str("") first.
+unsafe extern c def _exit(code: int) -> None
+
+def exit_code(code: int) -> None {
+    warn_str("")
+    unsafe {
+        _exit(code)
+    }
+}
+
+# ------------------------------------------------------------------ text tools
+
+def quoted(s: str) -> str {
+    return f"{"\""}{s}{"\""}"
+}
+
+def on_windows() -> bool {
+    return len(env("OS")) > 0
+}
+
+# `cmd.exe /c` strips the first and last quote of a command line unless the
+# line is exactly one quoted executable; wrapping the whole line in one more
+# pair keeps every quoted argument intact.
+def shell(c: str) -> str {
+    if on_windows() {
+        return f"{"\""}{c}{"\""}"
+    }
+    return c
+}
+
+def concat3(a: str, b: str, c: str) -> str {
+    return f"{a}{b}{c}"
+}
+
+def qarg(cmd: str, a: str) -> str {
+    return f"{cmd}{" "}{quoted(a)}"
+}
+
+def exists(path: str) -> bool {
+    if len(path) == 0 {
+        return False
+    }
+    return len(read_text(path)) > 0
+}
+
+def mkdir(path: str) -> None {
+    run_command(shell(f"{"if not exist "}{quoted(path)}{" mkdir "}{quoted(path)}{" >nul 2>&1"}"))
+}
+
+def starts_with(s: str, p: str) -> bool {
+    if len(p) > len(s) {
+        return False
+    }
+    return substr(s, 0, len(p)) == p
+}
+
+def trim_cr(s: str) -> str {
+    n: int = len(s)
+    if n > 0 {
+        if bytes_at(s, n - 1) == 13 {
+            return substr(s, 0, n - 1)
+        }
+    }
+    return s
+}
+
+def line_count(s: str) -> int {
+    mut n: int = 0
+    mut i: int = 0
+    while i < len(s) {
+        if bytes_at(s, i) == 10 {
+            n += 1
+        }
+        i += 1
+    }
+    if len(s) > 0 {
+        if bytes_at(s, len(s) - 1) != 10 {
+            n += 1
+        }
+    }
+    return n
+}
+
+def nth_line(s: str, k: int) -> str {
+    mut start: int = 0
+    mut idx: int = 0
+    mut i: int = 0
+    while i <= len(s) {
+        mut cut: bool = i == len(s)
+        if not cut {
+            cut = bytes_at(s, i) == 10
+        }
+        if cut {
+            if idx == k {
+                return trim_cr(substr(s, start, i))
+            }
+            idx += 1
+            start = i + 1
+        }
+        i += 1
+    }
+    return ""
+}
+
+def trim_left(s: str) -> str {
+    mut i: int = 0
+    while i < len(s) {
+        c: int = bytes_at(s, i)
+        if c != 32 and c != 9 {
+            break
+        }
+        i += 1
+    }
+    return substr(s, i, len(s))
+}
+
+# ---------------------------------------------------------------- job and logs
+
+struct Job {
+    mut quiet: bool
+    mut report: str
+    mut tmp: str
+    mut build: str
+    mut logdir: str
+    mut llvm: str
+    mut llvm_lib: str
+    mut llvm_dll: str
+    mut lld: str
+    mut seed_pkg: str
+    mut seed_exe: str
+}
+
+def append_report(mut j: Job, text: str) -> None {
+    if len(j.report) > 0 {
+        mut t: str = read_text(j.report)
+        t = f"{t}{text}{"\n"}"
+        write_text(j.report, t)
+    }
+}
+
+# Progress lines: console unless -Quiet, always in the report.
+def say(mut j: Job, text: str) -> None {
+    if not j.quiet {
+        emit_str(text)
+        emit_nl()
+    }
+    append_report(j, text)
+}
+
+# Failures always reach stderr, even with -Quiet.
+def alert(mut j: Job, text: str) -> None {
+    warn_str(text)
+    warn_nl()
+    append_report(j, text)
+}
+
+def fail(mut j: Job, msg: str) -> None {
+    say(j, "")
+    alert(j, f"{"ERROR: "}{msg}")
+    alert(j, "RESULT: failed")
+    exit_code(1)
+}
+
+def bad_usage(msg: str) -> None {
+    warn_str("build: ")
+    warn_str(msg)
+    warn_nl()
+    warn_str("usage: build.exe [-Quiet] [-Tests] [-TestOnly] [-RegenerateSeed] [-Fast] [-Filter text] [-UpdateDigests] [-Report path]\n")
+    warn_str("  (or run tools\\build.ps1 with the same options to bootstrap from the seed)\n")
+    exit_code(2)
+}
+
+# A file name from a display name: `build source linker` -> `build-source-linker`.
+def slug(name: str) -> str {
+    mut out: str = ""
+    mut i: int = 0
+    while i < len(name) {
+        c: int = bytes_at(name, i)
+        if c == 32 {
+            out = f"{out}{"-"}"
+        } else {
+            out = f"{out}{substr(name, i, i + 1)}"
+        }
+        i += 1
+    }
+    return out
+}
+
+# Show the last `n` lines of an output log, indented.
+def show_tail(mut j: Job, path: str, n: int) -> None {
+    text: str = read_text(path)
+    total: int = line_count(text)
+    mut k: int = 0
+    if total > n {
+        k = total - n
+    }
+    while k < total {
+        say(j, f"{"    "}{nth_line(text, k)}")
+        k += 1
+    }
+}
+
+# Lines whose first non-space text is FAIL, for the suite-failure summary.
+def show_failures(mut j: Job, path: str) -> None {
+    text: str = read_text(path)
+    total: int = line_count(text)
+    mut k: int = 0
+    while k < total {
+        line: str = nth_line(text, k)
+        if starts_with(trim_left(line), "FAIL") {
+            say(j, line)
+        }
+        k += 1
+    }
+}
+
+# Run one step in a batch file that pins TEMP/TMP to build/tmp, redirects its
+# output to build/logs/<slug>.log and returns the exit code.  A non-empty
+# `stdout_file` captures stdout there instead (the emit-llvm steps), with
+# stderr in build/logs/<slug>.err.  This is the single place child processes
+# are started; the old build.ps1's Invoke-Tool/Invoke-Cl are gone.
+def run_step(mut j: Job, name: str, cmd: str, stdout_file: str, announce: bool) -> int {
+    s: str = slug(name)
+    log: str = f"{j.logdir}{"\\"}{s}{".log"}"
+    errlog: str = f"{j.logdir}{"\\"}{s}{".err"}"
+    mut showlog: str = log
+    mut body: str = "@echo off\r\n"
+    body = concat3(body, "set \"TEMP=", j.tmp)
+    body = concat(body, "\"\r\n")
+    body = concat3(body, "set \"TMP=", j.tmp)
+    body = concat(body, "\"\r\n")
+    body = concat(body, "set VSLANG=1033\r\n")
+    body = concat(body, cmd)
+    if len(stdout_file) > 0 {
+        body = concat3(body, " > ", quoted(stdout_file))
+        body = concat3(body, " 2> ", quoted(errlog))
+        body = concat(body, "\r\n")
+        showlog = errlog
+    } else {
+        body = concat3(body, " > ", quoted(log))
+        body = concat(body, " 2>&1\r\n")
+    }
+    body = concat(body, "set RC=%ERRORLEVEL%\r\nexit /b %RC%\r\n")
+    bat: str = f"{j.build}{"\\_"}{s}{".bat"}"
+    if not write_text(bat, body) {
+        alert(j, f"{"[fail] "}{name}{": could not write "}{bat}")
+        return 1
+    }
+    rc: int = run_command(shell(bat))
+    if rc != 0 {
+        alert(j, f"{"[fail] "}{name}{" (exit "}{to_str(rc)}{")"}")
+        show_tail(j, showlog, 25)
+    } else {
+        # `say` keeps -Quiet off the console but always records the step in the
+        # report, so a quiet build still leaves a complete transcript there.
+        if announce {
+            say(j, f"{"[ ok ] "}{name}")
+        }
+    }
+    return rc
+}
+
+# The gzip codec is the one thing Vela cannot do itself; tools/seed.ps1 is
+# that codec.  Everything about when and what is inflated stays here.
+def seed_codec(mut j: Job, mode: str, src: str, dst: str) -> int {
+    mut c: str = quoted("powershell.exe")
+    c = qarg(c, "-NoProfile")
+    c = qarg(c, "-ExecutionPolicy")
+    c = qarg(c, "Bypass")
+    c = qarg(c, "-File")
+    c = qarg(c, "tools\\seed.ps1")
+    c = qarg(c, mode)
+    c = qarg(c, src)
+    c = qarg(c, dst)
+    return run_step(j, f"{"seed-"}{mode}", c, "", False)
+}
+
+def inflate_seed(mut j: Job) -> bool {
+    if not exists(j.seed_pkg) {
+        alert(j, "compiler/bootstrap/vela-seed.exe.gz is missing")
+        return False
+    }
+    run_command(f"{"if exist "}{quoted(j.seed_exe)}{" del /q "}{quoted(j.seed_exe)}{" >nul 2>&1"}")
+    rc: int = seed_codec(j, "inflate", j.seed_pkg, j.seed_exe)
+    if rc != 0 or not exists(j.seed_exe) {
+        alert(j, "could not inflate compiler/bootstrap/vela-seed.exe.gz")
+        show_tail(j, f"{j.logdir}{"\\seed-inflate.log"}", 25)
+        return False
+    }
+    say(j, "[ ok ] inflate native bootstrap seed (Vela/LLVM-built compiler binary)")
+    return True
+}
+
+def regen_seed(mut j: Job) -> bool {
+    rc: int = seed_codec(j, "pack", j.seed_exe, j.seed_pkg)
+    if rc != 0 or not exists(j.seed_pkg) {
+        alert(j, "could not write compiler/bootstrap/vela-seed.exe.gz")
+        show_tail(j, f"{j.logdir}{"\\seed-pack.log"}", 25)
+        return False
+    }
+    size: int = len(read_text(j.seed_pkg))
+    say(j, f"{"[ ok ] regenerated native bootstrap seed ("}{to_str(size)}{" bytes)"}")
+    return True
+}
+
+# Compare two files byte for byte.  Returns -1 when they are identical and the
+# offset of the first differing byte (or the shorter length, when the lengths
+# differ) otherwise.  Empty files never count as identical: an emit step that
+# wrote nothing must fail the fixpoint.
+def first_difference(a: str, b: str) -> int {
+    na: int = len(a)
+    nb: int = len(b)
+    if na == 0 {
+        return 0
+    }
+    if na != nb {
+        mut m: int = na
+        if nb < m {
+            m = nb
+        }
+        mut i: int = 0
+        while i < m {
+            if bytes_at(a, i) != bytes_at(b, i) {
+                return i
+            }
+            i += 1
+        }
+        return m
+    }
+    mut i: int = 0
+    while i < na {
+        if bytes_at(a, i) != bytes_at(b, i) {
+            return i
+        }
+        i += 1
+    }
+    return 0 - 1
+}
+
+# The test suite, driven by the Vela runner tests/run_tests.vel.  This is what
+# tests/run.ps1 used to do (prepare directories, build the runner, map the
+# switches to a mode, run it, report); build.exe -TestOnly exposes the same
+# path without a rebuild.  Returns the runner's exit code.
+def run_suite(mut j: Job, update_digests: bool, fast: bool, filter: str, quiet: bool) -> int {
+    mkdir("tests\\.work")
+    mkdir("tests\\.work\\tmp")
+    if not exists(j.seed_exe) {
+        alert(j, "tests: build/vela.exe is missing; run tools/build.ps1 first.")
+        return 1
+    }
+    run_command(f"{"if exist "}{quoted("tests\\run_tests.exe")}{" del /q "}{quoted("tests\\run_tests.exe")}{" >nul 2>&1"}")
+    mut c: str = quoted(j.seed_exe)
+    c = qarg(c, "build")
+    c = qarg(c, "tests\\run_tests.vel")
+    mut rc: int = run_step(j, "build test runner", c, "", False)
+    if rc != 0 or not exists("tests\\run_tests.exe") {
+        alert(j, "tests: could not build tests/run_tests.vel")
+        show_tail(j, f"{j.logdir}{"\\build-test-runner.log"}", 25)
+        return 1
+    }
+    if update_digests {
+        mut d: str = quoted("tests\\run_tests.exe")
+        d = qarg(d, "digests")
+        rc = run_step(j, "record digests", d, "", False)
+        if rc != 0 or not exists("tests\\golden\\digests.txt") {
+            alert(j, "tests: digest-only pass failed to write tests/golden/digests.txt")
+            show_tail(j, f"{j.logdir}{"\\record-digests.log"}", 25)
+            return 1
+        }
+        if not quiet {
+            say(j, "tests: regenerated only lexer/parser digest locks; no output/error golden was touched.")
+        }
+    }
+    mut mode: str = "all"
+    if len(filter) > 0 {
+        mode = filter
+    } elif fast {
+        mode = "fast"
+    }
+    mut r: str = quoted("tests\\run_tests.exe")
+    r = qarg(r, mode)
+    rc = run_step(j, "run tests", r, "", False)
+    if rc == 0 {
+        if not quiet {
+            emit_str("[ ok ] tests\n")
+        }
+        append_report(j, "[ ok ] tests")
+    } else {
+        alert(j, f"{"[fail] tests (exit "}{to_str(rc)}{")"}")
+    }
+    show_tail(j, f"{j.logdir}{"\\run-tests.log"}", 12)
+    if rc != 0 {
+        say(j, "")
+        say(j, "--- failures ---")
+        show_failures(j, f"{j.logdir}{"\\run-tests.log"}")
+    }
+    return rc
+}
+
+# ---------------------------------------------------------------------- main
+
+def main() -> None {
+    mut quiet: bool = False
+    mut want_tests: bool = False
+    mut test_only: bool = False
+    mut regen: bool = False
+    mut fast: bool = False
+    mut update_digests: bool = False
+    mut filter: str = ""
+    mut report: str = ""
+    mut i: int = 1
+    while i < argc() {
+        a: str = arg(i)
+        if a == "-Quiet" {
+            quiet = True
+        } elif a == "-Tests" {
+            want_tests = True
+        } elif a == "-TestOnly" {
+            test_only = True
+        } elif a == "-RegenerateSeed" {
+            regen = True
+        } elif a == "-Fast" {
+            fast = True
+        } elif a == "-UpdateDigests" {
+            update_digests = True
+        } elif a == "-Filter" {
+            i += 1
+            if i >= argc() {
+                bad_usage("-Filter needs a text argument")
+            }
+            filter = arg(i)
+        } elif a == "-Report" {
+            i += 1
+            if i >= argc() {
+                bad_usage("-Report needs a path argument")
+            }
+            report = arg(i)
+        } elif a == "-Help" or a == "--help" or a == "-h" {
+            emit_str("build.exe [-Quiet] [-Tests] [-TestOnly] [-RegenerateSeed] [-Fast] [-Filter text] [-UpdateDigests] [-Report path]\n")
+            exit_code(0)
+        } else {
+            bad_usage(f"{"unknown argument: "}{a}")
+        }
+        i += 1
+    }
+
+    # The driver works from the repository root: every path below is relative
+    # to it, exactly as the old script's Set-Location made it.
+    if not exists("compiler\\src\\lexer.vel") or not exists("tests\\manifest.txt") {
+        warn_str("build: run this from the repository root (or use tools\\build.ps1, which sets it)\n")
+        exit_code(2)
+    }
+    if len(report) == 0 {
+        report = "build\\vela-build-report.txt"
+    }
+    mkdir("build")
+    mkdir("build\\logs")
+    mkdir("build\\tmp")
+    mkdir("tests\\.work")
+    mkdir("tests\\.work\\tmp")
+
+    mut llvm: str = env("VELA_LLVM")
+    if len(llvm) == 0 {
+        llvm = "..\\llvm\\clang+llvm-23.1.1-x86_64-pc-windows-msvc"
+    }
+    mut ldll: str = env("VELA_LLD")
+    mut lld: str = ""
+    if len(ldll) > 0 {
+        lld = ldll
+    } else {
+        lld = f"{llvm}{"\\bin\\lld-link.exe"}"
+    }
+    mut j: Job = Job(quiet, report, "build\\tmp", "build", "build\\logs", llvm,
+        f"{llvm}{"\\lib\\LLVM-C.lib"}", f"{llvm}{"\\bin\\LLVM-C.dll"}", lld,
+        "compiler\\bootstrap\\vela-seed.exe.gz", "build\\vela.exe")
+    write_text(report, "")
+
+    if test_only {
+        say(j, "Vela test suite")
+        say(j, "  repository : .")
+        mut rc: int = run_suite(j, update_digests, fast, filter, quiet)
+        if rc == 0 {
+            say(j, "RESULT: ok")
+            exit_code(0)
+        }
+        say(j, "RESULT: failed")
+        exit_code(rc)
+    }
+
+    say(j, "Vela toolchain build")
+    say(j, "  repository : .")
+    say(j, f"{"  LLVM       : "}{llvm}")
+
+    # The LLVM files the build itself uses (the compiler finds the same tree
+    # from its own location; VELA_LLVM/VELA_LLD still override both).
+    if not exists(lld) {
+        fail(j, f"{"LLVM dependency missing: "}{lld}{"\nRun tools\\fetch-llvm.ps1 or set VELA_LLVM."}")
+    }
+    if not exists(j.llvm_lib) or not exists(j.llvm_dll) {
+        fail(j, f"{"LLVM dependency missing under "}{llvm}{"\nRun tools\\fetch-llvm.ps1 or set VELA_LLVM."}")
+    }
+
+    run_command(f"{"copy /y "}{quoted(j.llvm_dll)}{" "}{quoted("build\\LLVM-C.dll")}{" >nul"}")
+    if not exists("build\\LLVM-C.dll") {
+        fail(j, "could not copy LLVM-C.dll into build/.")
+    }
+
+    if not inflate_seed(j) {
+        fail(j, "the native bootstrap seed could not be restored.")
+    }
+
+    # Build the Vela-written linker; the generated executable lands beside its
+    # source first and is then moved out of the source tree.
+    run_command(f"{"if exist "}{quoted("tools\\link-compiler.exe")}{" del /q "}{quoted("tools\\link-compiler.exe")}{" >nul 2>&1"}")
+    mut c: str = qarg(quoted(j.seed_exe), "build")
+    c = qarg(c, "tools\\link-compiler.vel")
+    mut rc: int = run_step(j, "build source linker", c, "", True)
+    if rc != 0 or not exists("tools\\link-compiler.exe") {
+        fail(j, "could not build tools/link-compiler.vel.")
+    }
+    run_command(f"{"move /y "}{quoted("tools\\link-compiler.exe")}{" "}{quoted("build\\link-compiler.exe")}{" >nul"}")
+    if not exists("build\\link-compiler.exe") {
+        fail(j, "could not move link-compiler.exe into build/.")
+    }
+
+    c = quoted("build\\link-compiler.exe")
+    rc = run_step(j, "link compiler sources", c, "", True)
+    if rc != 0 or not exists("build\\compiler.vel") {
+        fail(j, "could not link the compiler source.")
+    }
+
+    c = qarg(quoted(j.seed_exe), "check")
+    c = qarg(c, "build\\compiler.vel")
+    rc = run_step(j, "check linked compiler", c, "", True)
+    if rc != 0 {
+        fail(j, "the bootstrap compiler rejected the linked compiler source.")
+    }
+
+    run_command(f"{"if exist "}{quoted("build\\compiler.exe")}{" del /q "}{quoted("build\\compiler.exe")}{" >nul 2>&1"}")
+    c = qarg(quoted(j.seed_exe), "build")
+    c = qarg(c, "build\\compiler.vel")
+    rc = run_step(j, "self-compile", c, "", True)
+    if rc != 0 or not exists("build\\compiler.exe") {
+        fail(j, "the compiler could not rebuild itself.")
+    }
+
+    # Fixpoint: both generations must emit byte-identical LLVM IR for the same
+    # source.  The seed emits first; the freshly built compiler must reproduce
+    # that text exactly.
+    c = qarg(quoted(j.seed_exe), "emit-llvm")
+    c = qarg(c, "build\\compiler.vel")
+    rc = run_step(j, "emit bootstrap IR", c, "build\\fixpoint-bootstrap.ll", True)
+    if rc != 0 {
+        fail(j, "the bootstrap compiler could not emit LLVM IR.")
+    }
+    c = qarg(quoted("build\\compiler.exe"), "emit-llvm")
+    c = qarg(c, "build\\compiler.vel")
+    rc = run_step(j, "emit stage2 IR", c, "build\\fixpoint-stage2.ll", True)
+    if rc != 0 {
+        fail(j, "the second-generation compiler could not emit LLVM IR.")
+    }
+    ir_a: str = read_text("build\\fixpoint-bootstrap.ll")
+    ir_b: str = read_text("build\\fixpoint-stage2.ll")
+    diff: int = first_difference(ir_a, ir_b)
+    if diff >= 0 {
+        fail(j, f"{"LLVM IR fixpoint failed: first difference at byte "}{to_str(diff)}{" (bootstrap "}{to_str(len(ir_a))}{" bytes, stage2 "}{to_str(len(ir_b))}{" bytes)."}")
+    }
+    say(j, f"{"[ ok ] LLVM IR fixpoint ("}{to_str(len(ir_a))}{" bytes identical)"}")
+
+    # Promote the self-hosted compiler: the second generation built from Vela
+    # sources becomes build/vela.exe.
+    run_command(f"{"copy /y "}{quoted("build\\compiler.exe")}{" "}{quoted(j.seed_exe)}{" >nul"}")
+    if not exists(j.seed_exe) {
+        fail(j, "could not promote build/compiler.exe to build/vela.exe.")
+    }
+    if regen {
+        # Re-pack the verified second generation as the next bootstrap seed.
+        # The fixpoint above is what makes this safe: generation 2 emitted the
+        # same IR as the seed that built it, so it is a checked compiler for
+        # the next source.
+        if not regen_seed(j) {
+            fail(j, "could not regenerate the native bootstrap seed.")
+        }
+    }
+
+    # Package manager / CLI front end: a separate Vela program built with the
+    # promoted compiler.
+    run_command(f"{"if exist "}{quoted("tools\\vela-pkg.exe")}{" del /q "}{quoted("tools\\vela-pkg.exe")}{" >nul 2>&1"}")
+    c = qarg(quoted(j.seed_exe), "build")
+    c = qarg(c, "tools\\vela-pkg.vel")
+    rc = run_step(j, "build package tool", c, "", True)
+    if rc != 0 or not exists("tools\\vela-pkg.exe") {
+        fail(j, "could not build tools/vela-pkg.vel.")
+    }
+    run_command(f"{"if exist "}{quoted("build\\vela-pkg.exe")}{" del /q "}{quoted("build\\vela-pkg.exe")}{" >nul 2>&1"}")
+    run_command(f"{"move /y "}{quoted("tools\\vela-pkg.exe")}{" "}{quoted("build\\vela-pkg.exe")}{" >nul"}")
+    if not exists("build\\vela-pkg.exe") {
+        fail(j, "could not move vela-pkg.exe into build/.")
+    }
+
+    # Standalone lexer: a useful small front-end binary.  A failure here is
+    # reported but does not fail the build (same as the old script).
+    run_command(f"{"if exist "}{quoted("compiler\\src\\lexer.exe")}{" del /q "}{quoted("compiler\\src\\lexer.exe")}{" >nul 2>&1"}")
+    c = qarg(quoted(j.seed_exe), "build")
+    c = qarg(c, "compiler\\src\\lexer.vel")
+    rc = run_step(j, "build standalone lexer", c, "", True)
+    if rc == 0 and exists("compiler\\src\\lexer.exe") {
+        run_command(f"{"move /y "}{quoted("compiler\\src\\lexer.exe")}{" "}{quoted("build\\vela-lexer.exe")}{" >nul"}")
+    } else {
+        say(j, "[warn] standalone lexer was not built (not fatal)")
+    }
+
+    if want_tests {
+        say(j, "Vela test suite")
+        rc = run_suite(j, update_digests, fast, filter, quiet)
+        if rc != 0 {
+            fail(j, f"{"tests/run_tests.vel failed (exit "}{to_str(rc)}{")"}")
+        }
+    }
+
+    say(j, "RESULT: ok")
+    exit_code(0)
+}

@@ -6,32 +6,49 @@ before changing the language surface.
 
 ## Setup
 
-1. Install Visual Studio C++ build tools and PowerShell.
-2. Fetch the pinned LLVM next to this checkout:
+1. Install Windows PowerShell and the Git command line (2.32 or newer for the
+   repository check). A Visual Studio C++ toolset is needed only for its
+   MSVC/UCRT library directories (`libcmt.lib` and friends, which `lld-link`
+   links against). There is no C source in the repository and no C compiler is
+   invoked: no developer command prompt is required, `vcvars64.bat` is never
+   called, and the generated link batch fills `LIB` from the installed toolset
+   and Windows SDK directories itself. The harness has been checked without
+   `LIB`/`INCLUDE` or Visual Studio on `PATH`.
+2. Fetch the pinned LLVM next to this checkout (only if you do not already have
+   an LLVM 23.1.1 tree; `VELA_LLVM` points at one):
    `powershell -ExecutionPolicy Bypass -File tools\fetch-llvm.ps1`
 3. Build: `powershell -ExecutionPolicy Bypass -File tools\build.ps1`
 4. Run the suite: `powershell -ExecutionPolicy Bypass -File tests\run.ps1`
 
-`tools\build.ps1 -Tests` builds and then runs the full suite. `tests\run.ps1 -Fast`
-skips the self-build fixpoint, and `tests\run.ps1 -Filter <text>` runs matching
-case names.
+`tools\build.ps1` is a thin stage0 launcher: it inflates the checked-in seed
+into `build/vela.exe`, compiles `tools/build.vel` to `build/build.exe`, and
+runs it with the caller's arguments. The build and test logic itself is Vela
+(`tools/build.vel`): `build\build.exe -Tests` builds and then runs the full
+suite, `build\build.exe -RegenerateSeed` re-packs the verified second
+generation as the seed, and `build\build.exe -TestOnly` runs the suite without
+rebuilding. `tests\run.ps1 -Fast` skips the self-build fixpoint,
+`tests\run.ps1 -Filter <text>` runs matching case names, and
+`tests\run.ps1 -UpdateDigests` refreshes only the lexer/parser digest locks.
 
 ## Source changes
 
 - The compiler lives in `compiler/src/`. It is written in Vela; there is no C
   code generator. The only native backend is `llvm_backend.vel`; the interpreter
   must agree with it.
-- `compiler/bootstrap/vela-seed.exe.gz` is the frozen native bootstrap seed: a
-  gzip-compressed Vela compiler executable that this repository's LLVM backend
-  built from Vela sources. Do not edit it by hand; after a green
-  `tools\build.ps1` (fixpoint included), `tools\build.ps1 -RegenerateSeed`
-  re-packs the verified second generation. The generated C bootstrap
-  (`bootstrap/vela.c`) and the old-emitter C path are retired -- do not add a
-  C compiler seed or a C code generator back. `compiler/src/llvm_shim.vel` is the
-  hand-written Vela LLVM-C bridge: its `unsafe extern c def` block is the whole
-  foreign surface (opaque handles and C strings cross as `int`), and the
-  `vshim_*` functions with the handle table, validation and error messages are
-  Vela. Do not reintroduce a C shim or a header-driven declaration generator.
+- `compiler/bootstrap/vela-seed.exe.gz` is the only prebuilt asset and the only
+  accepted stage0: a gzip-compressed Vela compiler executable that this
+  repository's LLVM backend built from Vela sources. Do not edit it by hand;
+  after a green `tools\build.ps1` (fixpoint included),
+  `tools\build.ps1 -RegenerateSeed` (or `build\build.exe -RegenerateSeed`)
+  re-packs the verified second generation, and the size/sha256 recorded in
+  `compiler/bootstrap/README.md` must be updated in the same commit. The
+  generated C bootstrap (`bootstrap/vela.c`) and the old-emitter C path are
+  retired -- do not add a C compiler seed or a C code generator back.
+  `compiler/src/llvm_shim.vel` is the hand-written Vela LLVM-C bridge: its
+  `unsafe extern c def` block is the whole foreign surface (opaque handles and
+  C strings cross as `int`), and the `vshim_*` functions with the handle
+  table, validation and error messages are Vela. Do not reintroduce a C shim
+  or a header-driven declaration generator.
 - Library code lives in `library/std/src/`; examples live only at top-level `examples/`.
 - Directory conventions follow Rust where Vela has no reason to differ: the
   repository benchmark programs and harness live in `benches/`, and `vela new`
@@ -57,7 +74,8 @@ case names.
   runner builds `build/compiler.vel` with `build/vela.exe`, runs the built
   compiler, and compares emitted LLVM IR byte for byte.
 - Run `powershell -ExecutionPolicy Bypass -File tools\check-repository.ps1` before
-  proposing a change.
+  proposing a change. The check itself is Vela (`tools/check-repository.vel`,
+  run by `build\check-repository.exe`); the wrapper only builds and runs it.
 
 ## Commits
 

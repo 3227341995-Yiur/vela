@@ -12,22 +12,31 @@ is used for direct execution and differential tests.
 
 ## Quick start
 
-Requirements: Windows, PowerShell, Visual Studio C++ build tools (only their
-UCRT import libraries, found through `vcvars64.bat`, so `lld-link` can link
-`libcmt.lib`; no C compiler is invoked), and the pinned LLVM package. There is
+Requirements: Windows, Windows PowerShell (the stage0 launcher and the gzip
+codec for the bootstrap seed), the pinned LLVM 23.1.1 package, and the Visual
+Studio C++ build tools for their MSVC/UCRT library directories only
+(`libcmt.lib` and friends, which `lld-link` needs to link a program). There is
 no C source in the repository: the compiler's LLVM-C bridge
 (`compiler/src/llvm_shim.vel`) is Vela, all Vela runtime semantics are
 generated LLVM IR with zero C runtime exports, and the compiler bootstrap is a
-native binary seed.
+native binary seed. No C compiler is invoked and no developer command prompt or
+`vcvars64.bat` is needed: the generated link batch fills `LIB` from the
+installed MSVC toolset and Windows SDK directories itself.
 
 ```powershell
 # One-time: fetch the portable LLVM 23.1.1 package beside this checkout.
 powershell -ExecutionPolicy Bypass -File tools\fetch-llvm.ps1
 
-# Build: native bootstrap seed (an LLVM-built Vela compiler binary) ->
-# source linker -> self-hosted compiler -> IR fixpoint. No C compiler, shim
-# object or cl.exe step is involved.
+# Build: stage0 launcher (inflate the seed, compile tools/build.vel) ->
+# Vela driver (source linker, self-hosted compiler, LLVM IR fixpoint, package
+# tool, lexer).  No C compiler, shim object or cl.exe step is involved.
 powershell -ExecutionPolicy Bypass -File tools\build.ps1
+
+# The driver is itself Vela (build\build.exe); its switches are:
+#   build\build.exe -RegenerateSeed   re-pack the verified stage2 as the seed
+#   build\build.exe -Tests            build, then run the full suite
+#   build\build.exe -TestOnly         run the suite against build\vela.exe
+#   -Fast, -Filter text, -UpdateDigests, -Quiet, -Report path
 
 # Run or compile a program.  examples/README.md indexes the showcase programs.
 .\build\vela.exe run   examples\ledger\main.vel
@@ -38,10 +47,20 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Tests
 ```
 
-The compiler is a single binary plus `LLVM-C.dll` in `build/`. Build and test
-scratch lives under ignored repo-local temp directories
-(`build/tmp`, `tests/.work/tmp`). Build outputs are never checked in; the one checked-in bootstrap
-asset is the compressed native compiler seed. See
+The compiler is a single binary plus `LLVM-C.dll` in `build/`. The build,
+test-suite and repository-check logic is Vela: `tools/build.vel` (build,
+fixpoint, seed re-pack, test driver), `tests/run_tests.vel` (suite) and
+`tools/check-repository.vel` (hygiene gate). The PowerShell files are thin
+stage0 wrappers or optional helpers: `tools/build.ps1` restores the seed and
+launches the Vela driver, `tools/seed.ps1` is the gzip codec, `tests/run.ps1`
+and `tools/check-repository.ps1` forward to the Vela tools, and
+`tools/fetch-llvm.ps1` is an optional LLVM downloader.
+
+Build and test scratch lives under ignored repo-local temp directories
+(`build/tmp`, `tests/.work/tmp`). Build outputs are never checked in; the one
+checked-in bootstrap asset is the compressed native compiler seed, whose
+sha256, origin and reproducible regeneration steps are recorded in
+[compiler/bootstrap/README.md](compiler/bootstrap/README.md). See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the pipeline and directory map.
 
 ## Repository map
@@ -56,6 +75,7 @@ compiler/
                        checked-in native bootstrap seed: a gzip-compressed Vela
                        compiler executable built by this LLVM backend from Vela
                        sources (bootstrap only; inflated into build/vela.exe)
+  bootstrap/README.md  seed record: sha256, origin, reproducible regeneration
 library/
   std/src/
     <module>/mod.vel   std.* packages: bytes, encoding, fs, io, math, mem,
@@ -70,10 +90,12 @@ tests/
   cases/               corpus (core, llvm, modules, probes)
   fixtures/pkg/        package/workspace/lock fixtures and negative manifests
   golden/              expectations and lexer/parser digest locks
-tools/                 build, test, LLVM fetch, source linker and repository checks;
-                       vela-pkg.vel is the package/workspace/lock CLI source
-                       (built as build/vela-pkg.exe; build/vela.exe delegates
-                       package commands to it)
+tools/                 Vela-native build driver (build.vel), source linker,
+                       repository check (check-repository.vel) and package tool
+                       source (vela-pkg.vel, built as build/vela-pkg.exe);
+                       thin PowerShell stage0 wrappers (build.ps1, seed.ps1,
+                       check-repository.ps1; tests/run.ps1 lives under tests/)
+                       and the optional helper fetch-llvm.ps1
 docs/                  architecture, redesign, roadmap (English + 中文)
 build/                 generated outputs (ignored)
 ```
