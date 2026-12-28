@@ -1287,7 +1287,8 @@ compiler 源，所以逐步换种子（每步仍用旧 C 运行时仅在需要�
   `319E701FD788A8C2C78B9EA2DC51C351725AE4A2544AB7D2F58BDED1121196DE`。
   合并树完整 `tests/run.ps1 -Quiet`：**460 passed / 0 failed（460 checks，868
   captures）**，含 `selfhost_fixpoint`；`tools/gen-shim-decls.ps1 -Check` 通过
-  （102 declarations）；`tools/check-repository.ps1` 待最终检查。
+  （102 declarations）；`tools/check-repository.ps1` → **RESULT: ok**（1017 tracked
+  files, limit 5 MB）。
 - **构建脚本修复**：编译器 `build_scratch` 把 `.obj/.ll` 写到
   `$TEMP\vela-build\<flat>.obj`；当系统清理了 `%TEMP%\vela-build`，或原生 LLVM
   对象写入系统 Temp 返回 permission denied 时，`build.ps1`/`tests/run.ps1` 会在
