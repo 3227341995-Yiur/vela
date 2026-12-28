@@ -53,9 +53,9 @@ def mpmc_consumer(rec: int) -> None {
 def main() -> None {
     ch: int = sync.channel_new(3)
     mut precs: Array[int, 3]
-    mut phs: Array[int, 3]
+    mut phs: Array[thread.Thread, 3]
     mut crecs: Array[int, 3]
-    mut chs: Array[int, 3]
+    mut chs: Array[thread.Thread, 3]
 
     mut i: int = 0
     while i < 3 {

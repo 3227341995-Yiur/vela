@@ -1,17 +1,16 @@
 import std.net as net
 import std.str as str
 
-def cleanup(ctx: int, a: int, b: int) -> None {
+def cleanup(ctx: net.Startup, a: net.Socket, b: net.Socket) -> None {
     c1: int = net.close_socket(a)
     c2: int = net.close_socket(b)
-    if ctx != 0 {
-        shut: int = net.shutdown(ctx)
-    }
+    # shutdown of the invalid sentinel answers -1 without calling WSACleanup.
+    shut: int = net.shutdown(ctx)
 }
 
 def main() -> None {
     boot: net.StartupResult = net.startup()
-    mut ctx: int = 0
+    mut ctx: net.Startup = net.no_startup()
     match boot {
         net.Started(context) {
             ctx = context
@@ -23,20 +22,20 @@ def main() -> None {
         }
     }
     rb: net.SocketResult = net.udp_bind("127.0.0.1", 0)
-    mut receiver: int = -1
+    mut receiver: net.Socket = net.no_socket()
     match rb {
         net.Opened(handle) {
             receiver = handle
         }
         net.SocketFailed(code) {
             print("receiver bind failed")
-            cleanup(ctx, receiver, -1)
+            cleanup(ctx, receiver, net.no_socket())
             return
         }
     }
     rport: int = net.local_port(receiver)
     sb: net.SocketResult = net.udp_bind("127.0.0.1", 0)
-    mut sender: int = -1
+    mut sender: net.Socket = net.no_socket()
     match sb {
         net.Opened(handle) {
             sender = handle

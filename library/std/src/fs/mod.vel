@@ -1,9 +1,13 @@
-# library/std/src/fs/mod.vel -- what a program needs to know about the filesystem beyond reading and
+﻿# library/std/src/fs/mod.vel -- what a program needs to know about the filesystem beyond reading and
 # writing one file: what is in a directory, and how to take a name away or change it.
 #
-# **`remove` and `rename` are native**: two `extern c` calls answered by
-# `the former C runtime header` (and by `the former runtime object` for a program built through
-# LLVM), one spelling and two link routes.
+# **`remove` and `rename` are native**: two `extern c` calls (Win32
+# RemoveDirectoryA/DeleteFileA/MoveFileExA behind compiler-generated helpers),
+# declared once in `std.sys.windows` and called through the safe wrappers in
+# `std.sys`; this module contains no raw `extern c` declaration and no `unsafe` block.
+# The empty/NUL path checks, the "false when absent / destination exists /
+# directory not empty" answer and the no-allocation/no-resource ownership rule
+# live at that boundary.
 #
 # **`names_of` is not, and this is the honest part of the module.**  The runtime has no
 # directory primitive and an `extern c` function may not return a `str` (a `str` result
@@ -20,9 +24,7 @@
 # it, written out, not to a one-word call in a library.
 import std.io as io
 import std.str as str
-
-unsafe extern c def vela_llvm_file_remove(path: str) -> int
-unsafe extern c def vela_llvm_file_rename(from: str, to: str) -> int
+import std.sys as sys
 
 # The whole listing as text, one name per line, `.` and `..` left out.
 pub def listing(path: str) -> str {
@@ -77,15 +79,11 @@ pub def contains(dir: str, name: str) -> bool {
 # Removes a file, or an empty directory.  False when the name is not there or the
 # directory is not empty -- never a silent success.
 pub def remove(path: str) -> bool {
-    unsafe {
-        return vela_llvm_file_remove(path) != 0
-    }
+    return sys.file_remove(path)
 }
 
 # Renames or moves a name inside one filesystem.  False when the destination exists: a
 # rename that silently replaced a file would be data loss with a friendly return value.
 pub def rename(from: str, to: str) -> bool {
-    unsafe {
-        return vela_llvm_file_rename(from, to) != 0
-    }
+    return sys.file_rename(from, to)
 }
