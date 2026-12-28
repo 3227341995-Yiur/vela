@@ -21,7 +21,7 @@ PowerShell 只剩最小 stage0 包装与 gzip 编解码，引导 seed 是唯一�
 “完全自举收口”指以下条件同时成立：
 
 1. **语言实现自举**：词法、语法、模块、泛型、类型检查、解释器、LLVM IR 生成与
-   驱动来自 `compiler/src/*.vel`（Vela）；没有用 C/C++ 或其他语言实现的 Vela
+   驱动来自 `compiler/pkgs/*/src/*.vel`（Vela，8 个包、18 个模块）；没有用 C/C++ 或其他语言实现的 Vela
    编译器，也没有旧 C 代码生成器路径。
 2. **运行期语义自举**：边界检查、算术/溢出、字符串/文本、集合、错误、arena/内存
    策略、文件/进程 IO、OS 并发、runtime 句柄表与 async/Promise 执行器语义由 Vela
@@ -69,10 +69,10 @@ Rust 的自举同样不是零外部依赖：bootstrap 需要预编译的 stage0 
 |---|---|---|---|
 | 代码生成后端与链接器 | LLVM 后端；系统链接器 | libLLVM（`LLVM-C.dll`/`LLVM-C.lib`）、`lld-link`、LLVM-C 头；LLVM 23.1.1 | **不可避免的外部后端/链接器依赖**；固定版本并隔离 |
 | 系统 ABI 与链接库 | libc/OS 调用、平台库；std 的平台特定底层 | UCRT/Win32（线程、锁、条件变量、文件、Winsock、TLS 等）；MSVC/UCRT 库目录（`libcmt.lib` 等）仍是链接输入 | **不可避免的平台边界**；只做参数转交，不实现语言语义；跨平台见 P2.5 |
-| stage0 引导 | 预编译 stage0 编译器 | 预编译 `compiler/bootstrap/vela-seed.exe.gz`（2,551,645 字节，可复现） | **不可避免的冷启动二进制**；已最小化到单一 tracked 资产、有 hash、可复现；仍是预编译 stage0 |
-| 构建/测试驱动 | Rust 实现的 bootstrap/build 工具 | **已 Vela 化**：`tools/build.vel` 650 行、`tools/check-repository.vel` 389 行、`tests/run_tests.vel` 892 行；`tools/vela-pkg.vel` 2,490 行、`tools/link-compiler.vel` 178 行 | 工具逻辑已自举；PowerShell 只剩 stage0/编解码/薄包装（见 §5.1） |
-| LLVM 绑定层 | rustc 的 LLVM 绑定/包装 | `compiler/src/llvm_shim.vel`：3,562 行手写 Vela，131 个 `unsafe extern c def` LLVM-C 入口；指针/handle 以 `int` 按 x64 ABI 承载 | **已迁入 Vela 但仍是债**：不是成熟、可移植的 FFI 设计，target `llvm-sys`（task-36） |
-| 标准库外部调用 | 平台库/系统调用封装 | 48 个分散 `unsafe extern c def`（net 18、mem 16、sync 9、thread 3、fs 2） | **债**：target `sys/pal`（task-36） |
+| stage0 引导 | 预编译 stage0 编译器 | 预编译 `compiler/bootstrap/vela-seed.exe.gz`（2,558,972 字节，可复现） | **不可避免的冷启动二进制**；已最小化到单一 tracked 资产、有 hash、可复现；仍是预编译 stage0 |
+| 构建/测试驱动 | Rust 实现的 bootstrap/build 工具 | **已 Vela 化**：`tools/build.vel` 668 行、`tools/check-repository.vel` 444 行、`tests/run_tests.vel` 931 行；`tools/vela-pkg.vel` 2,490 行；`tools/link-compiler.vel` 已删除 | 工具逻辑已自举；PowerShell 只剩 stage0/编解码/薄包装（见 §5.1） |
+| LLVM 绑定层 | rustc 的 LLVM 绑定/包装 | `compiler/pkgs/llvm_shim/src/llvm_shim.vel`（独立包 `llvm_shim`，无依赖）：3,562 行手写 Vela，130 个 `unsafe extern c def` LLVM-C 声明 + 142 个 `unsafe def vshim_*`（87 个导出）；指针/handle 以 `int` 按 x64 ABI 承载 | **已隔离为 llvm-sys 包**；x64 int 指针桥仍是明确债，`sys/pal` 重设计未完成（COMPILER_ARCHITECTURE §2.5） |
+| 标准库外部调用 | 平台库/系统调用封装 | 47 个分散 `unsafe extern c def`（net 18、mem 15、sync 9、thread 3、fs 2） | **债**：target `sys/pal`（未完成；不在本轮编译器包化范围） |
 
 结论：完全自举的标准不是“消灭一切外部依赖”，而是——**Vela 语义与构建逻辑由 Vela
 实现；外部只留下不可避免的 LLVM/OS ABI；引导只有最小可复现的 stage0 seed；任何
@@ -83,37 +83,43 @@ Rust 的自举同样不是零外部依赖：bootstrap 需要预编译的 stage0 
 
 | 项目 | 事实 | 证据 |
 |---|---|---|
-| 编译器由 Vela 实现 | `compiler/src/*.vel` 共 13 个文件；LLVM 是唯一原生后端；旧生成 C 编译器 `vela.c` 与 old-emitter→C 路径早已删除 | `compiler/src/`、`RUNTIME_SELFHOST.zh-CN.md` |
+| 编译器由 Vela 实现 | `compiler/vela.pkg` workspace，8 个包、28 个模块（`compiler/pkgs/<pkg>/src/*.vel`，约 4.46 万行；`llvm_backend` 包已拆为 10 模块 + `lg.vel`）；真实 file=module、`pub`、`from ... import ...`；LLVM 是唯一原生后端；旧生成 C 编译器 `vela.c` 与 old-emitter→C 路径早已删除 | `compiler/pkgs/`、`docs/COMPILER_ARCHITECTURE.zh-CN.md` |
 | 运行期语义与 C 运行时清零 | 运行期 helper 由 LLVM 后端生成 `vl$*`；C 运行时导出 **0**（0 个 `vela_llvm_*` + 0 个 raw `vela_*`）；`runtime/vela_runtime.h`、`runtime/vela_llvm_runtime.c` 已删，链接不带 runtime object | `RUNTIME_SELFHOST.zh-CN.md`、`6d0c60b` |
 | C/C++ 源与 `runtime/` 清除 | **C/C++ 跟踪文件 0**；`runtime/vela_llvm_shim.c`（3,162 行 / 109,572 字节）与 `runtime/vela_llvm_shim.h`（763 行 / 44,016 字节）合计 3,925 行 / 153,588 字节已删除；`runtime/` 目录消失；`tools/gen-shim-decls.ps1`（246 行 / 12,474 字节）已删除 | `6dee340`、`git ls-files` |
-| LLVM-C 桥迁入 Vela | `compiler/src/llvm_shim.vel`：3,562 行 / 114,764 字节手写 Vela；**131 个 `unsafe extern c def` LLVM-C 入口**；句柄表/校验/64 MiB 缓冲/IR/对象输出均 Vela；x64 ABI 下指针/handle 以 `int` 承载（int-pointer bridge，明确债） | `RUNTIME_SELFHOST.zh-CN.md`、`llvm_shim.vel` |
-| Vela-native 工具 | `tools/build.vel` 650 行（构建、源码链接、fixpoint、seed 重打包、测试驱动）；`tools/check-repository.vel` 389 行；`tests/run_tests.vel` 892 行；`tools/vela-pkg.vel` 2,490 行；`tools/link-compiler.vel` 178 行 | `tools/`、`tests/` |
+| LLVM-C 桥迁入 Vela | `compiler/pkgs/llvm_shim/src/llvm_shim.vel`：3,562 行 / 114,764 字节手写 Vela；**130 个 `unsafe extern c def` LLVM-C 声明**（另 142 个 Vela `unsafe def vshim_*`，87 个导出）；句柄表/校验/64 MiB 缓冲/IR/对象输出均 Vela；x64 ABI 下指针/handle 以 `int` 承载（int-pointer bridge，明确债）。作为独立包 `llvm_shim`，`llvm_backend` 只通过它使用 LLVM-C | `RUNTIME_SELFHOST.zh-CN.md`、`compiler/pkgs/llvm_shim/` |
+| Vela-native 工具 | `tools/build.vel` 668 行（构建、workspace check、fixpoint、seed 重打包、包构建冒烟、测试驱动）；`tools/check-repository.vel` 438 行（含模块行数棘轮）；`tests/run_tests.vel` 916 行；`tools/vela-pkg.vel` 2,490 行；`tools/link-compiler.vel` 已删除 | `tools/`、`tests/` |
 | PowerShell 缩小 | 仅剩：`tools/build.ps1` 52 行（stage0 启动器）、`tools/seed.ps1` 38 行（gzip 编解码）、`tests/run.ps1` 26 行、`tools/check-repository.ps1` 37 行；`tools/fetch-llvm.ps1` 193 行可选。无 PowerShell 构建/测试/检查逻辑 | `tools/`、`tests/run.ps1` |
 | 无 `cl.exe`/`vcvars` 的构建/链接 | 构建与链接路径不调用 C 编译器、不调用 `vcvars64.bat`/`cl.exe`；MSVC/UCRT 库目录仍是链接输入（`libcmt.lib` 等） | `tools/build.vel`、`compiler/bootstrap/README.md` |
-| 单一可复现 seed | `compiler/bootstrap/vela-seed.exe.gz` 2,551,645 字节，SHA-256 `307392C43F6502B34CC6A85C3417C8618E5FFE11FF6340F5CCDAFB7049012D16`；解压 `build/vela.exe` 7,907,328 字节，SHA-256 `B34B2A14F39F4DB718824A1BFFA43FC9A6851BF95A452D1DD9400AB908E2F12A`；唯一 tracked 二进制；确定性 gzip（`tools/seed.ps1`）+ `/brepro`；`-RegenerateSeed` 已验证连续构建字节一致 | `compiler/bootstrap/README.md` |
-| 构建与测试数据 | LLVM IR fixpoint **51,019,172 bytes identical**；完整测试 **460 passed / 0 failed**（460 checks，868 captures，含 `selfhost_fixpoint`）；`checkrepo` ok；**1013 tracked files** | `6d0c60b`、本次复核 |
+| 单一可复现 seed | `compiler/bootstrap/vela-seed.exe.gz` 2,558,972 字节，SHA-256 `6811AFE5AA631AB8BAE8378D07FCEC82925CA30C7380497A7500C0144E5D39A2`；解压 `build/vela.exe` 7,919,616 字节，SHA-256 `8C3A867AEAEF90225741FB50BD8FF481B906A4494A483C7E4EC3AEDB80ED60BE`；唯一 tracked 二进制；确定性 gzip（`tools/seed.ps1`）+ `/brepro` | `compiler/bootstrap/README.md`（最终 seed 在 `pkg_owner` 修复后重建时更新） |
+| 构建与测试数据 | LLVM IR fixpoint **51,229,561 bytes identical**（包 workspace + `llvm_backend` 家族模块拆分）；完整测试 **460 passed / 0 failed**（460 checks，868 captures，含 `selfhost_fixpoint`）；`checkrepo` ok（1,039 tracked files） | 本次复核 |
 | 目录布局 | Rust 风格（task-34，合并 `db1ea07`）：仓库 `benchmarks/`→`benches/`；`vela new` 脚手架 `src/`、`tests/`、`examples/`、`benches/`；PACKAGES/README/ARCHITECTURE 路径已同步；**保留 Vela 自有包管理器**（`vela-pkg`、`vela.pkg`、`vela.lock`、`[dependency.<name>]`）；workspace fixture 仍用 `packages/` | `db1ea07`、`6d0c60b`、`PACKAGES.zh-CN.md` |
 | 基准 | `benches/` 只有 Vela 源与 `benches/results/` 历史原始结果；C++ 对照源与旧 benchmark `.ps1` 此前已删除 | `git ls-files benches` |
 | 文档 | task-35 已合入（`56b08ac`）；本次按 `6d0c60b` 最终事实同步 ROADMAP 中英、FEATURE_GAP_MATRIX 与本文件 | 本分支提交 |
 
 ## 4. 未完成 / 剩余债与下一步
 
-### 4.1 task-36（next / ready；未开始，arch-dev 暂停，lead 重启后开始）
+### 4.1 task-36（arch-dev，已交付第一阶段；剩余拆分见 COMPILER_ARCHITECTURE）
 
-- **编译器架构重构**：`compiler/src` 仍是 **13 个扁平 `.vel` 文件**（`wc -l` 约
-  4.4 万行，其中 `llvm_shim.vel` 3,562 行）、**0 `import`、0 `pub`**；
-  `tools/link-compiler.vel` 仍把源码拼成单个文件。目标：真实文件模块、默认私有
-  + 显式 `pub`、限定 import、拆分 parser/checker/backend/shim/FFI 等组件，降低
-  扁平全局表与拼接依赖。
-- **FFI/OS 边界重设计**：131 个 LLVM-C extern（`llvm_shim.vel`）+ 标准库 48 个
-  分散 extern（net 18、mem 16、sync 9、thread 3、fs 2）+ x64 int 指针桥；
-  目标 `sys/pal` + `llvm-sys`，以设计过的手柄/能力边界隔离平台 ABI，而不是继续
-  散落 `unsafe extern c def`。
-- **相关剩余债**：PowerShell stage0/编解码、MSVC/UCRT 库目录、预编译 seed
-  stage0、跨平台/LLVM-C ABI。在该任务或后续任务真正重设计前，保持开放。
-- **状态纪律**：在 lead 重启 arch-dev 前，task-36 不得写成 in_progress、已完成或
-  已解决上述债务。验收由 lead/arch-dev 在工作开始时定义；至少保持 fixpoint、
-  460/0 套件与 checkrepo 全绿，并报告模块结构、extern 清单与剩余非 Vela 依赖。
+- **本轮已落地**：`compiler/src` 的 13 个扁平文件（44,267 行、0 import、0 pub）
+  变为真实模块树并收敛为 `compiler/vela.pkg` workspace（8 个包：`core`、
+  `lexer`、`syntax`、`sema`、`interp`、`llvm_shim`、`llvm_backend`、`driver`；
+  18 个模块、约 4.3 万行，`compiler/vela.lock` 提交）。`tools/link-compiler.vel`
+  与 `build/compiler.vel` 已删除；模块间是显式 `from ... import ...`、最小
+  `pub`，包清单只声明实际直接依赖，包级 DAG 无环；`llvm_backend` 不再反向依赖
+  `interp`/`resolver`/`driver`。构建经 `vela-pkg` 的 `--pkg-context`（check、
+  self-compile、fixpoint、晋升、包构建 `--out` 冒烟）；`pkg_owner` 改为
+  分隔符无关（修复 `/` 与 `\` 路径拼写导致的 "outside every loaded package"）。
+  `check-repository` 新增 `compiler/pkgs` 布局门禁与模块行数棘轮。
+- **已做的 FFI 分层**：LLVM-C 桥独立为 `llvm_shim` 包（130 个 `unsafe extern c
+  def` + 142 个 `unsafe def vshim_*`，87 个导出）= llvm-sys 层；`driver` 仅
+  `_exit` 一个 extern；std 的 47 个 OS/C extern 仍散落（见 §4.2），`sys` 包未建。
+- **仍开放**：`checker.vel` 5,811 行、`interpreter.vel` 5,169 行、
+  `parser.vel` 3,678 行、`llvm_shim.vel` 3,562 行的包内家族拆分；
+  `lower_expr.vel` 2,162 行（表达式 lowering 强连通簇）需先重构相互递归形状
+  才能降到 2,000 以下；后端模块间 `pub` 面变宽（`ir_builder.vel` 101 个
+  `pub def` 等）。std/tools 包化与根 workspace（Phase 4）；`pub`/import
+  精确化；增量/并行编译；x64 int 指针桥与跨平台 ABI。PowerShell stage0/编解码、MSVC/UCRT 库目录、预编译 seed
+  stage0 仍是既有外部债务。
 
 ### 4.2 其他未完成项
 
@@ -141,16 +147,18 @@ seed 1 个**。PowerShell 合计约 346 行（52+38+26+37+193）。
 | `tests/run.ps1` | 26 行；若缺 `build/build.exe` 先执行 `tools/build.ps1 -Quiet`，然后转发给 `build.exe -TestOnly` | 干净的测试入口包装；不含测试逻辑 | 只做转发；测试逻辑保持在 `tests/run_tests.vel` | task-33 已完成；残余 |
 | `tools/check-repository.ps1` | 37 行；构建并运行 `tools/check-repository.vel`，转发 `-MaxMB` | 在 `build/vela.exe` 缺失时可先触发构建；卫生检查逻辑在 Vela | 保持薄包装；逻辑只在 `check-repository.vel` | task-33 已完成；残余 |
 | `tools/fetch-llvm.ps1` | 193 行；下载/解压固定版本 LLVM 23.1.1（`LLVM-C.dll`、`lld-link`、头文件、`LLVM-C.lib`） | 可选开发环境准备脚本；LLVM 仍是不可避免的外部后端 | 可选助手；固定版本并校验；不得成为无记录的隐含下载路径 | task-33 已完成；残余/可选 |
-| `compiler/bootstrap/vela-seed.exe.gz` | 2,551,645 字节；gzip 压缩的原生引导编译器；SHA-256 见 §3；解压后 `build/vela.exe` 7,907,328 字节；唯一 tracked 二进制 | 冷启动 stage0；由 LLVM 后端从 Vela 源码生成；运行时加载外部 `LLVM-C.dll` | **保留为唯一 stage0**；大小/hash/可复现流程记录在 `compiler/bootstrap/README.md`；不得再出现第二个引导二进制 | task-33 已完成；残余 |
+| `compiler/bootstrap/vela-seed.exe.gz` | 2,558,972 字节；gzip 压缩的原生引导编译器；SHA-256 见 §3；唯一 tracked 二进制 | 冷启动 stage0；由 LLVM 后端从 Vela 源码生成；运行时加载外部 `LLVM-C.dll` | **保留为唯一 stage0**；大小/hash/可复现流程记录在 `compiler/bootstrap/README.md`；不得再出现第二个引导二进制 | task-33 已完成；残余 |
 
 说明：
 
 - C/C++ 源已清零：`runtime/` 目录不存在；`vela_llvm_shim.c/.h` 已删除；
   `tools/gen-shim-decls.ps1` 已删除；`git ls-files` 无 `.c`/`.h`/`.cpp`。
-- Vela 工具（不属于非 Vela 文件）：`tools/build.vel` 650 行、
-  `tools/check-repository.vel` 389 行、`tests/run_tests.vel` 892 行、
-  `tools/link-compiler.vel` 178 行、`tools/vela-pkg.vel` 2,490 行、
-  `compiler/src/llvm_shim.vel` 3,562 行（131 个 LLVM-C extern）。
+- Vela 工具（不属于非 Vela 文件）：`tools/build.vel` 668 行、
+  `tools/check-repository.vel` 444 行、`tests/run_tests.vel` 931 行、
+  `tools/vela-pkg.vel` 2,490 行、`compiler/pkgs/llvm_shim/src/llvm_shim.vel`
+  3,562 行（130 个 `unsafe extern c def`）；`tools/link-compiler.vel` 已删除。
+  `llvm_backend` 包 11 个模块（10 + `lg.vel`）：最大 `lower_expr.vel` 2,162 行，
+  其余均 ≤ 2,000 行。
 - `tests/fixtures/pkg/**` 中的 `vela.pkg`、`vela.lock`、`packages/` 是 Vela 包
   管理器数据/夹具，不是其他语言代码；布局对齐后 workspace fixture 仍保留
   `packages/`（`members` 显式列出），不强制其他目录名。
@@ -168,13 +176,13 @@ seed 1 个**。PowerShell 合计约 346 行（52+38+26+37+193）。
 
 ### 5.3 FFI/ABI 债（Vela 源，但设计未成熟）
 
-- `compiler/src/llvm_shim.vel`：**131 个 `unsafe extern c def` LLVM-C 入口**；
+- `compiler/pkgs/llvm_shim/src/llvm_shim.vel`：**130 个 `unsafe extern c def` LLVM-C 声明**（142 个 Vela `unsafe def vshim_*`，87 个导出）；
   指针/handle、C `char **` 输出参数按 x86-64 Windows C ABI 以 `int`（64 位寄存器）
   承载；C `int`/枚举以 `int`、`double` 以 `float`。进程状态块指针 `sh: int` 显式
   穿过每个操作。这是文件头写明的 ABI 契约，**不是成熟 FFI 设计**：无类型化能力/
   句柄、无跨平台 ABI 层、单线程/每进程一个 shim state 的约束仍在。
-- `library/std/src`：**48 个分散的 `unsafe extern c def`**，位于 `net/mod.vel` 18、
-  `mem/mod.vel` 16、`sync/mod.vel` 9、`thread/mod.vel` 3、`fs/mod.vel` 2。目标
+- `library/std/src`：**47 个分散的 `unsafe extern c def`**，位于 `net/mod.vel` 18、
+  `mem/mod.vel` 15、`sync/mod.vel` 9、`thread/mod.vel` 3、`fs/mod.vel` 2。目标
   `sys/pal`（task-36）。
 - `benches/run_bench.vel` 仍自带 `find_vcvars()`/`vcvars64.bat` 查找（不在构建/
   链接路径；属基准工具自身的 Windows/MSVC 耦合），未计入 5 个 PowerShell 文件。
@@ -227,14 +235,21 @@ seed 1 个**。PowerShell 合计约 346 行（52+38+26+37+193）。
   `packages/`；根仓库仍无 `vela.pkg`，编译器仍由 `link-compiler.vel` 拼接（task-36）。
 - 合并后完整套件/fixpoint/checkrepo 绿；最终数据同 Stage 2。
 
-### Stage 4 — task-36 编译器架构与 FFI/OS 边界（next / ready，未开始）
+### Stage 4 — task-36 编译器架构与 FFI/OS 边界（第一阶段已交付；拆分/FFI 继续）
 
-- 状态：arch-dev 暂停；lead 重启前**未开始**；验收待 lead/arch-dev 定义。
-- 目标：`compiler/src` 模块化（file=module、显式 import/pub）、降低
-  `link-compiler.vel` 拼接与全局表；`llvm-sys` 与 `sys/pal` 重设计 FFI/OS 边界；
-  处理 131+48 extern 与 x64 ABI 债；如排期允许，继续处理 PowerShell stage0/
-  gzip 编解码、MSVC/UCRT 库目录、预编译 seed 等残余。
-- 完成后必须同步所有数据并重新评估剩余清单；在此之前不得宣称这些债务已解决。
+- 已交付：编译器 13 个扁平文件（44,267 行、0 import/pub、拼接自举）→ 真实模块
+  树 → `compiler/vela.pkg` workspace（8 包、28 模块、`vela.lock`、无拼接、包级
+  DAG 无环）；`llvm_shim` 作为独立 `llvm-sys` 包；`pkg_owner` 分隔符无关修复；
+  构建链路（`vela-pkg` + `--pkg-context`）与测试上下文接线；模块行数棘轮；
+  `llvm_backend` 拆为 10 模块 + `lg.vel`（SCC 拓扑，除 `lower_expr.vel`
+  2,162 行外均 ≤ 2,000）。
+  设计、阶段与证据见 [COMPILER_ARCHITECTURE.zh-CN.md](COMPILER_ARCHITECTURE.zh-CN.md)。
+- 未交付（保持开放）：`checker`/`interpreter`/`parser`/`llvm_shim` 的包内拆分与
+  `lower_expr` 强连通簇重构；`sys/pal` 包与 std 47 个 extern 收口；std/tools
+  包化与根 workspace；`pub`/import 精确化；增量/并行编译；x64 int 指针桥与
+  跨平台 ABI；PowerShell stage0/
+  gzip、MSVC/UCRT 库目录、预编译 seed 等既有残余。
+- 完成后必须同步所有数据并重新评估剩余清单；不得把上述未交付项说成已解决。
 
 ### Stage 5 — P2 语言/运行时/安全/并发/标准库/跨平台/性能（未开始/暂停）
 
@@ -263,15 +278,15 @@ powershell -ExecutionPolicy Bypass -File tools\check-repository.ps1
 Get-FileHash compiler\bootstrap\vela-seed.exe.gz -Algorithm SHA256
 ```
 
-预期（`6d0c60b`，由 task-32/33/34/35 合并与本次复核确认）：
+预期（`team/arch` 最终树：task-32/33/34/35 合并 + task-36 第一阶段/第二阶段/Phase 3 后端拆分）：
 
-- 构建：`LLVM IR fixpoint (51019172 bytes identical)`，`RESULT: ok`；
+- 构建：`LLVM IR fixpoint (51229561 bytes identical)`，`RESULT: ok`；
 - 测试：`460 passed / 0 failed`（460 checks，868 captures，含 `selfhost_fixpoint`）；
-- 仓库：`check-repository: 1013 tracked files, limit 5 MB ...`，`RESULT: ok`；
+- 仓库：`check-repository: 1039 tracked files, limit 5 MB ...`，`RESULT: ok`；
 - seed hash：
-  `307392C43F6502B34CC6A85C3417C8618E5FFE11FF6340F5CCDAFB7049012D16`；
-- 解压 `build/vela.exe`：7,907,328 字节，SHA-256
-  `B34B2A14F39F4DB718824A1BFFA43FC9A6851BF95A452D1DD9400AB908E2F12A`；
+  `6811AFE5AA631AB8BAE8378D07FCEC82925CA30C7380497A7500C0144E5D39A2`；
+- 解压 `build/vela.exe`：7,919,616 字节，SHA-256
+  `8C3A867AEAEF90225741FB50BD8FF481B906A4494A483C7E4EC3AEDB80ED60BE`；
 - `tools/build.vel -RegenerateSeed` 的两次连续构建已验证 seed 字节一致（详见
   `compiler/bootstrap/README.md`）。
 

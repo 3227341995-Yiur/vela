@@ -8,21 +8,20 @@ nothing else compiled by anything but the repository itself.
 |---|---|
 | file | `compiler/bootstrap/vela-seed.exe.gz` |
 | format | raw gzip stream of one Windows x64 PE executable, no tar wrapper |
-| compressed size | 2,551,645 bytes |
-| sha256 (gzip file) | `307392C43F6502B34CC6A85C3417C8618E5FFE11FF6340F5CCDAFB7049012D16` |
-| inflated size | 7,907,328 bytes |
-| sha256 (inflated `build/vela.exe`) | `B34B2A14F39F4DB718824A1BFFA43FC9A6851BF95A452D1DD9400AB908E2F12A` |
+| compressed size | 2,558,972 bytes |
+| sha256 (gzip file) | `6811AFE5AA631AB8BAE8378D07FCEC82925CA30C7380497A7500C0144E5D39A2` |
+| inflated size | 7,919,616 bytes |
+| sha256 (inflated `build/vela.exe`) | `8C3A867AEAEF90225741FB50BD8FF481B906A4494A483C7E4EC3AEDB80ED60BE` |
 
 ## What it is
 
 A native Vela compiler executable built by this repository's own LLVM backend
-from the Vela compiler sources (`compiler/src`, linked by
-`tools/link-compiler.vel` into `build/compiler.vel`), gzip-compressed so the
-checked-in asset stays small. There is no C source in the repository: the
-compiler's LLVM-C bridge (`compiler/src/llvm_shim.vel`) is Vela, and no C code
-generator or C compiler is involved. At run time the compiler loads
-`LLVM-C.dll` from the directory beside it and links the programs it builds with
-`lld-link.exe`.
+from the Vela compiler package workspace (`compiler/vela.pkg`, 8 packages under
+`compiler/pkgs/<name>/src`), gzip-compressed so the checked-in asset stays
+small. There is no C source in the repository: the compiler's LLVM-C bridge
+(`compiler/pkgs/llvm_shim/src/llvm_shim.vel`) is Vela, and no C code generator
+or C compiler is involved. At run time the compiler loads `LLVM-C.dll` from the
+directory beside it and links the programs it builds with `lld-link.exe`.
 
 It is a **stage0 only**: `build/vela.exe` is regenerated from source in every
 build, and the build's second generation is what `-RegenerateSeed` would pack
@@ -30,9 +29,10 @@ next. Nothing else in the tree is prebuilt.
 
 ## How it was produced
 
-From a checkout whose `compiler/bootstrap/vela-seed.exe.gz` was the previous
-seed (the 2,551,720-byte seed from the shim-removal merge,
-`3BFE6FA37DB7EA5E4A70317A5DA47EAF98217B68A52FE402476E972E5ACAEF27`):
+From a checkout whose `compiler/bootstrap/vela-seed.exe.gz` was the
+package-workspace seed (2,553,854 bytes,
+`31A26121B0121A214DB3E8598B19236082D4A89CEAB3A42ED31D528384FD6ECF`), with the
+`llvm_backend` package split into family modules:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -RegenerateSeed
@@ -41,22 +41,35 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -RegenerateSeed
 The Vela build driver (`tools/build.vel`, compiled to `build/build.exe`):
 
 1. inflates the previous seed into `build/vela.exe`;
-2. builds `tools/link-compiler.vel` with it and links `compiler/src` into
-   `build/compiler.vel`;
-3. self-compiles `build/compiler.vel` with the seed → `build/compiler.exe`;
-4. emits LLVM IR for `build/compiler.vel` from both generations and compares
-   it byte for byte (the IR fixpoint);
-5. promotes the second generation to `build/vela.exe` and, with
-   `-RegenerateSeed`, gzip-compresses it back to this file.
+2. builds `tools/vela-pkg.vel` with it → `build/vela-pkg.exe`;
+3. `vela check compiler --target-dir build/cpkg --locked` goes through
+   `vela-pkg`: every lib and bin target of the compiler workspace is checked
+   with the `--pkg-context` the tool writes to
+   `build/cpkg/.vela-pkg-context.txt` (a copy becomes
+   `build/compiler-pkg-context.txt` for the tests);
+4. self-compiles `compiler/pkgs/driver/src/main.vel` with the seed and that
+   package context → `driver/src/main.exe`, moved to `build/compiler.exe`;
+5. emits LLVM IR for the same package entry (same context) from both
+   generations and compares it byte for byte (the IR fixpoint);
+6. promotes the second generation to `build/vela.exe` and, with
+   `-RegenerateSeed`, gzip-compresses it back to this file;
+7. smoke-builds the whole workspace with the promoted compiler through
+   `vela-pkg build compiler --target-dir build/pkgbuild --locked` (the `--out`
+   package path, which does not write `.ll` text); the `driver` bin must be
+   produced and the `lexer` bin is copied to `build/vela-lexer.exe`.
+
+`build` no longer re-enters itself as `emit-llvm` to write a scratch `.ll`:
+the emitter and the object writer are the same in-process code, and whether
+`LLVM-C.lib` belongs on the link line is decided from the loaded program text
+(`LLVMContextCreate`). That is also what lets the `--out` package build link a
+compiler that carries the LLVM-C bridge.
 
 No C compiler and no shim object are involved at any step. Linking gets the C
 runtime and the OS import libraries from the `LIB` directory the generated link
 batch discovers itself in the installed MSVC toolset and Windows SDK
 directories (Visual Studio's MSVC/UCRT libraries are still needed as link
 inputs), and `lld-link` is invoked with `/brepro`; `vcvars64.bat` is never
-called. The first regeneration in this integration started from the previous
-shim-removal seed, whose linker logic predates `/brepro`, so the build was run
-twice: the seed recorded here is the second, byte-reproducible generation (the
+called. The seed recorded here is the second, byte-reproducible generation (the
 same seed rebuilds to the same hash).
 
 ## Reproducibility
@@ -73,7 +86,7 @@ The build is deterministic for the same sources, compiler and toolset:
   on Windows PowerShell 5.1; it writes a fixed gzip header with no timestamp,
   so compressing the same bytes twice gives the same gzip bytes;
 * running `tools\build.ps1 -RegenerateSeed` twice in a row from the same seed
-  leaves this file byte-identical (verified for the recorded hash above).
+  leaves this file byte-identical.
 
 The hash above is tied to that canonical codec. A different gzip implementation
 may write a different (equally valid) stream for the same executable; only
@@ -81,12 +94,29 @@ may write a different (equally valid) stream for the same executable; only
 
 ## Regenerating
 
-After changing anything under `compiler/src` (the fixpoint must stay green),
-run `tools\build.ps1 -RegenerateSeed`, then update the size and both sha256
-values in the table above in the same commit. The seed this one was built from
-was 2,551,720 bytes (`3BFE6FA37DB7EA5E4A70317A5DA47EAF98217B68A52FE402476E972E5ACAEF27`,
-the shim-removal merge); before that the C-shim seed was 2,510,869 bytes
-(`217685C86283C58A157AF499FAAB02C9CFDC8309156E0864A3BD1D78147769AC`).
+After changing anything under `compiler/` (the fixpoint must stay green), run
+`tools\build.ps1 -RegenerateSeed`, then update the size and both sha256 values
+in this table in the same commit. The seed this one was built from was
+2,553,854 bytes
+(`31A26121B0121A214DB3E8598B19236082D4A89CEAB3A42ED31D528384FD6ECF`, the
+package workspace with the separator-insensitive `pkg_owner` fix); before that
+the first package-workspace seed was 2,552,694 bytes
+(`6E2D1B85358935F8A14C5FF51C73BE63E5B83C13E938AAA51425AC839C4D8BE9`), the
+module-split seed was 2,552,975 bytes
+(`4DF01E4F059408A5575FAD8663E38F598B785C910BA84EC5876C37131D75FEA4`), and
+the `63df312` seed was 2,551,645 bytes
+(`307392C43F6502B34CC6A85C3417C8618E5FFE11FF6340F5CCDAFB7049012D16`).
+
+Seed/bootstrapping order: the seed before the module split cannot build the
+package workspace (its `build` re-enters `emit-llvm` without `--pkg-context`,
+and its `--out` path skips the `.ll` that decided `LLVM-C.lib` linking). The
+module-split step with the fixed driver is the seed that builds the package
+tree. Roll back source and seed together; do not keep the generated
+`build/compiler.vel` as a fallback (it no longer exists).
 
 `tools/check-repository.ps1` (Vela: `tools/check-repository.vel`) allows this
-one tracked binary and still enforces the `-MaxMB` size limit on it.
+one tracked binary and still enforces the `-MaxMB` size limit on it. It also
+requires the `compiler/pkgs` workspace layout and enforces the compiler module
+line-count ratchet (2,000 lines by default; explicit non-growing allowances for
+the five large modules still to be split — see
+`docs/COMPILER_ARCHITECTURE.zh-CN.md`).

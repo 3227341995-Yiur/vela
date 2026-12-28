@@ -897,11 +897,11 @@ unsafe def sh_err_add_msg(sh: int, p: int) -> None {
 }
 
 # ---------------------------------------------------------------- lifecycle
-unsafe def vshim_state_new() -> int {
+pub unsafe def vshim_state_new() -> int {
     return sh_state_new()
 }
 
-unsafe def vshim_open(sh: int) -> int {
+pub unsafe def vshim_open(sh: int) -> int {
     sh_err_reset(sh)
     if sh_ld64(sh, sh_o_tm()) != 0 {
         return sh_ok()
@@ -974,7 +974,7 @@ unsafe def vshim_shutdown(sh: int) -> int {
 }
 
 # ----------------------------------------------------------------- modules
-unsafe def vshim_module_open_buf(sh: int) -> int {
+pub unsafe def vshim_module_open_buf(sh: int) -> int {
     sh_err_reset(sh)
     if sh_ld64(sh, sh_o_tm()) == 0 {
         sh_fail(sh, "no target machine: call vshim_open() before opening a module (and not after vshim_shutdown())")
@@ -1080,7 +1080,7 @@ unsafe def vshim_module_close(sh: int, module: int) -> int {
 }
 
 # ------------------------------------------------------------------- types
-unsafe def vshim_type_void(sh: int, module: int) -> int {
+pub unsafe def vshim_type_void(sh: int, module: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1094,7 +1094,7 @@ unsafe def vshim_type_void(sh: int, module: int) -> int {
     return sh_slot_add(sh, mr, t, sh_kind_type())
 }
 
-unsafe def vshim_type_i1(sh: int, module: int) -> int {
+pub unsafe def vshim_type_i1(sh: int, module: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1108,7 +1108,7 @@ unsafe def vshim_type_i1(sh: int, module: int) -> int {
     return sh_slot_add(sh, mr, t, sh_kind_type())
 }
 
-unsafe def vshim_type_i8(sh: int, module: int) -> int {
+pub unsafe def vshim_type_i8(sh: int, module: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1122,7 +1122,7 @@ unsafe def vshim_type_i8(sh: int, module: int) -> int {
     return sh_slot_add(sh, mr, t, sh_kind_type())
 }
 
-unsafe def vshim_type_i32(sh: int, module: int) -> int {
+pub unsafe def vshim_type_i32(sh: int, module: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1136,7 +1136,7 @@ unsafe def vshim_type_i32(sh: int, module: int) -> int {
     return sh_slot_add(sh, mr, t, sh_kind_type())
 }
 
-unsafe def vshim_type_i64(sh: int, module: int) -> int {
+pub unsafe def vshim_type_i64(sh: int, module: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1150,7 +1150,7 @@ unsafe def vshim_type_i64(sh: int, module: int) -> int {
     return sh_slot_add(sh, mr, t, sh_kind_type())
 }
 
-unsafe def vshim_type_f32(sh: int, module: int) -> int {
+pub unsafe def vshim_type_f32(sh: int, module: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1164,7 +1164,7 @@ unsafe def vshim_type_f32(sh: int, module: int) -> int {
     return sh_slot_add(sh, mr, t, sh_kind_type())
 }
 
-unsafe def vshim_type_f64(sh: int, module: int) -> int {
+pub unsafe def vshim_type_f64(sh: int, module: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1178,7 +1178,7 @@ unsafe def vshim_type_f64(sh: int, module: int) -> int {
     return sh_slot_add(sh, mr, t, sh_kind_type())
 }
 
-unsafe def vshim_type_ptr(sh: int, module: int) -> int {
+pub unsafe def vshim_type_ptr(sh: int, module: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1192,7 +1192,7 @@ unsafe def vshim_type_ptr(sh: int, module: int) -> int {
     return sh_slot_add(sh, mr, t, sh_kind_type())
 }
 
-unsafe def vshim_type_str(sh: int, module: int) -> int {
+pub unsafe def vshim_type_str(sh: int, module: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1210,7 +1210,7 @@ unsafe def vshim_type_str(sh: int, module: int) -> int {
     return sh_slot_add(sh, mr, t, sh_kind_type())
 }
 
-unsafe def vshim_type_size(sh: int, module: int, type_h: int) -> int {
+pub unsafe def vshim_type_size(sh: int, module: int, type_h: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1227,7 +1227,7 @@ unsafe def vshim_type_size(sh: int, module: int, type_h: int) -> int {
     return LLVMABISizeOfType(LLVMGetModuleDataLayout(sh_ld64(mr, sh_md_mod())), t)
 }
 
-unsafe def vshim_type_array(sh: int, module: int, element_type: int, count: int) -> int {
+pub unsafe def vshim_type_array(sh: int, module: int, element_type: int, count: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1256,7 +1256,7 @@ unsafe def vshim_type_array(sh: int, module: int, element_type: int, count: int)
 }
 
 # -------------------------------------------------------------- signatures
-unsafe def vshim_sig_begin(sh: int, module: int, return_type: int) -> int {
+pub unsafe def vshim_sig_begin(sh: int, module: int, return_type: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1289,7 +1289,7 @@ unsafe def vshim_sig_begin(sh: int, module: int, return_type: int) -> int {
     return h
 }
 
-unsafe def vshim_sig_param(sh: int, signature: int, parameter_type: int) -> int {
+pub unsafe def vshim_sig_param(sh: int, signature: int, parameter_type: int) -> int {
     sh_err_reset(sh)
     sig: int = sh_lookup(sh, signature, sh_kind_sig())
     if sig == 0 {
@@ -1324,7 +1324,7 @@ unsafe def vshim_sig_param(sh: int, signature: int, parameter_type: int) -> int 
     return sh_ok()
 }
 
-unsafe def vshim_sig_vararg(sh: int, signature: int) -> int {
+pub unsafe def vshim_sig_vararg(sh: int, signature: int) -> int {
     sh_err_reset(sh)
     sig: int = sh_lookup(sh, signature, sh_kind_sig())
     if sig == 0 {
@@ -1334,7 +1334,7 @@ unsafe def vshim_sig_vararg(sh: int, signature: int) -> int {
     return sh_ok()
 }
 
-unsafe def vshim_sig_finish(sh: int, signature: int) -> int {
+pub unsafe def vshim_sig_finish(sh: int, signature: int) -> int {
     sh_err_reset(sh)
     sig: int = sh_lookup(sh, signature, sh_kind_sig())
     if sig == 0 {
@@ -1455,7 +1455,7 @@ unsafe def sh_fn_add(sh: int, mr: int, name_ptr: int, name_len: int, sig_h: int)
     return sh_slot_add(sh, mr, fn, sh_kind_value())
 }
 
-unsafe def vshim_fn_declare_buf(sh: int, module: int, signature_type: int) -> int {
+pub unsafe def vshim_fn_declare_buf(sh: int, module: int, signature_type: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1469,13 +1469,13 @@ unsafe def vshim_fn_declare_buf(sh: int, module: int, signature_type: int) -> in
     return sh_fn_add(sh, mr, np, nl, signature_type)
 }
 
-unsafe def vshim_fn_define_buf(sh: int, module: int, signature_type: int) -> int {
+pub unsafe def vshim_fn_define_buf(sh: int, module: int, signature_type: int) -> int {
     # A function is a definition as soon as it has a body; LLVM draws no
     # distinction at creation time, so neither does this.
     return vshim_fn_declare_buf(sh, module, signature_type)
 }
 
-unsafe def vshim_fn_param(sh: int, function: int, index: int) -> int {
+pub unsafe def vshim_fn_param(sh: int, function: int, index: int) -> int {
     sh_err_reset(sh)
     fn: int = sh_lookup(sh, function, sh_kind_value())
     if fn == 0 {
@@ -1508,7 +1508,7 @@ unsafe def vshim_fn_param(sh: int, function: int, index: int) -> int {
     return sh_slot_add(sh, sh_owner(sh, function), p, sh_kind_value())
 }
 
-unsafe def vshim_fn_sret_param(sh: int, function: int, index: int,
+pub unsafe def vshim_fn_sret_param(sh: int, function: int, index: int,
                               sret_type: int) -> int {
     sh_err_reset(sh)
     fn: int = sh_lookup(sh, function, sh_kind_value())
@@ -1569,7 +1569,7 @@ unsafe def vshim_fn_sret_param(sh: int, function: int, index: int,
     return sh_ok()
 }
 
-unsafe def vshim_fn_set_internal(sh: int, function: int) -> int {
+pub unsafe def vshim_fn_set_internal(sh: int, function: int) -> int {
     sh_err_reset(sh)
     fn: int = sh_lookup(sh, function, sh_kind_value())
     if fn == 0 {
@@ -1583,7 +1583,7 @@ unsafe def vshim_fn_set_internal(sh: int, function: int) -> int {
     return sh_ok()
 }
 
-unsafe def vshim_fn_set_returns_twice(sh: int, function: int) -> int {
+pub unsafe def vshim_fn_set_returns_twice(sh: int, function: int) -> int {
     sh_err_reset(sh)
     fn: int = sh_lookup(sh, function, sh_kind_value())
     if fn == 0 {
@@ -1609,7 +1609,7 @@ unsafe def vshim_fn_set_returns_twice(sh: int, function: int) -> int {
 }
 
 # ------------------------------------------------ constants and globals
-unsafe def vshim_const_i64(sh: int, module: int, value: int) -> int {
+pub unsafe def vshim_const_i64(sh: int, module: int, value: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1623,7 +1623,7 @@ unsafe def vshim_const_i64(sh: int, module: int, value: int) -> int {
     return sh_slot_add(sh, mr, c, sh_kind_value())
 }
 
-unsafe def vshim_const_i32(sh: int, module: int, value: int) -> int {
+pub unsafe def vshim_const_i32(sh: int, module: int, value: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1644,7 +1644,7 @@ unsafe def vshim_const_i32(sh: int, module: int, value: int) -> int {
     return sh_slot_add(sh, mr, c, sh_kind_value())
 }
 
-unsafe def vshim_const_f64(sh: int, module: int, value: float) -> int {
+pub unsafe def vshim_const_f64(sh: int, module: int, value: float) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1658,7 +1658,7 @@ unsafe def vshim_const_f64(sh: int, module: int, value: float) -> int {
     return sh_slot_add(sh, mr, c, sh_kind_value())
 }
 
-unsafe def vshim_const_bool(sh: int, module: int, value: bool) -> int {
+pub unsafe def vshim_const_bool(sh: int, module: int, value: bool) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1742,7 +1742,7 @@ unsafe def sh_string_global(sh: int, mr: int, name_ptr: int, bytes_ptr: int,
     return sh_slot_add(sh, mr, glob, sh_kind_value())
 }
 
-unsafe def vshim_string_global_buf(sh: int, module: int, index: int) -> int {
+pub unsafe def vshim_string_global_buf(sh: int, module: int, index: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1761,7 +1761,7 @@ unsafe def vshim_string_global_buf(sh: int, module: int, index: int) -> int {
     return sh_string_global(sh, mr, name, bp, blen)
 }
 
-unsafe def vshim_string_constant_buf(sh: int, module: int, id: int) -> int {
+pub unsafe def vshim_string_constant_buf(sh: int, module: int, id: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1780,7 +1780,7 @@ unsafe def vshim_string_constant_buf(sh: int, module: int, id: int) -> int {
     return sh_string_global(sh, mr, name, bp, blen)
 }
 
-unsafe def vshim_cstring_constant_buf(sh: int, module: int, id: int) -> int {
+pub unsafe def vshim_cstring_constant_buf(sh: int, module: int, id: int) -> int {
     sh_err_reset(sh)
     if id < 0 {
         sh_err_reset(sh)
@@ -1891,7 +1891,7 @@ unsafe def sh_global_zero(sh: int, module: int, external: bool,
     return sh_slot_add(sh, mr, glob, sh_kind_value())
 }
 
-unsafe def vshim_global_zero_buf(sh: int, module: int, element_type: int,
+pub unsafe def vshim_global_zero_buf(sh: int, module: int, element_type: int,
                                 count: int) -> int {
     return sh_global_zero(sh, module, False, element_type, count)
 }
@@ -1902,7 +1902,7 @@ unsafe def vshim_global_ext_buf(sh: int, module: int, element_type: int,
 }
 
 # ------------------------------------------------- blocks, flow and bodies
-unsafe def vshim_block_append_buf(sh: int, module: int, function: int) -> int {
+pub unsafe def vshim_block_append_buf(sh: int, module: int, function: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1932,7 +1932,7 @@ unsafe def vshim_block_append_buf(sh: int, module: int, function: int) -> int {
     return sh_slot_add(sh, mr, bb, sh_kind_block())
 }
 
-unsafe def vshim_pos_at_end(sh: int, module: int, block: int) -> int {
+pub unsafe def vshim_pos_at_end(sh: int, module: int, block: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1950,7 +1950,7 @@ unsafe def vshim_pos_at_end(sh: int, module: int, block: int) -> int {
     return sh_ok()
 }
 
-unsafe def vshim_build_br(sh: int, module: int, block: int) -> int {
+pub unsafe def vshim_build_br(sh: int, module: int, block: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -1975,7 +1975,7 @@ unsafe def vshim_build_br(sh: int, module: int, block: int) -> int {
     return sh_ok()
 }
 
-unsafe def vshim_build_cond_br(sh: int, module: int, condition: int,
+pub unsafe def vshim_build_cond_br(sh: int, module: int, condition: int,
                               if_true: int, if_false: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
@@ -2030,7 +2030,7 @@ unsafe def vshim_build_cond_br(sh: int, module: int, condition: int,
     return sh_ok()
 }
 
-unsafe def vshim_build_ret(sh: int, module: int, value: int) -> int {
+pub unsafe def vshim_build_ret(sh: int, module: int, value: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -2059,7 +2059,7 @@ unsafe def vshim_build_ret(sh: int, module: int, value: int) -> int {
     return sh_ok()
 }
 
-unsafe def vshim_build_ret_void(sh: int, module: int) -> int {
+pub unsafe def vshim_build_ret_void(sh: int, module: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -2076,7 +2076,7 @@ unsafe def vshim_build_ret_void(sh: int, module: int) -> int {
     return sh_ok()
 }
 
-unsafe def vshim_build_alloca(sh: int, module: int, type_h: int,
+pub unsafe def vshim_build_alloca(sh: int, module: int, type_h: int,
                              align_bytes: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
@@ -2113,7 +2113,7 @@ unsafe def vshim_build_alloca(sh: int, module: int, type_h: int,
     return sh_slot_add(sh, mr, slot, sh_kind_value())
 }
 
-unsafe def vshim_build_entry_alloca(sh: int, module: int, type_h: int,
+pub unsafe def vshim_build_entry_alloca(sh: int, module: int, type_h: int,
                                    align_bytes: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
@@ -2176,7 +2176,7 @@ unsafe def vshim_build_entry_alloca(sh: int, module: int, type_h: int,
     return sh_slot_add(sh, mr, slot, sh_kind_value())
 }
 
-unsafe def vshim_build_load(sh: int, module: int, type_h: int,
+pub unsafe def vshim_build_load(sh: int, module: int, type_h: int,
                             pointer: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
@@ -2215,7 +2215,7 @@ unsafe def vshim_build_load(sh: int, module: int, type_h: int,
     return sh_slot_add(sh, mr, loaded, sh_kind_value())
 }
 
-unsafe def vshim_build_store(sh: int, module: int, value: int,
+pub unsafe def vshim_build_store(sh: int, module: int, value: int,
                              pointer: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
@@ -2323,52 +2323,52 @@ unsafe def sh_int_binop(sh: int, module: int, left: int, right: int,
     return sh_slot_add(sh, mr, r, sh_kind_value())
 }
 
-unsafe def vshim_build_add(sh: int, module: int, left: int, right: int) -> int {
+pub unsafe def vshim_build_add(sh: int, module: int, left: int, right: int) -> int {
     sh_err_reset(sh)
     return sh_int_binop(sh, module, left, right, 1, "an integer add")
 }
 
-unsafe def vshim_build_sub(sh: int, module: int, left: int, right: int) -> int {
+pub unsafe def vshim_build_sub(sh: int, module: int, left: int, right: int) -> int {
     sh_err_reset(sh)
     return sh_int_binop(sh, module, left, right, 2, "an integer subtract")
 }
 
-unsafe def vshim_build_mul(sh: int, module: int, left: int, right: int) -> int {
+pub unsafe def vshim_build_mul(sh: int, module: int, left: int, right: int) -> int {
     sh_err_reset(sh)
     return sh_int_binop(sh, module, left, right, 3, "an integer multiply")
 }
 
-unsafe def vshim_build_shl(sh: int, module: int, left: int, right: int) -> int {
+pub unsafe def vshim_build_shl(sh: int, module: int, left: int, right: int) -> int {
     sh_err_reset(sh)
     return sh_int_binop(sh, module, left, right, 4, "an integer shift left")
 }
 
-unsafe def vshim_build_ashr(sh: int, module: int, left: int, right: int) -> int {
+pub unsafe def vshim_build_ashr(sh: int, module: int, left: int, right: int) -> int {
     sh_err_reset(sh)
     return sh_int_binop(sh, module, left, right, 5, "an integer shift right")
 }
 
-unsafe def vshim_build_sdiv(sh: int, module: int, left: int, right: int) -> int {
+pub unsafe def vshim_build_sdiv(sh: int, module: int, left: int, right: int) -> int {
     sh_err_reset(sh)
     return sh_int_binop(sh, module, left, right, 6, "an integer divide")
 }
 
-unsafe def vshim_build_srem(sh: int, module: int, left: int, right: int) -> int {
+pub unsafe def vshim_build_srem(sh: int, module: int, left: int, right: int) -> int {
     sh_err_reset(sh)
     return sh_int_binop(sh, module, left, right, 7, "an integer remainder")
 }
 
-unsafe def vshim_build_and(sh: int, module: int, left: int, right: int) -> int {
+pub unsafe def vshim_build_and(sh: int, module: int, left: int, right: int) -> int {
     sh_err_reset(sh)
     return sh_int_binop(sh, module, left, right, 8, "an integer and")
 }
 
-unsafe def vshim_build_or(sh: int, module: int, left: int, right: int) -> int {
+pub unsafe def vshim_build_or(sh: int, module: int, left: int, right: int) -> int {
     sh_err_reset(sh)
     return sh_int_binop(sh, module, left, right, 9, "an integer or")
 }
 
-unsafe def vshim_build_xor(sh: int, module: int, left: int, right: int) -> int {
+pub unsafe def vshim_build_xor(sh: int, module: int, left: int, right: int) -> int {
     sh_err_reset(sh)
     return sh_int_binop(sh, module, left, right, 10, "an integer xor")
 }
@@ -2423,22 +2423,22 @@ unsafe def sh_float_binop(sh: int, module: int, left: int, right: int,
     return sh_slot_add(sh, mr, r, sh_kind_value())
 }
 
-unsafe def vshim_build_fadd(sh: int, module: int, left: int, right: int) -> int {
+pub unsafe def vshim_build_fadd(sh: int, module: int, left: int, right: int) -> int {
     sh_err_reset(sh)
     return sh_float_binop(sh, module, left, right, 1, "a float add")
 }
 
-unsafe def vshim_build_fsub(sh: int, module: int, left: int, right: int) -> int {
+pub unsafe def vshim_build_fsub(sh: int, module: int, left: int, right: int) -> int {
     sh_err_reset(sh)
     return sh_float_binop(sh, module, left, right, 2, "a float subtract")
 }
 
-unsafe def vshim_build_fmul(sh: int, module: int, left: int, right: int) -> int {
+pub unsafe def vshim_build_fmul(sh: int, module: int, left: int, right: int) -> int {
     sh_err_reset(sh)
     return sh_float_binop(sh, module, left, right, 3, "a float multiply")
 }
 
-unsafe def vshim_build_fdiv(sh: int, module: int, left: int, right: int) -> int {
+pub unsafe def vshim_build_fdiv(sh: int, module: int, left: int, right: int) -> int {
     sh_err_reset(sh)
     return sh_float_binop(sh, module, left, right, 4, "a float divide")
 }
@@ -2567,33 +2567,33 @@ unsafe def sh_fp_cast(sh: int, module: int, dest_type: int, value: int,
     return sh_slot_add(sh, mr, r, sh_kind_value())
 }
 
-unsafe def vshim_build_sitofp(sh: int, module: int, dest_type: int,
+pub unsafe def vshim_build_sitofp(sh: int, module: int, dest_type: int,
                               value: int) -> int {
     sh_err_reset(sh)
     return sh_fp_cast(sh, module, dest_type, value, 1,
                       "an integer-to-float conversion")
 }
 
-unsafe def vshim_build_fptosi(sh: int, module: int, dest_type: int,
+pub unsafe def vshim_build_fptosi(sh: int, module: int, dest_type: int,
                               value: int) -> int {
     sh_err_reset(sh)
     return sh_fp_cast(sh, module, dest_type, value, 2,
                       "a float-to-integer conversion")
 }
 
-unsafe def vshim_build_zext(sh: int, module: int, dest_type: int,
+pub unsafe def vshim_build_zext(sh: int, module: int, dest_type: int,
                             value: int) -> int {
     sh_err_reset(sh)
     return sh_int_cast(sh, module, dest_type, value, 1, "a zero extension")
 }
 
-unsafe def vshim_build_sext(sh: int, module: int, dest_type: int,
+pub unsafe def vshim_build_sext(sh: int, module: int, dest_type: int,
                             value: int) -> int {
     sh_err_reset(sh)
     return sh_int_cast(sh, module, dest_type, value, 2, "a sign extension")
 }
 
-unsafe def vshim_build_trunc(sh: int, module: int, dest_type: int,
+pub unsafe def vshim_build_trunc(sh: int, module: int, dest_type: int,
                              value: int) -> int {
     sh_err_reset(sh)
     return sh_int_cast(sh, module, dest_type, value, 3, "a truncation")
@@ -2656,14 +2656,14 @@ unsafe def sh_float_cast(sh: int, module: int, dest_type: int, value: int,
     return sh_slot_add(sh, mr, r, sh_kind_value())
 }
 
-unsafe def vshim_build_fptrunc(sh: int, module: int, dest_type: int,
+pub unsafe def vshim_build_fptrunc(sh: int, module: int, dest_type: int,
                                value: int) -> int {
     sh_err_reset(sh)
     return sh_float_cast(sh, module, dest_type, value, 1,
                          "an f64 -> f32 truncation")
 }
 
-unsafe def vshim_build_fpext(sh: int, module: int, dest_type: int,
+pub unsafe def vshim_build_fpext(sh: int, module: int, dest_type: int,
                              value: int) -> int {
     sh_err_reset(sh)
     return sh_float_cast(sh, module, dest_type, value, 2,
@@ -2731,21 +2731,21 @@ unsafe def sh_value_cast(sh: int, module: int, dest_type: int, value: int,
     return sh_slot_add(sh, mr, r, sh_kind_value())
 }
 
-unsafe def vshim_build_ptrtoint(sh: int, module: int, dest_type: int,
+pub unsafe def vshim_build_ptrtoint(sh: int, module: int, dest_type: int,
                                 value: int) -> int {
     sh_err_reset(sh)
     return sh_value_cast(sh, module, dest_type, value, 0,
                          "a pointer-to-integer conversion")
 }
 
-unsafe def vshim_build_inttoptr(sh: int, module: int, dest_type: int,
+pub unsafe def vshim_build_inttoptr(sh: int, module: int, dest_type: int,
                                 value: int) -> int {
     sh_err_reset(sh)
     return sh_value_cast(sh, module, dest_type, value, 1,
                          "an integer-to-pointer conversion")
 }
 
-unsafe def vshim_build_bitcast(sh: int, module: int, dest_type: int,
+pub unsafe def vshim_build_bitcast(sh: int, module: int, dest_type: int,
                                value: int) -> int {
     sh_err_reset(sh)
     return sh_value_cast(sh, module, dest_type, value, 2, "a bitcast")
@@ -2778,7 +2778,7 @@ def sh_fcmp_predicate(p: int) -> int {
     return -1
 }
 
-unsafe def vshim_build_icmp(sh: int, module: int, predicate: int, left: int,
+pub unsafe def vshim_build_icmp(sh: int, module: int, predicate: int, left: int,
                             right: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
@@ -2825,7 +2825,7 @@ unsafe def vshim_build_icmp(sh: int, module: int, predicate: int, left: int,
     return sh_slot_add(sh, mr, r, sh_kind_value())
 }
 
-unsafe def vshim_build_fcmp(sh: int, module: int, predicate: int, left: int,
+pub unsafe def vshim_build_fcmp(sh: int, module: int, predicate: int, left: int,
                             right: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
@@ -2872,7 +2872,7 @@ unsafe def vshim_build_fcmp(sh: int, module: int, predicate: int, left: int,
     return sh_slot_add(sh, mr, r, sh_kind_value())
 }
 
-unsafe def vshim_build_select(sh: int, module: int, condition: int,
+pub unsafe def vshim_build_select(sh: int, module: int, condition: int,
                               if_true: int, if_false: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
@@ -2936,7 +2936,7 @@ unsafe def vshim_build_select(sh: int, module: int, condition: int,
 }
 
 # ------------------------------------------------------------ element GEPs
-unsafe def vshim_build_gep(sh: int, module: int, element_type: int,
+pub unsafe def vshim_build_gep(sh: int, module: int, element_type: int,
                            pointer: int, index: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
@@ -2988,7 +2988,7 @@ unsafe def vshim_build_gep(sh: int, module: int, element_type: int,
     return sh_slot_add(sh, mr, r, sh_kind_value())
 }
 
-unsafe def vshim_build_gep_field(sh: int, module: int, struct_type: int,
+pub unsafe def vshim_build_gep_field(sh: int, module: int, struct_type: int,
                                  pointer: int, index: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
@@ -3046,7 +3046,7 @@ unsafe def vshim_build_gep_field(sh: int, module: int, struct_type: int,
 }
 
 # ----------------------------------------------------------- named structs
-unsafe def vshim_struct_type_opaque_buf(sh: int, module: int) -> int {
+pub unsafe def vshim_struct_type_opaque_buf(sh: int, module: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -3078,7 +3078,7 @@ unsafe def vshim_struct_type_opaque_buf(sh: int, module: int) -> int {
     return sh_slot_add(sh, mr, t, sh_kind_type())
 }
 
-unsafe def vshim_struct_set_body(sh: int, module: int, struct_type: int,
+pub unsafe def vshim_struct_set_body(sh: int, module: int, struct_type: int,
                                 field_type: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
@@ -3131,7 +3131,7 @@ def sh_err_no_mem_or_zero() -> int {
 }
 
 # ----------------------------------------------------------- argument lists
-unsafe def vshim_arglist_begin(sh: int, module: int) -> int {
+pub unsafe def vshim_arglist_begin(sh: int, module: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -3151,7 +3151,7 @@ unsafe def vshim_arglist_begin(sh: int, module: int) -> int {
     return h
 }
 
-unsafe def vshim_arglist_add(sh: int, arguments: int, value: int) -> int {
+pub unsafe def vshim_arglist_add(sh: int, arguments: int, value: int) -> int {
     sh_err_reset(sh)
     a: int = sh_lookup(sh, arguments, sh_kind_args())
     if a == 0 {
@@ -3179,7 +3179,7 @@ unsafe def vshim_arglist_add(sh: int, arguments: int, value: int) -> int {
     return sh_ok()
 }
 
-unsafe def vshim_arglist_abandon(sh: int, arguments: int) -> int {
+pub unsafe def vshim_arglist_abandon(sh: int, arguments: int) -> int {
     sh_err_reset(sh)
     a: int = sh_lookup(sh, arguments, sh_kind_args())
     if a == 0 {
@@ -3252,7 +3252,7 @@ unsafe def sh_check_callee(sh: int, mr: int, fn: int, a: int) -> int {
     return sh_ok()
 }
 
-unsafe def vshim_call(sh: int, arguments: int, function: int) -> int {
+pub unsafe def vshim_call(sh: int, arguments: int, function: int) -> int {
     sh_err_reset(sh)
     a: int = sh_lookup(sh, arguments, sh_kind_args())
     if a == 0 {
@@ -3294,7 +3294,7 @@ unsafe def vshim_call(sh: int, arguments: int, function: int) -> int {
     return h
 }
 
-unsafe def vshim_call_indirect(sh: int, arguments: int, function_type: int,
+pub unsafe def vshim_call_indirect(sh: int, arguments: int, function_type: int,
                               callee: int) -> int {
     sh_err_reset(sh)
     a: int = sh_lookup(sh, arguments, sh_kind_args())
@@ -3372,7 +3372,7 @@ unsafe def vshim_call_indirect(sh: int, arguments: int, function_type: int,
 }
 
 # --------------------------------------------------------------- diagnostics
-unsafe def vshim_verify(sh: int, module: int) -> int {
+pub unsafe def vshim_verify(sh: int, module: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -3398,7 +3398,7 @@ unsafe def vshim_verify(sh: int, module: int) -> int {
     return sh_ok()
 }
 
-unsafe def vshim_optimize_module(sh: int, module: int) -> int {
+pub unsafe def vshim_optimize_module(sh: int, module: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -3436,7 +3436,7 @@ unsafe def vshim_optimize_module(sh: int, module: int) -> int {
     return sh_ok()
 }
 
-unsafe def vshim_emit_object_buf(sh: int, module: int) -> int {
+pub unsafe def vshim_emit_object_buf(sh: int, module: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {
@@ -3482,22 +3482,22 @@ unsafe def vshim_emit_object_buf(sh: int, module: int) -> int {
 }
 
 # ------------------------------------------------------------- byte buffer
-unsafe def vshim_buf_reset(sh: int) -> int {
+pub unsafe def vshim_buf_reset(sh: int) -> int {
     # no clear_error: this cannot fail and the caller may be about to read a
     # message recorded by the call that just failed.
     sh_buf_reset(sh)
     return sh_ok()
 }
 
-unsafe def vshim_buf_byte(sh: int, b: int) -> int {
+pub unsafe def vshim_buf_byte(sh: int, b: int) -> int {
     return sh_buf_byte(sh, b)
 }
 
-unsafe def vshim_buf_len(sh: int) -> int {
+pub unsafe def vshim_buf_len(sh: int) -> int {
     return sh_ld64(sh, sh_o_buflen())
 }
 
-unsafe def vshim_buf_read_byte(sh: int, index: int) -> int {
+pub unsafe def vshim_buf_read_byte(sh: int, index: int) -> int {
     n: int = sh_ld64(sh, sh_o_buflen())
     if index < 0 or index >= n {
         return -1
@@ -3517,14 +3517,14 @@ unsafe def vshim_host_triple_buf(sh: int) -> int {
     return sh_ok()
 }
 
-unsafe def vshim_last_error_buf(sh: int) -> int {
+pub unsafe def vshim_last_error_buf(sh: int) -> int {
     if sh_buf_set_cstr(sh, sh + sh_o_err()) != sh_ok() {
         return sh_err_too_long()
     }
     return sh_ok()
 }
 
-unsafe def vshim_module_ir_buf(sh: int, module: int) -> int {
+pub unsafe def vshim_module_ir_buf(sh: int, module: int) -> int {
     sh_err_reset(sh)
     mr: int = sh_module_of(sh, module)
     if mr == 0 {

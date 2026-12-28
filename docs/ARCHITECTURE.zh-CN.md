@@ -4,29 +4,32 @@
 
 ## 1. 全局约束
 
-1. **编译器用 Vela 写成。** 编译器引导是原生二进制种子——本仓库 LLVM 后端口从 Vela 源码生成的 Vela 编译器可执行文件（`compiler/bootstrap/vela-seed.exe.gz`）。仓库里没有 C 源：LLVM-C 桥（`compiler/src/llvm_shim.vel`）是 Vela，只有一块 `unsafe extern c` 声明 LLVM-C 入口；运行期语义全部生成 LLVM IR。
+1. **编译器用 Vela 写成。** 编译器引导是原生二进制种子——本仓库 LLVM 后端口从 Vela 源码生成的 Vela 编译器可执行文件（`compiler/bootstrap/vela-seed.exe.gz`）。仓库里没有 C 源：LLVM-C 桥（`compiler/pkgs/llvm_shim/src/llvm_shim.vel`）是 Vela，只有一块 `unsafe extern c` 声明 LLVM-C 入口；运行期语义全部生成 LLVM IR。
 2. **唯一原生后端是 LLVM。** 语法树经前端检查后，由 `llvm_backend.vel` 构建模块，先对模块运行 LLVM 默认 O2 管线（`vshim_optimize_module`），再由进程内 libLLVM 生成目标文件并调用 `lld-link`。仓库里不再有 C 代码生成器、`emit-c` 或 `build-c`。
 3. **一个前端，两个执行器。** 解释器用于直接执行与差分测试；原生代码由 LLVM 后端生成。两者共享词法、语法、名字解析和类型检查。
 4. **构建产物与源码分离。** 所有生成物进入 `build/`（以及被忽略的 `tests/.work/`）；唯一入库的二进制资产是压缩的原生引导种子 `compiler/bootstrap/vela-seed.exe.gz`；生成的 C 引导编译器（`vela.c`）和 old-emitter C 路径已退役。
-5. **单一事实来源。** LLVM-C 桥只有 `compiler/src/llvm_shim.vel` 一处（手写 Vela 实现，不再从 C 头生成）；测试用例由 `tests/manifest.txt` 列出；测试期望在 `tests/golden/`。
+5. **单一事实来源。** LLVM-C 桥只有 `compiler/pkgs/llvm_shim/src/llvm_shim.vel` 一处（手写 Vela 实现，不再从 C 头生成）；测试用例由 `tests/manifest.txt` 列出；测试期望在 `tests/golden/`。
 
 ## 2. 目录
 
 ```text
 compiler/
-  src/
-    lexer.vel          词法分析器（也包含独立 lexer 的入口）
-    state.vel          编译器共享常量、AST 节点布局、类型打包
-    parser.vel         语法分析
-    generics.vel       泛型模板收集、trait/impl 校验、类型替换与单态化
-    resolver.vel       名字解析、类型与结构布局
-    checker.vel        语义检查与诊断
-    interpreter.vel    树遍历解释器
-    type_info.vel      与后端无关的表达式/参数类型查询
-llvm_shim.vel      手写的 Vela LLVM-C 桥（extern 声明 + 句柄表/校验/缓冲实现）
-    llvm_backend.vel   唯一的原生代码生成器
-    dump.vel           AST / 诊断转储
-    driver.vel         命令入口、模块装载、构建驱动
+  vela.pkg             workspace 清单（虚拟工作区，8 个成员）
+  vela.lock            规范化的包图锁（已提交）
+  pkgs/
+    core/              core：src/state.vel（lib 根）、support.vel、modreg.vel、
+                       tables.vel、type_info.vel
+    lexer/             src/lexer.vel（lib）、src/main.vel（bin vela-lexer）
+    syntax/            src/parser.vel（lib）：token -> AST/类型记录
+    sema/              src/resolver.vel（lib 根）、generics.vel、checker.vel
+    interp/            src/interpreter.vel：解释器、debugger、async 执行器
+    llvm_shim/         src/llvm_shim.vel：Vela 写的 LLVM-C 桥（llvm-sys 层）
+    llvm_backend/      src/llvm_backend.vel（lib 根：ll_emit_ir/ll_emit_object）、
+                       lg.vel、lower_expr.vel、lower_stmt.vel、emit_misc.vel、
+                       emit_async.vel、rt_async.vel、rt_support.vel、
+                       rt_helpers.vel、rt_io_os.vel、ir_builder.vel（10 模块 + lg）
+    driver/            src/driver.vel（lib 根）、dump.vel、pkgctx.vel、
+                       src/main.vel（bin vela）
   bootstrap/
     vela-seed.exe.gz   原生引导种子：gzip 压缩的 Vela 编译器可执行文件
                        （由本仓库 LLVM 后端口从 Vela 源码生成，不是 C 后端）
@@ -42,9 +45,11 @@ tests/
   cases/               core、generics、llvm、modules、probes 语料
   golden/              .out/.err 期望与 lexer/parser digest 锁
 tools/
-  build.ps1            构建、自举、IR 不动点与可选全量测试
+  build.vel            Vela 写的构建/自举/IR 不动点/测试驱动
+  build.ps1            仅 stage0 启动器（解压 seed、编译并运行 build.vel）
   fetch-llvm.ps1       下载固定版本 LLVM
-  link-compiler.vel    构建期把 compiler/src 拼成单个编译器源文件
+  vela-pkg.vel         包/工作区工具（vela.pkg、vela.lock、包上下文、构建）
+  check-repository.vel 仓库卫生与模块行数棘轮
   check-repository.ps1 仓库卫生检查
 docs/                  架构、重设计、路线图
 build/                 生成物（已忽略）
@@ -55,24 +60,24 @@ build/                 生成物（已忽略）
 ### 3.1 解释路径
 
 ```text
-source files
-  -> lexer.vel
-  -> parser.vel
-  -> generics.vel (单态化；无泛型声明时快路径返回)
-  -> resolver.vel + checker.vel
-  -> interpreter.vel
+source files (+ imported modules)
+  -> lexer  (lexer 包)
+  -> syntax (parser，syntax 包)
+  -> generics (sema 包；单态化；无泛型声明时快路径返回)
+  -> resolver + checker (sema 包)
+  -> interpreter (interp 包)
   -> result
 ```
 
 ### 3.2 原生路径
 
 ```text
-source files
-  -> lexer -> parser -> generics -> resolver -> checker
-  -> llvm_backend.vel (in-process libLLVM)
+source files (+ imported modules)
+  -> lexer -> syntax -> sema (generics -> resolver -> checker)
+  -> llvm_backend (in-process libLLVM；通过 llvm_shim 包)
   -> LLVM default<O2> 管线优化模块（校验前后检查仍在）
   -> build/*.obj (linker scratch is under %TEMP%/vela-build)
--> lld-link (+ LLVM-C.lib when the program calls LLVM-C)
+  -> lld-link (+ LLVM-C.lib when the loaded program text spells LLVMContextCreate)
   -> native executable beside the source
 ```
 
@@ -82,35 +87,58 @@ source files
 声明，并把 `trait`/`impl` 约束校验与 `T.method(...)` 分派改写完成；后续各阶段
 只看到单态化的程序。设计与缺口见 [GENERICS.zh-CN.md](GENERICS.zh-CN.md)。
 
-### 3.3 模块系统现状
+### 3.3 模块与包系统现状
 
-Vela 还没有完成的用户级模块系统。为了自举，`tools/link-compiler.vel` 把 `compiler/src` 的各部件按依赖顺序拼成 `build/compiler.vel`（不提交）。这是**编译器构建工具**，不是库系统设计。标准库模块由 `driver.vel` 的模块装载器解析，并显式使用 `std.` 命名空间（如 `import std.str as str`、`import std.net as net`）；只有带该前缀的名字才在标准库根查找（`VELA_STD` 覆盖，或从根程序目录向上找到的 `library/std/src/`），裸模块名只查导入者同目录，不会隐式落进标准库。参数、可见性、命名空间隔离仍将随 0.2 重设计一并处理。
+文件 = 模块，默认私有，`pub` 显式导出；`import M` / `import M as x` 绑定模块
+别名，`from M import name as local` 绑定名字；`pub` 检查覆盖函数、struct、enum、
+trait 与 variant，`pub` 字段/方法逐个标注。模块装载器在 driver 包里：多文件
+程序的后序装载、`name$<file>` 改名、循环 import 拒绝、重复顶层名拒绝、`main`
+只在根文件，均已是当前语义（见 [MODULE_SEMANTICS.zh-CN.md](MODULE_SEMANTICS.zh-CN.md)）。
+
+编译器自身不再拼接：`compiler/vela.pkg` 是 8 个包的 workspace，依赖是包清单里
+显式的路径依赖，`compiler/vela.lock` 记录包图；`vela-pkg.exe` 在构建时写出
+`--pkg-context`，编译器按包上下文解析 `from core import ...`、
+`from sema.checker import ...` 这类包限定 import，并拒绝包级 import 环。模块
+加载仍然是**整程序**的：所有被 import 的模块在同一次编译里合并、改名；没有
+按包独立目标文件或增量编译。`std.*` 仍由 `library/std/src/<module>/mod.vel`
+提供（`VELA_STD` 或 workspace `stdlib/` 覆盖层优先），编译器源码不依赖 std。
+包/模块边界的完整论证、FFI 分层（`llvm_shim` = llvm-sys、std 的 47 个 OS/C
+extern 待收口为 `sys`）与迁移阶段见
+[COMPILER_ARCHITECTURE.zh-CN.md](COMPILER_ARCHITECTURE.zh-CN.md)。
 
 ## 4. 自举与标记
 
-`compiler/bootstrap/vela-seed.exe.gz` 是已检入的原生编译器二进制种子：本仓库自己的 LLVM 后端口从 Vela 编译器源码生成的 Vela 编译器可执行文件（生成或使用它都不涉及 C 代码生成器或生成的 C 编译器）。它以 gzip 压缩形式入库（2,551,645 字节；0 C 运行时导出、无 runtime object），只负责让全新 checkout 启动；`build/vela.exe` 每次构建都由源码重新产生。它是仓库唯一预编译产物、唯一可接受的 stage0；sha256、来源与可复现的重生成步骤见 [compiler/bootstrap/README.md](../compiler/bootstrap/README.md)。
+`compiler/bootstrap/vela-seed.exe.gz` 是已检入的原生编译器二进制种子：本仓库自己的 LLVM 后端口从 Vela 编译器源码生成的 Vela 编译器可执行文件（生成或使用它都不涉及 C 代码生成器或生成的 C 编译器）。它以 gzip 压缩形式入库（2,558,972 字节；0 C 运行时导出、无 runtime object），只负责让全新 checkout 启动；`build/vela.exe` 每次构建都由源码重新产生。它是仓库唯一预编译产物、唯一可接受的 stage0；sha256、来源与可复现的重生成步骤见 [compiler/bootstrap/README.md](../compiler/bootstrap/README.md)。
 
 构建逻辑是 Vela（`tools/build.vel`，编译为 `build/build.exe`）。`tools/build.ps1` 只是 stage0 启动器：从种子恢复 `build/vela.exe`，再用它编译 `tools/build.vel`。驱动的顺序：
 
 1. 解压原生引导种子到 `build/vela.exe`（没有 C 编译器引导步骤）；
-2. 用 `build/vela.exe` 构建 `tools/link-compiler.vel`；
-3. 链接 `compiler/src`，生成 `build/compiler.vel`；
-4. 用 bootstrap 编译器检查并编译它，得到第二代编译器；
-5. 两代编译器各自对 `build/compiler.vel` 生成 LLVM IR，逐字节比较；
-6. 把第二代复制为 `build/vela.exe`；加 `-RegenerateSeed` 时把第二代重新压缩写回 `compiler/bootstrap/vela-seed.exe.gz`（刷新入库种子资产的唯一方式）。
+2. 用 seed 构建 `tools/vela-pkg.vel` 得到 `build/vela-pkg.exe`；
+3. `vela check compiler --target-dir build/cpkg --locked`：经 `vela-pkg` 校验
+   workspace 的全部 lib/bin 目标（每个目标带 `--pkg-context`），并写出
+   `build/cpkg/.vela-pkg-context.txt`；副本放到
+   `build/compiler-pkg-context.txt` 供测试使用；
+4. 用 seed 通过包上下文编译 `compiler/pkgs/driver/src/main.vel`，把产物
+   `main.exe` 移入 `build/compiler.exe`（第二代编译器）；
+5. 两代编译器各自对 `compiler/pkgs/driver/src/main.vel`（同一个
+   `--pkg-context`）执行 `emit-llvm`，逐字节比较 IR；
+6. 把第二代复制为 `build/vela.exe`；加 `-RegenerateSeed` 时把第二代重新压缩写回 `compiler/bootstrap/vela-seed.exe.gz`（刷新入库种子资产的唯一方式）；
+7. 包构建路径冒烟：晋升后的编译器经 `vela-pkg build compiler --target-dir
+   build/pkgbuild --locked`（`--out`，不落 `.ll`）重新构建整个 workspace；
+   `driver` bin 必须产出，`lexer` bin 复制到 `build/vela-lexer.exe`。
 
-`LLVM-C.dll` 放在 `build/vela.exe` 旁边。仓库里没有 C 源：编译器的 LLVM-C 桥（`compiler/src/llvm_shim.vel`）是手写的 Vela。构建不调用任何 C 编译器，也不链接 C shim 对象或 runtime object；链接器显式加 `libcmt.lib`，只调用 LLVM-C 的程序才加 `LLVM-C.lib`。链接批处理自行从已安装的 MSVC 工具集与 Windows SDK 目录填入 `LIB`，`lld-link` 以 `/brepro` 链接（PE 时间戳取输入哈希而非时钟），因此同源同编译器产出逐字节相同的可执行文件，这也是 `-RegenerateSeed` 可复现的原因。gzip 编解码是 `tools/seed.ps1`（Vela 语言没有压缩原语）；`-Quiet`、`-Tests`、`-TestOnly`、`-Fast`、`-Filter`、`-UpdateDigests`、`-Report` 都是驱动的开关。编译器把对象/IR scratch 写到 `build/tmp`（测试时 `tests/.work/tmp`）：每个步骤的批处理把 `TEMP`/`TMP` 指过去，不依赖系统 TEMP 的残留或写权限。
+`LLVM-C.dll` 放在 `build/vela.exe` 旁边。仓库里没有 C 源：编译器的 LLVM-C 桥（`compiler/pkgs/llvm_shim/src/llvm_shim.vel`）是手写的 Vela。构建不调用任何 C 编译器，也不链接 C shim 对象或 runtime object；链接器显式加 `libcmt.lib`，加载的程序文本里出现 `LLVMContextCreate`（即携带 llvm_shim）时才加 `LLVM-C.lib`。`build` 不再二次调用自身 `emit-llvm` 写临时 `.ll`。链接批处理自行从已安装的 MSVC 工具集与 Windows SDK 目录填入 `LIB`，`lld-link` 以 `/brepro` 链接（PE 时间戳取输入哈希而非时钟），因此同源同编译器产出逐字节相同的可执行文件，这也是 `-RegenerateSeed` 可复现的原因。gzip 编解码是 `tools/seed.ps1`（Vela 语言没有压缩原语）；`-Quiet`、`-Tests`、`-TestOnly`、`-Fast`、`-Filter`、`-UpdateDigests`、`-Report` 都是驱动的开关。编译器把对象 scratch 写到 `build/tmp`（测试时 `tests/.work/tmp`）：每个步骤的批处理把 `TEMP`/`TMP` 指过去，不依赖系统 TEMP 的残留或写权限。
 
 ## 5. 测试
 
 - `tests/manifest.txt` 是唯一样本清单。模式：`run`（LLVM 编译并执行，且解释器输出一致）、`native`（只编译执行，用于宿主 FFI）、`interpret`、`refuse`、`refuse-interp`、`panic`、`ok`、`dumps`（lexer+parser digest）、`lex`、`parse`、`fixpoint`。
-- `tests/run_tests.vel` 是测试运行器；除非 `VELA_SELF` 指定别的编译器，它测试 `build/vela.exe`。测试驱动（`build\build.exe -TestOnly`，`tests/run.ps1` 调用它）负责准备 `tests/.work/`、构建运行器并转发参数；`tests/run.ps1` 只保证驱动存在。
+- `tests/run_tests.vel` 是测试运行器；除非 `VELA_SELF` 指定别的编译器，它测试 `build/vela.exe`。测试驱动（`build\build.exe -TestOnly`，`tests/run.ps1` 调用它）负责准备 `tests/.work/`、构建运行器并转发参数；`tests/run.ps1` 只保证驱动存在。清单中 `compiler/pkgs/**` 的 `ok`/`parse`/`fixpoint` 用例会由运行器自动追加 `--pkg-context build/compiler-pkg-context.txt`（由构建写出）；`lex` 仍是单文件语义。`fixpoint` 自编译出的编译器会被复制到 `build/` 再运行（`LLVM-C.dll` 在那），因此 `compiler/pkgs/driver/src/main.exe` 不会脱离 `build/` 运行。
 - `tests/cases/probes` 是测试输入；原来的 C 后端研究脚本与独立 safety 探针已删除。
 - `tests/golden/digests.txt` 只锁定 lexer/parser 输出；由 `tests/run.ps1 -UpdateDigests` 以只跑 digest 的模式显式更新，不会写入 `.out/.err` 期望。
 
 ## 6. 工具边界
 
-长期维护的工具：Vela 写的 `tools/build.vel`、`tools/link-compiler.vel`、`tools/check-repository.vel`、`tools/vela-pkg.vel`，以及薄的 PowerShell stage0/编解码包装 `tools/build.ps1`、`tools/seed.ps1`、`tools/check-repository.ps1`、`tests/run.ps1`；可选助手 `tools/fetch-llvm.ps1`（LLVM 下载）。编辑器插件、GUI/IDE 演示、一次性探针、历史计划文档与第二套后端已移出本树。仓库卫生检查由 `tools/check-repository.vel`（`tools/check-repository.ps1` 启动）完成，检查被跟踪/未跟踪的大文件和明显不应入库的文件。
+长期维护的工具：Vela 写的 `tools/build.vel`、`tools/check-repository.vel`、`tools/vela-pkg.vel`，以及薄的 PowerShell stage0/编解码包装 `tools/build.ps1`、`tools/seed.ps1`、`tools/check-repository.ps1`、`tests/run.ps1`；可选助手 `tools/fetch-llvm.ps1`（LLVM 下载）。`tools/link-compiler.vel` 已删除，`build/compiler.vel` 不再生成。编辑器插件、GUI/IDE 演示、一次性探针、历史计划文档与第二套后端已移出本树。仓库卫生检查由 `tools/check-repository.vel`（`tools/check-repository.ps1` 启动）完成，检查被跟踪/未跟踪的大文件、明显不应入库的文件、`compiler/pkgs` 布局以及模块行数棘轮（默认 2,000 行；`lower_expr.vel` 2,300 与 checker/interpreter/parser/shim/generics/resolver 等过渡文件有显式且不可增长的额度，见 COMPILER_ARCHITECTURE）。`llvm_backend` 包已拆为 10 模块 + `lg.vel`（最大 `lower_expr.vel` 2,162 行）。
 
 ## 7. 下一版要动的边界
 

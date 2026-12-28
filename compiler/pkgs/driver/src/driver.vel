@@ -14,6 +14,19 @@
 # There is one code generation backend: in-process libLLVM, emitted to a native object,
 # linked with lld-link. Generator and interpreter share the same front end and checker.
 
+from sema.checker import ck_module
+from dump import dump_module
+from sema.generics import gen_expand
+from interp import dbg_exit, run_main
+from lexer import Ctx, lex, tk_ival, tk_kind, tk_len, tk_line, tk_off
+from llvm_backend import ll_emit_ir, ll_emit_object
+from core.modreg import decl_owner, decl_record, loaded_before
+from syntax import parse_module
+from pkgctx import PH_MODE, PH_WSROOT, PKG_MEM, pkg_ctx_load, pkg_ends, pkg_import_error, pkg_import_path
+from sema import resolve_module
+from core import FT_DEF, FT_OWNER, LSTK_MAX, MEM_LDECL, MEM_LIBROOT, MEM_LPUB, MEM_LSTK, MEM_SRCS, NK_BOUND, NK_IMPL, NK_TRAIT, SRC_MAX, VM, ft_get, nd_kind, nd_line, vm_new
+from core.support import ck_int_text, join, rstrip_sep
+
 unsafe extern c def _exit(code: int) -> None
 
 def dump_tokens(tk: Array[int, 3145728], cx: Ctx) -> None {
@@ -171,26 +184,6 @@ def dir_of(s: str) -> str {
     return substr(s, 0, at)
 }
 
-# Drop one trailing separator, so that `C:\root\` and `C:\root` join the same way.
-def rstrip_sep(s: str) -> str {
-    n: int = len(s)
-    if n == 0 {
-        return s
-    }
-    c: int = bytes_at(s, n - 1)
-    if c == 47 {
-        return substr(s, 0, n - 1)
-    }
-    if c == 92 {
-        return substr(s, 0, n - 1)
-    }
-    return s
-}
-
-def join(a: str, b: str) -> str {
-    return f"{rstrip_sep(a)}{"/"}{b}"
-}
-
 # The separator the path itself already uses, so a joined path reads like a path
 # and not like a mixture.  A path with no separator (a bare name) gets the
 # host's, which on Windows is the backslash a reader expects.
@@ -313,23 +306,11 @@ def find_function(nd: Array[int, 2621440], mem: Array[int, 4429824], vm: VM,
 # *No C compiler is started*, and there is no fallback to one -- which is the whole
 # point of the north star, and the reason `build-c` has to be spelled out.
 #
-# `vm.exe emit-llvm FILE` is the same emitter's text: the module as a reader sees
-# it, which is also what `write_ll` below leaves in the scratch for the same reason.
-#
-# The `.ll` is written for a reader, and it is written the way the C back end
-# writes its C: this compiler re-entered in `emit-llvm` mode with the shell
-# doing the redirecting.  There is a reason beyond symmetry - Vela has no
-# mutable string, so assembling a 300 KB IR dump in memory would be one
-# `concat` per byte and would exhaust the interpreter's string table - and
-# there is a second one: the two modes share one emitter, so the text a human
-# reads and the object that gets linked cannot come from different code.
-
-# Does this program carry the compiler's LLVM backend?  The LLVM-C bridge is
-# Vela source now, so its calls are direct `LLVM*` imports; a program that
-# contains one needs LLVM-C.lib on the link line and nothing else.
-def needs_llvm_c(cfile: str) -> bool {
-    return find_in(read_text(cfile), "LLVMContextCreate") >= 0
-}
+# `vm.exe emit-llvm FILE` is the same emitter's text, for inspection.  `build`
+# no longer re-enters `emit-llvm` to write a scratch `.ll`: the emitter and the
+# object writer are the same in-process code, and whether LLVM-C.lib belongs on
+# the link line is decided from the loaded program text (below), which also
+# works for a package build that skips the `.ll` text entirely.
 
 # ------------------------------------------------------- Windows CRT libraries
 #
@@ -384,19 +365,6 @@ def build_scratch(path: str, ext: str) -> str {
         run_command(f"{"mkdir -p "}{quoted(d)}")
     }
     return f"{d}{ext}"
-}
-
-def write_ll(self: str, path: str, irfile: str) -> None {
-    mut c: str = f"{quoted(self)}{" emit-llvm "}"
-    c = f"{c}{quoted(path)}"
-    c = f"{c}{" > "}"
-    c = f"{c}{quoted(irfile)}"
-    if run_command(shell(c)) != 0 {
-        panic("build: the LLVM back end refused this program (its reason is above)")
-    }
-    if not exists(irfile) {
-        panic("build: no .ll was written")
-    }
 }
 
 # The linker, and the runtime object, are the two things this path needs from
@@ -527,11 +495,10 @@ def do_build_llvm(self: str, path: str, rt: str, nd: Array[int, 2621440],
     if len(exe) == 0 {
         exe = f"{strip_vel(path)}{".exe"}"
     }
-    # both intermediates go to the scratch directory, and their names carry the
-    # whole source *path* flattened, so two builds of the same file name in two
+    # the object goes to the scratch directory; its name carries the whole
+    # source *path* flattened, so two builds of the same file name in two
     # directories cannot share a file (the C back end learned this the same way)
     obj: str = build_scratch(path, ".obj")
-    ir: str = build_scratch(path, ".ll")
     # the artifact decides, exactly as in `do_build`: there is no `stat` in the
     # language, so "the file exists" only proves freshness if nothing was there
     # before
@@ -544,21 +511,19 @@ def do_build_llvm(self: str, path: str, rt: str, nd: Array[int, 2621440],
     #    object.  This is where a program the back end cannot compile yet is
     #    refused, by name, with nothing written.
     ll_emit_object(nd, ty, flt, src, path, mem, vm, obj)
-    # 2. the same module as text, for a human - see `write_ll`
-    if emit_ir != 0 {
-        write_ll(self, path, ir)
-    }
-    # 3. and the link.  From here on the only external program is lld-link.
+    # 2. and the link.  From here on the only external program is lld-link.
     lld: str = find_lld()
     if len(lld) == 0 {
         panic("build: no lld-link.exe found (set VELA_LLD, or run tools\\get-llvm.ps1)")
     }
-    # Does this program call LLVM-C?  It is asked of the artifact, not of a
-    # flag: the module is text by the time this runs, because `write_ll` wrote
-    # it a line ago.  An ordinary program gets the C runtime and nothing else;
-    # a program that carries the compiler's LLVM bridge links LLVM-C.lib.
+    # Does this program call LLVM-C?  It is asked of the loaded program text:
+    # the LLVM-C bridge is Vela source now (llvm_shim), so a program that
+    # carries it spells `LLVMContextCreate` in its source.  This works for a
+    # raw build and for a package build (`--out`), which skips the `.ll` text.
+    # An ordinary program gets the C runtime and nothing else; a program that
+    # carries the compiler's LLVM bridge links LLVM-C.lib.
     mut llvm_lib: str = ""
-    if needs_llvm_c(ir) {
+    if find_in(src, "LLVMContextCreate") >= 0 {
         llvm_lib = find_llvm_lib(lld)
         if len(llvm_lib) == 0 {
             panic("build: this program calls LLVM-C, so it must link LLVM-C.lib, and none was found beside lld-link.exe (set VELA_LLVM to an unpacked LLVM 23.x tree, or run tools\\get-llvm.ps1)")
@@ -632,23 +597,6 @@ def src_path(mem: Array[int, 4429824], i: int) -> str {
     return interned(mem[MEM_SRCS() + 2 + i * 2])
 }
 
-# The index in the sources table of a path already loaded, or -1.  The path is
-# compared as an interned handle: `intern` is content-addressed, so equal spellings
-# are equal integers and `./x.vel` and `x.vel` are two different files -- which is
-# what "resolved against the importing file's directory" means, and why the
-# resolver is `resolve_import` and not a guess at normalising separators.
-def loaded_before(mem: Array[int, 4429824], name: int) -> int {
-    mut i: int = 0
-    mut n: int = mem[MEM_SRCS()]
-    while i < n {
-        if mem[MEM_SRCS() + 2 + i * 2] == name {
-            return i
-        }
-        i += 1
-    }
-    return -1
-}
-
 def stack_at(mem: Array[int, 4429824], name: int) -> int {
     mut i: int = 0
     mut n: int = mem[MEM_LSTK()]
@@ -687,18 +635,6 @@ def cycle_text(mem: Array[int, 4429824], from: int, name: int) -> str {
         i += 1
     }
     return f"{s}{" -> "}{interned(name)}"
-}
-
-def decl_owner(mem: Array[int, 4429824], name: int) -> int {
-    mut i: int = 0
-    mut n: int = mem[MEM_LDECL()]
-    while i < n {
-        if mem[MEM_LDECL() + 1 + i * 2] == name {
-            return mem[MEM_LDECL() + 2 + i * 2]
-        }
-        i += 1
-    }
-    return -1
 }
 
 # Every *reference* to a renamed top-level function, inside the file that declared
@@ -804,18 +740,6 @@ def rename_ty(mut ty: Array[int, 1048576], first: int, last: int, old: int,
         }
         i += 1
     }
-}
-
-def decl_record(mut mem: Array[int, 4429824], name: int, file: int, kind: int,
-                exported: int) -> None {
-    mut i: int = mem[MEM_LDECL()]
-    if i >= LDECL_MAX() {
-        panic("vela: compiler: too many top-level names to check")
-    }
-    mem[MEM_LDECL() + 1 + i * 2] = name
-    mem[MEM_LDECL() + 2 + i * 2] = file
-    mem[MEM_LPUB() + 1 + i] = kind * 2 + exported
-    mem[MEM_LDECL()] = i + 1
 }
 
 def decl_pub(mem: Array[int, 4429824], name: int) -> bool {
@@ -1632,7 +1556,7 @@ def pkg_delegate() -> None {
     }
 }
 
-def main() -> None {
+pub def vela_main() -> None {
     if argc() < 2 {
         usage()
         panic("the front end needs a mode and a file")
@@ -1665,7 +1589,10 @@ def main() -> None {
     mut ctx_file: str = ""
     mut out_exe: str = ""
     mut lib_root: int = 0
-    if mode == "check" or mode == "build" {
+    # `--pkg-context` is read by every mode that loads modules: a program built
+    # from several packages (the compiler itself) has to resolve
+    # package-qualified imports in parse and emit-llvm as well as check/build.
+    if mode == "check" or mode == "build" or mode == "parse" or mode == "emit-llvm" {
         mut ai: int = 3
         while ai < argc() {
             a: str = arg(ai)
@@ -1673,6 +1600,10 @@ def main() -> None {
                 ai += 1
                 ctx_file = arg(ai)
             } elif a == "--out" and ai + 1 < argc() {
+                if mode != "build" {
+                    usage()
+                    panic("--out is only valid with build")
+                }
                 ai += 1
                 out_exe = arg(ai)
             } elif a == "--lib-root" {

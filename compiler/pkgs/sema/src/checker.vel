@@ -28,6 +28,13 @@
 # Static type rules and backend-neutral type queries live in this file.
 # ---------------------------------------------------------------------------
 
+from core.modreg import decl_owner, loaded_before
+from sema import enum_of_type, enum_prelude_kind, field_is_pub, method_is_pub, row_of_packed, sc_ckind, sc_find, sc_kind, sc_push, sc_shape
+from core import B_ABS, B_ARGC, B_BLOCK_ON, B_BYTES_AT, B_CANCEL, B_CONCAT, B_ENV, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FABS, B_FAIL, B_FLAT_MAP, B_FLOOR, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_INTERN, B_INTERNED, B_LEN, B_MAP, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_OPTION_NONE, B_OPTION_SOME, B_POW, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_EQ, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_OFFSET, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_READ_TEXT, B_RECOVER, B_RESULT_ERR, B_RESULT_OK, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_SQRT, B_SUBSTR, B_THEN, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WRITE_TEXT, CAP_DSTP, CAP_NAME, CAP_NEXT, CAP_SRC, CAP_SRCP, ENB_NAME, ENB_NVAR, ENB_SID, ENB_VOFF, FLAG_UNSAFE, FT_BODY, FT_CAP, FT_DEF, FT_NLOCAL, FT_NPARAM, FT_OWNER, FT_PARAM, FT_RETTY, K_A32, K_AA, K_AB, K_AF, K_AF32, K_AI, K_AS, K_AX, K_BAD, K_BOOL, K_ENUM, K_ERROR, K_F32, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, K_U8, MEM_LIBROOT, MET_FN, MET_MUTSELF, NT_LIT, NT_ROW, NT_SLOT, NT_SYM, NT_TY, NT_VAL, SCOPE_BASE, STB_FOFF, STB_NAME, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NAME, VRB_NFIELD, cap_get, elem_kind_of, enb_get, ft_get, is_mut_binding, lam_is_expr, lam_sigty, line_for_file, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_elem_sid, pack_kind, pack_mut, pack_param, path_for_line, ptr_elem_pk, ptr_is_mut, sfl_get, stb_get, ty_base, ty_elem, ty_farity, ty_fparam, ty_fret, unpack_kind, unpack_len, vfl_get, vrb_get
+from core.support import ck_int_text, ck_kind_name, ck_quoted, count_chain, fail
+from core.tables import find_field, find_method
+from core.type_info import builtin_kind, enum_of_row, expr_packed, find_struct, find_variant, is_async_fn, param_packed, shape_of_type, struct_of_type, type_kind, type_packed
+
 def ck_type(path: str, line: int, msg: str) -> None {
     warn_str("vela: type error: ")
     warn_str(msg)
@@ -50,14 +57,6 @@ def ck_safety(path: str, line: int, msg: str) -> None {
     panic("the program was refused")
 }
 
-# `checker.py` writes these as f-strings; the same text has to be built here.
-# The caller spells both quotes �?`ck_quoted("cannot assign to '", name,
-# "': it was declared immutable")` �?so the name lands *between* them and the
-# helper never has to guess which of the two was meant.
-def ck_quoted(prefix: str, name: int, suffix: str) -> str {
-    return f"{prefix}{interned(name)}{suffix}"
-}
-
 # The spelling stage 0 puts in its messages: `Array[int, 4]`, `Array[float, 8]`.
 # The length and the element kind both ride in the packed word a binding carries,
 # which is why a message can be built without going back to the type pool.
@@ -70,51 +69,6 @@ def ck_elem_name(ek: int) -> str {
     if ek == K_I32() { return "i32" }
     if ek == K_NONE() { return "None" }
     return "struct"
-}
-
-def ck_kind_name(k: int) -> str {
-    if k == K_INT() { return "int" }
-    if k == K_FLT() { return "float" }
-    if k == K_BOOL() { return "bool" }
-    if k == K_STR() { return "str" }
-    if k == K_NONE() { return "None" }
-    if k == K_U8() { return "u8" }
-    if k == K_I32() { return "i32" }
-    if k == K_ST() { return "struct" }
-    # an enum cannot be spelled by *name* here (this helper is given a kind, not a
-    # row), but "?" in a diagnostic is worse than a phrase: it reads as a compiler
-    # that does not know what it is looking at
-    if k == K_ENUM() { return "an enum value" }
-    if k == K_TOKEN() { return "token" }
-    if k == K_PTR() { return "a raw pointer" }
-    return "?"
-}
-
-def ck_int_text(v: int) -> str {
-    # messages quote numbers, and Vela has no `str(int)`: emit_int writes to
-    # stdout, so the digits are formatted here.
-    if v == 0 {
-        return "0"
-    }
-    # The one value whose magnitude does not fit the positive side.
-    if v == 0 - 9223372036854775807 - 1 {
-        return "-9223372036854775808"
-    }
-    neg: bool = v < 0
-    mut n: int = v
-    if neg {
-        n = -v
-    }
-    mut digits: str = ""
-    while n > 0 {
-        d: int = n % 10
-        n = n // 10
-        digits = f"{substr("0123456789", d, d + 1)}{digits}"
-    }
-    if neg {
-        return f"{"-"}{digits}"
-    }
-    return digits
 }
 
 def ck_spell_array(ck: int) -> str {
@@ -400,7 +354,7 @@ def ck_kind_of_ck(ck: int) -> int {
 # implicit conversion Vela has, and it is safe for the same reason stage 0 says
 # it is (checker.py:1277): the value is a compile-time fact, so the conversion
 # cannot lose anything.
-def ck_fits_kind(v: int, k: int) -> bool {
+pub def ck_fits_kind(v: int, k: int) -> bool {
     if k == K_I32() {
         if v < -2147483648 {
             return False
@@ -5013,7 +4967,7 @@ def ck_extern_conflicts(nd: Array[int, 2621440], ty: Array[int, 1048576],
     }
 }
 
-def ck_module(nd: Array[int, 2621440], ty: Array[int, 1048576],
+pub def ck_module(nd: Array[int, 2621440], ty: Array[int, 1048576],
               mut mem: Array[int, 4429824], path: str, mut vm: VM) -> None {
     mut sid: int = 0
     while sid < vm.nstruct {

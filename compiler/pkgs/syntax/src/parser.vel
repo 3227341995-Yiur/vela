@@ -173,6 +173,10 @@
 # (`slices are not implemented`) as easily as a syntax error, so the kind is a
 # parameter rather than a constant, and the location is a second line for the
 # same reason `ck_type`/`ck_safety` put it there: the message is what is compared.
+
+from lexer import Ctx, name_eq, tk_flag, tk_ival, tk_kind, tk_len, tk_line, tk_off
+from core import FLAG_GENERIC, FLAG_SIG, FLAG_UNSAFE, NK_BOUND, NK_IMPL, NK_TARG, NK_TPARAM, NK_TRAIT, NODE_MAX, nd_kind, nd_nx
+
 def perr_kind(mut cx: Ctx, kind: str, msg: str, line: int) -> None {
     if cx.err == 0 {
         cx.err = 1
@@ -241,7 +245,7 @@ def tok_text(src: str, tk: Array[int, 3145728], cx: Ctx) -> str {
     return substr(src, o, e)
 }
 
-def new_node(mut nd: Array[int, 2621440], mut cx: Ctx, kind: int, line: int) -> int {
+pub def new_node(mut nd: Array[int, 2621440], mut cx: Ctx, kind: int, line: int) -> int {
     n: int = cx.ni
     # The node pool is the compiler's own ceiling and this is where it is reached:
     # it grew from 65536 to 131072 when the front end outgrew the old one (the
@@ -404,7 +408,7 @@ def flt_add(mut flt: Array[float, 524288], mut cx: Ctx, v: float, line: int) -> 
     return i
 }
 
-def ty_add(mut ty: Array[int, 1048576], mut cx: Ctx, name: int, elem: int,
+pub def ty_add(mut ty: Array[int, 1048576], mut cx: Ctx, name: int, elem: int,
            size: int, line: int) -> int {
     i: int = cx.sp
     if i >= 131072 {
@@ -3637,7 +3641,7 @@ def parse_lambda(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
 # ---------------------------------------------------------------------------
 # the whole file
 
-def parse_module(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+pub def parse_module(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
                  mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
                  mut flt: Array[float, 524288], mut cx: Ctx) -> int {
     m: int = new_node(nd, cx, 1, 1)

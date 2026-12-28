@@ -5,15 +5,16 @@
 
 - `tools/vela-pkg.vel` 编译成 `build/vela-pkg.exe`，负责 `vela.pkg`、工作区、
   路径依赖图、`vela.lock`、目录约定、`new`、目标发现以及逐目标调用编译器。
-- 编译器只在 `compiler/src/pkgctx.vel` 中消费一个显式的包上下文文件
+- 编译器只在 `compiler/pkgs/driver/src/pkgctx.vel` 中消费一个显式的包上下文文件
   （`--pkg-context`）并解析 `import <package>` / `import std.<module>`；它不读
   `vela.pkg`，不解析工作区，也不理解锁文件。
 
 `build/vela.exe` 仍是唯一对用户展示的 CLI：`build`、`run`、`check`、`test`、
 `lock`、`manifest`、`new` 在包模式下把参数原样委托给同目录的 `vela-pkg.exe`；
 以 `.vel` 结尾的 `lex/count/parse/nodes/check/run/debug/build/emit-llvm` 单文件
-命令保持原来的路径与语义（`check`/`build` 额外接受 `--pkg-context`、`--out`、
-`check --lib-root`，供包工具使用）。
+命令保持原来的路径与语义（`check`/`build`/`parse`/`emit-llvm` 接受
+`--pkg-context`（任何加载模块的模式都需要它），`build` 接受 `--out`，
+`check` 接受 `--lib-root`，供包工具使用）。
 
 ## 1. 借鉴、改造与自创
 
@@ -133,10 +134,13 @@ version = "0.1.0"       # 可选；存在时必须精确匹配依赖包版本
   下面的标准库覆盖层。
 - `build/` 是默认输出根（`--target-dir` 可改）；包产物位于
   `<target-dir>/<package>/<target>.exe`，上下文文件与临时捕获也在该目录，全部
-  可由构建重新生成，不入库。Vela 仓库自己的现有布局（`compiler/`、
-  `library/std/src`、`tests/`、`examples/`、`benches/`、`docs/`、`tools/`）未搬动；
-  仓库顶层基准目录已按 Cargo 约定从 `benchmarks/` 改名为 `benches/`；新的包工具
-  适用于新包/工作区，编译器仍由 `tools/link-compiler.vel` 拼接自举。
+  可由构建重新生成，不入库。编译器自己就是一个包工作区：
+  `compiler/vela.pkg`（虚拟工作区，8 个成员 `core`/`lexer`/`syntax`/`sema`/
+  `interp`/`llvm_shim`/`llvm_backend`/`driver`）+ `compiler/vela.lock`；每个
+  成员有 `vela.pkg` 和 `src/`。`library/std/src`、`tests/`、`examples/`、
+  `benches/`、`docs/`、`tools/` 仍在仓库顶层未搬动；std 尚未成为带清单的包。
+  旧的 `tools/link-compiler.vel` 拼接工具已删除，`build/compiler.vel` 不再生成。
+  架构与迁移阶段见 [COMPILER_ARCHITECTURE.zh-CN.md](COMPILER_ARCHITECTURE.zh-CN.md)。
 
 ## 4. 工作区、依赖解析与模块解析
 
@@ -159,7 +163,7 @@ version = "0.1.0"       # 可选；存在时必须精确匹配依赖包版本
 4. 依赖图做显式栈 DFS 环检测，错误打印完整环 `a -> b -> a`。
 5. 仅工作区成员/独立根包自动发现 `tests/`、`examples/`、`benches/`；重复的
    非 lib 目标名在发现时即报错。
-6. 模块解析（编译器侧，`compiler/src/pkgctx.vel`）按以下顺序：
+6. 模块解析（编译器侧，`compiler/pkgs/driver/src/pkgctx.vel`）按以下顺序：
    - `std.*`：标准库规则，见 §6；
    - 裸模块名先按原规则在**导入者同目录**找 `name.vel` / `name/mod.vel`；
    - 再按包命名空间：根段必须是上下文中的包名，且该包对导入者所属包可见。
@@ -327,8 +331,11 @@ vela test [<dir|vela.pkg>] [--package <name>] [--target <name>] [--filter <subst
 - 没有 profile/优化等级选项、增量编译缓存、并行目标构建；测试串行执行，失败
   输出整段捕获而不做测试框架级断言/过滤注解；库目标没有 rlib/静态库产物；
   单元测试（库内测试）未实现，只有 `tests/*.vel` 集成测试。
-- 包构建跳过 `.ll` 落盘，因此需要编译器 LLVM shim 的程序不能作为包目标构建；
-  包目标也用 Windows `cmd` 的目录枚举/重定向/引号，跨平台工具链尚未迁移。
+- 包构建跳过 `.ll` 落盘（`--out`）；"是否链接 LLVM-C.lib"已改为从加载的程序
+  文本判断（`LLVMContextCreate`），所以携带 `llvm_shim` 的程序（编译器自身）
+  现在可以经包构建产出（`vela build compiler` 已作为构建冒烟）；raw build 也
+  不再二次调用自身 `emit-llvm` 写临时 `.ll`。包目标仍用 Windows `cmd` 的目录
+  枚举/重定向/引号，跨平台工具链尚未迁移。
 - 目标名/包名限制为小写 ASCII；清单字符串限制为可打印 ASCII；路径没有做
   Windows 设备名保留、重解析点/符号链接规范化或大小写不敏感冲突检测。
 - `stdlib/` 覆盖层可遮蔽工具链模块且无签名/版本/完整性约束；工具链标准库仍
@@ -339,7 +346,10 @@ vela test [<dir|vela.pkg>] [--package <name>] [--target <name>] [--filter <subst
   工作区成员目录仍由 `members` 显式给出（夹具用 `packages/`），不强制 `crates/`。
   没有 `vela bench` 命令：bench 只做发现、`vela check` 校验和
   `vela build --target <bench>` 构建，不由 `vela test`/`vela run` 执行。
-- Vela 仓库自身还没有根 `vela.pkg`/工作区清单：编译器仍由 `tools/link-compiler.vel`
-  拼接，stdlib 仍是工具链根，`tests/manifest.txt` 仍是原测试语料清单；把仓库
-  整体迁移到包图需要与自举链、并行分支和 C runtime 边界一起设计，未在本切片
-  中伪装完成。
+- Vela 仓库的编译器部分已是 `compiler/vela.pkg` 工作区（8 个包、`vela.lock`、
+  每个包 `src/`、真实 import/pub、无拼接），测试用的包上下文由构建写到
+  `build/compiler-pkg-context.txt`；`run`/`debug` 尚未接 `--pkg-context`。
+  stdlib 仍是工具链根（`library/std/src`，未成为带清单的包）；`tests/manifest.txt`
+  仍是语料清单；`tools/` 尚未包化。把整个仓库迁移到包图（std、工具链、
+  47 个 std `unsafe extern c` 收口到 `sys` 包、增量/并行构建）是后续阶段，
+  见 COMPILER_ARCHITECTURE §3.4，未在本切片中伪装完成。

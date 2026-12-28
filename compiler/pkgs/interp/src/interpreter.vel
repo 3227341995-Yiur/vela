@@ -24,19 +24,11 @@
 
 # ------------------------------------------------------------- diagnostics
 
-def trap(path: str, line: int, msg: str) -> None {
-    warn_str("\nvela: panic: ")
-    warn_str(msg)
-    warn_str("\n  at ")
-    warn_str(path_for_line(path, line))
-    warn_str(":")
-    # the *file's own* line, not the merged program's: a diagnostic that says
-    # `bad_helper.vel:11` about a five-line file sends a reader to a line that does not
-    # exist.  Measured before this: the helper's error on its line 4 was reported as 11.
-    warn_int(line_for_file(path, line))
-    warn_nl()
-    panic("the interpreted program stopped")
-}
+from sema.checker import ck_fits_kind
+from core import B_ABS, B_ADDR, B_ARG, B_ARGC, B_BLOCK_ON, B_BYTES_AT, B_CANCEL, B_CONCAT, B_EMIT_FLT, B_EMIT_INT, B_EMIT_NL, B_EMIT_STR, B_ENV, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FABS, B_FAIL, B_FLAT_MAP, B_FLOOR, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_INTERN, B_INTERNED, B_LEN, B_MAP, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_PANIC, B_POW, B_PRINT, B_PTR_ADDR_OF_MUT, B_PTR_LOAD, B_READ_TEXT, B_RECOVER, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_RUN_CMD, B_SQRT, B_SUBSTR, B_THEN, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WARN_INT, B_WARN_NL, B_WARN_STR, B_WRITE_TEXT, CAP_DST, CAP_NEXT, CAP_SRC, CELL_HEAP_MAX, CELL_STACK_MAX, C_BREAK, C_CONT, C_NEXT, C_RET, C_STOP, ENB_SID, ENB_STRIDE, FT_BODY, FT_CAP, FT_DEF, FT_NLOCAL, FT_NPARAM, FT_PARAM, K_A32, K_AA, K_AB, K_AF, K_AF32, K_AS, K_AX, K_BAD, K_BOOL, K_ENUM, K_ERROR, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_ST, K_STR, K_TOKEN, K_U8, MET_FN, MET_MUTSELF, NT_LIT, NT_ROW, NT_SLOT, NT_SYM, NT_VAL, STB_FOFF, STB_SIZE, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_NFIELD, cap_get, elem_kind_of, enb_get, ft_get, is_array, lam_is_expr, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_kind, sfl_get, stb_get, ty_len, unpack_kind, unpack_len, vrb_get
+from core.support import ck_int_text, ck_kind_name, count_chain, fail, trap
+from core.tables import find_field, find_main, find_method
+from core.type_info import find_variant, is_async_fn, iter_done_tag, iter_step_row, iter_value_tag
 
 def selflimit(msg: str) -> None {
     warn_str("vela: interpreter: ")
@@ -407,18 +399,6 @@ def cell_text_kind(mut mem: Array[int, 4429824], c: int) -> int {
 # dereference and nothing to free: the pools are bump-allocated and each frame
 # restores the cursors it found, which is Vela's own arena rule (SPEC 6 rule 2)
 # pointed at the interpreter's memory instead of the program's.
-
-def is_array(tag: int) -> bool {
-    if tag == K_AI() { return True }
-    if tag == K_AF() { return True }
-    if tag == K_AB() { return True }
-    if tag == K_AA() { return True }
-    if tag == K_AS() { return True }
-    if tag == K_AX() { return True }
-    if tag == K_A32() { return True }
-    if tag == K_AF32() { return True }
-    return False
-}
 
 def pool_room(path: str, mut vm: VM, base: int, n: int, cap: int, what: str) -> None {
     if base + n > cap {
@@ -1849,34 +1829,6 @@ def reserve_args(nd: Array[int, 2621440], mut vm: VM, args: int) -> int {
 # A struct value is a descriptor too: word a is the first of its `nfield` cells
 # in the heap and word c its struct id, so the layout a method or a field access
 # needs comes from the resolver's table rather than from the node.
-
-# A field record is two words — the name and the packed kind of its type — so a
-# field's index is not its offset in the names region.
-def find_field(mem: Array[int, 4429824], sid: int, name: int) -> int {
-    n: int = stb_get(mem, sid, STB_NFIELD())
-    off: int = stb_get(mem, sid, STB_FOFF())
-    mut i: int = 0
-    while i < n {
-        if sfl_get(mem, off + i * 2) == name {
-            return i
-        }
-        i += 1
-    }
-    return -1
-}
-
-def find_method(mem: Array[int, 4429824], sid: int, name: int) -> int {
-    n: int = stb_get(mem, sid, STB_NMETH())
-    off: int = stb_get(mem, sid, STB_MOFF())
-    mut i: int = 0
-    while i < n {
-        if met_get(mem, off + i, MET_NAME()) == name {
-            return off + i
-        }
-        i += 1
-    }
-    return -1
-}
 
 def field_cell(mem: Array[int, 4429824], path: str, mut vm: VM, recv: int,
                name: int) -> int {
@@ -4217,7 +4169,7 @@ def dbg_start(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
 # and looks it up in the table it already has.  The five parameters are the
 # interpreter's own calling convention and none of them is read here — the event
 # is a constant, and the run's own exit status is the process's, not this line's.
-def dbg_exit(nd: Array[int, 2621440], ty: Array[int, 1048576],
+pub def dbg_exit(nd: Array[int, 2621440], ty: Array[int, 1048576],
              mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
              flt: Array[float, 524288], mut ipool: Array[int, 2097152],
              mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
@@ -4227,23 +4179,7 @@ def dbg_exit(nd: Array[int, 2621440], ty: Array[int, 1048576],
 
 # ---------------------------------------------------------------- entry point
 
-def find_main(mut mem: Array[int, 4429824], mut vm: VM,
-              nd: Array[int, 2621440]) -> int {
-    m: int = intern("main")
-    mut f: int = 0
-    while f < vm.nfn {
-        d: int = ft_get(mem, f, FT_DEF())
-        if nd[d * 10 + 1] == m {
-            if ft_get(mem, f, FT_OWNER()) < 0 {
-                return f
-            }
-        }
-        f += 1
-    }
-    return -1
-}
-
-def run_main(nd: Array[int, 2621440], ty: Array[int, 1048576],
+pub def run_main(nd: Array[int, 2621440], ty: Array[int, 1048576],
              mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
              flt: Array[float, 524288], mut ipool: Array[int, 2097152],
              mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],

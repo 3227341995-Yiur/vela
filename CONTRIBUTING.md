@@ -32,9 +32,14 @@ rebuilding. `tests\run.ps1 -Fast` skips the self-build fixpoint,
 
 ## Source changes
 
-- The compiler lives in `compiler/src/`. It is written in Vela; there is no C
-  code generator. The only native backend is `llvm_backend.vel`; the interpreter
-  must agree with it.
+- The compiler is the `compiler/` package workspace (`compiler/vela.pkg`, 8
+  packages under `compiler/pkgs/<package>/src`, `compiler/vela.lock`). It is
+  written in Vela; there is no C code generator and no source concatenation
+  (`tools/link-compiler.vel` and `build/compiler.vel` are gone). Files are real
+  modules: default private, explicit `pub`, `from ... import ...`, and every
+  package's `[dependency.*]` entries are exactly the packages it imports; the
+  package DAG is acyclic. The only native backend is the `llvm_backend` package
+  (its lib root `llvm_backend.vel`); the interpreter must agree with it.
 - `compiler/bootstrap/vela-seed.exe.gz` is the only prebuilt asset and the only
   accepted stage0: a gzip-compressed Vela compiler executable that this
   repository's LLVM backend built from Vela sources. Do not edit it by hand;
@@ -44,11 +49,12 @@ rebuilding. `tests\run.ps1 -Fast` skips the self-build fixpoint,
   `compiler/bootstrap/README.md` must be updated in the same commit. The
   generated C bootstrap (`bootstrap/vela.c`) and the old-emitter C path are
   retired -- do not add a C compiler seed or a C code generator back.
-  `compiler/src/llvm_shim.vel` is the hand-written Vela LLVM-C bridge: its
-  `unsafe extern c def` block is the whole foreign surface (opaque handles and
-  C strings cross as `int`), and the `vshim_*` functions with the handle
-  table, validation and error messages are Vela. Do not reintroduce a C shim
-  or a header-driven declaration generator.
+  `compiler/pkgs/llvm_shim/src/llvm_shim.vel` is the hand-written Vela LLVM-C
+  bridge (its own package, the compiler's `llvm-sys` layer): its 130
+  `unsafe extern c def` declarations are the whole foreign surface (opaque
+  handles and C strings cross as `int`), and the 142 `unsafe def vshim_*`
+  functions with the handle table, validation and error messages are Vela.
+  Do not reintroduce a C shim or a header-driven declaration generator.
 - Library code lives in `library/std/src/`; examples live only at top-level `examples/`.
 - Directory conventions follow Rust where Vela has no reason to differ: the
   repository benchmark programs and harness live in `benches/`, and `vela new`
@@ -71,8 +77,11 @@ rebuilding. `tests\run.ps1 -Fast` skips the self-build fixpoint,
   `.out`/`.err` only when behaviour intentionally changes, and explain why in
   the commit.
 - A change to the front end should keep the LLVM IR fixpoint green. The test
-  runner builds `build/compiler.vel` with `build/vela.exe`, runs the built
-  compiler, and compares emitted LLVM IR byte for byte.
+  runner builds the package entry `compiler/pkgs/driver/src/main.vel` with
+  `build/vela.exe` and `--pkg-context build/compiler-pkg-context.txt` (written
+  by a build), runs the built compiler from `build/` (where `LLVM-C.dll` is),
+  and compares emitted LLVM IR byte for byte. `build\build.exe -TestOnly`
+  needs that context file, so run one build first.
 - Run `powershell -ExecutionPolicy Bypass -File tools\check-repository.ps1` before
   proposing a change. The check itself is Vela (`tools/check-repository.vel`,
   run by `build\check-repository.exe`); the wrapper only builds and runs it.

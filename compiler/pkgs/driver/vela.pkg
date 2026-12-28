@@ -1,0 +1,30 @@
+format = 1
+
+[package]
+name = "driver"
+version = "0.1.0"
+edition = "2026"
+
+[lib]
+path = "src/driver.vel"
+
+[bin.vela]
+path = "src/main.vel"
+
+[dependency.core]
+path = "../core"
+
+[dependency.interp]
+path = "../interp"
+
+[dependency.lexer]
+path = "../lexer"
+
+[dependency.llvm_backend]
+path = "../llvm_backend"
+
+[dependency.sema]
+path = "../sema"
+
+[dependency.syntax]
+path = "../syntax"

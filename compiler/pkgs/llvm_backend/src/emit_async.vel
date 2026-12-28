@@ -1,0 +1,1706 @@
+# compiler/pkgs/llvm_backend/src/emit_async.vel - async helper emission entry (ll_emit_async_helpers), enum put/take, scalar helpers and the module entry helper.
+#
+# Split out of llvm_backend.vel by the backend-module slice: the partition is
+# the SCC condensation of the lowering call graph in topological order (callers
+# first), so imports here go one way only.  No semantic change; the file only
+# groups the definitions listed in this module.
+#
+
+# One argument into its payload cells.  `fk` is the *field's* kind, which is what
+# decides the cell's shape, and `ak` is the value's: the two differ only where C
+# converts implicitly (`Full(to_float(n))` and its like), and those conversions are
+# spelled out here because LLVM has none.
+#
+# `av`/`ak` are already evaluated -- the caller reads the argument so that the
+# arguments stay in source order, and this function takes the value because a Vela
+# function may carry sixteen parameters and the reader of a *payload* would have
+# needed eighteen (`nd`, `ty`, `flt`, `src`, `slots`, `slotkind`, `lit` and `fns` are
+# all only there to call `ll_expr`).
+
+from core import K_BOOL, K_ENUM, K_ERROR, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_ST, K_STR, K_TOKEN, K_U8, STB_FOFF, STB_NFIELD, VM, pack_kind, sfl_get, stb_get, unpack_kind, unpack_len
+from core.support import join, trap
+from core.type_info import enum_of_row, is_async_fn, type_kind, type_packed
+from ir_builder import const_i32, const_i64, ll_a_call_run, ll_a_gload, ll_a_gstore, ll_a_gt0, ll_a_i32, ll_a_i32gt0, ll_a_i32ne0, ll_a_ne0, ll_a_null, ll_a_put, ll_a_put32, ll_a_sload, ll_a_sput, ll_a_tmp, ll_a_word, ll_at, ll_br, ll_buf, ll_call0, ll_call1, ll_call2, ll_call3, ll_call4, ll_cbr, ll_ck, ll_ckst, ll_closure_param_ir, ll_const_cstr, ll_eq0, ll_fail, ll_imp, ll_new, ll_null_ptr, ll_ok, ll_panic_const, ll_ptr_bits, ll_ret, ll_ret_void, ll_set_str_slice, ll_str_len, ll_str_ptr, ll_type_of, ll_word_addr
+from lg import LG
+from llvm_shim import vshim_arglist_abandon, vshim_arglist_add, vshim_arglist_begin, vshim_build_add, vshim_build_alloca, vshim_build_and, vshim_build_ashr, vshim_build_bitcast, vshim_build_entry_alloca, vshim_build_fcmp, vshim_build_fptosi, vshim_build_gep, vshim_build_gep_field, vshim_build_icmp, vshim_build_inttoptr, vshim_build_load, vshim_build_mul, vshim_build_or, vshim_build_ptrtoint, vshim_build_sdiv, vshim_build_select, vshim_build_sitofp, vshim_build_srem, vshim_build_store, vshim_build_sub, vshim_build_trunc, vshim_build_xor, vshim_build_zext, vshim_call_indirect, vshim_const_bool, vshim_const_i32, vshim_const_i64, vshim_fn_define_buf, vshim_fn_param, vshim_global_zero_buf, vshim_sig_begin, vshim_sig_finish, vshim_sig_param, vshim_type_size
+from rt_async import ll_a_block_on_body, ll_a_cancel_promise_body, ll_a_comb_body, ll_a_drain_one_body, ll_a_err_new_body, ll_a_fatal_emit, ll_a_fulfill_body, ll_a_future_await_body, ll_a_group_adopt_body, ll_a_group_cancel_body, ll_a_group_child_done_body, ll_a_group_new_body, ll_a_group_wait_body, ll_a_groups_pending_body, ll_a_notify_body, ll_a_promise_fulfill_body, ll_a_raise_if_cancelled_body, ll_a_start_body, ll_a_task_ctl_body, ll_a_then_body
+from rt_helpers import ll_a_block, ll_a_cancel_err_body, ll_a_oom_body, ll_a_set_file_body, ll_narrow, ll_unesc_simple
+from rt_io_os import ll_a_call5, ll_a_call_err, ll_a_call_ok, ll_a_err_const, ll_a_i32is, ll_a_ir_type, ll_cell_addr, ll_cell_store, ll_enum_cells, ll_enum_ty, ll_fn_as_ptr, ll_obegin, ll_payload_cells, ll_raw_byte_load, ll_raw_byte_store, ll_sig_of, ll_sty_of
+from rt_support import LL_THUNK, ll_a_adopt_body, ll_a_enq_body, ll_a_enq_handler_body, ll_a_expect_body, ll_a_fail_body, ll_a_observe_body, ll_a_payload_bytes, ll_a_promise_new_body, ll_a_raise_body, ll_a_reject_body, ll_a_task_cancel_err_body, ll_range_mul, ll_unesc_hexval, ll_wide
+
+pub def ll_enum_put(mut lg: LG, path: str, mem: Array[int, 4429824], vm: VM,
+                mut lit: Array[int, 263168], et: int, base: int, off: int,
+                packed: int, av: int, ak: int, line: int) -> None {
+    unsafe {
+        fk: int = unpack_kind(packed)
+        if fk == K_STR() {
+            # `av` is the address of the 16 bytes, so the cell pair is its data pointer
+            # and its length -- not the address of the pair, which would dangle the
+            # moment the frame that holds the pair returns.
+            if ak != K_STR() {
+                trap(path, line,
+                     "a str payload needs a str value, and this one is a different kind")
+            }
+            dp: int = ll_ck(lg, "reading a str payload's pointer",
+                            vshim_build_load(lg.sh, lg.m, lg.t_ptr,
+                                             ll_ck(lg, "the data field of a str",
+                                                   vshim_build_gep_field(lg.sh, lg.m, lg.t_str, av, 0))))
+            ln: int = ll_ck(lg, "reading a str payload's length",
+                            vshim_build_load(lg.sh, lg.m, lg.t_i64,
+                                             ll_ck(lg, "the length field of a str",
+                                                   vshim_build_gep_field(lg.sh, lg.m, lg.t_str, av, 1))))
+            pv: int = ll_ck(lg, "boxing a str payload's pointer",
+                            vshim_build_ptrtoint(lg.sh, lg.m, lg.t_i64, dp))
+            ll_cell_store(lg, et, base, off, pv, "storing a str payload's pointer",
+                          path, line)
+            ll_cell_store(lg, et, base, off + 1, ln,
+                          "storing a str payload's length", path, line)
+            return
+        }
+        if fk == K_FLT() {
+            mut fv: int = av
+            if ak == K_INT() {
+                fv = ll_ck(lg, "converting an int payload to float",
+                           vshim_build_sitofp(lg.sh, lg.m, lg.t_f64, av))
+            } else if ak == K_I32() {
+                w: int = ll_wide(lg, ak, av)
+                fv = ll_ck(lg, "converting an i32 payload to float",
+                           vshim_build_sitofp(lg.sh, lg.m, lg.t_f64, w))
+            } else if ak != K_FLT() {
+                trap(path, line,
+                     "a float payload needs a number, and this value is another kind")
+            }
+            bits: int = ll_ck(lg, "the bits of a float payload",
+                              vshim_build_bitcast(lg.sh, lg.m, lg.t_i64, fv))
+            ll_cell_store(lg, et, base, off, bits, "storing a float payload", path,
+                          line)
+            return
+        }
+        if fk == K_ST() {
+            # A struct payload: field by field into consecutive cells.  A struct value is an
+            # address here and a `str` value is the address of its pair, so those two are passed
+            # through as they are; every other field is *loaded* first, because `av` means a
+            # value everywhere else and passing the field's address instead is what stored a
+            # pointer where an integer belonged.
+            sid: int = unpack_len(packed)
+            n: int = stb_get(mem, sid, STB_NFIELD())
+            foff: int = stb_get(mem, sid, STB_FOFF())
+            st: int = ll_sty_of(lg, mem, vm, lit, sid, path, line)
+            mut acc: int = 0
+            mut i: int = 0
+            while i < n {
+                fpk: int = sfl_get(mem, foff + i * 2 + 1)
+                fk2: int = unpack_kind(fpk)
+                fa: int = ll_ck(lg, "the address of a struct payload's field",
+                                vshim_build_gep_field(lg.sh, lg.m, st, av, i))
+                mut fv: int = 0
+                if fk2 == K_ST() or fk2 == K_STR() or fk2 == K_ENUM() {
+                    fv = fa
+                } else {
+                    ft: int = ll_type_of(lg, fk2)
+                    if ft == 0 {
+                        trap(path, line, "this struct field has no IR type here")
+                    }
+                    fv = ll_ck(lg, "loading a struct payload's field",
+                               vshim_build_load(lg.sh, lg.m, ft, fa))
+                }
+                ll_enum_put(lg, path, mem, vm, lit, et, base, off + acc, fpk, fv, fk2, line)
+                acc += ll_payload_cells(mem, vm, fpk, path, line)
+                i += 1
+            }
+            return
+        }
+        if fk == K_ENUM() {
+            # A nested enum is a block of `1 + widest payload` cells; `av` is the
+            # address of that block, so a flat copy of its cells is the value copy
+            # (no reference is shared with the source).
+            if ak != K_ENUM() {
+                trap(path, line,
+                     "an enum payload needs an enum value, and this one is a different kind")
+            }
+            sid2: int = unpack_len(packed)
+            ieid: int = enum_of_row(mem, vm, sid2)
+            if ieid < 0 {
+                trap(path, line, "this enum payload has no enum row")
+            }
+            iet: int = ll_enum_ty(lg, mem, vm, lit, sid2, path, line)
+            cells: int = 1 + ll_enum_cells(mem, vm, ieid, path, line)
+            mut i: int = 0
+            while i < cells {
+                sp2: int = ll_ck(lg, "the address of a nested enum payload cell",
+                                 vshim_build_gep_field(lg.sh, lg.m, iet, av, i))
+                sv: int = ll_ck(lg, "loading a nested enum payload cell",
+                                vshim_build_load(lg.sh, lg.m, lg.t_i64, sp2))
+                ll_cell_store(lg, et, base, off + i, sv,
+                              "storing a nested enum payload cell", path, line)
+                i += 1
+            }
+            return
+        }
+        mut wv: int = av
+        if ak == K_FLT() {
+            wv = ll_ck(lg, "converting a float payload to int",
+                       vshim_build_fptosi(lg.sh, lg.m, lg.t_i64, av))
+        } else if ak == K_BOOL() {
+            wv = ll_ck(lg, "widening a bool payload",
+                       vshim_build_zext(lg.sh, lg.m, lg.t_i64, av))
+        } else if ak == K_INT() or ak == K_I32() or ak == K_U8() {
+            wv = ll_wide(lg, ak, av)
+        } else if ak == K_TOKEN() {
+            wv = av
+        } else {
+            trap(path, line,
+                 "an integer payload needs a number, and this value is another kind")
+        }
+        ll_cell_store(lg, et, base, off, wv, "storing an int payload", path, line)
+    }
+}
+
+# One arm binding: the payload cell (or pair) into the local the resolver gave the
+# binding's name.  A `str` payload is *copied* -- its two cells into the local's own
+# `%vela_str` slot -- so mutating what the arm's name refers to cannot reach back
+# into the enum value, which is the value semantics `copy_value` gives the
+# interpreter and a by-value union member gives the C back end.
+pub def ll_enum_take(mut lg: LG, path: str, mem: Array[int, 4429824], vm: VM,
+                 mut lit: Array[int, 263168], et: int, base: int, off: int,
+                 packed: int, dst: int, line: int) -> None {
+    unsafe {
+        k: int = unpack_kind(packed)
+        if k == K_ST() {
+            sid: int = unpack_len(packed)
+            n: int = stb_get(mem, sid, STB_NFIELD())
+            foff: int = stb_get(mem, sid, STB_FOFF())
+            st: int = ll_sty_of(lg, mem, vm, lit, sid, path, line)
+            mut acc: int = 0
+            mut i: int = 0
+            while i < n {
+                fpk: int = sfl_get(mem, foff + i * 2 + 1)
+                fa: int = ll_ck(lg, "the address of a struct binding's field",
+                                vshim_build_gep_field(lg.sh, lg.m, st, dst, i))
+                ll_enum_take(lg, path, mem, vm, lit, et, base, off + acc, fpk, fa, line)
+                acc += ll_payload_cells(mem, vm, fpk, path, line)
+                i += 1
+            }
+            return
+        }
+        if k == K_ENUM() {
+            sid2: int = unpack_len(packed)
+            ieid: int = enum_of_row(mem, vm, sid2)
+            if ieid < 0 {
+                trap(path, line, "this enum payload has no enum row")
+            }
+            iet: int = ll_enum_ty(lg, mem, vm, lit, sid2, path, line)
+            cells: int = 1 + ll_enum_cells(mem, vm, ieid, path, line)
+            mut i: int = 0
+            while i < cells {
+                cp: int = ll_cell_addr(lg, et, base, off + i, path, line)
+                cv: int = ll_ck(lg, "loading a nested enum payload cell",
+                                vshim_build_load(lg.sh, lg.m, lg.t_i64, cp))
+                dp: int = ll_ck(lg, "the address of a nested enum payload field",
+                                vshim_build_gep_field(lg.sh, lg.m, iet, dst, i))
+                ll_ckst(lg, "restoring a nested enum payload cell",
+                        vshim_build_store(lg.sh, lg.m, cv, dp))
+                i += 1
+            }
+            return
+        }
+        cp: int = ll_cell_addr(lg, et, base, off, path, line)
+        cv: int = ll_ck(lg, "loading an enum payload cell",
+                        vshim_build_load(lg.sh, lg.m, lg.t_i64, cp))
+        if k == K_STR() {
+            dpv: int = ll_ck(lg, "the pointer of a str payload",
+                             vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, cv))
+            cp2: int = ll_cell_addr(lg, et, base, off + 1, path, line)
+            ln: int = ll_ck(lg, "the length of a str payload",
+                            vshim_build_load(lg.sh, lg.m, lg.t_i64, cp2))
+            h0: int = ll_ck(lg, "the data field of a str",
+                            vshim_build_gep_field(lg.sh, lg.m, lg.t_str, dst, 0))
+            ll_ckst(lg, "restoring a str payload's pointer",
+                    vshim_build_store(lg.sh, lg.m, dpv, h0))
+            h1: int = ll_ck(lg, "the length field of a str",
+                            vshim_build_gep_field(lg.sh, lg.m, lg.t_str, dst, 1))
+            ll_ckst(lg, "restoring a str payload's length",
+                    vshim_build_store(lg.sh, lg.m, ln, h1))
+            return
+        }
+        if k == K_FLT() {
+            fv: int = ll_ck(lg, "reading a float payload",
+                            vshim_build_bitcast(lg.sh, lg.m, lg.t_f64, cv))
+            ll_ckst(lg, "restoring a float payload", vshim_build_store(lg.sh, lg.m, fv, dst))
+            return
+        }
+        if k == K_BOOL() {
+            bv: int = ll_ck(lg, "narrowing a bool payload",
+                            vshim_build_trunc(lg.sh, lg.m, lg.t_i1, cv))
+            ll_ckst(lg, "restoring a bool payload", vshim_build_store(lg.sh, lg.m, bv, dst))
+            return
+        }
+        if k == K_I32() or k == K_U8() {
+            nv: int = ll_narrow(lg, k, cv)
+            ll_ckst(lg, "restoring a narrow payload", vshim_build_store(lg.sh, lg.m, nv, dst))
+            return
+        }
+    if k == K_INT() {
+        ll_ckst(lg, "restoring an int payload", vshim_build_store(lg.sh, lg.m, cv, dst))
+        return
+    }
+    if k == K_TOKEN() {
+        ll_ckst(lg, "restoring a token payload", vshim_build_store(lg.sh, lg.m, cv, dst))
+        return
+    }
+        trap(path, line, "an arm binding of this kind has no cell in this back end")
+    }
+}
+
+# `a == b` for two `str` slots, as Vela's own IR rather than a runtime export:
+# compare lengths, and only when they agree call UCRT `memcmp` over the bytes.
+# The boolean result is an `i1` alloca so both branches can write it.  This is
+# the same rule the old C helper implemented; the truth table is in the tests
+# (`strings`, `str_eq`, empty strings, embedded NUL bytes).
+pub def ll_streq(mut lg: LG, res: int, a: int, b: int) -> int {
+    unsafe {
+        la: int = ll_ck(lg, "the left string length",
+                        vshim_build_load(lg.sh, 
+                            lg.m, lg.t_i64,
+                            ll_ck(lg, "the left string length field",
+                                  vshim_build_gep_field(lg.sh, lg.m, lg.t_str, a, 1))))
+        lb: int = ll_ck(lg, "the right string length",
+                        vshim_build_load(lg.sh, 
+                            lg.m, lg.t_i64,
+                            ll_ck(lg, "the right string length field",
+                                  vshim_build_gep_field(lg.sh, lg.m, lg.t_str, b, 1))))
+        no: int = ll_ck(lg, "a false", vshim_const_bool(lg.sh, lg.m, False))
+        ll_ckst(lg, "initialising string equality to false",
+                vshim_build_store(lg.sh, lg.m, no, res))
+        here: int = lg.cur
+        bytesb: int = ll_new(lg, "str-eq-bytes")
+        done: int = ll_new(lg, "str-eq-done")
+        ll_at(lg, here, "positioning the builder at the string length check")
+        same_len: int = ll_ck(lg, "comparing string lengths",
+                              vshim_build_icmp(lg.sh, lg.m, 0, la, lb))
+        ll_cbr(lg, same_len, bytesb, done)
+        ll_at(lg, bytesb, "positioning the builder in the string bytes check")
+        da: int = ll_ck(lg, "the left string data pointer",
+                        vshim_build_load(lg.sh, 
+                            lg.m, lg.t_ptr,
+                            ll_ck(lg, "the left string data field",
+                                  vshim_build_gep_field(lg.sh, lg.m, lg.t_str, a, 0))))
+        db: int = ll_ck(lg, "the right string data pointer",
+                        vshim_build_load(lg.sh, 
+                            lg.m, lg.t_ptr,
+                            ll_ck(lg, "the right string data field",
+                                  vshim_build_gep_field(lg.sh, lg.m, lg.t_str, b, 0))))
+        mc: int = ll_call3(lg, lg.f_memcmp, da, db, la)
+        zero: int = ll_ck(lg, "a zero", vshim_const_i32(lg.sh, lg.m, 0))
+        same: int = ll_ck(lg, "comparing string bytes",
+                          vshim_build_icmp(lg.sh, lg.m, 0, mc, zero))
+        ll_ckst(lg, "storing string equality",
+                vshim_build_store(lg.sh, lg.m, same, res))
+        ll_br(lg, done)
+        ll_at(lg, done, "positioning the builder after the string equality")
+        return ll_ck(lg, "the string-equality result",
+                     vshim_build_load(lg.sh, lg.m, lg.t_i1, res))
+    }
+}
+
+# The async scheduler's queue/frame/task state, defined once per module.  With
+# the C half gone these six globals are module-private (`vl$async_job_head`/
+# `tail` FIFO endpoints, `vl$async_frame`/`dept` the active job-runner setjmp
+# frame and nesting depth, `vl$async_file` the source file for async
+# diagnostics, `vl$async_task` the running task the parent/child links use).
+# Nothing outside this module can name them, so internal zero-initialised
+# globals are the whole ABI.
+pub def ll_async_globals(mut lg: LG) -> None {
+    unsafe {
+        if not ll_buf(lg, "vl$async_job_head") {
+            ll_fail(lg, "naming the generated async queue head")
+        }
+        lg.g_a_job_head = ll_ck(lg, "the generated async queue head",
+                                vshim_global_zero_buf(lg.sh, lg.m, lg.t_ptr, 1))
+        if not ll_buf(lg, "vl$async_job_tail") {
+            ll_fail(lg, "naming the generated async queue tail")
+        }
+        lg.g_a_job_tail = ll_ck(lg, "the generated async queue tail",
+                                vshim_global_zero_buf(lg.sh, lg.m, lg.t_ptr, 1))
+        if not ll_buf(lg, "vl$async_frame") {
+            ll_fail(lg, "naming the generated async frame")
+        }
+        lg.g_a_frame = ll_ck(lg, "the generated async frame",
+                             vshim_global_zero_buf(lg.sh, lg.m, lg.t_ptr, 1))
+        if not ll_buf(lg, "vl$async_dept") {
+            ll_fail(lg, "naming the generated async depth")
+        }
+        lg.g_a_dept = ll_ck(lg, "the generated async depth",
+                            vshim_global_zero_buf(lg.sh, lg.m, lg.t_i64, 1))
+        if not ll_buf(lg, "vl$async_file") {
+            ll_fail(lg, "naming the generated async source file")
+        }
+        lg.g_a_file = ll_ck(lg, "the generated async source file",
+                            vshim_global_zero_buf(lg.sh, lg.m, lg.t_ptr, 1))
+        if not ll_buf(lg, "vl$async_task") {
+            ll_fail(lg, "naming the generated async current task")
+        }
+        lg.g_a_task = ll_ck(lg, "the generated async current task",
+                            vshim_global_zero_buf(lg.sh, lg.m, lg.t_ptr, 1))
+    }
+}
+# Runtime `unescape(s)`.  The state lives in entry-block slots: i (input
+# cursor), o (output cursor), v and k (hex accumulator/digit count), and the
+# per-run hex limit.  The byte buffer is malloc'd to s.len + 1 like a persistent
+# string and returned through `dst`'s fields.  Semantics match `vela_unescape`
+# byte for byte, including partial `\x`/`\u` and the original 1/2/3-byte \u
+# encoding branches.
+pub def ll_unescape_into(mut lg: LG, dst: int, s: int) -> None {
+    unsafe {
+        data: int = ll_str_ptr(lg, s)
+        n: int = ll_str_len(lg, s)
+        zero: int = ll_ck(lg, "zero", vshim_const_i64(lg.sh, lg.m, 0))
+        one: int = ll_ck(lg, "one", vshim_const_i64(lg.sh, lg.m, 1))
+        two: int = ll_ck(lg, "two", vshim_const_i64(lg.sh, lg.m, 2))
+        four: int = ll_ck(lg, "four", vshim_const_i64(lg.sh, lg.m, 4))
+        sixteen: int = ll_ck(lg, "sixteen", vshim_const_i64(lg.sh, lg.m, 16))
+        backslash: int = ll_ck(lg, "a backslash", vshim_const_i64(lg.sh, lg.m, 92))
+        np: int = ll_ck(lg, "an unescape buffer size", vshim_build_add(lg.sh, lg.m, n, one))
+        mem: int = ll_ck(lg, "an unescape buffer", ll_call1(lg, lg.f_malloc, np))
+        islot: int = ll_ck(lg, "an unescape input cursor slot",
+                           vshim_build_entry_alloca(lg.sh, lg.m, lg.t_i64, 8))
+        oslot: int = ll_ck(lg, "an unescape output cursor slot",
+                           vshim_build_entry_alloca(lg.sh, lg.m, lg.t_i64, 8))
+        vslot: int = ll_ck(lg, "an unescape hex value slot",
+                           vshim_build_entry_alloca(lg.sh, lg.m, lg.t_i64, 8))
+        kslot: int = ll_ck(lg, "an unescape hex count slot",
+                           vshim_build_entry_alloca(lg.sh, lg.m, lg.t_i64, 8))
+        limslot: int = ll_ck(lg, "an unescape hex limit slot",
+                             vshim_build_entry_alloca(lg.sh, lg.m, lg.t_i64, 8))
+        ll_ckst(lg, "initialising an unescape input cursor", vshim_build_store(lg.sh, lg.m, zero, islot))
+        ll_ckst(lg, "initialising an unescape output cursor", vshim_build_store(lg.sh, lg.m, zero, oslot))
+        here: int = lg.cur
+        loopb: int = ll_new(lg, "unesc-loop")
+        fetchb: int = ll_new(lg, "unesc-fetch")
+        plainb: int = ll_new(lg, "unesc-plain")
+        parseb: int = ll_new(lg, "unesc-parse")
+        hexloop: int = ll_new(lg, "unesc-hex-loop")
+        hexlen: int = ll_new(lg, "unesc-hex-len")
+        hexdigit: int = ll_new(lg, "unesc-hex-digit")
+        hexaccept: int = ll_new(lg, "unesc-hex-accept")
+        hexdone: int = ll_new(lg, "unesc-hex-done")
+        xstoreb: int = ll_new(lg, "unesc-x-store")
+        uenc1b: int = ll_new(lg, "unesc-u-1")
+        oneb: int = ll_new(lg, "unesc-u-1-byte")
+        uenc2b: int = ll_new(lg, "unesc-u-2-check")
+        u2b: int = ll_new(lg, "unesc-u-2")
+        u3b: int = ll_new(lg, "unesc-u-3")
+        unextb: int = ll_new(lg, "unesc-u-next")
+        simpleb: int = ll_new(lg, "unesc-simple")
+        doneb: int = ll_new(lg, "unesc-done")
+        ll_at(lg, here, "positioning the builder at the unescape entry")
+        ll_br(lg, loopb)
+        ll_at(lg, loopb, "positioning the builder at the unescape loop test")
+        li: int = ll_ck(lg, "loading an unescape input cursor",
+                        vshim_build_load(lg.sh, lg.m, lg.t_i64, islot))
+        more: int = ll_ck(lg, "an unescape remaining-input test", vshim_build_icmp(lg.sh, lg.m, 2, li, n))
+        ll_cbr(lg, more, fetchb, doneb)
+        ll_at(lg, fetchb, "positioning the builder at an unescape byte fetch")
+        fi: int = ll_ck(lg, "loading an unescape fetch cursor",
+                        vshim_build_load(lg.sh, lg.m, lg.t_i64, islot))
+        fc: int = ll_raw_byte_load(lg, data, fi)
+        nexti: int = ll_ck(lg, "an unescape next cursor", vshim_build_add(lg.sh, lg.m, fi, one))
+        atend: int = ll_ck(lg, "an unescape trailing-backslash test", vshim_build_icmp(lg.sh, lg.m, 9, nexti, n))
+        notbs: int = ll_ck(lg, "a non-backslash test", vshim_build_icmp(lg.sh, lg.m, 1, fc, backslash))
+        plaincond: int = ll_ck(lg, "an unescape plain-copy test", vshim_build_or(lg.sh, lg.m, notbs, atend))
+        ll_cbr(lg, plaincond, plainb, parseb)
+        ll_at(lg, plainb, "positioning the builder at the unescape plain-copy block")
+        po: int = ll_ck(lg, "loading an unescape plain output cursor",
+                        vshim_build_load(lg.sh, lg.m, lg.t_i64, oslot))
+        ll_raw_byte_store(lg, mem, po, fc)
+        po1: int = ll_ck(lg, "an incremented plain output cursor", vshim_build_add(lg.sh, lg.m, po, one))
+        ll_ckst(lg, "storing a plain unescape cursor", vshim_build_store(lg.sh, lg.m, po1, oslot))
+        ll_ckst(lg, "storing a plain unescape input cursor", vshim_build_store(lg.sh, lg.m, nexti, islot))
+        ll_br(lg, loopb)
+        ll_at(lg, parseb, "positioning the builder at the unescape parse block")
+        after: int = ll_ck(lg, "an unescape parsed cursor", vshim_build_add(lg.sh, lg.m, nexti, one))
+        ll_ckst(lg, "storing an unescape parsed input cursor", vshim_build_store(lg.sh, lg.m, after, islot))
+        esc: int = ll_raw_byte_load(lg, data, nexti)
+        xeq: int = ll_ck(lg, "an x escape test", vshim_build_icmp(lg.sh, lg.m, 0, esc, ll_ck(lg, "x", vshim_const_i64(lg.sh, lg.m, 120))))
+        ueq: int = ll_ck(lg, "a u escape test", vshim_build_icmp(lg.sh, lg.m, 0, esc, ll_ck(lg, "u", vshim_const_i64(lg.sh, lg.m, 117))))
+        ishex: int = ll_ck(lg, "a hex escape test", vshim_build_or(lg.sh, lg.m, xeq, ueq))
+        limv: int = ll_ck(lg, "an unescape hex digit limit", vshim_build_select(lg.sh, lg.m, xeq, two, four))
+        ll_ckst(lg, "storing an unescape hex limit", vshim_build_store(lg.sh, lg.m, limv, limslot))
+        ll_ckst(lg, "initialising an unescape hex value", vshim_build_store(lg.sh, lg.m, zero, vslot))
+        ll_ckst(lg, "initialising an unescape hex count", vshim_build_store(lg.sh, lg.m, zero, kslot))
+        ll_cbr(lg, ishex, hexloop, simpleb)
+        ll_at(lg, hexloop, "positioning the builder at the unescape hex loop")
+        hk: int = ll_ck(lg, "loading an unescape hex count",
+                        vshim_build_load(lg.sh, lg.m, lg.t_i64, kslot))
+        hlim: int = ll_ck(lg, "loading an unescape hex limit",
+                          vshim_build_load(lg.sh, lg.m, lg.t_i64, limslot))
+        hkm: int = ll_ck(lg, "an unescape hex-count test", vshim_build_icmp(lg.sh, lg.m, 2, hk, hlim))
+        ll_cbr(lg, hkm, hexlen, hexdone)
+        ll_at(lg, hexlen, "positioning the builder at the unescape hex length test")
+        hi: int = ll_ck(lg, "loading an unescape hex cursor",
+                        vshim_build_load(lg.sh, lg.m, lg.t_i64, islot))
+        hlen: int = ll_ck(lg, "an unescape hex input-remaining test", vshim_build_icmp(lg.sh, lg.m, 9, hi, n))
+        ll_cbr(lg, hlen, hexdone, hexdigit)
+        ll_at(lg, hexdigit, "positioning the builder at a unescape hex digit")
+        hdi: int = ll_ck(lg, "loading an unescape hex digit cursor",
+                         vshim_build_load(lg.sh, lg.m, lg.t_i64, islot))
+        hc: int = ll_raw_byte_load(lg, data, hdi)
+        hv: int = ll_unesc_hexval(lg, hc)
+        hbad: int = ll_ck(lg, "a non-hex digit test", vshim_build_icmp(lg.sh, lg.m, 2, hv, zero))
+        ll_cbr(lg, hbad, hexdone, hexaccept)
+        ll_at(lg, hexaccept, "positioning the builder at a unescape hex accept")
+        av: int = ll_ck(lg, "loading an unescape hex value",
+                        vshim_build_load(lg.sh, lg.m, lg.t_i64, vslot))
+        ak: int = ll_ck(lg, "loading an unescape hex count to advance",
+                        vshim_build_load(lg.sh, lg.m, lg.t_i64, kslot))
+        ai: int = ll_ck(lg, "loading an unescape hex cursor to advance",
+                        vshim_build_load(lg.sh, lg.m, lg.t_i64, islot))
+        scaled: int = ll_ck(lg, "a scaled unescape hex value", vshim_build_mul(lg.sh, lg.m, av, sixteen))
+        nv: int = ll_ck(lg, "a new unescape hex value", vshim_build_add(lg.sh, lg.m, scaled, hv))
+        nk: int = ll_ck(lg, "a new unescape hex count", vshim_build_add(lg.sh, lg.m, ak, one))
+        ni: int = ll_ck(lg, "a new unescape hex cursor", vshim_build_add(lg.sh, lg.m, ai, one))
+        ll_ckst(lg, "storing a new unescape hex value", vshim_build_store(lg.sh, lg.m, nv, vslot))
+        ll_ckst(lg, "storing a new unescape hex count", vshim_build_store(lg.sh, lg.m, nk, kslot))
+        ll_ckst(lg, "storing a new unescape hex cursor", vshim_build_store(lg.sh, lg.m, ni, islot))
+        ll_br(lg, hexloop)
+        ll_at(lg, hexdone, "positioning the builder after a unescape hex loop")
+        hv2: int = ll_ck(lg, "loading a finished unescape hex value",
+                         vshim_build_load(lg.sh, lg.m, lg.t_i64, vslot))
+        ll_cbr(lg, xeq, xstoreb, uenc1b)
+        ll_at(lg, xstoreb, "positioning the builder at an x escape store")
+        ho: int = ll_ck(lg, "loading an x escape output cursor",
+                        vshim_build_load(lg.sh, lg.m, lg.t_i64, oslot))
+        ll_raw_byte_store(lg, mem, ho, hv2)
+        ho1: int = ll_ck(lg, "an incremented x escape cursor", vshim_build_add(lg.sh, lg.m, ho, one))
+        ll_ckst(lg, "storing an x escape cursor", vshim_build_store(lg.sh, lg.m, ho1, oslot))
+        ll_br(lg, loopb)
+        ll_at(lg, uenc1b, "positioning the builder at the u escape length test")
+        uv: int = ll_ck(lg, "loading a u escape value",
+                        vshim_build_load(lg.sh, lg.m, lg.t_i64, vslot))
+        u1: int = ll_ck(lg, "a one-byte u escape test", vshim_build_icmp(lg.sh, lg.m, 2, uv, ll_ck(lg, "one hundred twenty eight", vshim_const_i64(lg.sh, lg.m, 128))))
+        ll_cbr(lg, u1, oneb, uenc2b)
+        ll_at(lg, oneb, "positioning the builder at a one-byte u escape")
+        uv1: int = ll_ck(lg, "loading a one-byte u escape value",
+                         vshim_build_load(lg.sh, lg.m, lg.t_i64, vslot))
+        op1: int = ll_ck(lg, "loading a one-byte u escape output cursor",
+                         vshim_build_load(lg.sh, lg.m, lg.t_i64, oslot))
+        ll_raw_byte_store(lg, mem, op1, uv1)
+        op2: int = ll_ck(lg, "a next one-byte u escape cursor", vshim_build_add(lg.sh, lg.m, op1, one))
+        ll_ckst(lg, "storing a one-byte u escape cursor", vshim_build_store(lg.sh, lg.m, op2, oslot))
+        ll_br(lg, unextb)
+        ll_at(lg, uenc2b, "positioning the builder at the u escape second length test")
+        uv2: int = ll_ck(lg, "loading a u escape value for two-byte test",
+                         vshim_build_load(lg.sh, lg.m, lg.t_i64, vslot))
+        u2: int = ll_ck(lg, "a two-byte u escape test", vshim_build_icmp(lg.sh, lg.m, 2, uv2, ll_ck(lg, "two thousand forty eight", vshim_const_i64(lg.sh, lg.m, 2048))))
+        ll_cbr(lg, u2, uenc2b, u3b)
+        ll_at(lg, u2b, "positioning the builder at a two-byte u escape")
+        uv3: int = ll_ck(lg, "loading a two-byte u escape value",
+                         vshim_build_load(lg.sh, lg.m, lg.t_i64, vslot))
+        o3: int = ll_ck(lg, "loading a two-byte u escape output cursor",
+                        vshim_build_load(lg.sh, lg.m, lg.t_i64, oslot))
+        six1: int = ll_ck(lg, "six", vshim_const_i64(lg.sh, lg.m, 6))
+        pre2: int = ll_ck(lg, "a two-byte prefix", vshim_const_i64(lg.sh, lg.m, 192))
+        sh2: int = ll_ck(lg, "a shifted u escape value", vshim_build_ashr(lg.sh, lg.m, uv3, six1))
+        b0: int = ll_ck(lg, "a first two-byte u escape byte", vshim_build_or(lg.sh, lg.m, pre2, sh2))
+        cont2: int = ll_ck(lg, "a continuation prefix", vshim_const_i64(lg.sh, lg.m, 128))
+        sixbits2: int = ll_ck(lg, "six bits", vshim_const_i64(lg.sh, lg.m, 63))
+        low2: int = ll_ck(lg, "a masked u escape value", vshim_build_and(lg.sh, lg.m, uv3, sixbits2))
+        b1: int = ll_ck(lg, "a second two-byte u escape byte", vshim_build_or(lg.sh, lg.m, cont2, low2))
+        ll_raw_byte_store(lg, mem, o3, b0)
+        o4: int = ll_ck(lg, "a second two-byte u escape cursor", vshim_build_add(lg.sh, lg.m, o3, one))
+        ll_raw_byte_store(lg, mem, o4, b1)
+        o5: int = ll_ck(lg, "a next two-byte u escape cursor", vshim_build_add(lg.sh, lg.m, o4, one))
+        ll_ckst(lg, "storing a two-byte u escape cursor", vshim_build_store(lg.sh, lg.m, o5, oslot))
+        ll_br(lg, unextb)
+        ll_at(lg, u3b, "positioning the builder at a three-byte u escape")
+        uv4: int = ll_ck(lg, "loading a three-byte u escape value",
+                         vshim_build_load(lg.sh, lg.m, lg.t_i64, vslot))
+        o6: int = ll_ck(lg, "loading a three-byte u escape output cursor",
+                        vshim_build_load(lg.sh, lg.m, lg.t_i64, oslot))
+        six2: int = ll_ck(lg, "six", vshim_const_i64(lg.sh, lg.m, 6))
+        twelve: int = ll_ck(lg, "twelve", vshim_const_i64(lg.sh, lg.m, 12))
+        pre3: int = ll_ck(lg, "a three-byte prefix", vshim_const_i64(lg.sh, lg.m, 224))
+        sh3: int = ll_ck(lg, "a shifted three-byte value", vshim_build_ashr(lg.sh, lg.m, uv4, twelve))
+        c0: int = ll_ck(lg, "a first three-byte u escape byte", vshim_build_or(lg.sh, lg.m, pre3, sh3))
+        cont3: int = ll_ck(lg, "a continuation prefix", vshim_const_i64(lg.sh, lg.m, 128))
+        sixbits3: int = ll_ck(lg, "six bits", vshim_const_i64(lg.sh, lg.m, 63))
+        seg3: int = ll_ck(lg, "a shifted six-byte segment", vshim_build_ashr(lg.sh, lg.m, uv4, six2))
+        mseg3: int = ll_ck(lg, "a masked second value", vshim_build_and(lg.sh, lg.m, seg3, sixbits3))
+        c1: int = ll_ck(lg, "a second three-byte u escape byte", vshim_build_or(lg.sh, lg.m, cont3, mseg3))
+        cont4: int = ll_ck(lg, "a continuation prefix", vshim_const_i64(lg.sh, lg.m, 128))
+        sixbits4: int = ll_ck(lg, "six bits", vshim_const_i64(lg.sh, lg.m, 63))
+        low4: int = ll_ck(lg, "a masked third value", vshim_build_and(lg.sh, lg.m, uv4, sixbits4))
+        c2: int = ll_ck(lg, "a third three-byte u escape byte", vshim_build_or(lg.sh, lg.m, cont4, low4))
+        ll_raw_byte_store(lg, mem, o6, c0)
+        o7: int = ll_ck(lg, "a second three-byte u escape cursor", vshim_build_add(lg.sh, lg.m, o6, one))
+        ll_raw_byte_store(lg, mem, o7, c1)
+        o8: int = ll_ck(lg, "a third three-byte u escape cursor", vshim_build_add(lg.sh, lg.m, o7, one))
+        ll_raw_byte_store(lg, mem, o8, c2)
+        o9: int = ll_ck(lg, "a next three-byte u escape cursor", vshim_build_add(lg.sh, lg.m, o8, one))
+        ll_ckst(lg, "storing a three-byte u escape cursor", vshim_build_store(lg.sh, lg.m, o9, oslot))
+        ll_br(lg, unextb)
+        ll_at(lg, unextb, "positioning the builder after a u escape")
+        ll_br(lg, loopb)
+        ll_at(lg, simpleb, "positioning the builder at a simple escape")
+        sm: int = ll_unesc_simple(lg, esc)
+        so: int = ll_ck(lg, "loading a simple escape output cursor",
+                        vshim_build_load(lg.sh, lg.m, lg.t_i64, oslot))
+        ll_raw_byte_store(lg, mem, so, sm)
+        so1: int = ll_ck(lg, "an incremented simple escape cursor", vshim_build_add(lg.sh, lg.m, so, one))
+        ll_ckst(lg, "storing a simple escape cursor", vshim_build_store(lg.sh, lg.m, so1, oslot))
+        ll_br(lg, loopb)
+        ll_at(lg, doneb, "positioning the builder after the unescape loop")
+        finalo: int = ll_ck(lg, "loading the final unescape length",
+                            vshim_build_load(lg.sh, lg.m, lg.t_i64, oslot))
+        ll_set_str_slice(lg, dst, mem, finalo)
+    }
+}
+
+# Integer `x ** y` (non-negative exponent) as a loop in Vela-generated IR.
+# Result/base/exponent live in entry-block allocas (not per iteration); the
+# multiply step calls the checked-multiply helper above, so both overflow and
+# negative exponent diagnostics have the same words and source location.
+pub def ll_pow_int(mut lg: LG, a: int, b: int, path: str, line: int) -> int {
+    unsafe {
+        rs: int = ll_ck(lg, "a power result slot",
+                        vshim_build_entry_alloca(lg.sh, lg.m, lg.t_i64, 8))
+        bs: int = ll_ck(lg, "a power base slot",
+                        vshim_build_entry_alloca(lg.sh, lg.m, lg.t_i64, 8))
+        es: int = ll_ck(lg, "a power exponent slot",
+                        vshim_build_entry_alloca(lg.sh, lg.m, lg.t_i64, 8))
+        z: int = ll_ck(lg, "zero", vshim_const_i64(lg.sh, lg.m, 0))
+        one: int = ll_ck(lg, "one", vshim_const_i64(lg.sh, lg.m, 1))
+        lo: int = ll_ck(lg, "the lower bound", vshim_const_i64(lg.sh, lg.m, 0 - 9223372036854775807 - 1))
+        hi: int = ll_ck(lg, "the upper bound", vshim_const_i64(lg.sh, lg.m, 9223372036854775807))
+        ll_ckst(lg, "initialising a power result", vshim_build_store(lg.sh, lg.m, one, rs))
+        ll_ckst(lg, "initialising a power base", vshim_build_store(lg.sh, lg.m, a, bs))
+        ll_ckst(lg, "initialising a power exponent", vshim_build_store(lg.sh, lg.m, b, es))
+        neg: int = ll_ck(lg, "a negative exponent test",
+                         vshim_build_icmp(lg.sh, lg.m, 2, b, z))
+        here: int = lg.cur
+        errb: int = ll_new(lg, "pow-negative")
+        loopb: int = ll_new(lg, "pow-loop")
+        bodyb: int = ll_new(lg, "pow-body")
+        oddb: int = ll_new(lg, "pow-odd")
+        shiftb: int = ll_new(lg, "pow-shift")
+        squareb: int = ll_new(lg, "pow-square")
+        nextb: int = ll_new(lg, "pow-next")
+        exitb: int = ll_new(lg, "pow-exit")
+        ll_at(lg, here, "positioning the builder at the power exponent test")
+        ll_cbr(lg, neg, errb, loopb)
+        ll_at(lg, errb, "positioning the builder in the negative exponent block")
+        ll_panic_const(lg, "negative exponent for integer **", 19, path, line)
+        ll_br(lg, loopb)
+        ll_at(lg, loopb, "positioning the builder at the power loop test")
+        ev: int = ll_ck(lg, "loading a power exponent",
+                        vshim_build_load(lg.sh, lg.m, lg.t_i64, es))
+        pos: int = ll_ck(lg, "a power exponent test",
+                         vshim_build_icmp(lg.sh, lg.m, 4, ev, z))
+        ll_cbr(lg, pos, bodyb, exitb)
+        ll_at(lg, bodyb, "positioning the builder in the power body")
+        ev2: int = ll_ck(lg, "loading a power exponent bit",
+                         vshim_build_load(lg.sh, lg.m, lg.t_i64, es))
+        bits: int = ll_ck(lg, "a power exponent low bit",
+                          vshim_build_and(lg.sh, lg.m, ev2, one))
+        odd: int = ll_ck(lg, "an odd power exponent test",
+                         vshim_build_icmp(lg.sh, lg.m, 1, bits, z))
+        ll_cbr(lg, odd, oddb, shiftb)
+        ll_at(lg, oddb, "positioning the builder in the odd power block")
+        rv: int = ll_ck(lg, "loading a power result",
+                        vshim_build_load(lg.sh, lg.m, lg.t_i64, rs))
+        bv: int = ll_ck(lg, "loading a power base",
+                        vshim_build_load(lg.sh, lg.m, lg.t_i64, bs))
+        nr: int = ll_range_mul(lg, rv, bv, lo, hi, path, line)
+        ll_ckst(lg, "storing a power result", vshim_build_store(lg.sh, lg.m, nr, rs))
+        ll_br(lg, shiftb)
+        ll_at(lg, shiftb, "positioning the builder at the exponent shift")
+        ev3: int = ll_ck(lg, "loading a power exponent to shift",
+                         vshim_build_load(lg.sh, lg.m, lg.t_i64, es))
+        half: int = ll_ck(lg, "half a power exponent",
+                          vshim_build_ashr(lg.sh, lg.m, ev3, one))
+        ll_ckst(lg, "storing a shifted exponent", vshim_build_store(lg.sh, lg.m, half, es))
+        more: int = ll_ck(lg, "a remaining power exponent test",
+                          vshim_build_icmp(lg.sh, lg.m, 4, half, z))
+        ll_cbr(lg, more, squareb, nextb)
+        ll_at(lg, squareb, "positioning the builder at the power square")
+        bv2: int = ll_ck(lg, "loading a power base to square",
+                         vshim_build_load(lg.sh, lg.m, lg.t_i64, bs))
+        nb: int = ll_range_mul(lg, bv2, bv2, lo, hi, path, line)
+        ll_ckst(lg, "storing a squared power base", vshim_build_store(lg.sh, lg.m, nb, bs))
+        ll_br(lg, nextb)
+        ll_at(lg, nextb, "positioning the builder at the next power iteration")
+        ll_br(lg, loopb)
+        ll_at(lg, exitb, "positioning the builder after the power loop")
+        return ll_ck(lg, "the power result",
+                     vshim_build_load(lg.sh, lg.m, lg.t_i64, rs))
+    }
+}
+
+# Integer floor division/remainder (Python's sign rule) without a dedicated
+# runtime function.  `sdiv`/`srem` see a sanitized divisor so zero and
+# INT64_MIN / -1 never produce a poison instruction; the invalid cases then
+# branch to the exact language panic.  The sign correction is the same rule as
+# `vela_floor_div_u`/`vela_floor_mod_u`: subtract one from a truncating
+# quotient (or add the divisor to a remainder) when the signs differ.
+pub def ll_floor_int(mut lg: LG, a: int, b: int, is_mod: bool,
+                 path: str, line: int) -> int {
+    unsafe {
+        zero: int = ll_ck(lg, "zero", vshim_const_i64(lg.sh, lg.m, 0))
+        one: int = ll_ck(lg, "one", vshim_const_i64(lg.sh, lg.m, 1))
+        minus_one: int = ll_ck(lg, "minus one", vshim_const_i64(lg.sh, lg.m, 0 - 1))
+        minv: int = ll_ck(lg, "the minimum integer",
+                          vshim_const_i64(lg.sh, lg.m, 0 - 9223372036854775807 - 1))
+        bzero: int = ll_ck(lg, "a zero-divisor test",
+                           vshim_build_icmp(lg.sh, lg.m, 0, b, zero))
+        atmin: int = ll_ck(lg, "a minimum-dividend test",
+                           vshim_build_icmp(lg.sh, lg.m, 0, a, minv))
+        bnegone: int = ll_ck(lg, "a minus-one divisor test",
+                             vshim_build_icmp(lg.sh, lg.m, 0, b, minus_one))
+        overflow: int = ll_ck(lg, "a division-overflow test",
+                              vshim_build_and(lg.sh, lg.m, atmin, bnegone))
+        unsafed: int = ll_ck(lg, "an unsafe-divisor test",
+                            vshim_build_or(lg.sh, lg.m, bzero, overflow))
+        safe_b: int = ll_ck(lg, "a sanitized divisor",
+                            vshim_build_select(lg.sh, lg.m, unsafed, one, b))
+        q: int = ll_ck(lg, "a signed quotient", vshim_build_sdiv(lg.sh, lg.m, a, safe_b))
+        r: int = ll_ck(lg, "a signed remainder", vshim_build_srem(lg.sh, lg.m, a, safe_b))
+        rnz: int = ll_ck(lg, "a nonzero-remainder test",
+                         vshim_build_icmp(lg.sh, lg.m, 1, r, zero))
+        rneg: int = ll_ck(lg, "a negative-remainder test",
+                          vshim_build_icmp(lg.sh, lg.m, 2, r, zero))
+        bneg: int = ll_ck(lg, "a negative-divisor test",
+                          vshim_build_icmp(lg.sh, lg.m, 2, b, zero))
+        signs: int = ll_ck(lg, "differing-sign test",
+                           vshim_build_xor(lg.sh, lg.m, rneg, bneg))
+        adjust: int = ll_ck(lg, "a floor-adjustment test",
+                            vshim_build_and(lg.sh, lg.m, rnz, signs))
+        qminus: int = ll_ck(lg, "a decremented quotient",
+                            vshim_build_sub(lg.sh, lg.m, q, one))
+        qfloor: int = ll_ck(lg, "a floor quotient",
+                            vshim_build_select(lg.sh, lg.m, adjust, qminus, q))
+        rplus: int = ll_ck(lg, "an adjusted remainder",
+                           vshim_build_add(lg.sh, lg.m, r, b))
+        rfloor: int = ll_ck(lg, "a floor remainder",
+                            vshim_build_select(lg.sh, lg.m, adjust, rplus, r))
+        mut result: int = qfloor
+        if is_mod {
+            result = rfloor
+        }
+        here: int = lg.cur
+        done: int = ll_new(lg, "floor-done")
+        errzero: int = ll_new(lg, "floor-zero")
+        if is_mod {
+            ll_at(lg, here, "positioning the builder at the remainder-zero test")
+            ll_cbr(lg, bzero, errzero, done)
+            ll_at(lg, errzero, "positioning the builder in the remainder-zero error block")
+            ll_panic_const(lg, "remainder by zero", 8, path, line)
+            ll_br(lg, done)
+        } else {
+            ovb: int = ll_new(lg, "div-overflow-check")
+            errovf: int = ll_new(lg, "div-overflow")
+            ll_at(lg, here, "positioning the builder at the division-zero test")
+            ll_cbr(lg, bzero, errzero, ovb)
+            ll_at(lg, ovb, "positioning the builder at the division-overflow test")
+            ll_cbr(lg, overflow, errovf, done)
+            ll_at(lg, errovf, "positioning the builder in the division-overflow error block")
+            ll_panic_const(lg, "integer overflow (division)", 7, path, line)
+            ll_br(lg, done)
+            ll_at(lg, errzero, "positioning the builder in the division-zero error block")
+            ll_panic_const(lg, "division by zero", 6, path, line)
+            ll_br(lg, done)
+        }
+        ll_at(lg, done, "positioning the builder after floor division/remainder")
+        return result
+    }
+}
+
+pub def ll_cmp_vals(mut lg: LG, op: int, lk: int, a: int, rk: int, b: int,
+                scratch: int, path: str, line: int) -> int {
+    unsafe {
+        # A Vela `str` is a slice, so equality compares lengths then bytes.
+        # `ll_streq` emits that directly: the integer comparisons and the UCRT
+        # `memcmp` call are instructions/calls in the program, and there is no
+        # `vela_llvm_str_eq` language-runtime entry point.  `!=` is the result
+        # negated with `icmp eq` and a `false`.  `scratch` is the i1 slot the
+        # equality result goes through: the comparison node's own slot, or a link
+        # node's when this comparison is one link of a chain.
+        if lk == K_STR() {
+            if op != 22 and op != 23 {
+                trap(path, line,
+                     "only `==` and `!=` compare two `str` values, and this operator is neither")
+            }
+            if scratch == 0 {
+                trap(path, line,
+                     "this string comparison was never given an entry-block result slot")
+            }
+            eq: int = ll_streq(lg, scratch, a, b)
+            if op == 22 {
+                return eq
+            }
+            f: int = ll_ck(lg, "a false", vshim_const_bool(lg.sh, lg.m, False))
+            return ll_ck(lg, "a negated string comparison",
+                         vshim_build_icmp(lg.sh, lg.m, 0, eq, f))
+        }
+        if lk == K_FLT() {
+            # The shim's `fcmp`, and the predicate is the header's contract: `==` is
+            # ordered and `!=` is *unordered*, because C's `!=` answers true when
+            # either side is a NaN.  A `str`-free float comparison has no runtime
+            # symbol to call -- it is one instruction, and a `vela_llvm_fcmp` would be
+            # a second place for the same rule to live.
+            if op == 22 { return ll_ck(lg, "a float comparison", vshim_build_fcmp(lg.sh, lg.m, 0, a, b)) }
+            if op == 23 { return ll_ck(lg, "a float comparison", vshim_build_fcmp(lg.sh, lg.m, 1, a, b)) }
+            if op == 6 { return ll_ck(lg, "a float comparison", vshim_build_fcmp(lg.sh, lg.m, 2, a, b)) }
+            if op == 24 { return ll_ck(lg, "a float comparison", vshim_build_fcmp(lg.sh, lg.m, 3, a, b)) }
+            if op == 7 { return ll_ck(lg, "a float comparison", vshim_build_fcmp(lg.sh, lg.m, 4, a, b)) }
+            if op == 25 { return ll_ck(lg, "a float comparison", vshim_build_fcmp(lg.sh, lg.m, 5, a, b)) }
+            trap(path, line, "this comparison has no float predicate here")
+        }
+        # Each operand is widened by *its own* kind before the comparison, which is what C
+        # does implicitly and what LLVM needs explicitly: `icmp` takes two operands of one
+        # type, so `b == 5` with `b: u8` is `i8` against `i64` without this -- and the shim
+        # refuses that in as many words ("a comparison needs two integers of the same type"),
+        # which is where `build-llvm build/compiler.vel` stopped.  `ll_wide` is the same
+        # zero/sign extension the arithmetic and `print` already use, so the two back ends
+        # compare the same values.
+        aw: int = ll_wide(lg, lk, a)
+        bw: int = ll_wide(lg, rk, b)
+        # `vshim_build_icmp`'s predicate is a C `int`, spelled `i32` on this side,
+        # and Vela has no cast: an `int` *constant* that fits crosses the boundary
+        # and a computed `int` does not (`check.vel`, `ck_extern_arg`).  So each
+        # comparison kind gets its own call site with its own literal, and an
+        # operator that matches none of them is refused rather than given a
+        # plausible-looking predicate.
+        if op == 22 { return ll_ck(lg, "a comparison", vshim_build_icmp(lg.sh, lg.m, 0, aw, bw)) }
+        if op == 23 { return ll_ck(lg, "a comparison", vshim_build_icmp(lg.sh, lg.m, 1, aw, bw)) }
+        if op == 6 { return ll_ck(lg, "a comparison", vshim_build_icmp(lg.sh, lg.m, 2, aw, bw)) }
+        if op == 24 { return ll_ck(lg, "a comparison", vshim_build_icmp(lg.sh, lg.m, 3, aw, bw)) }
+        if op == 7 { return ll_ck(lg, "a comparison", vshim_build_icmp(lg.sh, lg.m, 4, aw, bw)) }
+        if op == 25 { return ll_ck(lg, "a comparison", vshim_build_icmp(lg.sh, lg.m, 5, aw, bw)) }
+        trap(path, line, "this comparison has no LLVM predicate yet")
+        return 0
+    }
+}
+
+# The process entry point: `main` is `i32 @main(i32, ptr)` unmangled, and it
+# performs the same three startup steps the C back end's `main` does, in the
+# same order, because `vela_runtime_init` is the one that reserves the arena
+# and the persistent string region.
+pub def ll_entry(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+             mem: Array[int, 4429824], vm: VM, fns: Array[int, 8192],
+             midx: int) -> None {
+    unsafe {
+        mut ps: Array[int, 16]
+        ps[0] = lg.t_i32
+        ps[1] = lg.t_ptr
+        mut t: int = ll_sig_of(lg, lg.t_i32, ps, 2, "the signature of main")
+        if not ll_buf(lg, "main") {
+            ll_fail(lg, "naming main")
+        }
+        mut fn: int = ll_ck(lg, "defining main", vshim_fn_define_buf(lg.sh, lg.m, t))
+        lg.fnn = fn
+        lg.retk = pack_kind(K_NONE(), 0)
+        ll_new(lg, "entry")
+        # The generated entry fills the generated argc/argv globals itself; the
+        # former C export vela_llvm_set_args is gone (vl$argc/vl$arg read them).
+        z0: int = const_i64(lg, 0)
+        ac64: int = ll_ck(lg, "zero-extending main's argc",
+                          vshim_build_zext(lg.sh, lg.m, lg.t_i64, vshim_fn_param(lg.sh, fn, 0)))
+        acaddr: int = ll_ck(lg, "the generated argc slot address",
+                            vshim_build_gep(lg.sh, lg.m, lg.t_i64, lg.g_argc, z0))
+        ll_ckst(lg, "storing the generated argc",
+                vshim_build_store(lg.sh, lg.m, ac64, acaddr))
+        avaddr: int = ll_ck(lg, "the generated argv slot address",
+                            vshim_build_gep(lg.sh, lg.m, lg.t_ptr, lg.g_argv, z0))
+        ll_ckst(lg, "storing the generated argv",
+                vshim_build_store(lg.sh, lg.m, vshim_fn_param(lg.sh, fn, 1), avaddr))
+        ll_call1(lg, lg.f_async_set_file, lg.pfile)
+        ll_call0(lg, lg.f_init)
+        if is_async_fn(nd, mem, midx) {
+            # `async def main() -> None`: schedule the root task, then block_on's
+            # queue-to-quiescence boundary reports an unhandled rejection.
+            envp: int = ll_call1(lg, lg.f_malloc, const_i64(lg, 8))
+            prom: int = ll_call1(lg, lg.f_promise_new, const_i64(lg, 0))
+            runner: int = ll_fn_as_ptr(lg, fns[LL_THUNK() + midx])
+            ll_call3(lg, lg.f_async_start, runner, prom, envp)
+            nullout: int = ll_null_ptr(lg)
+            ll_call2(lg, lg.f_block_on, prom, nullout)
+            ll_ret(lg, const_i32(lg, 0))
+            return
+        }
+        ll_call0(lg, fns[midx])
+        ll_ret(lg, const_i32(lg, 0))
+    }
+}
+
+# va_run_observer: kind 5 is a group child completion; a derived destination
+# already settled while pending is skipped; kind 4 forwards the source result;
+# kinds 0..3 invoke the closure-ABI trampolines and settle the destination.
+def ll_a_run_observer_body(mut lg: LG) -> None {
+    unsafe {
+        mut rb_entry: int = 0
+        mut rb_gdone: int = 0
+        mut rb_ret: int = 0
+        mut rb_dtest: int = 0
+        mut rb_dpend: int = 0
+        mut rb_k4test: int = 0
+        mut rb_k4: int = 0
+        mut rb_k4ok: int = 0
+        mut rb_k4rej: int = 0
+        mut rb_k4err: int = 0
+        mut rb_st: int = 0
+        mut rb_succ: int = 0
+        mut rb_apply: int = 0
+        mut rb_want8: int = 0
+        mut rb_wantx: int = 0
+        mut rb_wantj: int = 0
+        mut rb_aok: int = 0
+        mut rb_aoom: int = 0
+        mut rb_flat: int = 0
+        mut rb_futok: int = 0
+        mut rb_futbad: int = 0
+        mut rb_normal: int = 0
+        mut rb_k3: int = 0
+        mut rb_err: int = 0
+        mut rb_rec: int = 0
+        mut rb_errt: int = 0
+        mut rb_eoom: int = 0
+        mut rb_eok: int = 0
+        mut rb_eprop: int = 0
+        mut ob: int = 0
+        mut srcb: int = 0
+        mut destb: int = 0
+        mut kind: int = 0
+        mut srcp: int = 0
+        mut k2: int = 0
+        mut wslot: int = 0
+        mut oslot: int = 0
+        mut eslot: int = 0
+        mut sst: int = 0
+        mut sst2: int = 0
+        mut sst3: int = 0
+        mut dp: int = 0
+        mut dp2: int = 0
+        mut dp3: int = 0
+        mut c0: int = 0
+        mut c1: int = 0
+        mut c3: int = 0
+        mut ork: int = 0
+        mut orall: int = 0
+        mut ork2: int = 0
+        mut want: int = 0
+        mut allsz: int = 0
+        mut out: int = 0
+        mut okc: int = 0
+        mut okt: int = 0
+        mut data: int = 0
+        mut fut: int = 0
+        mut e: int = 0
+        mut want3: int = 0
+        mut allsz3: int = 0
+        mut out3: int = 0
+        mut errbits: int = 0
+        mut errc: int = 0
+        mut errtv: int = 0
+        ll_obegin(lg, lg.f_a_run_observer)
+        rb_entry = ll_new(lg, "a-ro-entry")
+        rb_gdone = ll_a_block(lg, "a-ro-group-done")
+        rb_ret = ll_a_block(lg, "a-ro-ret")
+        rb_dtest = ll_a_block(lg, "a-ro-dest-test")
+        rb_dpend = ll_a_block(lg, "a-ro-dest-pending")
+        rb_k4test = ll_a_block(lg, "a-ro-kind4-test")
+        rb_k4 = ll_a_block(lg, "a-ro-kind4")
+        rb_k4ok = ll_a_block(lg, "a-ro-kind4-ok")
+        rb_k4rej = ll_a_block(lg, "a-ro-kind4-reject-test")
+        rb_k4err = ll_a_block(lg, "a-ro-kind4-err")
+        rb_st = ll_a_block(lg, "a-ro-src-state")
+        rb_succ = ll_a_block(lg, "a-ro-success")
+        rb_apply = ll_a_block(lg, "a-ro-apply")
+        rb_want8 = ll_a_block(lg, "a-ro-want8")
+        rb_wantx = ll_a_block(lg, "a-ro-want-expect")
+        rb_wantj = ll_a_block(lg, "a-ro-want-join")
+        rb_aok = ll_a_block(lg, "a-ro-alloc")
+        rb_aoom = ll_a_block(lg, "a-ro-alloc-oom")
+        rb_flat = ll_a_block(lg, "a-ro-flat")
+        rb_futok = ll_a_block(lg, "a-ro-future-ok")
+        rb_futbad = ll_a_block(lg, "a-ro-future-bad")
+        rb_normal = ll_a_block(lg, "a-ro-normal")
+        rb_k3 = ll_a_block(lg, "a-ro-kind3")
+        rb_err = ll_a_block(lg, "a-ro-error")
+        rb_rec = ll_a_block(lg, "a-ro-recover")
+        rb_errt = ll_a_block(lg, "a-ro-errt")
+        rb_eoom = ll_a_block(lg, "a-ro-errt-oom")
+        rb_eok = ll_a_block(lg, "a-ro-errt-call")
+        rb_eprop = ll_a_block(lg, "a-ro-error-prop")
+        ll_at(lg, rb_entry, "the generated observer runner's entry")
+        ob = ll_ok(lg, vshim_fn_param(lg.sh, lg.f_a_run_observer, 0))
+        srcb = ll_a_word(lg, ob, 1)
+        destb = ll_a_word(lg, ob, 2)
+        kind = ll_a_i32(lg, ob, 0)
+        srcp = ll_imp(lg, srcb)
+        k2 = ll_a_i32is(lg, kind, 2)
+        wslot = ll_a_tmp(lg)
+        oslot = ll_a_tmp(lg)
+        eslot = ll_a_tmp(lg)
+        ll_cbr(lg, ll_a_i32is(lg, kind, 5), rb_gdone, rb_dtest)
+        ll_at(lg, rb_gdone, "the generated observer runner's group-child block")
+        ll_call1(lg, lg.f_a_group_child_done, ob)
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_dtest, "the generated observer runner's destination test")
+        ll_cbr(lg, ll_eq0(lg, destb), rb_k4test, rb_dpend)
+        ll_at(lg, rb_dpend, "the generated observer runner's destination state")
+        dp = ll_imp(lg, destb)
+        sst = ll_a_i32(lg, dp, 0)
+        ll_cbr(lg, ll_a_i32is(lg, sst, 0), rb_k4test, rb_ret)
+        ll_at(lg, rb_k4test, "the generated observer runner's kind-4 test")
+        ll_cbr(lg, ll_a_i32is(lg, kind, 4), rb_k4, rb_st)
+        ll_at(lg, rb_k4, "the generated observer runner's kind-4 block")
+        sst2 = ll_a_i32(lg, srcp, 0)
+        ll_cbr(lg, ll_a_i32is(lg, sst2, 1), rb_k4ok, rb_k4rej)
+        ll_at(lg, rb_k4ok, "the generated observer runner's adopt-success block")
+        ll_call3(lg, lg.f_promise_fulfill, destb,
+                 ll_imp(lg, ll_a_word(lg, srcp, 1)),
+                 ll_a_word(lg, srcp, 2))
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_k4rej, "the generated observer runner's adopt-reject test")
+        ll_cbr(lg, ll_a_i32is(lg, sst2, 2), rb_k4err, rb_ret)
+        ll_at(lg, rb_k4err, "the generated observer runner's adopt-error block")
+        ll_call2(lg, lg.f_a_reject, ll_imp(lg, destb),
+                 ll_imp(lg, ll_a_word(lg, srcp, 4)))
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_st, "the generated observer runner's source-state test")
+        sst3 = ll_a_i32(lg, srcp, 0)
+        ll_cbr(lg, ll_a_i32is(lg, sst3, 1), rb_succ, rb_err)
+        ll_at(lg, rb_succ, "the generated observer runner's success dispatch")
+        c0 = ll_a_i32is(lg, kind, 0)
+        c1 = ll_a_i32is(lg, kind, 1)
+        ork = ll_ok(lg, vshim_build_or(lg.sh, lg.m, c0, c1))
+        orall = ll_ok(lg, vshim_build_or(lg.sh, lg.m, ork, k2))
+        ll_cbr(lg, orall, rb_apply, rb_k3)
+        ll_at(lg, rb_k3, "the generated observer runner's recover pass-through")
+        ll_call3(lg, lg.f_promise_fulfill, destb,
+                 ll_imp(lg, ll_a_word(lg, srcp, 1)),
+                 ll_a_word(lg, srcp, 2))
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_apply, "the generated observer runner's callback apply")
+        ll_cbr(lg, k2, rb_want8, rb_wantx)
+        ll_at(lg, rb_want8, "the generated observer runner's flat_map want")
+        ll_a_sput(lg, wslot, const_i64(lg, 8))
+        ll_br(lg, rb_wantj)
+        ll_at(lg, rb_wantx, "the generated observer runner's expect want")
+        dp2 = ll_imp(lg, destb)
+        ll_a_sput(lg, wslot, ll_a_word(lg, dp2, 3))
+        ll_br(lg, rb_wantj)
+        ll_at(lg, rb_wantj, "the generated observer runner's output allocation")
+        want = ll_a_sload(lg, wslot)
+        allsz = ll_ok(lg, vshim_build_select(lg.sh, lg.m, ll_a_gt0(lg, want), want,
+                                             const_i64(lg, 1)))
+        out = ll_call2(lg, lg.f_calloc, const_i64(lg, 1), allsz)
+        ll_a_sput(lg, oslot, ll_ptr_bits(lg, out))
+        ll_cbr(lg, ll_eq0(lg, ll_ptr_bits(lg, out)), rb_aoom, rb_aok)
+        ll_at(lg, rb_aoom, "the generated observer runner's out-of-memory block")
+        ll_call0(lg, lg.f_a_oom)
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_aok, "the generated observer runner's success callback")
+        okc = ll_a_word(lg, ob, 3)
+        okt = ll_a_word(lg, ob, 4)
+        data = ll_a_word(lg, srcp, 1)
+        ll_a_call_ok(lg, okt, okc, ll_imp(lg, data), out)
+        ll_cbr(lg, k2, rb_flat, rb_normal)
+        ll_at(lg, rb_flat, "the generated observer runner's flat_map block")
+        fut = ll_ok(lg, vshim_build_load(lg.sh, lg.m, lg.t_i64, out))
+        ll_call1(lg, lg.f_free, out)
+        ll_cbr(lg, ll_a_gt0(lg, fut), rb_futok, rb_futbad)
+        ll_at(lg, rb_futok, "the generated observer runner's adopt block")
+        ll_call2(lg, lg.f_a_adopt, ll_imp(lg, destb), ll_imp(lg, fut))
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_futbad, "the generated observer runner's bad-future block")
+        e = ll_a_err_const(lg, "flat_map callback did not return a Future", 55, 41)
+        ll_call2(lg, lg.f_a_reject, ll_imp(lg, destb), e)
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_normal, "the generated observer runner's normal fulfil")
+        ll_call3(lg, lg.f_promise_fulfill, destb, out, want)
+        ll_call1(lg, lg.f_free, out)
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_err, "the generated observer runner's error dispatch")
+        ll_cbr(lg, ll_a_i32is(lg, sst3, 2), rb_rec, rb_ret)
+        ll_at(lg, rb_rec, "the generated observer runner's error callback test")
+        c0 = ll_a_i32is(lg, kind, 0)
+        c3 = ll_a_i32is(lg, kind, 3)
+        ork2 = ll_ok(lg, vshim_build_or(lg.sh, lg.m, c0, c3))
+        ll_cbr(lg, ork2, rb_errt, rb_eprop)
+        ll_at(lg, rb_eprop, "the generated observer runner's error propagation")
+        ll_call2(lg, lg.f_a_reject, ll_imp(lg, destb),
+                 ll_imp(lg, ll_a_word(lg, srcp, 4)))
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_errt, "the generated observer runner's error callback")
+        dp3 = ll_imp(lg, destb)
+        want3 = ll_a_word(lg, dp3, 3)
+        allsz3 = ll_ok(lg, vshim_build_select(lg.sh, lg.m, ll_a_gt0(lg, want3), want3,
+                                              const_i64(lg, 1)))
+        out3 = ll_call2(lg, lg.f_calloc, const_i64(lg, 1), allsz3)
+        errbits = ll_a_word(lg, srcp, 4)
+        ll_a_sput(lg, eslot, errbits)
+        ll_cbr(lg, ll_eq0(lg, ll_ptr_bits(lg, out3)), rb_eoom, rb_eok)
+        ll_at(lg, rb_eoom, "the generated observer runner's error OOM block")
+        ll_call0(lg, lg.f_a_oom)
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_eok, "the generated observer runner's error callback call")
+        errc = ll_a_word(lg, ob, 5)
+        errtv = ll_a_word(lg, ob, 6)
+        ll_a_call_err(lg, errtv, errc, eslot, out3)
+        ll_call3(lg, lg.f_promise_fulfill, destb, out3, want3)
+        ll_call1(lg, lg.f_free, out3)
+        ll_br(lg, rb_ret)
+        ll_at(lg, rb_ret, "the generated observer runner's return")
+        ll_ret_void(lg)
+    }
+}
+
+# va_run_job: kind 0 installs the task frame (`_setjmp` at word 0, prev at word
+# 32, pending at word 33), runs the body, and turns a longjmp into a structured
+# task completion with the pending Error; a queued-cancelled START job is skipped
+# and only its task state/queued env are released.  Kind != 0 is a handler job.
+def ll_a_run_job_body(mut lg: LG) -> None {
+    unsafe {
+        mut rj_entry: int = 0
+        mut rj_obs: int = 0
+        mut rj_ret: int = 0
+        mut rj_task: int = 0
+        mut rj_pcheck: int = 0
+        mut rj_cskip: int = 0
+        mut rj_setdone: int = 0
+        mut rj_cleanup: int = 0
+        mut rj_frame: int = 0
+        mut rj_setstate: int = 0
+        mut rj_dept: int = 0
+        mut rj_body: int = 0
+        mut rj_unwind: int = 0
+        mut rj_havee: int = 0
+        mut rj_makee: int = 0
+        mut rj_complete: int = 0
+        mut rj_after: int = 0
+        mut j: int = 0
+        mut kind: int = 0
+        mut tslot: int = 0
+        mut pslot: int = 0
+        mut envslot: int = 0
+        mut ptslot: int = 0
+        mut eslot: int = 0
+        mut obsb: int = 0
+        mut d0: int = 0
+        mut d1: int = 0
+        mut tw: int = 0
+        mut p0: int = 0
+        mut pp: int = 0
+        mut pst: int = 0
+        mut frame: int = 0
+        mut prevf: int = 0
+        mut tw2: int = 0
+        mut r: int = 0
+        mut runb: int = 0
+        mut promv: int = 0
+        mut envv: int = 0
+        mut ep: int = 0
+        mut mp: int = 0
+        mut e: int = 0
+        mut e2: int = 0
+        mut p2: int = 0
+        mut t2: int = 0
+        mut ev2: int = 0
+        ll_obegin(lg, lg.f_a_run_job)
+        rj_entry = ll_new(lg, "a-runjob-entry")
+        rj_obs = ll_a_block(lg, "a-runjob-observer")
+        rj_ret = ll_a_block(lg, "a-runjob-ret")
+        rj_task = ll_a_block(lg, "a-runjob-task")
+        rj_pcheck = ll_a_block(lg, "a-runjob-promise-test")
+        rj_cskip = ll_a_block(lg, "a-runjob-cancelled-skip")
+        rj_setdone = ll_a_block(lg, "a-runjob-set-done")
+        rj_cleanup = ll_a_block(lg, "a-runjob-cleanup")
+        rj_frame = ll_a_block(lg, "a-runjob-frame")
+        rj_setstate = ll_a_block(lg, "a-runjob-set-running")
+        rj_dept = ll_a_block(lg, "a-runjob-setjmp")
+        rj_body = ll_a_block(lg, "a-runjob-body")
+        rj_unwind = ll_a_block(lg, "a-runjob-unwind")
+        rj_havee = ll_a_block(lg, "a-runjob-have-error")
+        rj_makee = ll_a_block(lg, "a-runjob-make-error")
+        rj_complete = ll_a_block(lg, "a-runjob-complete")
+        rj_after = ll_a_block(lg, "a-runjob-after")
+        ll_at(lg, rj_entry, "the generated job runner's entry")
+        j = ll_ok(lg, vshim_fn_param(lg.sh, lg.f_a_run_job, 0))
+        kind = ll_a_i32(lg, j, 0)
+        tslot = ll_a_tmp(lg)
+        pslot = ll_a_tmp(lg)
+        envslot = ll_a_tmp(lg)
+        ptslot = ll_a_tmp(lg)
+        eslot = ll_a_tmp(lg)
+        ll_cbr(lg, ll_a_i32is(lg, kind, 0), rj_task, rj_obs)
+        ll_at(lg, rj_obs, "the generated job runner's handler-job block")
+        obsb = ll_a_word(lg, j, 4)
+        d0 = ll_a_gload(lg, lg.g_a_dept)
+        ll_a_gstore(lg, lg.g_a_dept, ll_ok(lg, vshim_build_add(lg.sh, lg.m, d0, const_i64(lg, 1))))
+        ll_call1(lg, lg.f_a_run_observer, ll_imp(lg, obsb))
+        d1 = ll_a_gload(lg, lg.g_a_dept)
+        ll_a_gstore(lg, lg.g_a_dept, ll_ok(lg, vshim_build_sub(lg.sh, lg.m, d1, const_i64(lg, 1))))
+        ll_call1(lg, lg.f_free, j)
+        ll_br(lg, rj_ret)
+        ll_at(lg, rj_task, "the generated job runner's task-job block")
+        ll_a_sput(lg, tslot, ll_a_word(lg, j, 5))
+        ll_a_sput(lg, pslot, ll_a_word(lg, j, 2))
+        ll_a_sput(lg, envslot, ll_a_word(lg, j, 3))
+        p0 = ll_a_sload(lg, pslot)
+        ll_cbr(lg, ll_eq0(lg, p0), rj_frame, rj_pcheck)
+        ll_at(lg, rj_pcheck, "the generated job runner's promise-state test")
+        pp = ll_imp(lg, p0)
+        pst = ll_a_i32(lg, pp, 0)
+        ll_cbr(lg, ll_a_i32is(lg, pst, 0), rj_frame, rj_cskip)
+        ll_at(lg, rj_cskip, "the generated job runner's queued-cancel block")
+        tw = ll_imp(lg, ll_a_sload(lg, tslot))
+        ll_cbr(lg, ll_a_null(lg, tw), rj_cleanup, rj_setdone)
+        ll_at(lg, rj_setdone, "the generated job runner's skip task-state block")
+        ll_a_put32(lg, tw, 40, const_i32(lg, 2))
+        ll_br(lg, rj_cleanup)
+        ll_at(lg, rj_cleanup, "the generated job runner's skip cleanup block")
+        ev2 = ll_imp(lg, ll_a_sload(lg, envslot))
+        ll_call1(lg, lg.f_free, ev2)
+        ll_call1(lg, lg.f_free, j)
+        ll_br(lg, rj_ret)
+        ll_at(lg, rj_frame, "the generated job runner's frame setup block")
+        frame = ll_ok(lg, vshim_build_entry_alloca(lg.sh, lg.m, lg.t_a_frame, 16))
+        prevf = ll_a_gload(lg, lg.g_a_frame)
+        ll_a_put(lg, frame, 32, prevf)
+        ll_a_put(lg, frame, 33, const_i64(lg, 0))
+        ll_a_gstore(lg, lg.g_a_frame, ll_ptr_bits(lg, frame))
+        ll_a_sput(lg, ptslot, ll_a_gload(lg, lg.g_a_task))
+        tw2 = ll_a_sload(lg, tslot)
+        ll_a_gstore(lg, lg.g_a_task, tw2)
+        ll_cbr(lg, ll_eq0(lg, tw2), rj_dept, rj_setstate)
+        ll_at(lg, rj_setstate, "the generated job runner's running-state block")
+        ll_a_put32(lg, ll_imp(lg, tw2), 40, const_i32(lg, 1))
+        ll_br(lg, rj_dept)
+        ll_at(lg, rj_dept, "the generated job runner's setjmp block")
+        d0 = ll_a_gload(lg, lg.g_a_dept)
+        ll_a_gstore(lg, lg.g_a_dept, ll_ok(lg, vshim_build_add(lg.sh, lg.m, d0, const_i64(lg, 1))))
+        r = ll_call2(lg, lg.f_setjmp, frame, ll_call0(lg, lg.f_stacksave))
+        ll_cbr(lg, ll_a_i32is(lg, r, 0), rj_body, rj_unwind)
+        ll_at(lg, rj_body, "the generated job runner's body block")
+        runb = ll_a_word(lg, j, 1)
+        promv = ll_a_sload(lg, pslot)
+        envv = ll_imp(lg, ll_a_sload(lg, envslot))
+        ll_a_call_run(lg, runb, promv, envv)
+        ll_br(lg, rj_after)
+        ll_at(lg, rj_unwind, "the generated job runner's unwind block")
+        ep = ll_a_word(lg, frame, 33)
+        ll_cbr(lg, ll_eq0(lg, ep), rj_makee, rj_havee)
+        ll_at(lg, rj_havee, "the generated job runner's pending-error block")
+        ll_a_sput(lg, eslot, ep)
+        ll_br(lg, rj_complete)
+        ll_at(lg, rj_makee, "the generated job runner's fallback-error block")
+        mp = ll_const_cstr(lg, "async task failed", 48,
+                           "the generated async task failure message")
+        e = ll_call4(lg, lg.f_a_err_new, const_i64(lg, 0), const_i64(lg, 0), mp,
+                     const_i64(lg, 17))
+        ll_a_sput(lg, eslot, ll_ptr_bits(lg, e))
+        ll_br(lg, rj_complete)
+        ll_at(lg, rj_complete, "the generated job runner's task-completion block")
+        e2 = ll_imp(lg, ll_a_sload(lg, eslot))
+        p2 = ll_imp(lg, ll_a_sload(lg, pslot))
+        t2 = ll_imp(lg, ll_a_sload(lg, tslot))
+        ll_a_call5(lg, lg.f_a_task_complete, p2, t2, ll_null_ptr(lg),
+                   const_i64(lg, 0), e2)
+        ll_br(lg, rj_after)
+        ll_at(lg, rj_after, "the generated job runner's restore block")
+        d1 = ll_a_gload(lg, lg.g_a_dept)
+        ll_a_gstore(lg, lg.g_a_dept, ll_ok(lg, vshim_build_sub(lg.sh, lg.m, d1, const_i64(lg, 1))))
+        ll_a_gstore(lg, lg.g_a_task, ll_a_sload(lg, ptslot))
+        ll_a_gstore(lg, lg.g_a_frame, ll_a_word(lg, frame, 32))
+        ev2 = ll_imp(lg, ll_a_sload(lg, envslot))
+        ll_call1(lg, lg.f_free, ev2)
+        ll_call1(lg, lg.f_free, j)
+        ll_br(lg, rj_ret)
+        ll_at(lg, rj_ret, "the generated job runner's return")
+        ll_ret_void(lg)
+    }
+}
+
+# va_task_complete: structured completion of an async task.  A body error or
+# cancellation cancels owned groups; every owned group is drained to completion;
+# the first group error (or the cancellation Error) rejects the task Promise,
+# otherwise the body result is fulfilled.
+def ll_a_task_complete_body(mut lg: LG) -> None {
+    unsafe {
+        mut tcb_entry: int = 0
+        mut tcb_ret: int = 0
+        mut tcb_pchk: int = 0
+        mut tcb_walk: int = 0
+        mut tcb_tcancel: int = 0
+        mut tcb_makecancel: int = 0
+        mut tcb_lce: int = 0
+        mut tcb_lno: int = 0
+        mut tcb_lj: int = 0
+        mut tcb_cgroups: int = 0
+        mut tcb_cgstart: int = 0
+        mut tcb_cgl: int = 0
+        mut tcb_cgb: int = 0
+        mut tcb_cgdo: int = 0
+        mut tcb_cgnx: int = 0
+        mut tcb_ptest: int = 0
+        mut tcb_ploop: int = 0
+        mut tcb_hasjobs: int = 0
+        mut tcb_empty: int = 0
+        mut tcb_emk: int = 0
+        mut tcb_ecancel: int = 0
+        mut tcb_ecl: int = 0
+        mut tcb_ecb: int = 0
+        mut tcb_ecdo: int = 0
+        mut tcb_ecnx: int = 0
+        mut tcb_after: int = 0
+        mut tcb_fge: int = 0
+        mut tcb_setfge: int = 0
+        mut tcb_fcc: int = 0
+        mut tcb_fcctest: int = 0
+        mut tcb_fmk: int = 0
+        mut tcb_flce: int = 0
+        mut tcb_flno: int = 0
+        mut tcb_flj: int = 0
+        mut tcb_settle: int = 0
+        mut tcb_reject: int = 0
+        mut tcb_fulfill: int = 0
+        mut p: int = 0
+        mut t: int = 0
+        mut src: int = 0
+        mut size: int = 0
+        mut body_err: int = 0
+        mut errslot: int = 0
+        mut gslot: int = 0
+        mut lineslot: int = 0
+        mut pst: int = 0
+        mut e0: int = 0
+        mut ce: int = 0
+        mut e1: int = 0
+        mut ee: int = 0
+        mut g1: int = 0
+        mut gp1: int = 0
+        mut pend: int = 0
+        mut hb: int = 0
+        mut e2: int = 0
+        mut mp: int = 0
+        mut ln: int = 0
+        mut e3: int = 0
+        mut l2: int = 0
+        mut g2: int = 0
+        mut gp2: int = 0
+        mut e4: int = 0
+        mut fge: int = 0
+        mut e5: int = 0
+        mut cr2: int = 0
+        mut ce2: int = 0
+        mut e6: int = 0
+        mut e7: int = 0
+        ll_obegin(lg, lg.f_a_task_complete)
+        tcb_entry = ll_new(lg, "a-tcomplete-entry")
+        tcb_ret = ll_a_block(lg, "a-tcomplete-ret")
+        tcb_pchk = ll_a_block(lg, "a-tcomplete-pending-test")
+        tcb_walk = ll_a_block(lg, "a-tcomplete-walk")
+        tcb_tcancel = ll_a_block(lg, "a-tcomplete-cancel-test")
+        tcb_makecancel = ll_a_block(lg, "a-tcomplete-make-cancel")
+        tcb_lce = ll_a_block(lg, "a-tcomplete-line-ce")
+        tcb_lno = ll_a_block(lg, "a-tcomplete-line-none")
+        tcb_lj = ll_a_block(lg, "a-tcomplete-line-join")
+        tcb_cgroups = ll_a_block(lg, "a-tcomplete-cancel-groups")
+        tcb_cgstart = ll_a_block(lg, "a-tcomplete-cg-start")
+        tcb_cgl = ll_a_block(lg, "a-tcomplete-cg-loop")
+        tcb_cgb = ll_a_block(lg, "a-tcomplete-cg-body")
+        tcb_cgdo = ll_a_block(lg, "a-tcomplete-cg-do")
+        tcb_cgnx = ll_a_block(lg, "a-tcomplete-cg-next")
+        tcb_ptest = ll_a_block(lg, "a-tcomplete-pending-loop-test")
+        tcb_ploop = ll_a_block(lg, "a-tcomplete-pending-loop")
+        tcb_hasjobs = ll_a_block(lg, "a-tcomplete-drain")
+        tcb_empty = ll_a_block(lg, "a-tcomplete-empty-queue")
+        tcb_emk = ll_a_block(lg, "a-tcomplete-make-empty-error")
+        tcb_ecancel = ll_a_block(lg, "a-tcomplete-cancel-after-empty")
+        tcb_ecl = ll_a_block(lg, "a-tcomplete-ec-loop")
+        tcb_ecb = ll_a_block(lg, "a-tcomplete-ec-body")
+        tcb_ecdo = ll_a_block(lg, "a-tcomplete-ec-do")
+        tcb_ecnx = ll_a_block(lg, "a-tcomplete-ec-next")
+        tcb_after = ll_a_block(lg, "a-tcomplete-after-loop")
+        tcb_fge = ll_a_block(lg, "a-tcomplete-group-error")
+        tcb_setfge = ll_a_block(lg, "a-tcomplete-set-group-error")
+        tcb_fcc = ll_a_block(lg, "a-tcomplete-final-cancel-test")
+        tcb_fcctest = ll_a_block(lg, "a-tcomplete-task-cancel-test")
+        tcb_fmk = ll_a_block(lg, "a-tcomplete-final-make-cancel")
+        tcb_flce = ll_a_block(lg, "a-tcomplete-final-line-ce")
+        tcb_flno = ll_a_block(lg, "a-tcomplete-final-line-none")
+        tcb_flj = ll_a_block(lg, "a-tcomplete-final-line-join")
+        tcb_settle = ll_a_block(lg, "a-tcomplete-settle")
+        tcb_reject = ll_a_block(lg, "a-tcomplete-reject")
+        tcb_fulfill = ll_a_block(lg, "a-tcomplete-fulfill")
+        ll_at(lg, tcb_entry, "the generated task-completion helper's entry")
+        p = ll_ok(lg, vshim_fn_param(lg.sh, lg.f_a_task_complete, 0))
+        t = ll_ok(lg, vshim_fn_param(lg.sh, lg.f_a_task_complete, 1))
+        src = ll_ok(lg, vshim_fn_param(lg.sh, lg.f_a_task_complete, 2))
+        size = ll_ok(lg, vshim_fn_param(lg.sh, lg.f_a_task_complete, 3))
+        body_err = ll_ok(lg, vshim_fn_param(lg.sh, lg.f_a_task_complete, 4))
+        errslot = ll_a_tmp(lg)
+        gslot = ll_a_tmp(lg)
+        lineslot = ll_a_tmp(lg)
+        ll_a_sput(lg, errslot, ll_ptr_bits(lg, body_err))
+        ll_cbr(lg, ll_a_null(lg, p), tcb_ret, tcb_pchk)
+        ll_at(lg, tcb_pchk, "the generated task-completion helper's pending test")
+        pst = ll_a_i32(lg, p, 0)
+        ll_cbr(lg, ll_a_i32is(lg, pst, 0), tcb_walk, tcb_ret)
+        ll_at(lg, tcb_walk, "the generated task-completion helper's error walk")
+        e0 = ll_a_sload(lg, errslot)
+        ll_cbr(lg, ll_a_ne0(lg, e0), tcb_cgroups, tcb_tcancel)
+        ll_at(lg, tcb_tcancel, "the generated task-completion helper's cancel test")
+        ll_cbr(lg, ll_a_i32ne0(lg, ll_a_i32(lg, t, 44)), tcb_makecancel, tcb_ptest)
+        ll_at(lg, tcb_makecancel, "the generated task-completion helper's cancel error")
+        ce = ll_a_word(lg, t, 6)
+        ll_cbr(lg, ll_eq0(lg, ce), tcb_lno, tcb_lce)
+        ll_at(lg, tcb_lce, "the generated task-completion helper's cancel line")
+        ll_a_sput(lg, lineslot, ll_a_word(lg, ll_imp(lg, ce), 1))
+        ll_br(lg, tcb_lj)
+        ll_at(lg, tcb_lno, "the generated task-completion helper's zero line")
+        ll_a_sput(lg, lineslot, const_i64(lg, 0))
+        ll_br(lg, tcb_lj)
+        ll_at(lg, tcb_lj, "the generated task-completion helper's cancel error join")
+        e1 = ll_call2(lg, lg.f_a_task_cancel_err, t, ll_a_sload(lg, lineslot))
+        ll_a_sput(lg, errslot, ll_ptr_bits(lg, e1))
+        ll_br(lg, tcb_cgroups)
+        ll_at(lg, tcb_cgroups, "the generated task-completion helper's group cancellation")
+        ee = ll_a_sload(lg, errslot)
+        ll_cbr(lg, ll_a_ne0(lg, ee), tcb_cgstart, tcb_ptest)
+        ll_at(lg, tcb_cgstart, "the generated task-completion helper's cascade entry")
+        ll_a_sput(lg, lineslot, ll_a_word(lg, ll_imp(lg, ll_a_sload(lg, errslot)), 1))
+        ll_a_sput(lg, gslot, ll_a_word(lg, t, 4))
+        ll_br(lg, tcb_cgl)
+        ll_at(lg, tcb_cgl, "the generated task-completion helper's cascade loop")
+        g1 = ll_a_sload(lg, gslot)
+        ll_cbr(lg, ll_eq0(lg, g1), tcb_ptest, tcb_cgb)
+        ll_at(lg, tcb_cgb, "the generated task-completion helper's cascade body")
+        gp1 = ll_imp(lg, g1)
+        ll_cbr(lg, ll_a_i32gt0(lg, ll_a_i32(lg, gp1, 16)), tcb_cgdo, tcb_cgnx)
+        ll_at(lg, tcb_cgdo, "the generated task-completion helper's group cancel")
+        ll_call2(lg, lg.f_a_group_cancel, gp1, ll_a_sload(lg, lineslot))
+        ll_br(lg, tcb_cgnx)
+        ll_at(lg, tcb_cgnx, "the generated task-completion helper's cascade next")
+        ll_a_sput(lg, gslot, ll_a_word(lg, gp1, 1))
+        ll_br(lg, tcb_cgl)
+        ll_at(lg, tcb_ptest, "the generated task-completion helper's pending-group loop test")
+        pend = ll_call1(lg, lg.f_a_groups_pending, t)
+        ll_cbr(lg, ll_eq0(lg, pend), tcb_after, tcb_ploop)
+        ll_at(lg, tcb_ploop, "the generated task-completion helper's pending-group loop")
+        hb = ll_a_gload(lg, lg.g_a_job_head)
+        ll_cbr(lg, ll_eq0(lg, hb), tcb_empty, tcb_hasjobs)
+        ll_at(lg, tcb_hasjobs, "the generated task-completion helper's drain block")
+        ll_call0(lg, lg.f_a_drain_one)
+        ll_br(lg, tcb_ptest)
+        ll_at(lg, tcb_empty, "the generated task-completion helper's empty-queue block")
+        e2 = ll_a_sload(lg, errslot)
+        ll_cbr(lg, ll_a_ne0(lg, e2), tcb_ecancel, tcb_emk)
+        ll_at(lg, tcb_emk, "the generated task-completion helper's empty-queue error")
+        mp = ll_const_cstr(lg, "a task's TaskGroup cannot complete: the job queue is empty",
+                           49, "the generated async group empty-queue message")
+        ln = ll_call1(lg, lg.f_strlen, mp)
+        e3 = ll_call4(lg, lg.f_a_err_new, const_i64(lg, 0), const_i64(lg, 0), mp, ln)
+        ll_a_sput(lg, errslot, ll_ptr_bits(lg, e3))
+        ll_br(lg, tcb_ecancel)
+        ll_at(lg, tcb_ecancel, "the generated task-completion helper's empty-queue cancel")
+        l2 = ll_a_word(lg, ll_imp(lg, ll_a_sload(lg, errslot)), 1)
+        ll_a_sput(lg, lineslot, l2)
+        ll_a_sput(lg, gslot, ll_a_word(lg, t, 4))
+        ll_br(lg, tcb_ecl)
+        ll_at(lg, tcb_ecl, "the generated task-completion helper's empty-cascade loop")
+        g2 = ll_a_sload(lg, gslot)
+        ll_cbr(lg, ll_eq0(lg, g2), tcb_after, tcb_ecb)
+        ll_at(lg, tcb_ecb, "the generated task-completion helper's empty-cascade body")
+        gp2 = ll_imp(lg, g2)
+        ll_cbr(lg, ll_a_i32gt0(lg, ll_a_i32(lg, gp2, 16)), tcb_ecdo, tcb_ecnx)
+        ll_at(lg, tcb_ecdo, "the generated task-completion helper's empty-cascade cancel")
+        ll_call2(lg, lg.f_a_group_cancel, gp2, ll_a_sload(lg, lineslot))
+        ll_br(lg, tcb_ecnx)
+        ll_at(lg, tcb_ecnx, "the generated task-completion helper's empty-cascade next")
+        ll_a_sput(lg, gslot, ll_a_word(lg, gp2, 1))
+        ll_br(lg, tcb_ecl)
+        ll_at(lg, tcb_after, "the generated task-completion helper's post-loop block")
+        e4 = ll_a_sload(lg, errslot)
+        ll_cbr(lg, ll_a_ne0(lg, e4), tcb_fcc, tcb_fge)
+        ll_at(lg, tcb_fge, "the generated task-completion helper's group-error propagate")
+        fge = ll_a_word(lg, t, 7)
+        ll_cbr(lg, ll_eq0(lg, fge), tcb_fcc, tcb_setfge)
+        ll_at(lg, tcb_setfge, "the generated task-completion helper's set group error")
+        ll_a_sput(lg, errslot, fge)
+        ll_br(lg, tcb_fcc)
+        ll_at(lg, tcb_fcc, "the generated task-completion helper's final error test")
+        e5 = ll_a_sload(lg, errslot)
+        ll_cbr(lg, ll_a_ne0(lg, e5), tcb_settle, tcb_fcctest)
+        ll_at(lg, tcb_fcctest, "the generated task-completion helper's final cancel check")
+        cr2 = ll_a_i32(lg, t, 44)
+        ll_cbr(lg, ll_a_i32ne0(lg, cr2), tcb_fmk, tcb_settle)
+        ll_at(lg, tcb_fmk, "the generated task-completion helper's final cancel error")
+        ce2 = ll_a_word(lg, t, 6)
+        ll_cbr(lg, ll_eq0(lg, ce2), tcb_flno, tcb_flce)
+        ll_at(lg, tcb_flce, "the generated task-completion helper's final cancel line")
+        ll_a_sput(lg, lineslot, ll_a_word(lg, ll_imp(lg, ce2), 1))
+        ll_br(lg, tcb_flj)
+        ll_at(lg, tcb_flno, "the generated task-completion helper's final zero line")
+        ll_a_sput(lg, lineslot, const_i64(lg, 0))
+        ll_br(lg, tcb_flj)
+        ll_at(lg, tcb_flj, "the generated task-completion helper's final cancel join")
+        e6 = ll_call2(lg, lg.f_a_task_cancel_err, t, ll_a_sload(lg, lineslot))
+        ll_a_sput(lg, errslot, ll_ptr_bits(lg, e6))
+        ll_br(lg, tcb_settle)
+        ll_at(lg, tcb_settle, "the generated task-completion helper's settle block")
+        ll_a_put32(lg, t, 40, const_i32(lg, 2))
+        e7 = ll_a_sload(lg, errslot)
+        ll_cbr(lg, ll_a_ne0(lg, e7), tcb_reject, tcb_fulfill)
+        ll_at(lg, tcb_reject, "the generated task-completion helper's reject block")
+        ll_call2(lg, lg.f_a_reject, p, ll_imp(lg, e7))
+        ll_br(lg, tcb_ret)
+        ll_at(lg, tcb_fulfill, "the generated task-completion helper's fulfill block")
+        ll_call3(lg, lg.f_a_fulfill, p, src, size)
+        ll_br(lg, tcb_ret)
+        ll_at(lg, tcb_ret, "the generated task-completion helper's return")
+        ll_ret_void(lg)
+    }
+}
+
+pub def ll_emit_async_helpers(mut lg: LG) -> None {
+    ll_a_oom_body(lg)
+    ll_a_enq_body(lg)
+    ll_a_enq_handler_body(lg)
+    ll_a_err_new_body(lg)
+    ll_a_fatal_emit(lg, lg.f_a_fatal, "\nvela: panic: unhandled async rejection: ", 40)
+    ll_a_fatal_emit(lg, lg.f_a_fatal_bare, "\nvela: panic: ", 20)
+    ll_a_raise_body(lg)
+    ll_a_expect_body(lg)
+    ll_a_observe_body(lg)
+    ll_a_promise_new_body(lg)
+    ll_a_set_file_body(lg)
+    ll_a_start_body(lg)
+    ll_a_fail_body(lg)
+    ll_a_then_body(lg)
+    ll_a_comb_body(lg, 1)
+    ll_a_comb_body(lg, 2)
+    ll_a_comb_body(lg, 3)
+    ll_a_notify_body(lg)
+    ll_a_fulfill_body(lg)
+    ll_a_promise_fulfill_body(lg)
+    ll_a_reject_body(lg)
+    ll_a_cancel_err_body(lg)
+    ll_a_task_cancel_err_body(lg)
+    ll_a_groups_pending_body(lg)
+    ll_a_group_cancel_body(lg)
+    ll_a_cancel_promise_body(lg)
+    ll_a_group_child_done_body(lg)
+    ll_a_group_new_body(lg)
+    ll_a_group_adopt_body(lg)
+    ll_a_adopt_body(lg)
+    ll_a_run_observer_body(lg)
+    ll_a_run_job_body(lg)
+    ll_a_drain_one_body(lg)
+    ll_a_task_complete_body(lg)
+    ll_a_group_wait_body(lg)
+    ll_a_raise_if_cancelled_body(lg)
+    ll_a_future_await_body(lg)
+    ll_a_block_on_body(lg)
+    ll_a_task_ctl_body(lg)
+}
+
+# Turn an already-evaluated value into one i64 environment word, copying any
+# aggregate/str payload into malloc'd storage so the word survives the caller's
+# frame (arguments of an async call are captured by value at the call site).
+pub def ll_a_value_word(mut lg: LG, ty: Array[int, 1048576],
+                    mem: Array[int, 4429824], vm: VM,
+                    lit: Array[int, 263168], path: str, line: int,
+                    packed: int, av: int) -> int {
+    unsafe {
+        k: int = unpack_kind(packed)
+    if k == K_INT() or k == K_FUTURE() or k == K_ERROR() or k == K_GROUP() or k == K_TOKEN() {
+        return av
+        }
+        if k == K_FLT() {
+            return ll_ck(lg, "a float async argument word",
+                         vshim_build_bitcast(lg.sh, lg.m, lg.t_i64, av))
+        }
+        if k == K_BOOL() {
+            return ll_ck(lg, "a bool async argument word",
+                         vshim_build_zext(lg.sh, lg.m, lg.t_i64, av))
+        }
+        if k == K_U8() or k == K_I32() {
+            return ll_wide(lg, k, av)
+        }
+        if k == K_FN() {
+            return ll_ptr_bits(lg, av)
+        }
+        if k == K_STR() {
+            dst: int = ll_call1(lg, lg.f_malloc, const_i64(lg, 16))
+            ll_call3(lg, lg.f_memcpy, dst, av, const_i64(lg, 16))
+            return ll_ptr_bits(lg, dst)
+        }
+        if k == K_ST() or k == K_ENUM() {
+            ir: int = ll_a_ir_type(lg, ty, mem, vm, lit, path, line, packed)
+            raw: int = vshim_type_size(lg.sh, lg.m, ir)
+            if raw <= 0 {
+                trap(path, line, "an async aggregate argument has no size")
+                return 0
+            }
+            sz: int = const_i64(lg, raw)
+            dst2: int = ll_call1(lg, lg.f_malloc, sz)
+            ll_call3(lg, lg.f_memcpy, dst2, av, sz)
+            return ll_ptr_bits(lg, dst2)
+        }
+        trap(path, line, "this argument kind cannot cross the async start boundary")
+        return 0
+    }
+}
+
+pub def ll_a_emit_tramp(mut lg: LG, nd: Array[int, 2621440],
+                    ty: Array[int, 1048576], mem: Array[int, 4429824], vm: VM,
+                    lit: Array[int, 263168], path: str, line: int,
+                    callnode: int, tag: int, arg_ti: int,
+                    ret_ti: int) -> int {
+    unsafe {
+        save_fnn: int = lg.fnn
+        save_cur: int = lg.cur
+        save_term: int = lg.term
+        if not ll_buf(lg, f"{"vl$atr$"}{callnode}{"$"}{tag}") {
+            ll_fail(lg, "naming a callback trampoline")
+        }
+        mut sg: int = vshim_sig_begin(lg.sh, lg.m, lg.t_void)
+        if sg == 0 {
+            ll_fail(lg, "starting a callback trampoline signature")
+        }
+        if vshim_sig_param(lg.sh, sg, lg.t_i64) != 0 {
+            ll_fail(lg, "a callback trampoline's closure parameter")
+        }
+        if vshim_sig_param(lg.sh, sg, lg.t_ptr) != 0 {
+            ll_fail(lg, "a callback trampoline's input parameter")
+        }
+        if vshim_sig_param(lg.sh, sg, lg.t_ptr) != 0 {
+            ll_fail(lg, "a callback trampoline's output parameter")
+        }
+        mut st: int = vshim_sig_finish(lg.sh, sg)
+        if st == 0 {
+            ll_fail(lg, "finishing a callback trampoline signature")
+        }
+        tfn: int = ll_ck(lg, "defining a callback trampoline",
+                         vshim_fn_define_buf(lg.sh, lg.m, st))
+        lg.fnn = tfn
+        ll_new(lg, "entry")
+        cbits: int = ll_ck(lg, "a callback trampoline's closure",
+                           vshim_fn_param(lg.sh, tfn, 0))
+        in_ptr: int = ll_ck(lg, "a callback trampoline's input pointer",
+                            vshim_fn_param(lg.sh, tfn, 1))
+        out_ptr: int = ll_ck(lg, "a callback trampoline's output pointer",
+                             vshim_fn_param(lg.sh, tfn, 2))
+        cvptr: int = ll_ck(lg, "the closure record pointer",
+                           vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, cbits))
+        entry_bits: int = ll_ck(lg, "reading a closure entry",
+                                vshim_build_load(lg.sh, lg.m, lg.t_i64,
+                                                 ll_word_addr(lg, cvptr, 1)))
+        env_bits: int = ll_ck(lg, "reading a closure environment",
+                              vshim_build_load(lg.sh, lg.m, lg.t_i64,
+                                               ll_word_addr(lg, cvptr, 2)))
+        fn_ptr: int = ll_ck(lg, "the callback entry pointer",
+                            vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, entry_bits))
+        env_ptr: int = ll_ck(lg, "the callback environment pointer",
+                             vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, env_bits))
+        # The single callback parameter: Error is an i64 handle; scalar T is loaded
+        # from the promise payload bytes; str/aggregate T is already a pointer to
+        # the payload bytes and is passed straight through.
+        mut arg_k: int = 0
+        if arg_ti < 0 {
+            arg_k = K_ERROR()
+        } else {
+            arg_k = type_kind(ty, arg_ti, mem, vm)
+        }
+        if arg_k == K_NONE() {
+            trap(path, line, "a callback taking None is not implemented")
+        }
+        mut arg_ir: int = ll_closure_param_ir(lg, arg_k)
+        mut arg_val: int = in_ptr
+        if arg_k != K_STR() and arg_k != K_ST() and arg_k != K_ENUM() {
+            arg_val = ll_ck(lg, "loading a callback argument",
+                            vshim_build_load(lg.sh, lg.m, arg_ir, in_ptr))
+        }
+        rk: int = type_kind(ty, ret_ti, mem, vm)
+        mut is_sret: bool = rk == K_STR() or rk == K_ST() or rk == K_ENUM()
+        mut rret: int = lg.t_void
+        if not is_sret and rk != K_NONE() {
+            rret = ll_type_of(lg, rk)
+            if rret == 0 {
+                trap(path, line, "a callback result has no IR spelling")
+            }
+        }
+        mut fs: int = vshim_sig_begin(lg.sh, lg.m, rret)
+        if fs == 0 {
+            ll_fail(lg, "starting a callback signature")
+        }
+        if is_sret {
+            if vshim_sig_param(lg.sh, fs, lg.t_ptr) != 0 {
+                ll_fail(lg, "a callback's hidden result pointer")
+            }
+        }
+        if vshim_sig_param(lg.sh, fs, arg_ir) != 0 {
+            ll_fail(lg, "a callback's argument type")
+        }
+        if vshim_sig_param(lg.sh, fs, lg.t_ptr) != 0 {
+            ll_fail(lg, "a callback's environment pointer")
+        }
+        mut fnty: int = vshim_sig_finish(lg.sh, fs)
+        if fnty == 0 {
+            ll_fail(lg, "finishing a callback signature")
+        }
+        mut res_slot: int = 0
+        mut res_ty: int = 0
+        if is_sret {
+            rp: int = type_packed(ty, ret_ti, mem, vm)
+            res_ty = ll_a_ir_type(lg, ty, mem, vm, lit, path, line, rp)
+            if res_ty == 0 {
+                trap(path, line, "a callback aggregate result has no IR spelling")
+            }
+            res_slot = ll_ck(lg, "a callback result slot",
+                             vshim_build_alloca(lg.sh, lg.m, res_ty, 8))
+        } else if rk != K_NONE() {
+            res_ty = rret
+            res_slot = ll_ck(lg, "a callback result slot",
+                             vshim_build_alloca(lg.sh, lg.m, res_ty, 8))
+        }
+        mut args: Array[int, 16]
+        mut n: int = 0
+        if is_sret {
+            args[n] = res_slot
+            n += 1
+        }
+        args[n] = arg_val
+        n += 1
+        args[n] = env_ptr
+        n += 1
+        al: int = vshim_arglist_begin(lg.sh, lg.m)
+        mut i: int = 0
+        while i < n {
+            if vshim_arglist_add(lg.sh, al, args[i]) != 0 {
+                vshim_arglist_abandon(lg.sh, al)
+                ll_fail(lg, "adding a callback argument")
+            }
+            i += 1
+        }
+        callv: int = ll_ck(lg, "calling a callback through its closure record",
+                           vshim_call_indirect(lg.sh, al, fnty, fn_ptr))
+        if not is_sret and rk != K_NONE() {
+            ll_ckst(lg, "storing a callback result",
+                    vshim_build_store(lg.sh, lg.m, callv, res_slot))
+        }
+        out_bytes: int = ll_a_payload_bytes(lg, ty, mem, vm, lit, path, line,
+                                            ret_ti)
+        if out_bytes > 0 {
+            ll_call3(lg, lg.f_memcpy, out_ptr, res_slot,
+                     const_i64(lg, out_bytes))
+        }
+        ll_ret_void(lg)
+        lg.fnn = save_fnn
+        ll_at(lg, save_cur, "returning from emitting a callback trampoline")
+        lg.term = save_term
+        return tfn
+    }
+}

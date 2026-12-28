@@ -1,0 +1,1231 @@
+# ---------------------------------------------------------------------------
+# compiler/src/llvm_backend.vel - the in-process LLVM back end (plan step 3).
+#
+# This is the second code generator: the same AST walk `emit.vel` does, with
+# calls into the Vela LLVM-C bridge `compiler/src/llvm_shim.vel` (whose
+# `vshim_*` functions keep the handle table, validation and error messages the
+# former C shim had) instead of C text on stdout.  The reason the
+# walk exists at all is the north star: `vm.exe build x.vel` must write a native
+# object *itself*, with no C compiler and no C text anywhere, and the only thing
+# left on the machine is a linker.
+#
+# ## What is deliberately the same as the C back end, and why that is not tidiness
+#
+# Every *checked* operation is a call to the runtime symbol the C back end
+# calls: `vela_llvm_add_range`, `vela_llvm_sub_range`, `vela_llvm_mul_range`,
+# `vela_llvm_floor_div`, `vela_llvm_floor_mod`, `vela_llvm_bounds_check`.  A
+# plain `add` where the C back end calls the checked helper would drop the
+# language's central promise silently, and the promise would still hold in
+# every test that does not overflow - which is exactly the kind of divergence
+# nobody finds later.  The runtime behind those names is one implementation
+# shared by both back ends (`the former C runtime` re-exports the
+# header's own functions, so the two back ends cannot drift).
+#
+# Printing is the same argument: `vela_llvm_print_*` and not `printf` from here,
+# because "print a float" is a *byte* contract (`%.6f`) and an emitter that
+# formats its own floats passes every test until the one value where its format
+# and the runtime's disagree.
+#
+# ## The `str` problem, and the two shapes it forces
+#
+# A Vela `str` is a 16-byte struct, and the Microsoft x86-64 ABI passes it by
+# reference and returns it through a hidden pointer (measured, and written down
+# in `compiler/llvm/m1_probe.ll`).  So there is no `str` *value* in this back
+# end at all: a `str` is always a pointer to 16 bytes that some storage holds.
+# A string literal is therefore lowered as
+#
+#     %slot = alloca %vela_str, align 8          (in the entry block, see below)
+#     call void @vela_llvm_str_lit(ptr sret(%vela_str) %slot, ptr @.s<node>, i64 len)
+#
+# and what the rest of this emitter carries around is `%slot` - the pointer -
+# which is exactly what the generated `vl$write_stdout(ptr)` helper consumes.
+#
+# ## Every alloca lives in the entry block, and that is a measurement, not a style
+#
+# LLVM frees alloca'd storage at *function exit*, not when the block that
+# contains the alloca is left, so an `alloca` placed where a variable is
+# declared is executed once per iteration of an enclosing loop and carves out a
+# fresh slot every time.  A `mut x: int` inside a million-iteration loop would
+# then grow the stack by a million slots instead of reusing one.  So this back
+# end walks each function body twice: `ll_reserve_*` reserves a slot in the
+# entry block for every local, every `for` variable, every string literal and
+# every struct a constructor builds *before* a single instruction of the body is
+# emitted, and the emit pass only ever loads and stores.  The pre-pass records
+# what it reserved in three tables (`slots` by frame slot, `slotkind` beside it
+# so a mismatched reference is refused rather than silently reading another
+# variable's storage, and `lit` by node id for the literal slots -- that last
+# table carries a fourth, disjoint entry as well: the *upper half* of it, above
+# `LL_NODES()` (the parser's own node-pool size, 131 072), is the
+# one-int-per-struct cache of LLVM struct type handles -- 1 024 of them, which
+# is MEM_STB's row count -- so
+# that the type table does not have to be a tenth parameter on twenty-four
+# functions.  See `ll_sty_of` for why that cache is sound).
+#
+# ## What is refused, and why each refusal is the honest answer
+#
+# A refusal is a deliverable here; a wrong answer is not.  Every `trap` below
+# names the construct *and* what it would take to lower it:
+#
+#   * `Array[T, N]` -- **supported**, and it goes through the runtime's own arena
+#     (`vela_llvm_arena_alloc`, a non-static wrapper over `vela_arena_alloc` in
+#     `the former C runtime`), so an array is stored, zeroed and released
+#     exactly as the C back end stores, zeroes and releases one.  A stack `alloca`
+#     was never an option: it would work for `examples\hello.vel` and kill the
+#     compiler, whose pools are tens of megabytes.
+#   * structs, fields and methods -- **supported**.  A struct is one *identified*
+#     LLVM type named exactly as the C back end names it (`struct vl_X` /
+#     `%vl_X`), which is what makes a whole-struct copy one `load`/`store` pair,
+#     and a field is the two-index GEP `vshim_build_gep_field` has always been
+#     (the one-index `vshim_build_gep` computes `p + index * sizeof(T)` and is an
+#     array element).  Two shapes are this back end's own decisions rather than
+#     translations, and both are written down where they are taken: a struct
+#     *value* is the address of the storage that holds it (`ll_name`,
+#     `ll_construct`), and a struct *parameter* always crosses as an address,
+#     with the callee copying the pointee for a by-value one and keeping the
+#     pointer for a `mut self` (`ll_param_type`, `ll_function`).  What is still
+#     refused: a function that *returns* a struct, a struct parameter on an
+#     `extern c` function (the C ABI would pass it in registers), an array whose
+#     element is a struct, and printing a whole struct.
+#   * `and` / `or` - a short-circuit needs a value that flows from two blocks, and
+#     the shim exposes no `phi` on purpose.  A slot would do it, and the slot design
+#     is what the next slice adds.
+#   * float comparisons, `min`/`max`, `to_float`/`to_int`, `sqrt`, `fabs` -
+#     **supported** since the shim grew `fcmp`, `select`, `sitofp` and `fptosi`.
+#     The `sqrt`/`fabs` calls are the C library's own symbols, because the corpus
+#     compares this back end with the C back end byte for byte.
+#   * `len` of a `str` and `==`/`!=` on two `str`s - **supported** as well: the
+#     first is the `.len` field of the 16-byte struct, the second is the runtime's
+#     `vela_str_eq` with its two `str`s passed by reference.  What is still not
+#     compiled is a `str` *parameter*, a `str` *return*, and a `str` copy -- all
+#     three need the same by-reference discipline applied to a user function.
+#   * `u8` and `i32` - **supported** for locals, stores, prints and arithmetic:
+#     the value is widened to `i64` (`zext` for the unsigned byte, `sext` for the
+#     word), the arithmetic is the same checked `i64` arithmetic `int` gets, and
+#     the result is truncated back into the slot, which is what C's promotions do
+#     to the C back end's `uint8_t`/`int32_t`.  One measurement belongs here:
+#     `mut b: u8 = 200; b += 100` prints **300** in the interpreter and **44**
+#     through the C back end, so the two rungs already disagree there; this back
+#     end takes the C back end's answer (44), and no corpus case is affected --
+#     `int_width_literals` is `200 + 55 = 255`, which both agree on.
+#   * `continue` inside a `for` -- supported here, and *broken in the C back end*:
+#     that back end lowers `for i in range(...)` to a `while` with the increment at
+#     the end of the body, and C's `continue` skips it, so `i` never moves again.
+#     Measured: a two-line program (`for i in range(0, 3) { continue }`) hangs when
+#     built by the C back end and terminates with the right answer here.  This back
+#     end branches `continue` to the loop's increment block instead, which is why
+#     the two back ends disagree about that program -- and why `build-llvm` is not
+#     the default yet.
+#   * `str` parameters and `str` returns - both need the sret/by-reference
+#     discipline applied to a *user* function, which is real work and belongs
+#     with the string milestone.
+#   * `& | ^ << >> ** ~`, integer `/`, and the `len(str)`/`abs`/`min_int`/...
+#     builtins - the runtime exports no symbol for them yet (`vela_pow_int`,
+#     `vela_shl_int` and friends are `static inline` in the header), so there is
+#     nothing to call.  Refusing names the gap; emitting an unchecked instruction
+#     would change the program's meaning.
+# ---------------------------------------------------------------------------
+
+
+
+
+# -------------------------------------------------------------- types, slots
+
+# ---------------------------------------------------------------- the structs
+#
+# Every struct is one *identified* (named) LLVM struct type, built field by field
+# from the resolver's struct table, and the name is the same `vl_`-prefixed Vela
+# name the C back end gives `struct vl_X`.  A named type is what makes a struct
+# value copyable as one `load`/`store` pair with no per-field work, and it is the
+# only spelling under which a struct can be a field of another struct.
+#
+# The handles are cached, one per resolver struct id, and the cache is the upper
+# half of the table the string literals already use (`lit`): the literal half is
+# indexed by *node id* and stops at `LL_NODES()`, and the struct half starts
+# there, so the two can never meet.  It is one table rather than a tenth array
+# parameter because a struct's IR type is needed inside `ll_expr` -- a field read
+# is a GEP on the named type -- and every emitter function calls `ll_expr`, so a
+# separate table would have had to be threaded through all twenty-four of them
+# and ninety call sites to carry one `int` per struct.
+#
+# Three properties make the cache sound, and every one of them is a property of
+# the *resolver's* struct table rather than of this back end:
+#
+#   * the key is the same `sid` that `pack_kind(K_ST(), sid)` carries, so a
+#     cached handle can only ever be reached by an expression whose kind says it
+#     is *that* struct (a stale handle is a wrong GEP, which is a wrong address,
+#     which is silent memory corruption -- this is the invariant that matters);
+#   * the struct table cannot change while a module is being emitted.  A program
+#     is parsed, resolved and then emitted; nothing between the first `ll_sty_of`
+#     and the last one adds a struct, a field or a method;
+#   * this back end is the only writer of the cache (`vshim_struct_set_body` is
+#     called from exactly one place, below).
+#
+# What would invalidate it: building the same struct's type twice, which is why
+# the cache exists at all.  Two identified LLVM types with one name are two
+# distinct types, the IR printer has to disambiguate the second, and the module
+# would no longer be the one the C back end means.
+
+from core import CAP_DST, CAP_DSTP, CAP_NEXT, FT_BODY, FT_CAP, FT_DEF, FT_OWNER, FT_PARAM, FT_RETTY, K_BAD, K_BOOL, K_ENUM, K_F32, K_FLT, K_FN, K_I32, K_INT, K_NONE, K_ST, K_STR, K_TOKEN, K_U8, NT_LIT, NT_SLOT, VM, cap_get, ft_get, is_array, is_ptr_binding, lam_is_expr, nd_kind, nd_line, nd_nx, nt_get, unpack_kind, unpack_len
+from core.support import fail, trap
+from core.tables import find_main
+from core.type_info import is_async_fn, param_packed, type_packed
+from emit_async import ll_async_globals, ll_emit_async_helpers, ll_entry, ll_enum_take
+from emit_misc import ll_capture_store_slot, ll_declare_fn, ll_emit_async_runner, ll_emit_expr_return, ll_rt_globals
+from ir_builder import LL_NODES, LL_SLOTS, ll_at, ll_br, ll_buf, ll_call_n, ll_ck, ll_ckst, ll_emit_arena_helpers, ll_emit_host_helpers, ll_fail, ll_new, ll_out_byte, ll_path_global, ll_ret, ll_ret_void, ll_type_of, ll_word_addr, ll_zero
+from lg import LG
+from llvm_shim import vshim_buf_len, vshim_buf_read_byte, vshim_build_alloca, vshim_build_bitcast, vshim_build_gep_field, vshim_build_inttoptr, vshim_build_load, vshim_build_store, vshim_build_trunc, vshim_emit_object_buf, vshim_fn_param, vshim_fn_set_returns_twice, vshim_fn_sret_param, vshim_module_ir_buf, vshim_type_array, vshim_verify
+from lower_stmt import ll_body, ll_intern_body, ll_reserve_body, ll_reserve_expr
+from rt_async import ll_declare_thunk
+from rt_helpers import ll_narrow, ll_payload_cell_of
+from rt_io_os import ll_alloca, ll_alloca_ptr, ll_cell_addr, ll_declare, ll_declare_vararg, ll_emit_io_helpers, ll_emit_mem_helpers, ll_emit_os_helpers, ll_emit_output_helpers, ll_emit_ptr_helpers, ll_enum_ty, ll_iso_wide, ll_note, ll_optimize, ll_sig_of, ll_slot_for, ll_sty_of
+from rt_support import LL_THUNK, ll_arena_globals, ll_capture_slot_alloc, ll_declare_async_runner, ll_emit_rt_helpers, ll_emit_thunk, ll_host_globals, ll_int_text_body, ll_intern_globals, ll_open_module, ll_sret_of, ll_table
+
+def ll_sty_base() -> int { return LL_NODES() }
+
+def ll_enum_bind(mut lg: LG, path: str, mem: Array[int, 4429824], vm: VM,
+                 mut lit: Array[int, 263168], slots: Array[int, 4096],
+                 slotkind: Array[int, 4096], et: int, base: int, vi: int, j: int,
+                 b: int, nd: Array[int, 2621440]) -> None {
+    unsafe {
+        line: int = nd_line(nd, b)
+        packed: int = nt_get(mem, b, NT_LIT())
+        k: int = unpack_kind(packed)
+        slot: int = nt_get(mem, b, NT_SLOT())
+        h: int = ll_slot_for(lg, slots, slotkind, slot, k, path, line)
+        off: int = 1 + ll_payload_cell_of(mem, vm, vi, j, path, line)
+        if k == K_ST() or k == K_ENUM() {
+            # The binding's slot is already an alloca of the struct's own type (the reserve pass
+            # made it one), so the payload goes straight into it.
+            ll_enum_take(lg, path, mem, vm, lit, et, base, off, packed, h, line)
+            return
+        }
+        cp: int = ll_cell_addr(lg, et, base, off, path, line)
+        cv: int = ll_ck(lg, "loading an enum payload cell",
+                        vshim_build_load(lg.sh, lg.m, lg.t_i64, cp))
+        if k == K_STR() {
+            dpv: int = ll_ck(lg, "the pointer of a str payload",
+                             vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, cv))
+            cp2: int = ll_cell_addr(lg, et, base, off + 1, path, line)
+            ln: int = ll_ck(lg, "the length of a str payload",
+                            vshim_build_load(lg.sh, lg.m, lg.t_i64, cp2))
+            h0: int = ll_ck(lg, "the data field of a str",
+                            vshim_build_gep_field(lg.sh, lg.m, lg.t_str, h, 0))
+            ll_ckst(lg, "binding a str payload's pointer",
+                    vshim_build_store(lg.sh, lg.m, dpv, h0))
+            h1: int = ll_ck(lg, "the length field of a str",
+                            vshim_build_gep_field(lg.sh, lg.m, lg.t_str, h, 1))
+            ll_ckst(lg, "binding a str payload's length",
+                    vshim_build_store(lg.sh, lg.m, ln, h1))
+            return
+        }
+        if k == K_FLT() {
+            fv: int = ll_ck(lg, "reading a float payload",
+                            vshim_build_bitcast(lg.sh, lg.m, lg.t_f64, cv))
+            ll_ckst(lg, "binding a float payload", vshim_build_store(lg.sh, lg.m, fv, h))
+            return
+        }
+        if k == K_BOOL() {
+            bv: int = ll_ck(lg, "narrowing a bool payload",
+                            vshim_build_trunc(lg.sh, lg.m, lg.t_i1, cv))
+            ll_ckst(lg, "binding a bool payload", vshim_build_store(lg.sh, lg.m, bv, h))
+            return
+        }
+        if k == K_I32() or k == K_U8() {
+            nv: int = ll_narrow(lg, k, cv)
+            ll_ckst(lg, "binding a narrow payload", vshim_build_store(lg.sh, lg.m, nv, h))
+            return
+        }
+    if k == K_INT() {
+        ll_ckst(lg, "binding an int payload", vshim_build_store(lg.sh, lg.m, cv, h))
+        return
+    }
+    if k == K_TOKEN() {
+        ll_ckst(lg, "binding a token payload", vshim_build_store(lg.sh, lg.m, cv, h))
+        return
+    }
+        trap(path, line, "an arm binding of this kind has no cell in this back end")
+    }
+}
+
+def ll_adaptable(dstk: int, srck: int) -> bool {
+    if dstk == srck {
+        return True
+    }
+    if dstk == K_INT() and srck == K_FN() {
+        return True
+    }
+    if dstk == K_FN() and srck == K_INT() {
+        return True
+    }
+    if dstk == K_F32() and srck == K_FLT() {
+        return True
+    }
+    if dstk == K_FLT() and srck == K_F32() {
+        return True
+    }
+    if dstk == K_INT() and ll_iso_wide(srck) {
+        return True
+    }
+    if ll_iso_wide(dstk) and srck == K_INT() {
+        return True
+    }
+    return False
+}
+
+# A call site for every parameter list the runtime's checked helpers have:
+# `vela_llvm_add_range(a, b, lo, hi, file, line)` and its siblings.
+def ll_call6(lg: LG, fn: int, x0: int, x1: int, x2: int, x3: int, x4: int,
+             x5: int) -> int {
+    mut a: Array[int, 16]
+    a[0] = x0
+    a[1] = x1
+    a[2] = x2
+    a[3] = x3
+    a[4] = x4
+    a[5] = x5
+    return ll_call_n(lg, fn, a, 6)
+}
+
+# The runtime the *emitted program* links against: the names, the argument
+# order and the ABI are `the former C runtime`'s, read from there rather
+# than restated.  Everything below is what the C back end calls for the same
+# construct, so the two back ends mean the same thing by the same program.
+def ll_declare_rt(mut lg: LG, path: str) -> None {
+    unsafe {
+        mut ps: Array[int, 16]
+        ps[0] = lg.t_i32
+        ps[1] = lg.t_ptr
+        # `vela_llvm_set_args` is gone: the generated entry point stores main's
+        # argc/argv into the generated globals (`ll_host_globals`) and vl$argc/vl$arg
+        # read them.  The f_setargs slot is retired and stays zero.  The arena is
+        # set up by the generated helper vl$runtime_init (ll_emit_arena_helpers),
+        # not by a C runtime export.
+        lg.f_init = ll_declare(lg, "vl$runtime_init", lg.t_void, ps, 0,
+                               "declaring the generated runtime init helper")
+        # Output reaches UCRT's stream ABI directly.  The emitter generates one
+        # module-local helper for each semantic operation, so C keeps no output
+        # wrapper (and no language formatting) beyond the OS/CRT function calls.
+        ps[0] = lg.t_i32
+        lg.f_iob = ll_declare(lg, "__acrt_iob_func", lg.t_ptr, ps, 1,
+                              "declaring __acrt_iob_func")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        ps[2] = lg.t_i64
+        ps[3] = lg.t_ptr
+        lg.f_fwrite = ll_declare(lg, "fwrite", lg.t_i64, ps, 4,
+                                 "declaring fwrite")
+        ps[0] = lg.t_ptr
+        lg.f_fflush = ll_declare(lg, "fflush", lg.t_i32, ps, 1,
+                                 "declaring fflush")
+        ps[0] = lg.t_i32
+        ps[1] = lg.t_ptr
+        lg.f_fputc = ll_declare(lg, "fputc", lg.t_i32, ps, 2,
+                                "declaring fputc")
+        ps[0] = lg.t_ptr
+        lg.f_printf = ll_declare_vararg(lg, "printf", lg.t_i32, ps, 1,
+                                        "declaring printf")
+        ps[0] = lg.t_ptr
+        lg.f_stdout_write = ll_declare(lg, "vl$write_stdout", lg.t_void, ps, 1,
+                                       "declaring the generated stdout helper")
+        lg.f_warn_text = ll_declare(lg, "vl$warn_text", lg.t_void, ps, 1,
+                                    "declaring the generated warning text helper")
+        lg.f_warn_newline = ll_declare(lg, "vl$warn_newline", lg.t_void, ps, 0,
+                                       "declaring the generated warning newline helper")
+        ps[0] = lg.t_f64
+        lg.f_float_write = ll_declare(lg, "vl$write_float", lg.t_void, ps, 1,
+                                      "declaring the generated float output helper")
+        # void (ptr sret(%vela_str), ptr, i64) -- the shape M1 measured, and the
+        # reason `vshim_fn_sret_param` exists at all
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        ps[2] = lg.t_i64
+
+
+        # the array allocator: the generated helper `vl$arena_alloc`
+        # (`ll_emit_arena_helpers`) owns the BSS-backed bump arena that used to be
+        # re-exposed from `the former C runtime header` by vela_llvm_arena_alloc.  It
+        # returns a pointer, which is why it cannot live in the shim: `extern c`
+        # has no pointer type.
+        ps[0] = lg.t_i64
+        lg.f_alloc = ll_declare(lg, "vl$arena_alloc", lg.t_ptr, ps, 1,
+                                "declaring the generated arena allocation helper")
+        # `memcmp(ptr, ptr, i64)`: the UCRT's own byte comparison.  String equality
+        # is emitted by `ll_streq` in this Vela-written backend (length check then
+        # bytes); the only external operation is the C library primitive, not a
+        # language-runtime `vela_llvm_str_eq` export.
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        ps[2] = lg.t_i64
+        lg.f_memcmp = ll_declare(lg, "memcmp", lg.t_i32, ps, 3,
+                                 "declaring memcmp")
+        # `sqrt`/`fabs`: the C library's own symbols, under their own names, because
+        # that is what the C back end's `sqrt(...)`/`fabs(...)` resolve to and the
+        # corpus compares the two back ends' output byte for byte.  They are not
+        # `vl_`-prefixed for the same reason an `extern c` function is not: the
+        # symbol is somebody else's library.
+        ps[0] = lg.t_f64
+        lg.f_sqrt = ll_declare(lg, "sqrt", lg.t_f64, ps, 1, "declaring sqrt")
+        lg.f_fabs = ll_declare(lg, "fabs", lg.t_f64, ps, 1, "declaring fabs")
+        # The six string/host calls.  Every `str` here is a pointer, and every result
+        # that is one comes back through `sret`, for the reason the header gives: the
+        # Microsoft x86-64 ABI passes a 16-byte struct by reference and returns it
+        # through a hidden pointer.  `vela_llvm_concat`, `vela_llvm_substr` and
+        # `vela_llvm_bytes_at` already existed in `the former C runtime` and had
+        # no caller; `read_text`/`write_text`/`run_command` were added to it with this
+        # slice, as the same kind of wrapper as the rest.
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        ps[2] = lg.t_ptr
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        ps[2] = lg.t_i64
+        ps[3] = lg.t_i64
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        lg.f_readtext = ll_declare(lg, "vl$read_text", lg.t_void, ps, 2,
+                                   "declaring the generated file read helper")
+        ll_ckst(lg, "the sret on vl$read_text",
+                vshim_fn_sret_param(lg.sh, lg.f_readtext, 0, lg.t_str))
+        # The shared Promise executor.  Both halves (construction, registration,
+        # start and failure; fulfilment, await/block_on, cancellation and the
+        # TaskGroup bookkeeping) are generated by `ll_emit_async_helpers`; no C
+        # runtime export remains.  Every type is type-erased at this boundary:
+        # payloads are copied bytewise with the size the generated call site
+        # knows; closures are i64 handle bits.
+        ps[0] = lg.t_i64
+        lg.f_promise_new = ll_declare(lg, "vl$promise_new", lg.t_i64, ps, 1,
+                                      "declaring vl$promise_new")
+        ps[0] = lg.t_i64
+        ps[1] = lg.t_ptr
+        ps[2] = lg.t_i64
+        lg.f_promise_fulfill = ll_declare(lg, "vl$promise_fulfill", lg.t_void,
+                                          ps, 3, "declaring vl$promise_fulfill")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        ps[2] = lg.t_ptr
+        lg.f_async_start = ll_declare(lg, "vl$async_start", lg.t_void, ps, 3,
+                                      "declaring vl$async_start")
+        ps[0] = lg.t_i64
+        ps[1] = lg.t_ptr
+        lg.f_future_await = ll_declare(lg, "vl$future_await", lg.t_void, ps, 2,
+                                       "declaring vl$future_await")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        lg.f_async_fail = ll_declare(lg, "vl$async_fail", lg.t_void, ps, 2,
+                                     "declaring vl$async_fail")
+        ps[0] = lg.t_ptr
+        lg.f_async_set_file = ll_declare(lg, "vl$async_set_file", lg.t_void, ps,
+                                         1, "declaring vl$async_set_file")
+        ps[0] = lg.t_i64
+        ps[1] = lg.t_i64
+        ps[2] = lg.t_ptr
+        ps[3] = lg.t_i64
+        ps[4] = lg.t_ptr
+        ps[5] = lg.t_i64
+        lg.f_then = ll_declare(lg, "vl$then", lg.t_i64, ps, 6,
+                               "declaring vl$then")
+        ps[0] = lg.t_i64
+        ps[1] = lg.t_i64
+        ps[2] = lg.t_ptr
+        ps[3] = lg.t_i64
+        lg.f_map = ll_declare(lg, "vl$map", lg.t_i64, ps, 4,
+                              "declaring vl$map")
+        lg.f_flat_map = ll_declare(lg, "vl$flat_map", lg.t_i64, ps, 4,
+                                   "declaring vl$flat_map")
+        lg.f_recover = ll_declare(lg, "vl$recover", lg.t_i64, ps, 4,
+                                  "declaring vl$recover")
+        ps[0] = lg.t_i64
+        ps[1] = lg.t_ptr
+        lg.f_block_on = ll_declare(lg, "vl$block_on", lg.t_void, ps, 2,
+                                   "declaring vl$block_on")
+        ps[0] = lg.t_i64
+        ps[1] = lg.t_i64
+        ps[2] = lg.t_i64
+        ps[3] = lg.t_i64
+        lg.f_cancel = ll_declare(lg, "vl$task_ctl", lg.t_i64, ps, 4,
+                                 "declaring vl$task_ctl")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        lg.f_writetext = ll_declare(lg, "vl$write_text", lg.t_i1, ps, 2,
+                                    "declaring the generated file write helper")
+        ps[0] = lg.t_ptr
+        ps[0] = lg.t_i64
+        ps[1] = lg.t_i64
+        ps[2] = lg.t_i64
+        ps[3] = lg.t_ptr
+        lg.f_rtnew = ll_declare(lg, "vl$rt_new", lg.t_i64, ps, 4,
+                                "declaring vl$rt_new")
+        ps[0] = lg.t_i64
+        ps[1] = lg.t_i64
+        ps[2] = lg.t_i64
+        ps[3] = lg.t_i64
+        ps[4] = lg.t_ptr
+        lg.f_rtint = ll_declare(lg, "vl$rt_int", lg.t_i64, ps, 5,
+                                "declaring vl$rt_int")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        ps[2] = lg.t_i64
+        ps[3] = lg.t_i64
+        ps[4] = lg.t_i64
+        ps[5] = lg.t_ptr
+        lg.f_rttext = ll_declare(lg, "vl$rt_text", lg.t_void, ps, 6,
+                                 "declaring vl$rt_text")
+        ll_ckst(lg, "the sret on vl$rt_text",
+                vshim_fn_sret_param(lg.sh, lg.f_rttext, 0, lg.t_str))
+        ps[0] = lg.t_ptr
+        lg.f_runcmd = ll_declare(lg, "vl$run_command", lg.t_i64, ps, 1,
+                                 "declaring the generated command helper")
+        # File/process IO family: the five C exports vela_llvm_read_text,
+        # vela_llvm_write_text, vela_llvm_run_command, vela_llvm_file_remove and
+        # vela_llvm_file_rename become the generated internal helpers vl$read_text,
+        # vl$write_text, vl$run_command, vl$file_remove, vl$file_rename.  What they
+        # call is the UCRT stdio of the old implementation (fopen/fread/fwrite/
+        # fclose/fseek/ftell/fflush/system) plus RemoveDirectoryA/DeleteFileA/
+        # MoveFileExA.  read_text allocates its returned bytes with malloc (the old
+        # helper used the permanent arena; both are process-lifetime strings).
+        ps[0] = lg.t_ptr
+        lg.f_file_remove = ll_declare(lg, "vl$file_remove", lg.t_i64, ps, 1,
+                                      "declaring the generated file removal helper")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        lg.f_file_rename = ll_declare(lg, "vl$file_rename", lg.t_i64, ps, 2,
+                                      "declaring the generated file rename helper")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        lg.f_fopen = ll_declare(lg, "fopen", lg.t_ptr, ps, 2,
+                                "declaring fopen")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        ps[2] = lg.t_i64
+        ps[3] = lg.t_ptr
+        lg.f_fread = ll_declare(lg, "fread", lg.t_i64, ps, 4,
+                                "declaring fread")
+        ps[0] = lg.t_ptr
+        lg.f_fclose = ll_declare(lg, "fclose", lg.t_i32, ps, 1,
+                                 "declaring fclose")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i32
+        ps[2] = lg.t_i32
+        lg.f_fseek = ll_declare(lg, "fseek", lg.t_i32, ps, 3,
+                                "declaring fseek")
+        ps[0] = lg.t_ptr
+        lg.f_ftell = ll_declare(lg, "ftell", lg.t_i32, ps, 1,
+                                "declaring ftell")
+        ps[0] = lg.t_ptr
+        lg.f_system = ll_declare(lg, "system", lg.t_i32, ps, 1,
+                                 "declaring system")
+        ps[0] = lg.t_ptr
+        lg.f_rmdir_a = ll_declare(lg, "RemoveDirectoryA", lg.t_i32, ps, 1,
+                                  "declaring RemoveDirectoryA")
+        ps[0] = lg.t_ptr
+        lg.f_delete_a = ll_declare(lg, "DeleteFileA", lg.t_i32, ps, 1,
+                                   "declaring DeleteFileA")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        ps[2] = lg.t_i32
+        lg.f_movefile_a = ll_declare(lg, "MoveFileExA", lg.t_i32, ps, 3,
+                                     "declaring MoveFileExA")
+        # `to_str` on an int: a str result written through the hidden pointer, so the
+        # declaration is the two-argument shape `concat` has minus the second string.
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        ps[2] = lg.t_i64
+        lg.f_memcpy = ll_declare(lg, "memcpy", lg.t_ptr, ps, 3,
+                                 "declaring memcpy")
+        ps[0] = lg.t_i64
+        lg.f_malloc = ll_declare(lg, "malloc", lg.t_ptr, ps, 1,
+                                 "declaring malloc")
+        # The arena helpers' remaining external calls: UCRT atol/memset and
+        # kernel32 VirtualAlloc (`ll_runtime_init_body` / `ll_arena_alloc_body`).
+        ps[0] = lg.t_ptr
+        lg.f_atol = ll_declare(lg, "atol", lg.t_i32, ps, 1,
+                               "declaring atol")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        ps[2] = lg.t_i32
+        ps[3] = lg.t_i32
+        lg.f_valloc = ll_declare(lg, "VirtualAlloc", lg.t_ptr, ps, 4,
+                                 "declaring VirtualAlloc")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i32
+        ps[2] = lg.t_i64
+        lg.f_memset = ll_declare(lg, "memset", lg.t_ptr, ps, 3,
+                                 "declaring memset")
+
+        # the C library's own `pow`/`floor`: no wrapper, the symbol is libm's
+        ps[0] = lg.t_f64
+        ps[1] = lg.t_f64
+        lg.f_powflt = ll_declare(lg, "pow", lg.t_f64, ps, 2, "declaring pow")
+        ps[0] = lg.t_f64
+        lg.f_floor = ll_declare(lg, "floor", lg.t_f64, ps, 1, "declaring floor")
+        # The output helpers above are generated internal functions, not C exports.
+        ps[0] = lg.t_ptr
+        lg.f_intern = ll_declare(lg, "vl$intern", lg.t_i64, ps, 1,
+                                 "declaring the generated intern helper")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        lg.f_inttext = ll_declare(lg, "vl$int_text", lg.t_void, ps, 2,
+                                  "declaring the generated integer text helper")
+        ll_ckst(lg, "the sret on the generated integer text helper",
+                vshim_fn_sret_param(lg.sh, lg.f_inttext, 0, lg.t_str))
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        # Host/startup family: getenv/strlen/timespec_get are the UCRT calls.  The
+        # five C exports vela_llvm_set_args/argc/arg/env/now are replaced by the
+        # generated helpers vl$argc/vl$arg/vl$env/vl$now plus the generated
+        # argc/argv globals (`ll_host_globals`).  The calling shapes are unchanged.
+        ps[0] = lg.t_ptr
+        lg.f_getenv = ll_declare(lg, "getenv", lg.t_ptr, ps, 1,
+                                 "declaring getenv")
+        ps[0] = lg.t_ptr
+        lg.f_strlen = ll_declare(lg, "strlen", lg.t_i64, ps, 1,
+                                 "declaring strlen")
+        # `GetSystemTimePreciseAsFileTime` (kernel32, already linked): Win32
+        # FILETIME is 100-ns ticks since 1601; vl$now converts to Unix seconds.
+        # timespec_get is not in LIBCMT, and the bootstrap link pulls no ucrt.lib.
+        ps[0] = lg.t_ptr
+        lg.f_timespec_get = ll_declare(lg, "GetSystemTimePreciseAsFileTime", lg.t_void, ps, 1,
+                                       "declaring GetSystemTimePreciseAsFileTime")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        lg.f_env = ll_declare(lg, "vl$env", lg.t_void, ps, 2,
+                              "declaring the generated environment helper")
+        ll_ckst(lg, "the sret on vl$env",
+                vshim_fn_sret_param(lg.sh, lg.f_env, 0, lg.t_str))
+        lg.f_now = ll_declare(lg, "vl$now", lg.t_f64, ps, 0,
+                              "declaring the generated wall-clock helper")
+        lg.f_argc = ll_declare(lg, "vl$argc", lg.t_i64, ps, 0,
+                               "declaring the generated argc helper")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        ps[2] = lg.t_ptr
+        ps[3] = lg.t_i32
+        lg.f_arg = ll_declare(lg, "vl$arg", lg.t_void, ps, 4,
+                              "declaring the generated argument helper")
+        ll_ckst(lg, "the sret on vl$arg",
+                vshim_fn_sret_param(lg.sh, lg.f_arg, 0, lg.t_str))
+        ps[0] = lg.t_i32
+        lg.f_exit = ll_declare(lg, "exit", lg.t_void, ps, 1,
+                                "declaring exit")
+        # OS concurrency family: 11 generated internal helpers (`ll_emit_os_helpers`)
+        # and the 9 Win32 entry points they call.  `ll_call_expr` redirects the old
+        # `vela_*` extern-c spellings to these helpers; the helper signatures equal
+        # the removed C wrappers'.  The mutex is a Win32 SRWLOCK and the condition
+        # variable a CONDITION_VARIABLE, both one zero-initialised machine word
+        # (SRWLOCK_INIT / CONDITION_VARIABLE_INIT), so `vl$os_new` only mallocs and
+        # stores zero -- neither object has an initialisation entry point.
+        ps[0] = lg.t_i64
+        ps[1] = lg.t_i64
+        lg.f_os_wait = ll_declare(lg, "vl$os_wait", lg.t_i64, ps, 2, "declaring vl$os_wait")
+        lg.f_os_spawn = ll_declare(lg, "vl$os_spawn", lg.t_i64, ps, 2, "declaring vl$os_spawn")
+        ps[0] = lg.t_i64
+        lg.f_os_free = ll_declare(lg, "vl$os_free", lg.t_i64, ps, 1, "declaring vl$os_free")
+        lg.f_os_acquire = ll_declare(lg, "vl$os_acquire", lg.t_i64, ps, 1, "declaring vl$os_acquire")
+        lg.f_os_release = ll_declare(lg, "vl$os_release", lg.t_i64, ps, 1, "declaring vl$os_release")
+        lg.f_os_wake_one = ll_declare(lg, "vl$os_wake_one", lg.t_i64, ps, 1, "declaring vl$os_wake_one")
+        lg.f_os_wake_all = ll_declare(lg, "vl$os_wake_all", lg.t_i64, ps, 1, "declaring vl$os_wake_all")
+        lg.f_os_join = ll_declare(lg, "vl$os_join", lg.t_i64, ps, 1, "declaring vl$os_join")
+        lg.f_os_new = ll_declare(lg, "vl$os_new", lg.t_i64, ps, 0, "declaring vl$os_new")
+        lg.f_os_cpu = ll_declare(lg, "vl$os_cpu", lg.t_i64, ps, 0, "declaring vl$os_cpu")
+        ps[0] = lg.t_ptr
+        lg.f_os_tbody = ll_declare(lg, "vl$os_tbody", lg.t_i32, ps, 1, "declaring vl$os_tbody")
+        ps[1] = lg.t_i64
+        ps[2] = lg.t_ptr
+        ps[3] = lg.t_ptr
+        ps[4] = lg.t_i32
+        ps[5] = lg.t_ptr
+        lg.f_win_create = ll_declare(lg, "CreateThread", lg.t_ptr, ps, 6, "declaring CreateThread")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i32
+        lg.f_win_wait = ll_declare(lg, "WaitForSingleObject", lg.t_i32, ps, 2, "declaring WaitForSingleObject")
+        ps[0] = lg.t_ptr
+        lg.f_win_close = ll_declare(lg, "CloseHandle", lg.t_i32, ps, 1, "declaring CloseHandle")
+        lg.f_win_lock = ll_declare(lg, "AcquireSRWLockExclusive", lg.t_void, ps, 1, "declaring AcquireSRWLockExclusive")
+        lg.f_win_unlock = ll_declare(lg, "ReleaseSRWLockExclusive", lg.t_void, ps, 1, "declaring ReleaseSRWLockExclusive")
+        lg.f_win_wake = ll_declare(lg, "WakeConditionVariable", lg.t_void, ps, 1, "declaring WakeConditionVariable")
+        lg.f_win_wakeall = ll_declare(lg, "WakeAllConditionVariable", lg.t_void, ps, 1, "declaring WakeAllConditionVariable")
+        lg.f_win_sysinfo = ll_declare(lg, "GetSystemInfo", lg.t_void, ps, 1, "declaring GetSystemInfo")
+        ps[1] = lg.t_ptr
+        ps[2] = lg.t_i32
+        ps[3] = lg.t_i32
+        lg.f_win_sleep = ll_declare(lg, "SleepConditionVariableSRW", lg.t_i32, ps, 4, "declaring SleepConditionVariableSRW")
+        # Raw-memory family: the UCRT's own `free`/`memmove` plus the seven internal
+        # helpers this back end generates (`ll_emit_mem_helpers`).  They replace the
+        # former C runtime exports vela_alloc/vela_release/vela_load_i64/
+        # vela_store_i64/vela_load_u8/vela_store_u8/vela_copy; `ll_call_expr`
+        # redirects an extern-c call to one of those spellings to its helper.
+        ps[0] = lg.t_ptr
+        lg.f_free = ll_declare(lg, "free", lg.t_void, ps, 1,
+                               "declaring free")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        ps[2] = lg.t_i64
+        lg.f_memmove = ll_declare(lg, "memmove", lg.t_ptr, ps, 3,
+                                  "declaring memmove")
+        ps[0] = lg.t_i64
+        lg.f_mem_alloc = ll_declare(lg, "vl$mem_alloc", lg.t_i64, ps, 1,
+                                    "declaring the generated raw allocation helper")
+        lg.f_mem_release = ll_declare(lg, "vl$mem_release", lg.t_i64, ps, 1,
+                                      "declaring the generated raw release helper")
+        lg.f_mem_load_i64 = ll_declare(lg, "vl$mem_load_i64", lg.t_i64, ps, 1,
+                                       "declaring the generated i64 load helper")
+        lg.f_mem_load_u8 = ll_declare(lg, "vl$mem_load_u8", lg.t_i64, ps, 1,
+                                      "declaring the generated byte load helper")
+        ps[1] = lg.t_i64
+        lg.f_mem_store_i64 = ll_declare(lg, "vl$mem_store_i64", lg.t_i64, ps, 2,
+                                        "declaring the generated i64 store helper")
+        lg.f_mem_store_u8 = ll_declare(lg, "vl$mem_store_u8", lg.t_i64, ps, 2,
+                                       "declaring the generated byte store helper")
+        ps[2] = lg.t_i64
+        lg.f_mem_copy = ll_declare(lg, "vl$mem_copy", lg.t_i64, ps, 3,
+                                   "declaring the generated memory copy helper")
+        # Typed raw-pointer family: the nine C exports vela_ptr_alloc_int/u8/i32/
+        # float, vela_ptr_null_int/u8/i32/float and vela_ptr_sum_i64 become the
+        # internal helpers vl$ptr_alloc_int/u8/i32/float, vl$ptr_null and
+        # vl$ptr_sum_i64.  `ll_call_expr` redirects the old symbol spellings.
+        ps[0] = lg.t_i64
+        lg.f_ptr_alloc_int = ll_declare(lg, "vl$ptr_alloc_int", lg.t_ptr, ps, 1,
+                                        "declaring the generated int pointer allocation helper")
+        lg.f_ptr_alloc_u8 = ll_declare(lg, "vl$ptr_alloc_u8", lg.t_ptr, ps, 1,
+                                       "declaring the generated u8 pointer allocation helper")
+        lg.f_ptr_alloc_i32 = ll_declare(lg, "vl$ptr_alloc_i32", lg.t_ptr, ps, 1,
+                                        "declaring the generated i32 pointer allocation helper")
+        lg.f_ptr_alloc_float = ll_declare(lg, "vl$ptr_alloc_float", lg.t_ptr, ps, 1,
+                                          "declaring the generated float pointer allocation helper")
+        lg.f_ptr_null = ll_declare(lg, "vl$ptr_null", lg.t_ptr, ps, 0,
+                                   "declaring the generated null pointer helper")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        lg.f_ptr_sum_i64 = ll_declare(lg, "vl$ptr_sum_i64", lg.t_i64, ps, 2,
+                                      "declaring the generated typed pointer sum helper")
+        # ------------------------------------------------------------------ async
+        # The generated shared Promise executor (`ll_emit_async_helpers`).  The
+        # only external calls left are the UCRT unwinder pair `_setjmp`/
+        # `longjmp` (the generated job runner installs the frame; generated
+        # `vl$async_raise` stores the error and jumps to it), `calloc` for the
+        # zeroed observer/group/output buffers, and the malloc/free/memcpy/
+        # strlen/text sink machinery every other generated helper already uses.
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i32
+        lg.f_longjmp = ll_declare(lg, "longjmp", lg.t_void, ps, 2,
+                                  "declaring longjmp")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        # UCRT `_setjmp` is the compiler intrinsic `__intrinsic_setjmp`: on x64
+        # it takes a second, hidden argument = the caller's RSP, which it stores
+        # in the jump buffer's Frame word.  cl passes `mov rdx, rsp`; generated
+        # code passes `llvm.stacksave` (the current RSP in the fixed Win64 frame)
+        # and `longjmp`'s unwind path validates that Frame.
+        lg.f_setjmp = ll_declare(lg, "_setjmp", lg.t_i32, ps, 2,
+                                 "declaring _setjmp")
+        ll_ckst(lg, "marking _setjmp returns_twice",
+                vshim_fn_set_returns_twice(lg.sh, lg.f_setjmp))
+        lg.f_stacksave = ll_declare(lg, "llvm.stacksave.p0", lg.t_ptr, ps, 0,
+                                    "declaring llvm.stacksave")
+        ps[0] = lg.t_i64
+        ps[1] = lg.t_i64
+        lg.f_calloc = ll_declare(lg, "calloc", lg.t_ptr, ps, 2,
+                                 "declaring calloc")
+        lg.f_a_oom = ll_declare(lg, "vl$async_oom", lg.t_i64, ps, 0,
+                                "declaring the generated async out-of-memory helper")
+        ps[0] = lg.t_ptr
+        lg.f_a_enq = ll_declare(lg, "vl$async_enqueue_job", lg.t_void, ps, 1,
+                                "declaring the generated async job enqueue helper")
+        lg.f_a_enq_handler = ll_declare(lg, "vl$async_enqueue_handler", lg.t_void, ps, 1,
+                                        "declaring the generated async handler enqueue helper")
+        ps[0] = lg.t_i64
+        ps[1] = lg.t_i64
+        ps[2] = lg.t_ptr
+        ps[3] = lg.t_i64
+        lg.f_a_err_new = ll_declare(lg, "vl$async_error_new", lg.t_ptr, ps, 4,
+                                    "declaring the generated async error constructor")
+        ps[0] = lg.t_ptr
+        lg.f_a_fatal = ll_declare(lg, "vl$async_fatal", lg.t_void, ps, 1,
+                                  "declaring the generated async fatal-error helper")
+        lg.f_a_raise = ll_declare(lg, "vl$async_raise", lg.t_void, ps, 1,
+                                  "declaring the generated async raise helper")
+        ps[0] = lg.t_i64
+        lg.f_a_expect = ll_declare(lg, "vl$async_expect_future", lg.t_ptr, ps, 1,
+                                   "declaring the generated async future check helper")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        lg.f_a_observe = ll_declare(lg, "vl$async_observe", lg.t_void, ps, 2,
+                                    "declaring the generated async observe helper")
+        # The waiting/fulfilment half: observer runner, job runner with its
+        # `_setjmp` frame, cancellation cascade, TaskGroup bookkeeping and the
+        # four former C entry points (`vl$promise_fulfill`, `vl$future_await`,
+        # `vl$block_on`, `vl$task_ctl`).  All are internal functions generated
+        # into the module; no C runtime object exports them.
+        ps[0] = lg.t_ptr
+        lg.f_a_fatal_bare = ll_declare(lg, "vl$async_fatal_bare", lg.t_void, ps,
+                                       1, "declaring the generated bare async fatal helper")
+        ps[0] = lg.t_ptr
+        lg.f_a_notify = ll_declare(lg, "vl$async_notify", lg.t_void, ps, 1,
+                                   "declaring the generated async notify helper")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        ps[2] = lg.t_i64
+        lg.f_a_fulfill = ll_declare(lg, "vl$async_fulfill", lg.t_void, ps, 3,
+                                    "declaring the generated promise fulfil helper")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        lg.f_a_reject = ll_declare(lg, "vl$async_reject", lg.t_void, ps, 2,
+                                   "declaring the generated promise reject helper")
+        ps[0] = lg.t_i64
+        lg.f_a_cancel_err = ll_declare(lg, "vl$async_cancelled_error", lg.t_ptr,
+                                       ps, 1,
+                                       "declaring the generated cancelled-error helper")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        lg.f_a_task_cancel_err = ll_declare(lg, "vl$async_task_cancel_error",
+                                            lg.t_ptr, ps, 2,
+                                            "declaring the generated task cancel-error helper")
+        ps[0] = lg.t_ptr
+        lg.f_a_groups_pending = ll_declare(lg, "vl$async_groups_pending",
+                                           lg.t_i64, ps, 1,
+                                           "declaring the generated pending-groups helper")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        lg.f_a_group_cancel = ll_declare(lg, "vl$async_group_cancel", lg.t_i64,
+                                         ps, 2,
+                                         "declaring the generated group cancel helper")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        lg.f_a_cancel_promise = ll_declare(lg, "vl$async_cancel_promise",
+                                           lg.t_i64, ps, 2,
+                                           "declaring the generated cancel-promise helper")
+        ps[0] = lg.t_ptr
+        lg.f_a_group_child_done = ll_declare(lg, "vl$async_group_child_done",
+                                             lg.t_void, ps, 1,
+                                             "declaring the generated group child-done helper")
+        lg.f_a_group_new = ll_declare(lg, "vl$async_group_new", lg.t_ptr, ps, 0,
+                                      "declaring the generated group constructor")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        lg.f_a_group_adopt = ll_declare(lg, "vl$async_group_adopt", lg.t_void,
+                                        ps, 2,
+                                        "declaring the generated group adopt helper")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        lg.f_a_adopt = ll_declare(lg, "vl$async_adopt", lg.t_void, ps, 2,
+                                  "declaring the generated promise adopt helper")
+        ps[0] = lg.t_ptr
+        lg.f_a_run_observer = ll_declare(lg, "vl$async_run_observer", lg.t_void,
+                                         ps, 1,
+                                         "declaring the generated observer runner")
+        ps[0] = lg.t_ptr
+        lg.f_a_run_job = ll_declare(lg, "vl$async_run_job", lg.t_void, ps, 1,
+                                    "declaring the generated job runner")
+        lg.f_a_drain_one = ll_declare(lg, "vl$async_drain_one", lg.t_void, ps, 0,
+                                      "declaring the generated queue drainer")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        ps[2] = lg.t_ptr
+        ps[3] = lg.t_i64
+        ps[4] = lg.t_ptr
+        lg.f_a_task_complete = ll_declare(lg, "vl$async_task_complete",
+                                          lg.t_void, ps, 5,
+                                          "declaring the generated task completion helper")
+        ps[0] = lg.t_ptr
+        lg.f_a_group_wait = ll_declare(lg, "vl$async_group_wait", lg.t_void, ps,
+                                       1,
+                                       "declaring the generated group wait helper")
+        ps[0] = lg.t_ptr
+        lg.f_a_raise_if_cancelled = ll_declare(lg, "vl$async_raise_if_cancelled",
+                                               lg.t_void, ps, 1,
+                                               "declaring the generated cancellation check")
+        # The indirect-call types (runner `void(i64, ptr)`, callback
+        # `void(i64, ptr, ptr)`) and the aligned 272-byte stack frame shape
+        # (`[34 x i64]` = 256-byte UCRT jmp_buf at 16-byte alignment + prev +
+        # pending at word 33, the layout the generated raise helper writes).
+        ps[0] = lg.t_i64
+        ps[1] = lg.t_ptr
+        lg.t_a_run = ll_sig_of(lg, lg.t_void, ps, 2,
+                               "building the async runner call type")
+        ps[0] = lg.t_i64
+        ps[1] = lg.t_ptr
+        ps[2] = lg.t_ptr
+        lg.t_a_cb = ll_sig_of(lg, lg.t_void, ps, 3,
+                              "building the async callback call type")
+        lg.t_a_frame = ll_ck(lg, "the async frame array type",
+                             vshim_type_array(lg.sh, lg.m, lg.t_i64, 34))
+        # Runtime handle-table family (`ll_emit_rt_helpers`): the former C exports
+        # vela_llvm_rt_new/vela_llvm_rt_int/vela_llvm_rt_text become the generated
+        # internal helpers vl$rt_new/vl$rt_int/vl$rt_text (same calling shapes) plus
+        # the table primitives below, with the UCRT/kernel32 entry points they call.
+        ps[0] = lg.t_i64
+        lg.f_rt_map = ll_declare(lg, "vl$rt_map_errno", lg.t_i64, ps, 1, "declaring vl$rt_map_errno")
+        lg.f_rt_pack = ll_declare(lg, "vl$rt_pack", lg.t_i64, ps, 1, "declaring vl$rt_pack")
+        lg.f_rt_allocslot = ll_declare(lg, "vl$rt_alloc_slot", lg.t_i64, ps, 1, "declaring vl$rt_alloc_slot")
+        lg.f_rt_errset = ll_declare(lg, "vl$rt_err_set", lg.t_void, ps, 1, "declaring vl$rt_err_set")
+        ps[0] = lg.t_i64
+        lg.f_rt_find = ll_declare(lg, "vl$rt_find", lg.t_ptr, ps, 1, "declaring vl$rt_find")
+        ps[0] = lg.t_ptr
+        lg.f_rt_retire = ll_declare(lg, "vl$rt_retire", lg.t_void, ps, 1, "declaring vl$rt_retire")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        lg.f_rt_reserve = ll_declare(lg, "vl$rt_buf_reserve", lg.t_i64, ps, 2, "declaring vl$rt_buf_reserve")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_ptr
+        ps[2] = lg.t_i64
+        lg.f_rt_copy = ll_declare(lg, "vl$rt_copy_str", lg.t_void, ps, 3, "declaring vl$rt_copy_str")
+        lg.f_rt_ready = ll_declare(lg, "vl$rt_ready", lg.t_void, ps, 0, "declaring vl$rt_ready")
+        lg.f_rt_errget = ll_declare(lg, "vl$rt_err_get", lg.t_i64, ps, 0, "declaring vl$rt_err_get")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i64
+        lg.f_realloc = ll_declare(lg, "realloc", lg.t_ptr, ps, 2, "declaring realloc")
+        ps[0] = lg.t_ptr
+        ps[1] = lg.t_i32
+        ps[2] = lg.t_i64
+        lg.f_memchr = ll_declare(lg, "memchr", lg.t_ptr, ps, 3, "declaring memchr")
+        ps[0] = lg.t_ptr
+        lg.f_errno = ll_declare(lg, "_errno", lg.t_ptr, ps, 0, "declaring _errno")
+        lg.f_ferror = ll_declare(lg, "ferror", lg.t_i32, ps, 1, "declaring ferror")
+        lg.f_feof = ll_declare(lg, "feof", lg.t_i32, ps, 1, "declaring feof")
+        lg.f_tls_alloc = ll_declare(lg, "TlsAlloc", lg.t_i32, ps, 0, "declaring TlsAlloc")
+        ps[0] = lg.t_i32
+        lg.f_tls_get = ll_declare(lg, "TlsGetValue", lg.t_ptr, ps, 1, "declaring TlsGetValue")
+        ps[0] = lg.t_i32
+        ps[1] = lg.t_ptr
+        lg.f_tls_set = ll_declare(lg, "TlsSetValue", lg.t_i32, ps, 2, "declaring TlsSetValue")
+        lg.pfile = ll_path_global(lg, path)
+    }
+}
+
+# ------------------------------------------------------------ one whole function
+
+def ll_function(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+                flt: Array[float, 524288], src: str, path: str,
+                mut mem: Array[int, 4429824], vm: VM,
+                mut slots: Array[int, 4096], mut slotkind: Array[int, 4096],
+                mut lit: Array[int, 263168], fns: Array[int, 8192],
+                f: int) -> None {
+    unsafe {
+        lg.fnn = fns[f]
+        lg.brkb = 0
+        lg.contb = 0
+        lg.retk = type_packed(ty, ft_get(mem, f, FT_RETTY()), mem, vm)
+        rk: int = unpack_kind(lg.retk)
+        # a whole-function table: slots are per-function (the resolver restarts
+        # `nlocal` at 0 for every one of them, resolve.vel:633), so an entry left
+        # over from the previous function must not answer for this one
+        mut i: int = 0
+        while i < LL_SLOTS() {
+            slots[i] = 0
+            slotkind[i] = K_BAD()
+            i += 1
+        }
+        lg.fnn = fns[f]
+        entry: int = ll_new(lg, "entry")
+        lg.rslot = 0
+        sr: int = ll_sret_of(lg, nd, ty, mem, vm, lit, path, f)
+        mut pbase: int = 0
+        if sr != 0 {
+            # the hidden return pointer arrives as parameter 0 and is kept in a slot of
+            # its own, because a `return` can be in any block and the incoming value is
+            # only available in the entry block.  Every `return` loads it and writes the
+            # result *through* it -- the caller owns the storage, which is what makes
+            # `print(f())`, `p: P = f()` and a recursive `f` all work.
+            lg.rslot = ll_alloca_ptr(lg, "the hidden return pointer")
+            hp: int = vshim_fn_param(lg.sh, fns[f], 0)
+            if hp == 0 {
+                ll_fail(lg, "the hidden return pointer")
+            }
+            ll_ckst(lg, "keeping the hidden return pointer",
+                    vshim_build_store(lg.sh, lg.m, hp, lg.rslot))
+            pbase = 1
+        }
+        if rk != K_NONE() and sr == 0 {
+            # unreachable for a struct or a `str`: those two take the hidden-pointer path
+            # above and `ll_fn_ret_type` refuses them earlier for an `extern c` symbol.
+            # Kept as a belt for the day a third sret kind appears.
+            if rk == K_ST() {
+                trap(path, nd_line(nd, ft_get(mem, f, FT_DEF())), "a function that returns a struct reached the register-return path")
+            }
+            if is_array(rk) {
+                trap(path, nd_line(nd, ft_get(mem, f, FT_DEF())), "a function that returns an array is not compiled by the LLVM back end yet")
+            }
+            lg.rslot = ll_alloca(lg, rk, path, nd_line(nd, ft_get(mem, f, FT_DEF())))
+        }
+        # every parameter becomes an entry-block slot with the incoming value stored
+        # into it, so a `mut` parameter is writable and nothing downstream has to
+        # care which parameters are.  The resolver gives parameter `i` frame slot
+        # `i` (resolve.vel:633-642), which is what the body's references resolve to.
+        # `pbase` is 1 for a `str`-returning function, because the hidden return
+        # pointer took parameter index 0.
+        mut p: int = ft_get(mem, f, FT_PARAM())
+        mut pi: int = pbase
+        while p > 0 {
+            pk: int = param_packed(nd, ty, mem, vm, p)
+            kk: int = unpack_kind(pk)
+            mut h: int = 0
+            # a struct or a `str` parameter arrives as an address.  For a struct it is
+            # one of the two shapes the language distinguishes: `mut self` is a pointer
+            # binding, and the slot holds the pointer, so `self.x = ...` writes through
+            # to the caller's struct; every other struct parameter is a *value*, so the
+            # slot is a struct of its own and the pointee is copied into it -- C's
+            # `struct vl_Vec2 vl_q = *vl_po`.  A `str` parameter is always a *copy* of
+            # the 16 bytes, which is what the C back end's by-value `vela_str` parameter
+            # means; the `slotkind` recorded below is `K_ST`/`K_STR`, which is what
+            # `ll_addr` and `ll_name` read the pointer bit against.
+            mut stp: int = 0
+            if kk == K_ST() {
+                stp = ll_sty_of(lg, mem, vm, lit, unpack_len(pk), path, nd_line(nd, p))
+                if is_ptr_binding(pk) {
+                    h = ll_alloca_ptr(lg, "a struct parameter slot")
+                } else {
+                    h = ll_ck(lg, "a struct parameter slot",
+                              vshim_build_alloca(lg.sh, lg.m, stp, 8))
+                }
+            } else if kk == K_STR() {
+                stp = lg.t_str
+                h = ll_ck(lg, "a `str` parameter slot",
+                          vshim_build_alloca(lg.sh, lg.m, lg.t_str, 8))
+            } else if kk == K_ENUM() {
+                # an enum parameter arrives as an address too, and the callee's slot is
+                # a block of its own: that copy is what makes `s: Shape` by value
+                stp = ll_enum_ty(lg, mem, vm, lit, unpack_len(pk), path, nd_line(nd, p))
+                h = ll_ck(lg, "an enum parameter slot",
+                          vshim_build_alloca(lg.sh, lg.m, stp, 8))
+            } else if is_array(kk) {
+                # an array parameter arrives as a pointer and is stored in a pointer
+                # slot, so the body's `a[i]` reads the address out of it
+                h = ll_alloca_ptr(lg, "a parameter slot")
+            } else {
+                h = ll_alloca(lg, kk, path, nd_line(nd, p))
+            }
+            pv: int = vshim_fn_param(lg.sh, fns[f], pi)
+            if pv == 0 {
+                ll_fail(lg, "a parameter of the function")
+            }
+            if kk == K_ST() and not is_ptr_binding(pk) {
+                svp: int = ll_ck(lg, "reading a struct parameter to copy it",
+                                 vshim_build_load(lg.sh, lg.m, stp, pv))
+                ll_ckst(lg, "copying a struct parameter",
+                        vshim_build_store(lg.sh, lg.m, svp, h))
+            } else if kk == K_ENUM() {
+                svpe: int = ll_ck(lg, "reading an enum parameter to copy it",
+                                  vshim_build_load(lg.sh, lg.m, stp, pv))
+                ll_ckst(lg, "copying an enum parameter",
+                        vshim_build_store(lg.sh, lg.m, svpe, h))
+            } else if kk == K_STR() {
+                svq: int = ll_ck(lg, "reading a `str` parameter to copy it",
+                                 vshim_build_load(lg.sh, lg.m, lg.t_str, pv))
+                ll_ckst(lg, "copying a `str` parameter",
+                        vshim_build_store(lg.sh, lg.m, svq, h))
+            } else {
+                ll_ckst(lg, "storing a parameter", vshim_build_store(lg.sh, lg.m, pv, h))
+            }
+            ll_note(lg, slots, slotkind, pi - pbase, kk, h, path, nd_line(nd, p))
+            p = nd_nx(nd, p)
+            pi += 1
+        }
+        # A lambda arrives with its environment pointer as the last parameter
+        # (after every declared parameter).  Its capture records name hidden frame
+        # slots; allocate those slots in the entry block and fill them from the
+        # environment words before the body runs.  The slot kinds are the captured
+        # bindings' own packed kinds, so every later reference is an ordinary
+        # local load.
+        if ft_get(mem, f, FT_OWNER()) == -2 {
+            nline: int = nd_line(nd, ft_get(mem, f, FT_DEF()))
+            envp: int = ll_ck(lg, "a lambda's environment parameter",
+                              vshim_fn_param(lg.sh, fns[f], pi))
+            mut lcap: int = ft_get(mem, f, FT_CAP())
+            mut ci: int = 0
+            while lcap > 0 {
+                dp2: int = cap_get(mem, lcap, CAP_DSTP())
+                ds: int = cap_get(mem, lcap, CAP_DST())
+                kk3: int = unpack_kind(dp2)
+                hs: int = ll_capture_slot_alloc(lg, ty, mem, vm, lit, path, nline,
+                                                dp2)
+                ll_note(lg, slots, slotkind, ds, kk3, hs, path, nline)
+                ew: int = ll_ck(lg, "loading a closure environment word",
+                                vshim_build_load(lg.sh, lg.m, lg.t_i64,
+                                                 ll_word_addr(lg, envp, ci)))
+                ll_capture_store_slot(lg, ty, mem, vm, lit, path, nline, dp2, hs,
+                                      ew)
+                ci += 1
+                lcap = cap_get(mem, lcap, CAP_NEXT())
+            }
+        }
+        # the reservation pass, and then the exit block: the body is emitted in the
+        # entry block *after* every alloca, and every `return` branches to `exitb`
+        d: int = ft_get(mem, f, FT_DEF())
+        exprbody: bool = nd_kind(nd, d) == 48 and lam_is_expr(nd, d)
+        if exprbody {
+            ll_reserve_expr(lg, nd, ty, flt, src, path, mem, vm, slots, lit,
+                            ft_get(mem, f, FT_BODY()))
+        } else {
+            ll_reserve_body(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                            lit, ft_get(mem, f, FT_BODY()))
+        }
+        lg.exitb = ll_new(lg, "exit")
+        ll_at(lg, entry, "returning the builder to the entry block")
+        if exprbody {
+            ll_emit_expr_return(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                slotkind, lit, fns, ft_get(mem, f, FT_BODY()),
+                                nd_line(nd, d))
+        } else {
+            ll_body(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns,
+                    ft_get(mem, f, FT_BODY()))
+        }
+        if lg.term == 0 {
+            ll_br(lg, lg.exitb)
+        }
+        ll_at(lg, lg.exitb, "positioning the builder at the exit block")
+        if rk == K_NONE() {
+            ll_ret_void(lg)
+            return
+        }
+        if sr != 0 {
+            # a `str` result went out through the hidden pointer at each `return`, so
+            # this function returns nothing in a register
+            ll_ret_void(lg)
+            return
+        }
+        v: int = ll_ck(lg, "loading the return value",
+                       vshim_build_load(lg.sh, lg.m, ll_type_of(lg, rk), lg.rslot))
+        ll_ret(lg, v)
+        return
+    }
+}
+
+# ------------------------------------------------------------- the whole module
+
+def ll_program(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
+               flt: Array[float, 524288], src: str, path: str,
+               mut mem: Array[int, 4429824], mut vm: VM,
+               mut slots: Array[int, 4096], mut slotkind: Array[int, 4096],
+               mut lit: Array[int, 263168], mut fns: Array[int, 8192]) -> None {
+    ll_open_module(lg)
+    # `nstruct` is the resolver's struct count, and it is the bound every
+    # struct-id check in this back end uses (`ll_type_of_st`, `ll_field_addr`).
+    # It has to be copied here rather than defaulted, because the zero `ll_zero`
+    # leaves in it is *also* a legitimate answer for a program with no structs.
+    lg.nstruct = vm.nstruct
+    ll_declare_rt(lg, path)
+    ll_intern_globals(lg)
+    ll_host_globals(lg)
+    ll_async_globals(lg)
+    ll_arena_globals(lg)
+    ll_rt_globals(lg)
+    # every function is declared before any body is emitted, which is what the
+    # C back end does with its prototypes and for the same reason: a call site
+    # needs its callee's handle, and the caller may come first
+    mut f: int = 0
+    while f < vm.nfn {
+        fns[f] = ll_declare_fn(lg, nd, ty, mem, vm, lit, path, f)
+        f += 1
+    }
+    # Named Vela functions also get a closure-ABI thunk, so a `def` used as a
+    # value is a closure record just like a lambda.  Only a free function with
+    # a body and no `async` has one; methods are called through their receiver
+    # and foreign/async functions are called directly.
+    mut tf: int = 0
+    while tf < vm.nfn {
+        if ft_get(mem, tf, FT_OWNER()) == -1 and ft_get(mem, tf, FT_BODY()) >= 0 {
+            if is_async_fn(nd, mem, tf) {
+                fns[LL_THUNK() + tf] = ll_declare_async_runner(lg, nd, ty, mem,
+                                                               vm, lit, path, tf)
+            } else {
+                fns[LL_THUNK() + tf] = ll_declare_thunk(lg, nd, ty, mem, vm, lit,
+                                                        path, tf)
+            }
+        }
+        tf += 1
+    }
+    mut te: int = 0
+    while te < vm.nfn {
+        if fns[LL_THUNK() + te] != 0 {
+            if is_async_fn(nd, mem, te) {
+                ll_emit_async_runner(lg, nd, ty, mem, vm, lit, path, fns, te)
+            } else {
+                ll_emit_thunk(lg, nd, ty, mem, vm, lit, path, fns, te)
+            }
+        }
+        te += 1
+    }
+    mut g: int = 0
+    while g < vm.nfn {
+        if ft_get(mem, g, FT_BODY()) >= 0 {
+            ll_function(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                        lit, fns, g)
+        }
+        g += 1
+    }
+    ll_intern_body(lg)
+    ll_int_text_body(lg)
+    ll_emit_output_helpers(lg)
+    ll_emit_mem_helpers(lg)
+    ll_emit_ptr_helpers(lg)
+    ll_emit_host_helpers(lg)
+    ll_emit_os_helpers(lg)
+    ll_emit_io_helpers(lg)
+    ll_emit_async_helpers(lg)
+    ll_emit_arena_helpers(lg)
+    ll_emit_rt_helpers(lg)
+    midx: int = find_main(mem, vm, nd)
+    if midx < 0 {
+        fail(path, 1, "this program has no `def main() -> None` to compile")
+    }
+    ll_entry(lg, nd, ty, mem, vm, fns, midx)
+}
+
+def ll_build(nd: Array[int, 2621440], ty: Array[int, 1048576],
+             flt: Array[float, 524288], src: str, path: str,
+             mut mem: Array[int, 4429824], mut vm: VM) -> LG {
+    mut lg: LG = ll_zero()
+    lg.tbl = ll_table()
+    mut slots: Array[int, 4096]
+    mut slotkind: Array[int, 4096]
+    mut lit: Array[int, 263168]
+    mut fns: Array[int, 8192]
+    ll_program(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns)
+    return lg
+}
+
+# `vm.exe emit-llvm FILE` -- the module's IR text on stdout, exactly the way
+# `emit-c` prints C on stdout (and for the same use: reading and diffing what
+# the back end built).  Nothing is written beside the source.
+pub def ll_emit_ir(nd: Array[int, 2621440], ty: Array[int, 1048576],
+               flt: Array[float, 524288], src: str, path: str,
+               mut mem: Array[int, 4429824], mut vm: VM) -> None {
+    unsafe {
+        lg: LG = ll_build(nd, ty, flt, src, path, mem, vm)
+        ll_optimize(lg)
+        ll_ckst(lg, "verifying the module", vshim_verify(lg.sh, lg.m))
+        if vshim_module_ir_buf(lg.sh, lg.m) != 0 {
+            ll_fail(lg, "reading the module back as IR text")
+        }
+        mut n: int = vshim_buf_len(lg.sh)
+        mut i: int = 0
+        while i < n {
+            b: int = vshim_buf_read_byte(lg.sh, i)
+            if b < 0 {
+                break
+            }
+            ll_out_byte(lg, b)
+            i += 1
+        }
+    }
+}
+
+# `vm.exe build-llvm FILE` -- the module built *in this process* through the
+# shim, verified, and written as a COFF object at `objpath`.  The object is the
+# caller's decision and the caller's scratch directory: this layer never picks
+# a name beside somebody's source (that is `build_scratch` in vm_main.vel).
+pub def ll_emit_object(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                   flt: Array[float, 524288], src: str, path: str,
+                   mut mem: Array[int, 4429824], mut vm: VM,
+                   objpath: str) -> None {
+    unsafe {
+        lg: LG = ll_build(nd, ty, flt, src, path, mem, vm)
+        if not ll_buf(lg, objpath) {
+            ll_fail(lg, "the object's path")
+        }
+        ll_optimize(lg)
+        ll_ckst(lg, "writing the object file", vshim_emit_object_buf(lg.sh, lg.m))
+    }
+}

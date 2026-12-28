@@ -1,0 +1,58 @@
+# compiler/src/lexer_main.vel - the standalone `vela-lexer` entry point.
+#
+# The lexer itself is the `lexer` module; this file is only the command-line
+# front end (lex/count over one file).  It used to live after a `# driver`
+# marker inside lexer.vel and was cut out by tools/link-compiler.vel.
+#
+from lexer import Ctx, lex, tk_kind, tk_ival, tk_line, tk_len, tk_off
+
+
+def dump_tokens(tk: Array[int, 3145728], mut cx: Ctx) -> None {
+    mut i: int = 0
+    while i < cx.ntok {
+        emit_int(tk_kind(tk, i))
+        emit_str(" ")
+        emit_int(tk_line(tk, i))
+        emit_str(" ")
+        emit_int(tk_ival(tk, i))
+        emit_str(" ")
+        emit_int(tk_off(tk, i))
+        emit_str(" ")
+        emit_int(tk_len(tk, i))
+        emit_nl()
+        i += 1
+    }
+}
+
+def main() -> None {
+    if argc() < 3 {
+        warn_str("usage: vela <lex|count> <file.vel>")
+        warn_nl()
+        return
+    }
+    mode: str = arg(1)
+    path: str = arg(2)
+    src: str = read_text(path)
+    if len(src) == 0 {
+        warn_str("vela: cannot read ")
+        warn_str(path)
+        warn_nl()
+        return
+    }
+    mut tk: Array[int, 3145728]
+    mut tkf: Array[float, 524288]
+    mut cx: Ctx = Ctx(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0)
+    lex(src, tk, tkf, cx)
+    if cx.err == 1 {
+        # the diagnostic has already been written to stderr; stop with a
+        # non-zero status so a caller can tell a failed run from a clean one
+        panic("the front end stopped after an error")
+    }
+    if mode == "lex" {
+        dump_tokens(tk, cx)
+        return
+    }
+    emit_str("tokens ")
+    emit_int(cx.ntok)
+    emit_nl()
+}

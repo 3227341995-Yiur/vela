@@ -9,7 +9,7 @@ or present proposed features as implemented. The next language surface is in
 1. **The compiler is written in Vela.** The compiler bootstrap is a native
    binary seed -- a Vela compiler executable this repository's LLVM backend
    built from Vela sources (`compiler/bootstrap/vela-seed.exe.gz`). There is no
-   C source: the LLVM-C bridge (`compiler/src/llvm_shim.vel`) is Vela with an
+   C source: the LLVM-C bridge (`compiler/pkgs/llvm_shim/src/llvm_shim.vel`) is Vela with an
    `unsafe extern c` block for the LLVM-C entry points, and all runtime
    semantics are generated LLVM IR.
 2. **One native backend.** After the front end, `llvm_backend.vel` builds a
@@ -27,9 +27,15 @@ or present proposed features as implemented. The next language surface is in
 ## Layout
 
 ```text
-compiler/src/            lexer, state, parser, generics, resolver, checker,
-                         interpreter, type_info, the Vela LLVM-C bridge
-                         (llvm_shim.vel), LLVM backend, dump, driver
+compiler/vela.pkg        workspace manifest: 8 packages, virtual workspace
+compiler/vela.lock       canonical package graph lock (committed)
+compiler/pkgs/           core (state, support, modreg, tables, type_info),
+                         lexer (+ bin vela-lexer), syntax (parser), sema
+                         (resolver, generics, checker), interp (interpreter),
+                         llvm_shim (Vela LLVM-C bridge), llvm_backend (lib root,
+                         lg, lower_expr, lower_stmt, emit_misc, emit_async,
+                         rt_async, rt_support, rt_helpers, rt_io_os, ir_builder),
+                         driver (+ bin vela, dump, pkgctx)
 compiler/bootstrap/      native bootstrap seed (gzip Vela compiler executable)
 library/std/src/         standard-library packages, one directory per module:
                          <module>/mod.vel (bytes, collections, encoding, fs, io,
@@ -38,16 +44,18 @@ library/std/src/         standard-library packages, one directory per module:
 examples/                runnable examples; never nested inside the library
 benches/             Vela runtime benchmark sources and harness
 tests/                   manifest, Vela test runner, cases/, golden/
-tools/                   build, LLVM fetch, source linker, repo checks;
-                         vela-pkg.vel: package manager / CLI front end
+tools/                   Vela build driver, LLVM fetch, repo checks with a
+                         module line-count ratchet; vela-pkg.vel: package
+                         manager / CLI front end
 docs/                    architecture, redesign, roadmap
 build/                   generated output (ignored)
 ```
 
 ## Pipeline
 
-- Interpret: source -> lexer -> parser -> generics -> resolver/checker -> interpreter.
-- Native: the same front end -> `llvm_backend.vel` -> LLVM `default<O2>` passes on
+- Interpret: source (+ imported modules) -> lexer -> syntax -> sema (generics ->
+  resolver/checker) -> interp.
+- Native: the same front end -> `llvm_backend` (through `llvm_shim`) -> LLVM `default<O2>` passes on
   the module -> verified LLVM object -> `lld-link` (with `LLVM-C.lib` where the
   program calls LLVM-C) -> executable. `emit-llvm` prints this
   post-optimization IR; the checks the front end emitted stay explicit control
@@ -66,10 +74,24 @@ follows the Rust/Cargo project directory layout (`src/main.vel` by default or
 `.gitignore`; no default `docs/`, `stdlib/` or `tools/`). `build/vela.exe`
 delegates those commands to it. The compiler does not parse manifests: the
 package tool passes a tab-separated package context with `--pkg-context`, and
-`compiler/src/pkgctx.vel` uses it only for package-qualified imports and the
+`compiler/pkgs/driver/src/pkgctx.vel` uses it only for package-qualified imports and the
 workspace `stdlib/` overlay. Plain `.vel` arguments keep the original
 single-file compiler commands and their interpreter/native behaviour. Details,
 predecessor comparison and gaps: [PACKAGES.zh-CN.md](PACKAGES.zh-CN.md).
+
+The compiler itself is the `compiler/` workspace: 8 packages under
+`compiler/pkgs/<package>/src`, each with a `vela.pkg` whose
+`[dependency.<name>]` entries are exactly the packages it imports. The package
+DAG is acyclic: `core`, `lexer` and `llvm_shim` are leaves; `syntax` depends on
+`core` and `lexer`; `sema` on `core`, `lexer`, `syntax`; `interp` on `core`,
+`sema`; `llvm_backend` on `core`, `llvm_shim`; only `driver` depends on every
+stage. Files are modules (default private, explicit `pub`, `from ... import`);
+the previous `tools/link-compiler.vel` splice has been deleted. Modules are
+still compiled as a whole program (all imported modules merged and renamed);
+there is no per-package object file or incremental build. The audit, the target
+DAG, the FFI split (`llvm_shim` is the compiler's `llvm-sys`; the 47 std
+`unsafe extern c` declarations are to converge on a `sys` package) and the
+phases are in [COMPILER_ARCHITECTURE.md](COMPILER_ARCHITECTURE.md).
 
 ## Node capacity and the arena gap
 
@@ -113,7 +135,7 @@ gap list: [MEMORY_MODEL.zh-CN.md](MEMORY_MODEL.zh-CN.md).
 `compiler/bootstrap/vela-seed.exe.gz` is a native compiler binary seed: a Vela
 compiler executable produced by this repository's own LLVM backend from the Vela
 compiler sources (no C code generator and no generated C compiler are involved in
-producing or using it). It is checked in gzip-compressed (2,551,645 bytes) and
+producing or using it). It is checked in gzip-compressed and
 only starts a fresh checkout; `build/vela.exe` is regenerated from source in
 every build. It is the only prebuilt asset and the only accepted stage0; its
 sha256, origin and reproducible regeneration are recorded in
@@ -122,17 +144,24 @@ sha256, origin and reproducible regeneration are recorded in
 The build logic is Vela (`tools/build.vel`, compiled to `build/build.exe`).
 `tools/build.ps1` is only the stage0 launcher: it restores `build/vela.exe`
 from the seed and compiles `tools/build.vel` with it. The driver inflates the
-native seed into `build/vela.exe`, builds `tools/link-compiler.vel` with it,
-splices `compiler/src` into `build/compiler.vel`, checks and compiles that with
-the seed compiler, compares the LLVM IR generated by both generations byte for
-byte, then promotes the second generation to `build/vela.exe`.
+native seed into `build/vela.exe`, builds `tools/vela-pkg.vel`, checks the
+`compiler/` package workspace through `vela-pkg` (`--pkg-context`, `--locked`)
+into `build/cpkg` (whose context is also copied to
+`build/compiler-pkg-context.txt` for the tests), self-compiles
+`compiler/pkgs/driver/src/main.vel` with that context, compares the LLVM IR
+generated by both generations for the same package entry byte for byte, then
+promotes the second generation to `build/vela.exe`. After promotion it smoke
+builds the whole workspace through `vela-pkg build compiler` (the `--out`
+path) into `build/pkgbuild`, which also produces `vela-lexer`.
 `-RegenerateSeed` re-packs the verified second generation as the next seed; this
-is the only step that refreshes the checked-in binary asset. The generated
-compiler source is a build-time linker product while Vela's user-facing modules
-remain unfinished; this is not a std or module-system design.
+is the only step that refreshes the checked-in binary asset. A seed older than
+the module split cannot build the package tree (its `build` re-entered
+`emit-llvm` without a package context and its `--out` path skipped the `.ll`
+that decided `LLVM-C.lib`); the checked-in seed is the fixed compiler, and the
+bootstrap order is recorded in COMPILER_ARCHITECTURE §3.5.
 
 There is no C source in the repository: the compiler's LLVM-C bridge
-(`compiler/src/llvm_shim.vel`) is hand-written Vela. Linking and ordinary
+(`compiler/pkgs/llvm_shim/src/llvm_shim.vel`) is hand-written Vela. Linking and ordinary
 `vela build` runs use no C compiler: the generated link batch fills `LIB` from
 the installed MSVC toolset and Windows SDK library directories (Visual Studio's
 MSVC/UCRT libraries are still needed as link inputs; no `cl.exe` is invoked and
@@ -149,7 +178,7 @@ user structs: an iterator is a struct with `next(mut self) -> Step`, where `Step
 an enum with one payload-free variant (done) and one single-payload variant (the
 next value). A struct with `iter() -> I` is an iterable that returns a fresh
 iterator. `for i in range(...)` keeps its own lowering. The protocol queries live
-in `type_info.vel` (`iter_*`) and are shared by resolver, checker, interpreter and
+in `core`'s `type_info.vel` (`iter_*`) and are shared by resolver, checker, interpreter and
 the LLVM backend; `std.iter` provides concrete iterators (`span`, `chars`,
 `take_span`, `enumerate_span`, `fib`). There is no `yield`, comprehension or `with`
 sugar yet. The full rules, limits and tests are in
@@ -163,7 +192,10 @@ digests), `lex`, `parse`, and `fixpoint`. `tests/run_tests.vel` is the runner;
 it tests `build/vela.exe` unless `VELA_SELF` names another compiler. The test
 driver (`build\build.exe -TestOnly`, used by `tests/run.ps1`) creates
 `tests/.work`, builds the runner and forwards flags; `tests/run.ps1` only makes
-sure the driver exists. `-UpdateDigests` runs a digest-only pass that
+sure the driver exists. Cases whose manifest path is under `compiler/pkgs/`
+(`ok`, `parse`, `fixpoint`) get `--pkg-context build/compiler-pkg-context.txt`
+from the runner; the self-built compiler of the `fixpoint` case is copied to
+`build/` before it is run (the DLL lives there). `-UpdateDigests` runs a digest-only pass that
 regenerates lexer/parser digest locks and never writes `.out/.err` expectations.
 
 ## Deliberate removals

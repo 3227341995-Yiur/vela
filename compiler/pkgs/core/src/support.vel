@@ -1,0 +1,143 @@
+# compiler/src/support.vel - dependency-light shared helpers.
+#
+# Moved out of the semantic stages so the module graph is a DAG: diagnostics
+# (fail_kind/fail/fail_name/trap), text quoting (ck_quoted), chain counting
+# and the path join used by the backend.  This module imports only state.
+#
+
+# ---------------------------------------------------------------- moved from resolver.vel
+# `vela: <kind>: <message>`, then the location, exactly as the checker spells it:
+# the resolver raises type errors as often as it raises anything else, and a
+# reader — or a tool that has to tell a syntax error from a safety error — has to
+# be able to tell them apart.  `tests/diff_check.py` used to be that reader; it
+# was deleted with stage 0, and the recorded goldens are the reader now.
+
+from core import K_BOOL, K_ENUM, K_FLT, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, K_U8, line_for_file, nd_nx, path_for_line
+
+pub def fail_kind(path: str, line: int, kind: str, msg: str) -> None {
+    warn_str("vela: ")
+    warn_str(kind)
+    warn_str(": ")
+    warn_str(msg)
+    warn_str("\n  at ")
+    warn_str(path_for_line(path, line))
+    warn_str(":")
+    warn_int(line_for_file(path, line))
+    warn_nl()
+    panic("the interpreted program was refused")
+}
+
+# ---------------------------------------------------------------- moved from resolver.vel
+pub def fail(path: str, line: int, msg: str) -> None {
+    fail_kind(path, line, "type error", msg)
+}
+
+# ---------------------------------------------------------------- moved from resolver.vel
+pub def fail_name(path: str, line: int, msg: str, name: str) -> None {
+    fail_kind(path, line, "type error",
+              f"{msg}{" '"}{name}{"'"}")
+}
+
+# ---------------------------------------------------------------- moved from resolver.vel
+pub def count_chain(nd: Array[int, 2621440], head: int) -> int {
+    mut n: int = 0
+    mut a: int = head
+    while a > 0 {
+        n += 1
+        a = nd_nx(nd, a)
+    }
+    return n
+}
+
+# ---------------------------------------------------------------- moved from checker.vel
+# `checker.py` writes these as f-strings; the same text has to be built here.
+# The caller spells both quotes �?`ck_quoted("cannot assign to '", name,
+# "': it was declared immutable")` �?so the name lands *between* them and the
+# helper never has to guess which of the two was meant.
+pub def ck_quoted(prefix: str, name: int, suffix: str) -> str {
+    return f"{prefix}{interned(name)}{suffix}"
+}
+
+# ---------------------------------------------------------------- moved from checker.vel
+pub def ck_int_text(v: int) -> str {
+    # messages quote numbers, and Vela has no `str(int)`: emit_int writes to
+    # stdout, so the digits are formatted here.
+    if v == 0 {
+        return "0"
+    }
+    # The one value whose magnitude does not fit the positive side.
+    if v == 0 - 9223372036854775807 - 1 {
+        return "-9223372036854775808"
+    }
+    neg: bool = v < 0
+    mut n: int = v
+    if neg {
+        n = -v
+    }
+    mut digits: str = ""
+    while n > 0 {
+        d: int = n % 10
+        n = n // 10
+        digits = f"{substr("0123456789", d, d + 1)}{digits}"
+    }
+    if neg {
+        return f"{"-"}{digits}"
+    }
+    return digits
+}
+
+# ---------------------------------------------------------------- moved from checker.vel
+pub def ck_kind_name(k: int) -> str {
+    if k == K_INT() { return "int" }
+    if k == K_FLT() { return "float" }
+    if k == K_BOOL() { return "bool" }
+    if k == K_STR() { return "str" }
+    if k == K_NONE() { return "None" }
+    if k == K_U8() { return "u8" }
+    if k == K_I32() { return "i32" }
+    if k == K_ST() { return "struct" }
+    # an enum cannot be spelled by *name* here (this helper is given a kind, not a
+    # row), but "?" in a diagnostic is worse than a phrase: it reads as a compiler
+    # that does not know what it is looking at
+    if k == K_ENUM() { return "an enum value" }
+    if k == K_TOKEN() { return "token" }
+    if k == K_PTR() { return "a raw pointer" }
+    return "?"
+}
+
+# ---------------------------------------------------------------- moved from interpreter.vel
+pub def trap(path: str, line: int, msg: str) -> None {
+    warn_str("\nvela: panic: ")
+    warn_str(msg)
+    warn_str("\n  at ")
+    warn_str(path_for_line(path, line))
+    warn_str(":")
+    # the *file's own* line, not the merged program's: a diagnostic that says
+    # `bad_helper.vel:11` about a five-line file sends a reader to a line that does not
+    # exist.  Measured before this: the helper's error on its line 4 was reported as 11.
+    warn_int(line_for_file(path, line))
+    warn_nl()
+    panic("the interpreted program stopped")
+}
+
+# ---------------------------------------------------------------- moved from driver.vel
+pub def join(a: str, b: str) -> str {
+    return f"{rstrip_sep(a)}{"/"}{b}"
+}
+
+# ---------------------------------------------------------------- moved from driver.vel
+# Drop one trailing separator, so that `C:\root\` and `C:\root` join the same way.
+pub def rstrip_sep(s: str) -> str {
+    n: int = len(s)
+    if n == 0 {
+        return s
+    }
+    c: int = bytes_at(s, n - 1)
+    if c == 47 {
+        return substr(s, 0, n - 1)
+    }
+    if c == 92 {
+        return substr(s, 0, n - 1)
+    }
+    return s
+}

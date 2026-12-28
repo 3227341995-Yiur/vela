@@ -1,0 +1,152 @@
+# Vela compiler architecture: from a spliced source to modules and packages
+
+Companion to [COMPILER_ARCHITECTURE.zh-CN.md](COMPILER_ARCHITECTURE.zh-CN.md)
+(this file is a shorter English summary). Baseline: `main 63df312` (before the
+split). Related: [ARCHITECTURE.md](ARCHITECTURE.md),
+[PACKAGES.zh-CN.md](PACKAGES.zh-CN.md),
+[SELFHOST_CLOSURE.zh-CN.md](SELFHOST_CLOSURE.zh-CN.md).
+
+## 1. What the spliced tree was
+
+- `compiler/src` had 13 `.vel` files, **44,267 lines / 1,803,288 bytes**, with
+  **0 `import`s and 0 `pub`s**. Every top-level name was globally visible.
+- `tools/link-compiler.vel` (178 lines) concatenated `lexer[0..#driver)` +
+  `state, parser, generics, resolver, checker, interpreter, type_info,
+  llvm_shim, llvm_backend, dump, pkgctx, driver` into the generated
+  `build/compiler.vel`. The `# driver` marker both cut out the standalone
+  lexer's own `main`/`dump_tokens` and hid the only two cross-file name
+  duplicates (`main`, `dump_tokens`) from the loader.
+- Vela has **no globals** and a struct cannot hold an array, so all shared
+  state is threaded as `mut` parameters: `mem` (`Array[int, 4,429,824]`),
+  `nd` (2,621,440 words), `ty` (1,048,576), `tk`, `tkf`/`flt`, and the
+  interpreter pools. `state.vel` owns every offset and the positional 57-field
+  `VM` struct; it is the de-facto session used by 9 files (~5,077 references).
+- Hidden cross-file edges were real coupling, not optional tidying:
+  `llvm_backend → state` 142 symbols/1,326 uses, `→ llvm_shim` 87
+  functions/1,433 calls, `→ interpreter` (`trap` 180, `is_array` 23, ...);
+  `checker → state` 154/1,634; `resolver → state` 187/821; `interpreter → state`
+  139/665. If each file simply became a module, imports would be rejected as
+  cycles (`checker↔resolver`, `resolver↔interpreter`, `checker↔interpreter`,
+  `resolver↔type_info`, `type_info↔interpreter`, `driver↔generics`, ...). The
+  root cause was shared helpers living in the first file that needed them.
+
+## 2. What Vela modules/packages actually support (probed on the baseline)
+
+File = module; default private; `pub` on top-level def/struct/enum/trait,
+`pub` fields/methods of a struct, and `pub unsafe def`; `import M as a` and
+`from M import x as y`; package-qualified imports through `--pkg-context`;
+`pub` checks on every imported kind; multi-file programs compile on both the
+interpreter and LLVM paths; import cycles, duplicate top-level names and a
+second `main` are refused. Real limits: whole-program compilation only (all
+imported modules are merged into one program and names are mangled
+`name$<file>`); no re-export/glob/`pub(crate)`/const items/globals; extern C
+declarations cannot cross modules; fixed table caps (`SRC_MAX 512`,
+`LDECL_MAX 4096`, `NODE_MAX 262,144`, ...); `main` belongs to the root file.
+The old seed could not build package-owned imports by itself: its `build`
+re-entered `emit-llvm` without `--pkg-context`, and `--out` package builds
+skipped the `.ll` that decided `LLVM-C.lib` linking. Both were driver issues,
+fixed in Phase 1.
+
+## 3. Target package DAG (`compiler/`, 8 packages)
+
+```text
+core (state, support, modreg, tables, type_info)   lexer (+bin vela-lexer)   llvm_shim (LLVM-C)
+   ^          ^             ^            ^              ^                         ^
+   |          |             |            +-- syntax <---+                         |
+   |          |             +-------------- sema (generics, resolver, checker)   |
+   |          |                             ^        |                           |
+   |          +-------------------------- interp     |                           |
+   +-------------------------------- llvm_backend ---+---------------------------+
+                                            ^
+                                         driver (driver, dump, pkgctx; bin vela)
+```
+
+| package | deps | role |
+|---|---|---|
+| `core` | — | shared data model/pools/`VM`/accessors, diagnostics, loader declaration registry, symbol-table lookups, type queries |
+| `lexer` | — | text → tokens; standalone `vela-lexer` bin |
+| `syntax` | core, lexer | tokens → AST (`nd`), type records (`ty`) |
+| `sema` | core, lexer, syntax | generics monomorphization, resolver, checker; entries `gen_expand`, `resolve_module`, `ck_module` |
+| `interp` | core, sema | interpreter, debugger, async/task executor |
+| `llvm_shim` | — | **llvm-sys**: 130 `unsafe extern c def LLVM*` + 142 Vela `unsafe def vshim_*` (87 exported); state handle `sh` passed explicitly |
+| `llvm_backend` | core, llvm_shim | lowering, ABI, generated `vl$*` runtime helpers; entries `ll_emit_ir`, `ll_emit_object` |
+| `driver` | core, lexer, syntax, sema, interp, llvm_backend | CLI, module loader, module registry use, `--pkg-context`, build/link; bin `vela` |
+
+Package rules: acyclic; only `driver` knows every stage; `llvm_backend` must
+not import `sema`/`interp`/`driver`; within-package modules are part of the
+package (core = 5 modules, sema = 3, driver = 3 + bin entry), not separate
+packages — splitting by responsibility, not by file count. FFI: `llvm_shim` is
+the compiler's only FFI package. Stdlib still has **47** scattered
+`unsafe extern c def` (mem 15, net 18, sync 9, thread 3, fs 2); the target is
+a separate std `sys` package, not moving them into the compiler.
+
+**Phase 3 first slice (delivered):** `llvm_backend` (15,748 lines) is now
+`lg.vel` (332) + 10 modules: `llvm_backend.vel` (lib root, 1,231),
+`lower_expr.vel` (2,162), `lower_stmt.vel` (1,736), `emit_misc.vel` (597),
+`emit_async.vel` (1,706), `rt_async.vel` (1,748), `rt_support.vel` (1,293),
+`rt_helpers.vel` (1,757), `rt_io_os.vel` (1,745), `ir_builder.vel` (1,617).
+The partition is the SCC condensation of the 361-def call graph in topological
+order (callers first), then greedy 1,750-line chunks — prefix/family cuts
+would create import cycles. Every module is ≤ 2,000 lines except
+`lower_expr.vel`, which is one 20-function strongly connected cluster
+(`ll_expr ↔ ll_call_expr`, async-call/combinator emission); it has a
+transitional allowance of 2,300 until its call shape is refactored. Remaining
+Phase 3 work: `checker` (5,811), `interpreter` (5,169), `parser` (3,678),
+`llvm_shim` (3,562), and tightening the widened intra-package `pub` surface
+(`ir_builder.vel` 101 `pub def`, `rt_io_os.vel` 51; there is no `pub(package)`).
+
+## 4. Migration and gates
+
+- **Phase 1 (delivered):** 25 shared helpers moved to `support`/`modreg`/
+  `tables`/`type_info`/`state`; every module gets real `from ... import ...`
+  and minimal `pub`; lexer's `# driver` tail becomes `lexer_main.vel`;
+  `tools/link-compiler.vel` deleted; `tools/build.vel` builds the module tree
+  directly; driver fixes (`--pkg-context` for `parse`/`emit-llvm`, source-text
+  LLVM-C detection instead of a second `emit-llvm` subprocess); manifest/digests
+  updated; seed regenerated.
+- **Phase 2 (delivered):** `compiler/vela.pkg` workspace with 8 members under
+  `compiler/pkgs/<name>/{vela.pkg, src/}` and a committed `compiler/vela.lock`;
+  cross-package imports are package-qualified; `driver`'s `main` is the bin
+  entry `src/main.vel` calling `vela_main()`; build uses `vela check compiler`
+  through `vela-pkg` to obtain the context, compiles the bin, checks the IR
+  fixpoint, then smoke-builds the compiler with the promoted compiler through
+  the package `--out` path; tests pass `--pkg-context` for compiler-package
+  parse/fixpoint cases; `check-repository` requires `compiler/pkgs` and enforces
+  a module line-count ratchet (2,000 lines default; explicit transitional
+  allowances for `llvm_backend.vel` 16,000, `checker.vel` 5,900, `interpreter.vel`
+  5,300, `parser.vel` 3,800, `llvm_shim.vel` 3,700; allowlisted files may not
+  grow).
+- **Phase 3/4 (not done):** split the large modules as above, remove the
+  line-count allowances, tighten `pub`/imports from actual resolved use,
+  migrate std/tools to packages, move the 47 std externs behind a `sys` package,
+  add package-graph checks and incremental/parallel compilation.
+- **Verification on the final tree:** `vela check compiler --locked` (8
+  packages, both bins), IR fixpoint **51,229,561 bytes identical**, seed
+  **2,558,972 bytes** (SHA-256 `6811AFE5AA631AB8BAE8378D07FCEC82925CA30C7380497A7500C0144E5D39A2`,
+  inflated 7,919,616 bytes SHA-256 `8C3A867AEAEF90225741FB50BD8FF481B906A4494A483C7E4EC3AEDB80ED60BE`),
+  package `--out` build smoke, full suite 460/0 (868 captures), checkrepo ok
+  (1,039 tracked files; `compiler/pkgs` layout + line ratchet). The transitory
+  first package-workspace build was 51,230,027 bytes identical with seed
+  2,553,854 bytes (SHA-256 `31A26121...`).
+
+Seed order matters: the old seed cannot build package-qualified imports, so
+Phase 1's module-only tree (built with the old seed, with the driver fixes) is
+the compiler that is repacked as the seed; that seed then builds the package
+tree. Roll back source and seed together through git; do not keep
+`build/compiler.vel` as a fallback.
+
+## 5. Honest gaps
+
+- `VM`/`Ctx` fields are all `pub` (cross-module reads/writes; `Ctx` is
+  positionally constructed outside its module); no `pub(crate)` exists.
+- Import/pub sets are generated from identifier occurrences (strings/inline
+  comments may widen them); tighten via resolved references next.
+- Package contexts depend on matching path spelling between context roots and
+  importer paths; `run`/`debug` do not accept `--pkg-context`.
+- Whole-program compilation only; fixed pool caps; no incrementality;
+  `lower_expr.vel` (2,162) and the not-yet-split `checker`/`interpreter`/
+  `parser`/`llvm_shim` remain large; no `pub(package)` exists, so the backend's
+  module split widens its public `pub` surface inside the package.
+- `tests/manifest.txt` compiler-source cases depend on
+  `build/compiler-pkg-context.txt` produced by a build; `dumps vm` now digests
+  the merged multi-module AST, so its recorded digest changed.
