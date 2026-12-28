@@ -17,9 +17,12 @@
   `f: (i32) -> i32 = abs` 会把能力洗成普通函数值，调用点就再也看不见它。
 - 普通代码（safe 函数、普通语句）只能调用 safe 函数；标准库和编译器**自己**已经迁移：
   `library/std/src/{mem,thread,sync,net,fs}` 的 39 个 extern 声明是
-  `unsafe extern c def`，它们的公开包装函数是 safe 的（`unsafe { ... }` 留在内部），
-  编译器自己的 `compiler/src/llvm_shim.vel`（88 个声明）与 `llvm_backend.vel`
-  （130 个调用函数，合并 main 的 async 等之后）也在 unsafe 块里调用 shim。
+  `unsafe extern c def`，它们的公开包装函数是 safe 的（`unsafe { ... }` 留在内部）。
+  编译器自己的 `compiler/src/llvm_shim.vel` 现在是一份 Vela 实现：它仅用一块
+  `unsafe extern c def` 声明 LLVM-C 入口（不透明 handle / C 指针以 `int` 过
+  x86-64 ABI，C 字符串以地址 `int` 传递），导出的 `vshim_*` 函数、句柄表、
+  校验和错误消息都是 Vela；`llvm_backend.vel` 的 130 个调用函数仍在 unsafe
+  块里调用这些 `unsafe def` shim 函数，所以边界规则没有放宽。
 - 规则是**静态**的、只有语法上的上下文：写不出 unsafe 上下文，就调用不到外部函数。
 
 ## 1. 表面语法
@@ -189,7 +192,8 @@ C 种子（old-emitter + `compiler/bootstrap/vela.c`）下做的；合并 main �
 - lambda 需要自己的 unsafe 块（不继承外层块的上下文）——一致但严格；没有 unsafe
   lambda 语法。
 - 没有把 `run_command`（shell）纳入边界（见第 3 节的自举原因）。
-- 没有 ABI 层面的新检查（结构体/句柄/长度传参、回调）；仍是标量 + `str` 参数、
-  标量返回的既有规则。
+- 没有 ABI 层面的新检查（结构体/句柄/长度传参、回调）；`extern c` 仍只接受
+  标量、typed raw pointer（`*const T`/`*mut T`）与 `str` 参数、标量/指针/`None`
+  返回，没有结构体按值、变参或回调。
 - 没有 `unsafe` 与 async/`?`/defer 组合的专门测试（defer 的 `return` 在块里被测了；
   `?` 在 unsafe 块里应当按类型规则工作，未单独测）。

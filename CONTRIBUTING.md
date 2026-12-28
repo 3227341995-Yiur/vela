@@ -27,8 +27,11 @@ case names.
   `tools\build.ps1` (fixpoint included), `tools\build.ps1 -RegenerateSeed`
   re-packs the verified second generation. The generated C bootstrap
   (`bootstrap/vela.c`) and the old-emitter C path are retired -- do not add a
-  C compiler seed or a C code generator back. `compiler/src/llvm_shim.vel` is generated from
-  `runtime/vela_llvm_shim.h`; use `tools/gen-shim-decls.ps1` (and its `-Check`).
+  C compiler seed or a C code generator back. `compiler/src/llvm_shim.vel` is the
+  hand-written Vela LLVM-C bridge: its `unsafe extern c def` block is the whole
+  foreign surface (opaque handles and C strings cross as `int`), and the
+  `vshim_*` functions with the handle table, validation and error messages are
+  Vela. Do not reintroduce a C shim or a header-driven declaration generator.
 - Library code lives in `library/std/src/`; examples live only at top-level `examples/`.
 - Directory conventions follow Rust where Vela has no reason to differ: the
   repository benchmark programs and harness live in `benches/`, and `vela new`
