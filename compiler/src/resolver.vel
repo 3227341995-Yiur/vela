@@ -61,7 +61,7 @@ def fail_name(path: str, line: int, msg: str, name: str) -> None {
 # block currently open.  Lookup walks backwards, so the innermost declaration
 # wins, which is exactly Vela's shadowing rule.
 
-def sc_push(mut mem: Array[int, 3741696], mut vm: VM, name: int, kind: int,
+def sc_push(mut mem: Array[int, 4429824], mut vm: VM, name: int, kind: int,
             val: int, ckind: int, shape: int) -> None {
     if vm.scn >= SCOPE_MAX() {
         panic("vela: compiler: the resolver ran out of scope entries")
@@ -86,15 +86,15 @@ def sc_push(mut mem: Array[int, 3741696], mut vm: VM, name: int, kind: int,
     vm.scn += 1
 }
 
-def sc_shape(mem: Array[int, 3741696], i: int) -> int {
+def sc_shape(mem: Array[int, 4429824], i: int) -> int {
     return mem[SCOPE_SHAPE() + i]
 }
 
-def sc_ckind(mem: Array[int, 3741696], i: int) -> int {
+def sc_ckind(mem: Array[int, 4429824], i: int) -> int {
     return mem[SCOPE_BASE() + i * 4 + 3]
 }
 
-def sc_find(mut mem: Array[int, 3741696], vm: VM, name: int) -> int {
+def sc_find(mut mem: Array[int, 4429824], vm: VM, name: int) -> int {
     mut i: int = vm.scn - 1
     while i >= 0 {
         if mem[SCOPE_BASE() + i * 4 + 0] == name {
@@ -105,11 +105,11 @@ def sc_find(mut mem: Array[int, 3741696], vm: VM, name: int) -> int {
     return -1
 }
 
-def sc_kind(mut mem: Array[int, 3741696], i: int) -> int {
+def sc_kind(mut mem: Array[int, 4429824], i: int) -> int {
     return mem[SCOPE_BASE() + i * 4 + 1]
 }
 
-def sc_val(mut mem: Array[int, 3741696], i: int) -> int {
+def sc_val(mut mem: Array[int, 4429824], i: int) -> int {
     return mem[SCOPE_BASE() + i * 4 + 2]
 }
 
@@ -234,7 +234,7 @@ def builtin_arity(b: int) -> int {
 
 # ------------------------------------------------------------- struct lookup
 
-def find_struct(mem: Array[int, 3741696], vm: VM, name: int) -> int {
+def find_struct(mem: Array[int, 4429824], vm: VM, name: int) -> int {
     mut i: int = 0
     while i < vm.nstruct {
         if stb_get(mem, i, STB_NAME()) == name {
@@ -252,7 +252,7 @@ def find_struct(mem: Array[int, 3741696], vm: VM, name: int) -> int {
 # the same three shapes `find_struct`/`struct_of_type` already have, because an
 # enum is registered as a type *and* as a layout (see `add_enum_names`).
 
-def find_enum(mem: Array[int, 3741696], vm: VM, name: int) -> int {
+def find_enum(mem: Array[int, 4429824], vm: VM, name: int) -> int {
     mut i: int = 0
     while i < vm.nenum {
         if enb_get(mem, i, ENB_NAME()) == name {
@@ -263,7 +263,7 @@ def find_enum(mem: Array[int, 3741696], vm: VM, name: int) -> int {
     return -1
 }
 
-def find_variant(mem: Array[int, 3741696], vm: VM, name: int) -> int {
+def find_variant(mem: Array[int, 4429824], vm: VM, name: int) -> int {
     mut i: int = 0
     while i < vm.nvr {
         if vrb_get(mem, i, VRB_NAME()) == name {
@@ -276,7 +276,7 @@ def find_variant(mem: Array[int, 3741696], vm: VM, name: int) -> int {
 
 # The enum whose layout row this is, or -1: the inverse of `ENB_SID`, and the only
 # way a runtime value's struct-table row becomes a variant list.
-def enum_of_row(mem: Array[int, 3741696], vm: VM, row: int) -> int {
+def enum_of_row(mem: Array[int, 4429824], vm: VM, row: int) -> int {
     if row < 0 {
         return -1
     }
@@ -291,7 +291,7 @@ def enum_of_row(mem: Array[int, 3741696], vm: VM, row: int) -> int {
 }
 
 def enum_of_type(ty: Array[int, 1048576], t: int,
-                 mem: Array[int, 3741696], vm: VM) -> int {
+                 mem: Array[int, 4429824], vm: VM) -> int {
     if t < 0 {
         return -1
     }
@@ -308,7 +308,7 @@ def enum_of_type(ty: Array[int, 1048576], t: int,
 # enums is an array of *that* enum's values).  This is what rides in the scope
 # stack's shape word and in `NT_ROW()` on a name node.
 def shape_of_type(ty: Array[int, 1048576], t: int,
-                  mem: Array[int, 3741696], vm: VM) -> int {
+                  mem: Array[int, 4429824], vm: VM) -> int {
     if t < 0 {
         return -1
     }
@@ -329,7 +329,7 @@ def shape_of_type(ty: Array[int, 1048576], t: int,
 # A nested array (`Array[Array[int, 4], 8]`) has no representation here and is
 # refused rather than silently stored as something else.
 
-def type_kind(ty: Array[int, 1048576], t: int, mem: Array[int, 3741696],
+def type_kind(ty: Array[int, 1048576], t: int, mem: Array[int, 4429824],
               vm: VM) -> int {
     if t < 0 {
         return K_NONE()
@@ -406,7 +406,7 @@ def type_kind(ty: Array[int, 1048576], t: int, mem: Array[int, 3741696],
 }
 
 def struct_of_type(ty: Array[int, 1048576], t: int,
-                   mem: Array[int, 3741696], vm: VM) -> int {
+                   mem: Array[int, 4429824], vm: VM) -> int {
     if t < 0 {
         return -1
     }
@@ -424,7 +424,7 @@ def struct_of_type(ty: Array[int, 1048576], t: int,
 # count.  It is the enum's layout row, the same number a struct binding carries,
 # which is why `K_ENUM` and `K_ST` differ in the kind byte and agree in the rest.
 def type_packed(ty: Array[int, 1048576], t: int,
-                mem: Array[int, 3741696], vm: VM) -> int {
+                mem: Array[int, 4429824], vm: VM) -> int {
     k: int = type_kind(ty, t, mem, vm)
     if k == K_FN() {
         # a function type's payload is the signature type index, the same word
@@ -505,7 +505,7 @@ def prelude_type_name(h: int) -> bool {
 }
 
 # 1 = an Option instantiation, 2 = a Result instantiation, 0 = neither.
-def enum_prelude_kind(mem: Array[int, 3741696], eid: int) -> int {
+def enum_prelude_kind(mem: Array[int, 4429824], eid: int) -> int {
     if eid < 0 {
         return 0
     }
@@ -533,7 +533,7 @@ def ty_spell(ty: Array[int, 1048576], t: int) -> str {
     return b
 }
 
-def add_prelude_variant(mut mem: Array[int, 3741696], path: str, mut vm: VM,
+def add_prelude_variant(mut mem: Array[int, 4429824], path: str, mut vm: VM,
                         eid: int, tag: int, short: str, es: str, nf: int,
                         packed: int, fname: str) -> None {
     if vm.nvr >= 4096 {
@@ -561,7 +561,7 @@ def add_prelude_variant(mut mem: Array[int, 3741696], path: str, mut vm: VM,
 # instantiation (`Some@Option<int>`) so that the global variant table can hold
 # every instantiation without a collision; the checker resolves the source
 # spelling `Option.Some` to the right record of the subject's instantiation.
-def add_prelude_enum(mut mem: Array[int, 3741696], path: str, mut vm: VM,
+def add_prelude_enum(mut mem: Array[int, 4429824], path: str, mut vm: VM,
                      nh: int, ekind: int, p0: int, p1: int) -> None {
     if vm.nenum >= 4096 {
         fail(path, 1, "too many enums")
@@ -601,7 +601,7 @@ def add_prelude_enum(mut mem: Array[int, 3741696], path: str, mut vm: VM,
 # (so a struct field of type Result[...] gets the enum's row, not garbage).
 # Inner instantiations are allocated before outer ones by the parser, so a
 # single ascending scan sees rewritten names for nested arguments.
-def prelude_materialize(mut ty: Array[int, 1048576], mut mem: Array[int, 3741696],
+def prelude_materialize(mut ty: Array[int, 1048576], mut mem: Array[int, 4429824],
                         path: str, mut vm: VM) -> None {
     mut t: int = 0
     # 8-word type records also hold generic-application records (kind 2) with
@@ -650,8 +650,8 @@ def prelude_materialize(mut ty: Array[int, 1048576], mut mem: Array[int, 3741696
     }
 }
 
-def add_field(nd: Array[int, 1761280], ty: Array[int, 1048576],
-              mut mem: Array[int, 3741696], path: str,
+def add_field(nd: Array[int, 2621440], ty: Array[int, 1048576],
+              mut mem: Array[int, 4429824], path: str,
               mut vm: VM, sid: int, f: int) -> None {
     mut h: int = 0
     if nd_kind(nd, f) == 5 {
@@ -684,16 +684,16 @@ def add_field(nd: Array[int, 1761280], ty: Array[int, 1048576],
     stb_put(mem, sid, STB_SIZE(), n + 1)
 }
 
-def field_is_pub(mem: Array[int, 3741696], sid: int, f: int) -> bool {
+def field_is_pub(mem: Array[int, 4429824], sid: int, f: int) -> bool {
     fi: int = (stb_get(mem, sid, STB_FOFF()) >> 1) + f
     return mem[MEM_FPUB() + 1 + fi] != 0
 }
 
-def method_is_pub(mem: Array[int, 3741696], mi: int) -> bool {
+def method_is_pub(mem: Array[int, 4429824], mi: int) -> bool {
     return mem[MEM_MPUB() + mi] != 0
 }
 
-def add_function(nd: Array[int, 1761280], mut mem: Array[int, 3741696], path: str,
+def add_function(nd: Array[int, 2621440], mut mem: Array[int, 4429824], path: str,
                  mut vm: VM, d: int, owner: int) -> int {
     if prelude_type_name(nd[d * 10 + 1]) {
         fail_name(path, nd_line(nd, d),
@@ -717,8 +717,8 @@ def add_function(nd: Array[int, 1761280], mut mem: Array[int, 3741696], path: st
     return fn
 }
 
-def add_struct_shell(nd: Array[int, 1761280],
-                     mut mem: Array[int, 3741696], path: str, mut vm: VM,
+def add_struct_shell(nd: Array[int, 2621440],
+                     mut mem: Array[int, 4429824], path: str, mut vm: VM,
                      s: int) -> None {
     if prelude_type_name(nd[s * 10 + 1]) {
         fail_name(path, nd_line(nd, s),
@@ -741,8 +741,8 @@ def add_struct_shell(nd: Array[int, 1761280],
 # A struct's fields and methods, filled in after every top-level name (and the
 # built-in Option/Result instantiations) exists: a field's declared type is
 # looked up in the tables the name pass built.
-def fill_struct(nd: Array[int, 1761280], ty: Array[int, 1048576],
-                mut mem: Array[int, 3741696], path: str, mut vm: VM,
+def fill_struct(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                mut mem: Array[int, 4429824], path: str, mut vm: VM,
                 s: int) -> None {
     sid: int = find_struct(mem, vm, nd[s * 10 + 1])
     if sid < 0 {
@@ -822,8 +822,8 @@ def fill_struct(nd: Array[int, 1761280], ty: Array[int, 1048576],
 # every payload field is one cell, whatever it holds -- which is why the layout
 # row can be finished in the first pass.
 
-def add_enum_names(nd: Array[int, 1761280],
-                   mut mem: Array[int, 3741696], path: str, mut vm: VM,
+def add_enum_names(nd: Array[int, 2621440],
+                   mut mem: Array[int, 4429824], path: str, mut vm: VM,
                    s: int) -> None {
     name: int = nd[s * 10 + 1]
     if prelude_type_name(name) {
@@ -881,8 +881,8 @@ def add_enum_names(nd: Array[int, 1761280],
     enb_put(mem, eid, ENB_NMAX(), widest)
 }
 
-def add_enum_variants(nd: Array[int, 1761280], ty: Array[int, 1048576],
-                      mut mem: Array[int, 3741696], path: str, mut vm: VM,
+def add_enum_variants(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                      mut mem: Array[int, 4429824], path: str, mut vm: VM,
                       s: int) -> None {
     eid: int = find_enum(mem, vm, nd[s * 10 + 1])
     if eid < 0 {
@@ -902,8 +902,8 @@ def add_enum_variants(nd: Array[int, 1761280], ty: Array[int, 1048576],
     }
 }
 
-def add_variant(nd: Array[int, 1761280], ty: Array[int, 1048576],
-                mut mem: Array[int, 3741696], path: str, mut vm: VM,
+def add_variant(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                mut mem: Array[int, 4429824], path: str, mut vm: VM,
                 eid: int, v: int, tag: int) -> None {
     name: int = nd[v * 10 + 1]
     if vm.nvr >= 4096 {
@@ -958,7 +958,7 @@ def add_variant(nd: Array[int, 1761280], ty: Array[int, 1048576],
 # function, a struct or a builtin before it finds a variant.  Order in the file
 # decides which of the two got there first, and a variant that silently means
 # something else is a wrong answer, so this is refused by name instead.
-def check_variants_visible(mem: Array[int, 3741696], path: str, vm: VM) -> None {
+def check_variants_visible(mem: Array[int, 4429824], path: str, vm: VM) -> None {
     mut i: int = 0
     while i < vm.nvr {
         h: int = vrb_get(mem, i, VRB_NAME())
@@ -972,7 +972,7 @@ def check_variants_visible(mem: Array[int, 3741696], path: str, vm: VM) -> None 
 
 # -------------------------------------------------------- binding expressions
 
-def count_chain(nd: Array[int, 1761280], head: int) -> int {
+def count_chain(nd: Array[int, 2621440], head: int) -> int {
     mut n: int = 0
     mut a: int = head
     while a > 0 {
@@ -982,8 +982,8 @@ def count_chain(nd: Array[int, 1761280], head: int) -> int {
     return n
 }
 
-def check_call(nd: Array[int, 1761280], ty: Array[int, 1048576],
-               mut mem: Array[int, 3741696], path: str,
+def check_call(nd: Array[int, 2621440], ty: Array[int, 1048576],
+               mut mem: Array[int, 4429824], path: str,
                vm: VM, e: int, callee: int) -> None {
     nargs: int = count_chain(nd, nd[e * 10 + 2])
     if nd_kind(nd, callee) == 32 {
@@ -1058,7 +1058,7 @@ def check_call(nd: Array[int, 1761280], ty: Array[int, 1048576],
     fail(path, nd_line(nd, e), "this is not something that can be called")
 }
 
-def bind_name(nd: Array[int, 1761280], mut mem: Array[int, 3741696], path: str,
+def bind_name(nd: Array[int, 2621440], mut mem: Array[int, 4429824], path: str,
               mut vm: VM, e: int) -> None {
     h: int = nd[e * 10 + 1]
     i: int = sc_find(mem, vm, h)
@@ -1114,8 +1114,8 @@ def bind_name(nd: Array[int, 1761280], mut mem: Array[int, 3741696], path: str,
     fail_name(path, nd_line(nd, e), "undeclared name", interned(h))
 }
 
-def walk_expr(nd: Array[int, 1761280], ty: Array[int, 1048576],
-              mut mem: Array[int, 3741696], path: str, mut vm: VM,
+def walk_expr(nd: Array[int, 2621440], ty: Array[int, 1048576],
+              mut mem: Array[int, 4429824], path: str, mut vm: VM,
               e: int) -> None {
     if e <= 0 {
         return
@@ -1230,8 +1230,8 @@ def walk_expr(nd: Array[int, 1761280], ty: Array[int, 1048576],
 
 # -------------------------------------------------------- binding statements
 
-def declare_local(nd: Array[int, 1761280], ty: Array[int, 1048576],
-                  mut mem: Array[int, 3741696], path: str, mut vm: VM,
+def declare_local(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                  mut mem: Array[int, 4429824], path: str, mut vm: VM,
                   decl: int, tgt: int) -> None {
     if nd_kind(nd, tgt) != 25 {
         fail(path, nd_line(nd, decl), "a declaration needs a name on its left")
@@ -1324,8 +1324,8 @@ def declare_local(nd: Array[int, 1761280], ty: Array[int, 1048576],
     nt_put(mem, decl, NT_VAL(), sid)
 }
 
-def walk_body(nd: Array[int, 1761280], ty: Array[int, 1048576],
-              mut mem: Array[int, 3741696], path: str, mut vm: VM,
+def walk_body(nd: Array[int, 2621440], ty: Array[int, 1048576],
+              mut mem: Array[int, 4429824], path: str, mut vm: VM,
               head: int) -> None {
     mut s: int = head
     while s > 0 {
@@ -1394,7 +1394,7 @@ def prelude_pattern_part(pat: int) -> int {
 # `eid` is the enum this pattern position expects, or -1 when it is not known.
 # A prelude pattern is only a variant when the expected enum is the matching
 # synthetic instantiation; otherwise the caller refuses by name.
-def prelude_pattern_variant(mem: Array[int, 3741696], vm: VM, eid: int,
+def prelude_pattern_variant(mem: Array[int, 4429824], vm: VM, eid: int,
                             part: int) -> int {
     if part < 0 or eid < 0 {
         return -1
@@ -1411,8 +1411,8 @@ def prelude_pattern_variant(mem: Array[int, 3741696], vm: VM, eid: int,
     return enb_get(mem, eid, ENB_VOFF()) + tag
 }
 
-def walk_pat(nd: Array[int, 1761280], ty: Array[int, 1048576],
-             mut mem: Array[int, 3741696], path: str, mut vm: VM,
+def walk_pat(nd: Array[int, 2621440], ty: Array[int, 1048576],
+             mut mem: Array[int, 4429824], path: str, mut vm: VM,
              p: int, expect: int, seid: int, firstalt: int,
              mut names: Array[int, 64], mut firstn: Array[int, 64],
              mut state: Array[int, 8], mut altnames: Array[int, 64]) -> None {
@@ -1555,8 +1555,8 @@ def walk_pat(nd: Array[int, 1761280], ty: Array[int, 1048576],
     state[1] += 1
 }
 
-def walk_arm(nd: Array[int, 1761280], ty: Array[int, 1048576],
-             mut mem: Array[int, 3741696], path: str, mut vm: VM,
+def walk_arm(nd: Array[int, 2621440], ty: Array[int, 1048576],
+             mut mem: Array[int, 4429824], path: str, mut vm: VM,
              a: int, seid: int) -> None {
     mut names: Array[int, 64]
     mut firstn: Array[int, 64]
@@ -1633,8 +1633,8 @@ def walk_arm(nd: Array[int, 1761280], ty: Array[int, 1048576],
 # to a reader and are not: a method's result type depends on its receiver
 # (`check_call` returns early for one), and a constructor is a struct *name* bound
 # as SYM_STRUCT.
-def unpack_row(nd: Array[int, 1761280], ty: Array[int, 1048576],
-               mut mem: Array[int, 3741696], path: str, vm: VM,
+def unpack_row(nd: Array[int, 2621440], ty: Array[int, 1048576],
+               mut mem: Array[int, 4429824], path: str, vm: VM,
                s: int) -> int {
     line: int = nd_line(nd, s)
     v: int = nd[s * 10 + 2]
@@ -1691,8 +1691,8 @@ def unpack_row(nd: Array[int, 1761280], ty: Array[int, 1048576],
     return sid
 }
 
-def walk_stmt(nd: Array[int, 1761280], ty: Array[int, 1048576],
-              mut mem: Array[int, 3741696], path: str, mut vm: VM,
+def walk_stmt(nd: Array[int, 2621440], ty: Array[int, 1048576],
+              mut mem: Array[int, 4429824], path: str, mut vm: VM,
               s: int) -> None {
     k: int = nd_kind(nd, s)
     if k == 6 {
@@ -1942,7 +1942,7 @@ def walk_stmt(nd: Array[int, 1761280], ty: Array[int, 1048576],
 # the enclosing lambda's hidden slot, which its own prologue filled from its
 # environment.  That is ordinary closure conversion, not a fixed set of slots.
 
-def find_capture(mem: Array[int, 3741696], fid: int, name: int) -> int {
+def find_capture(mem: Array[int, 4429824], fid: int, name: int) -> int {
     mut c: int = ft_get(mem, fid, FT_CAP())
     while c > 0 {
         if cap_get(mem, c, CAP_NAME()) == name {
@@ -1953,7 +1953,7 @@ def find_capture(mem: Array[int, 3741696], fid: int, name: int) -> int {
     return 0
 }
 
-def add_lambda_capture(mut mem: Array[int, 3741696], path: str, line: int,
+def add_lambda_capture(mut mem: Array[int, 4429824], path: str, line: int,
                        mut vm: VM, fid: int, name: int, src_slot: int,
                        dst_slot: int, dstp: int, srcp: int) -> None {
     if vm.ncap + 1 >= CAP_MAX() {
@@ -1972,7 +1972,7 @@ def add_lambda_capture(mut mem: Array[int, 3741696], path: str, line: int,
 
 # Find (or create) this lambda's binding for a name owned by an enclosing
 # frame.  The answer is written to vm.cap_slot/cap_packed/cap_shape.
-def ensure_lambda_binding(mut mem: Array[int, 3741696], path: str,
+def ensure_lambda_binding(mut mem: Array[int, 4429824], path: str,
                           mut vm: VM, lfn: int, name: int, scope_i: int,
                           line: int) -> None {
     if sc_owner(mem, scope_i) == lfn {
@@ -2029,7 +2029,7 @@ def ensure_lambda_binding(mut mem: Array[int, 3741696], path: str,
     vm.cap_shape = row_of_packed(dstp)
 }
 
-def add_lambda_function(nd: Array[int, 1761280], mut mem: Array[int, 3741696],
+def add_lambda_function(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
                         path: str, mut vm: VM, lam: int) -> int {
     if vm.nfn >= 4096 {
         fail(path, nd_line(nd, lam), "too many functions")
@@ -2047,8 +2047,8 @@ def add_lambda_function(nd: Array[int, 1761280], mut mem: Array[int, 3741696],
     return fn
 }
 
-def resolve_lambda(nd: Array[int, 1761280], ty: Array[int, 1048576],
-                   mut mem: Array[int, 3741696], path: str, mut vm: VM,
+def resolve_lambda(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                   mut mem: Array[int, 4429824], path: str, mut vm: VM,
                    lam: int) -> None {
     f: int = add_lambda_function(nd, mem, path, vm, lam)
     nt_put(mem, lam, NT_SYM(), 6)
@@ -2091,8 +2091,8 @@ def resolve_lambda(nd: Array[int, 1761280], ty: Array[int, 1048576],
     }
 }
 
-def resolve_function(nd: Array[int, 1761280], ty: Array[int, 1048576],
-                     mut mem: Array[int, 3741696], path: str, mut vm: VM,
+def resolve_function(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                     mut mem: Array[int, 4429824], path: str, mut vm: VM,
                      fn: int) -> None {
     vm.lam_cur = 0
     vm.scn = vm.nglob
@@ -2125,7 +2125,7 @@ def resolve_function(nd: Array[int, 1761280], ty: Array[int, 1048576],
     ft_put(mem, fn, FT_NLOCAL(), vm.nlocal)
 }
 
-def enum_reaches_enum(mem: Array[int, 3741696], vm: VM, eid: int, target: int,
+def enum_reaches_enum(mem: Array[int, 4429824], vm: VM, eid: int, target: int,
                       depth: int) -> bool {
     if depth > 64 {
         return True
@@ -2160,7 +2160,7 @@ def enum_reaches_enum(mem: Array[int, 3741696], vm: VM, eid: int, target: int,
     return False
 }
 
-def struct_reaches_enum(mem: Array[int, 3741696], vm: VM, sid: int,
+def struct_reaches_enum(mem: Array[int, 4429824], vm: VM, sid: int,
                         target: int, depth: int) -> bool {
     if depth > 64 {
         return True
@@ -2195,7 +2195,7 @@ def struct_reaches_enum(mem: Array[int, 3741696], vm: VM, sid: int,
 # a cycle, which is exactly why this is refused in the resolver instead of being
 # left for one backend to trip over.  Direct self-payload is refused above with
 # the older, more specific message; this catches the transitive rings.
-def check_enum_cycles(mem: Array[int, 3741696], path: str, vm: VM) -> None {
+def check_enum_cycles(mem: Array[int, 4429824], path: str, vm: VM) -> None {
     mut e: int = 0
     while e < vm.nenum {
         if enum_reaches_enum(mem, vm, e, e, 0) {
@@ -2206,8 +2206,8 @@ def check_enum_cycles(mem: Array[int, 3741696], path: str, vm: VM) -> None {
     }
 }
 
-def resolve_module(nd: Array[int, 1761280], mut ty: Array[int, 1048576],
-                   mut mem: Array[int, 3741696], path: str,
+def resolve_module(nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                   mut mem: Array[int, 4429824], path: str,
                    mut vm: VM) -> None {
     # Pass 1: every top-level *name*.  An enum registers its own name and the
     # layout row its values use, but not its variants -- a payload field may name

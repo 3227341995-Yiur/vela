@@ -4,11 +4,11 @@
 
 ## 1. 全局约束
 
-1. **编译器用 Vela 写成。** 编译器引导是原生二进制种子——本仓库 LLVM 后端口从 Vela 源码生成的 Vela 编译器可执行文件（`compiler/bootstrap/vela-seed.exe.gz`）。C 只保留不可避免的 LLVM-C shim 对象；`runtime.c`/`runtime.h` 已删除，运行期语义全部生成 LLVM IR。
+1. **编译器用 Vela 写成。** 编译器引导是原生二进制种子——本仓库 LLVM 后端口从 Vela 源码生成的 Vela 编译器可执行文件（`compiler/bootstrap/vela-seed.exe.gz`）。仓库里没有 C 源：LLVM-C 桥（`compiler/src/llvm_shim.vel`）是 Vela，只有一块 `unsafe extern c` 声明 LLVM-C 入口；运行期语义全部生成 LLVM IR。
 2. **唯一原生后端是 LLVM。** 语法树经前端检查后，由 `llvm_backend.vel` 构建模块，先对模块运行 LLVM 默认 O2 管线（`vshim_optimize_module`），再由进程内 libLLVM 生成目标文件并调用 `lld-link`。仓库里不再有 C 代码生成器、`emit-c` 或 `build-c`。
 3. **一个前端，两个执行器。** 解释器用于直接执行与差分测试；原生代码由 LLVM 后端生成。两者共享词法、语法、名字解析和类型检查。
 4. **构建产物与源码分离。** 所有生成物进入 `build/`（以及被忽略的 `tests/.work/`）；唯一入库的二进制资产是压缩的原生引导种子 `compiler/bootstrap/vela-seed.exe.gz`；生成的 C 引导编译器（`vela.c`）和 old-emitter C 路径已退役。
-5. **单一事实来源。** LLVM shim 的 Vela 声明从 `runtime/vela_llvm_shim.h` 生成并校验；测试用例由 `tests/manifest.txt` 列出；测试期望在 `tests/golden/`。
+5. **单一事实来源。** LLVM-C 桥只有 `compiler/src/llvm_shim.vel` 一处（手写 Vela 实现，不再从 C 头生成）；测试用例由 `tests/manifest.txt` 列出；测试期望在 `tests/golden/`。
 
 ## 2. 目录
 
@@ -23,15 +23,13 @@ compiler/
     checker.vel        语义检查与诊断
     interpreter.vel    树遍历解释器
     type_info.vel      与后端无关的表达式/参数类型查询
-    llvm_shim.vel      自动生成的 libLLVM C API 声明
+llvm_shim.vel      手写的 Vela LLVM-C 桥（extern 声明 + 句柄表/校验/缓冲实现）
     llvm_backend.vel   唯一的原生代码生成器
     dump.vel           AST / 诊断转储
     driver.vel         命令入口、模块装载、构建驱动
   bootstrap/
     vela-seed.exe.gz   原生引导种子：gzip 压缩的 Vela 编译器可执行文件
                        （由本仓库 LLVM 后端口从 Vela 源码生成，不是 C 后端）
-runtime/
-  vela_llvm_shim.c/.h  编译器使用的 libLLVM 标量 C 接口（LLVM-C/CRT 边界，唯一剩余 C 源）
 library/std/src/
   <module>/mod.vel     Vela 标准库包（std.*；bytes、collections、encoding、fs、
                        io、math、mem、net、path、str、sync、test、thread、time）；
@@ -47,7 +45,6 @@ tools/
   build.ps1            构建、自举、IR 不动点与可选全量测试
   fetch-llvm.ps1       下载固定版本 LLVM
   link-compiler.vel    构建期把 compiler/src 拼成单个编译器源文件
-  gen-shim-decls.ps1   从 C 头文件生成并检查 llvm_shim.vel
   check-repository.ps1 仓库卫生检查
 docs/                  架构、重设计、路线图
 build/                 生成物（已忽略）
@@ -75,7 +72,7 @@ source files
   -> llvm_backend.vel (in-process libLLVM)
   -> LLVM default<O2> 管线优化模块（校验前后检查仍在）
   -> build/*.obj (linker scratch is under %TEMP%/vela-build)
--> lld-link (+ compiler shim when the program uses libLLVM)
+-> lld-link (+ LLVM-C.lib when the program calls LLVM-C)
   -> native executable beside the source
 ```
 
@@ -91,19 +88,18 @@ Vela 还没有完成的用户级模块系统。为了自举，`tools/link-compil
 
 ## 4. 自举与标记
 
-`compiler/bootstrap/vela-seed.exe.gz` 是已检入的原生编译器二进制种子：本仓库自己的 LLVM 后端口从 Vela 编译器源码生成的 Vela 编译器可执行文件（生成或使用它都不涉及 C 代码生成器或生成的 C 编译器）。它以 gzip 压缩形式入库（2,510,943 字节；0 C 运行时导出、无 runtime object），只负责让全新 checkout 启动；`build/vela.exe` 每次构建都由源码重新产生。
+`compiler/bootstrap/vela-seed.exe.gz` 是已检入的原生编译器二进制种子：本仓库自己的 LLVM 后端口从 Vela 编译器源码生成的 Vela 编译器可执行文件（生成或使用它都不涉及 C 代码生成器或生成的 C 编译器）。它以 gzip 压缩形式入库（2,551,720 字节；0 C 运行时导出、无 runtime object），只负责让全新 checkout 启动；`build/vela.exe` 每次构建都由源码重新产生。
 
 `tools/build.ps1` 的顺序：
 
-1. 编译 `runtime/vela_llvm_shim.c`（唯一的 LLVM-C/CRT C 边界）；
-2. 解压原生引导种子到 `build/vela.exe`（没有 C 编译器引导步骤）；
-3. 用 `build/vela.exe` 构建 `tools/link-compiler.vel`；
-4. 链接 `compiler/src`，生成 `build/compiler.vel`；
-5. 用 bootstrap 编译器检查并编译它，得到第二代编译器；
-6. 两代编译器各自对 `build/compiler.vel` 生成 LLVM IR，逐字节比较；
-7. 把第二代复制为 `build/vela.exe`；加 `-RegenerateSeed` 时把第二代重新压缩写回 `compiler/bootstrap/vela-seed.exe.gz`（刷新入库种子资产的唯一方式）。
+1. 解压原生引导种子到 `build/vela.exe`（没有 C 编译器引导步骤）；
+2. 用 `build/vela.exe` 构建 `tools/link-compiler.vel`；
+3. 链接 `compiler/src`，生成 `build/compiler.vel`；
+4. 用 bootstrap 编译器检查并编译它，得到第二代编译器；
+5. 两代编译器各自对 `build/compiler.vel` 生成 LLVM IR，逐字节比较；
+6. 把第二代复制为 `build/vela.exe`；加 `-RegenerateSeed` 时把第二代重新压缩写回 `compiler/bootstrap/vela-seed.exe.gz`（刷新入库种子资产的唯一方式）。
 
-LLVM-C.dll 和 shim 对象放在 `build/vela.exe` 旁边。C 编译器只用于编译 LLVM-C shim，不再参与编译器引导，也不实现任何 Vela 运行时语义；链接器不再接收 runtime object，改为显式 `libcmt.lib`。编译器把对象/IR scratch 写到 `build/tmp`（测试时 `tests/.work/tmp`）：脚本显式创建该目录并把 `TEMP`/`TMP` 指过去，不依赖系统 TEMP 的残留或写权限。
+`LLVM-C.dll` 放在 `build/vela.exe` 旁边。构建不调用任何 C 编译器，也不链接 C shim 对象或 runtime object；链接器显式加 `libcmt.lib`，只调用 LLVM-C 的程序才加 `LLVM-C.lib`。编译器把对象/IR scratch 写到 `build/tmp`（测试时 `tests/.work/tmp`）：脚本显式创建该目录并把 `TEMP`/`TMP` 指过去，不依赖系统 TEMP 的残留或写权限。
 
 ## 5. 测试
 
@@ -114,7 +110,7 @@ LLVM-C.dll 和 shim 对象放在 `build/vela.exe` 旁边。C 编译器只用于�
 
 ## 6. 工具边界
 
-`tools/build.ps1`、`fetch-llvm.ps1`、`link-compiler.vel`、`gen-shim-decls.ps1`、`check-repository.ps1` 是仓库长期维护的脚本。编辑器插件、GUI/IDE 演示、一次性探针、历史计划文档与第二套后端已移出本树。`check-repository.ps1` 检查被跟踪/未跟踪的大文件和明显不应入库的文件。
+`tools/build.ps1`、`fetch-llvm.ps1`、`link-compiler.vel`、`check-repository.ps1` 是仓库长期维护的脚本。编辑器插件、GUI/IDE 演示、一次性探针、历史计划文档与第二套后端已移出本树。`check-repository.ps1` 检查被跟踪/未跟踪的大文件和明显不应入库的文件。
 
 ## 7. 下一版要动的边界
 

@@ -41,7 +41,7 @@ $trackedArtifact = $tracked | Where-Object {
 }
 foreach ($p in $trackedArtifact) { $bad.Add("tracked build/non-language artifact: $p") }
 
-$requiredDirs = @('compiler/src', 'library/std/src', 'runtime', 'tests', 'examples', 'tools', 'docs')
+$requiredDirs = @('compiler/src', 'library/std/src', 'tests', 'examples', 'tools', 'docs')
 foreach ($d in $requiredDirs) {
     if (-not (Test-Path -LiteralPath (Join-Path $root $d) -PathType Container)) {
         $bad.Add("missing required source directory: $d/")

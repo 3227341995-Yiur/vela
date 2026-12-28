@@ -12,18 +12,21 @@ is used for direct execution and differential tests.
 
 ## Quick start
 
-Requirements: Windows, PowerShell, Visual Studio C++ build tools (only for the
-LLVM-C shim object -- `runtime.c`/`runtime.h` are deleted and all Vela runtime
-semantics are generated LLVM IR with zero C runtime exports; the compiler
-bootstrap is a native binary seed), and the pinned LLVM package.
+Requirements: Windows, PowerShell, Visual Studio C++ build tools (only their
+UCRT import libraries, found through `vcvars64.bat`, so `lld-link` can link
+`libcmt.lib`; no C compiler is invoked), and the pinned LLVM package. There is
+no C source in the repository: the compiler's LLVM-C bridge
+(`compiler/src/llvm_shim.vel`) is Vela, all Vela runtime semantics are
+generated LLVM IR with zero C runtime exports, and the compiler bootstrap is a
+native binary seed.
 
 ```powershell
 # One-time: fetch the portable LLVM 23.1.1 package beside this checkout.
 powershell -ExecutionPolicy Bypass -File tools\fetch-llvm.ps1
 
-# Build: LLVM-C shim object -> native bootstrap seed (an LLVM-built Vela
-# compiler binary) -> source linker -> self-hosted compiler -> IR fixpoint.
-# No generated C compiler and no cl.exe bootstrap step are involved.
+# Build: native bootstrap seed (an LLVM-built Vela compiler binary) ->
+# source linker -> self-hosted compiler -> IR fixpoint. No C compiler, shim
+# object or cl.exe step is involved.
 powershell -ExecutionPolicy Bypass -File tools\build.ps1
 
 # Run or compile a program.  examples/README.md indexes the showcase programs.
@@ -35,8 +38,8 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Tests
 ```
 
-The compiler is a single binary plus its shim object and `LLVM-C.dll` in
-`build/`. Build and test scratch lives under ignored repo-local temp directories
+The compiler is a single binary plus `LLVM-C.dll` in `build/`. Build and test
+scratch lives under ignored repo-local temp directories
 (`build/tmp`, `tests/.work/tmp`). Build outputs are never checked in; the one checked-in bootstrap
 asset is the compressed native compiler seed. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the pipeline and directory map.
@@ -46,13 +49,13 @@ asset is the compressed native compiler seed. See
 ```text
 compiler/
   src/                 Vela compiler: lexer, parser, resolver, checker,
-                       interpreter, LLVM backend, driver, diagnostics and
-                       pkgctx.vel (package-context loader / package imports)
+                       interpreter, the Vela LLVM-C bridge (`llvm_shim.vel`),
+                       LLVM backend, driver, diagnostics and pkgctx.vel
+                       (package-context loader / package imports)
   bootstrap/vela-seed.exe.gz
                        checked-in native bootstrap seed: a gzip-compressed Vela
                        compiler executable built by this LLVM backend from Vela
                        sources (bootstrap only; inflated into build/vela.exe)
-runtime/               LLVM-C shim (the only remaining C source; runtime semantics are generated LLVM IR; zero C runtime exports)
 library/
   std/src/
     <module>/mod.vel   std.* packages: bytes, encoding, fs, io, math, mem,

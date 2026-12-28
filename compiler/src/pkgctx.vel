@@ -35,7 +35,7 @@ def pkg_rec_off(p: int, k: int) -> int {
     return PKG_PKGS() + p * PKG_REC() + k
 }
 
-def pkg_rec_get(mem: Array[int, 3741696], p: int, k: int) -> int {
+def pkg_rec_get(mem: Array[int, 4429824], p: int, k: int) -> int {
     return mem[pkg_rec_off(p, k)]
 }
 
@@ -68,7 +68,7 @@ def pkg_ctx_int(s: str) -> int {
     return v
 }
 
-def pkg_ctx_init_rec(mut mem: Array[int, 3741696], p: int) -> None {
+def pkg_ctx_init_rec(mut mem: Array[int, 4429824], p: int) -> None {
     e: int = intern("")
     mut i: int = 0
     while i < PKG_REC() {
@@ -95,7 +95,7 @@ def pkg_ctx_init_rec(mut mem: Array[int, 3741696], p: int) -> None {
 #   pkg     <name> <fs root> <ws-relative '/'-path> <lib relative path> <flags> <dep indices, comma separated>
 # Only what the loader needs is present: package ownership, dependency edges,
 # the [lib] target and the workspace stdlib root.
-def pkg_ctx_load(mut mem: Array[int, 3741696], path: str) -> None {
+def pkg_ctx_load(mut mem: Array[int, 4429824], path: str) -> None {
     text: str = read_text(path)
     if len(text) == 0 {
         panic(f"vela: cannot read package context '{path}'")
@@ -266,7 +266,7 @@ def pkg_module_rest_slash(rest: str) -> str {
     return out
 }
 
-def pkg_find_name(mem: Array[int, 3741696], n: int, name: str) -> int {
+def pkg_find_name(mem: Array[int, 4429824], n: int, name: str) -> int {
     mut i: int = 0
     while i < n {
         if interned(pkg_rec_get(mem, i, PR_NAME())) == name { return i }
@@ -275,7 +275,7 @@ def pkg_find_name(mem: Array[int, 3741696], n: int, name: str) -> int {
     return 0 - 1
 }
 
-def pkg_is_dep(mem: Array[int, 3741696], owner: int, dep: int) -> bool {
+def pkg_is_dep(mem: Array[int, 4429824], owner: int, dep: int) -> bool {
     nd: int = pkg_rec_get(mem, owner, PR_NDEP())
     mut j: int = 0
     while j < nd {
@@ -285,7 +285,7 @@ def pkg_is_dep(mem: Array[int, 3741696], owner: int, dep: int) -> bool {
     return False
 }
 
-def pkg_owner(mem: Array[int, 3741696], importer: str) -> int {
+def pkg_owner(mem: Array[int, 4429824], importer: str) -> int {
     n: int = mem[PKG_MEM() + PH_NPKG()]
     mut best: int = 0 - 1
     mut bestlen: int = 0 - 1
@@ -320,7 +320,7 @@ def pkg_import_locals(name: str, mut root: Array[str, 1], mut rest: Array[str, 1
     }
 }
 
-def pkg_import_path(mem: Array[int, 3741696], importer: str, name: str) -> str {
+def pkg_import_path(mem: Array[int, 4429824], importer: str, name: str) -> str {
     if mem[PKG_MEM() + PH_MODE()] == 0 { return "" }
     mut roots: Array[str, 1]
     mut rests: Array[str, 1]
@@ -346,7 +346,7 @@ def pkg_import_path(mem: Array[int, 3741696], importer: str, name: str) -> str {
     return ""
 }
 
-def pkg_import_error(mem: Array[int, 3741696], importer: str, name: str) -> str {
+def pkg_import_error(mem: Array[int, 4429824], importer: str, name: str) -> str {
     if mem[PKG_MEM() + PH_MODE()] == 0 { return "" }
     mut roots: Array[str, 1]
     mut rests: Array[str, 1]
