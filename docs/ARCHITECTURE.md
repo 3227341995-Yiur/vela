@@ -30,11 +30,15 @@ or present proposed features as implemented. The next language surface is in
 compiler/vela.pkg        workspace manifest: 8 packages, virtual workspace
 compiler/vela.lock       canonical package graph lock (committed)
 compiler/pkgs/           core (state, support, modreg, tables, type_info),
-                         lexer (+ bin vela-lexer), syntax (parser), sema
-                         (resolver, generics, checker), interp (interpreter),
-                         llvm_shim (Vela LLVM-C bridge), llvm_backend (lib root,
-                         lg, lower_expr, lower_stmt, emit_misc, emit_async,
-                         rt_async, rt_support, rt_helpers, rt_io_os, ir_builder),
+                         lexer (+ bin vela-lexer), syntax (parser root,
+                         parse_grammar, parse_base), sema (resolver, generics,
+                         checker root, check_own, check_async, check_helpers),
+                         interp (interpreter root, interp_exec, interp_values,
+                         interp_tables), llvm_shim (llvm_shim root, shim_helpers,
+                         llvm_c: the 130 LLVM-C externs + llvm_c_* wrappers),
+                         llvm_backend (lib root, lg, lower_expr, lower_stmt,
+                         emit_misc, emit_async, rt_async, rt_support, rt_helpers,
+                         rt_io_os, ir_builder),
                          driver (+ bin vela, dump, pkgctx)
 compiler/bootstrap/      native bootstrap seed (gzip Vela compiler executable)
 library/std/src/         standard-library packages, one directory per module:

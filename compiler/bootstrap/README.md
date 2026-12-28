@@ -8,10 +8,10 @@ nothing else compiled by anything but the repository itself.
 |---|---|
 | file | `compiler/bootstrap/vela-seed.exe.gz` |
 | format | raw gzip stream of one Windows x64 PE executable, no tar wrapper |
-| compressed size | 2,558,972 bytes |
-| sha256 (gzip file) | `6811AFE5AA631AB8BAE8378D07FCEC82925CA30C7380497A7500C0144E5D39A2` |
-| inflated size | 7,919,616 bytes |
-| sha256 (inflated `build/vela.exe`) | `8C3A867AEAEF90225741FB50BD8FF481B906A4494A483C7E4EC3AEDB80ED60BE` |
+| compressed size | 2,560,859 bytes |
+| sha256 (gzip file) | `5BC9178F61BEA8C8E441ECC56159C54C67C4945FA33B4D45CED993C063844003` |
+| inflated size | 7,924,736 bytes |
+| sha256 (inflated `build/vela.exe`) | `40E62207A9B63175F32E1942ED811F26509B139091CA8C4D9F5E6569FB4F94C8` |
 
 ## What it is
 
@@ -30,9 +30,10 @@ next. Nothing else in the tree is prebuilt.
 ## How it was produced
 
 From a checkout whose `compiler/bootstrap/vela-seed.exe.gz` was the
-package-workspace seed (2,553,854 bytes,
-`31A26121B0121A214DB3E8598B19236082D4A89CEAB3A42ED31D528384FD6ECF`), with the
-`llvm_backend` package split into family modules:
+Phase 3a seed (2,558,972 bytes,
+`6811AFE5AA631AB8BAE8378D07FCEC82925CA30C7380497A7500C0144E5D39A2`), with
+`checker`, `interpreter` and `parser` split into package modules and the LLVM-C
+externs wrapped in `llvm_shim`'s `llvm_c.vel`:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -RegenerateSeed
@@ -97,10 +98,12 @@ may write a different (equally valid) stream for the same executable; only
 After changing anything under `compiler/` (the fixpoint must stay green), run
 `tools\build.ps1 -RegenerateSeed`, then update the size and both sha256 values
 in this table in the same commit. The seed this one was built from was
-2,553,854 bytes
-(`31A26121B0121A214DB3E8598B19236082D4A89CEAB3A42ED31D528384FD6ECF`, the
-package workspace with the separator-insensitive `pkg_owner` fix); before that
-the first package-workspace seed was 2,552,694 bytes
+2,558,972 bytes
+(`6811AFE5AA631AB8BAE8378D07FCEC82925CA30C7380497A7500C0144E5D39A2`, the
+package workspace with `llvm_backend` split into family modules); before that
+the package workspace seed was 2,553,854 bytes
+(`31A26121B0121A214DB3E8598B19236082D4A89CEAB3A42ED31D528384FD6ECF`), the
+first package-workspace seed was 2,552,694 bytes
 (`6E2D1B85358935F8A14C5FF51C73BE63E5B83C13E938AAA51425AC839C4D8BE9`), the
 module-split seed was 2,552,975 bytes
 (`4DF01E4F059408A5575FAD8663E38F598B785C910BA84EC5876C37131D75FEA4`), and

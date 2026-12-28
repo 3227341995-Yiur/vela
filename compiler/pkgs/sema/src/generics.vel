@@ -37,7 +37,7 @@
 
 from lexer import Ctx
 from core.modreg import decl_owner, decl_record
-from syntax import new_node, ty_add
+from syntax.parse_base import new_node, ty_add
 from core import FLAG_GENERIC, GEN_MAX, GIMPL_MAX, GINST_MAX, IMPL_MAX, IMP_MAX, MEM_GEN, MEM_GIMPL, MEM_GINST, MEM_GTOPK, MEM_IMP, MEM_IMPL, MEM_TRT, NK_IMPL, NK_TRAIT, TRT_MAX, nd_kind, nd_line, nd_nx, ty_fparam, ty_garg, ty_is_fn
 from core.support import ck_int_text, fail, fail_kind
 

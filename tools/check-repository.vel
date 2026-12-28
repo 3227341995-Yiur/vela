@@ -223,17 +223,11 @@ def module_line_allowance(rel: str) -> int {
     if ends_with(rel, "/lower_expr.vel") {
         return 2300
     }
-    if ends_with(rel, "/checker.vel") {
-        return 5900
+    if ends_with(rel, "/interp_exec.vel") {
+        return 2300
     }
-    if ends_with(rel, "/interpreter.vel") {
-        return 5300
-    }
-    if ends_with(rel, "/parser.vel") {
-        return 3800
-    }
-    if ends_with(rel, "/llvm_shim.vel") {
-        return 3700
+    if ends_with(rel, "/parse_grammar.vel") {
+        return 2200
     }
     if ends_with(rel, "/generics.vel") {
         return 2200

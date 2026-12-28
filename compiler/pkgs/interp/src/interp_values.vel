@@ -1,0 +1,1752 @@
+# build\p3b-stage\pkgs\interp\src/interp_values.vel - interpreter submodule (module 2 of 4).
+#
+# Split out of interpreter.vel by the compiler module slice.  The partition
+# is the SCC condensation of the call graph in topological order (callers first),
+# then greedy line-budget chunks, so imports here go one way only.  No semantic
+# change; this file groups the definitions listed in it.
+#
+
+# A fresh copy, always: for a struct that means its own cells in the heap with
+# every field copied recursively.  Used wherever a value must be independent of
+# the thing it came from — a field read, a declaration's initialiser, a
+# constructor's argument.
+
+from core import B_ABS, B_ADDR, B_ARG, B_ARGC, B_BYTES_AT, B_CONCAT, B_EMIT_FLT, B_EMIT_INT, B_EMIT_NL, B_EMIT_STR, B_ENV, B_FABS, B_FLOOR, B_INTERN, B_INTERNED, B_LEN, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_PANIC, B_POW, B_PRINT, B_PTR_ADDR_OF_MUT, B_PTR_LOAD, B_READ_TEXT, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_RUN_CMD, B_SQRT, B_SUBSTR, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WARN_INT, B_WARN_NL, B_WARN_STR, B_WRITE_TEXT, CAP_NEXT, CAP_SRC, CELL_HEAP_MAX, ENB_SID, ENB_STRIDE, FT_CAP, K_A32, K_AA, K_AB, K_AF, K_AF32, K_AS, K_AX, K_BAD, K_BOOL, K_FLT, K_I32, K_INT, K_NONE, K_ST, K_STR, K_U8, NT_LIT, NT_SLOT, NT_SYM, NT_VAL, STB_FOFF, STB_SIZE, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, cap_get, elem_kind_of, enb_get, ft_get, is_array, nd_kind, nd_nx, nt_get, nt_put, pack_kind, sfl_get, stb_get, unpack_kind, unpack_len, vrb_get
+from core.support import ck_int_text, ck_kind_name, count_chain, trap
+from core.tables import find_field
+from interp_tables import D_NEXT, D_OUT, D_STEP, ERR_STRIDE, GROUP_CANCEL, GROUP_CANCEL_LINE, GROUP_FIRST_ERR, GROUP_HEAD_OBS, GROUP_MAX, GROUP_NEXT_OWNED, GROUP_OWNER, GROUP_PENDING, GROUP_STRIDE, MEM_ERRT, MEM_GROUP, MEM_OBS, MEM_PROM, MEM_TASK, OBS_MAX, OBS_STRIDE, OB_GROUP, OB_GROUP_NEXT, PROM_MAX, PROM_STRIDE, TASK_CANCEL, TASK_CERR, TASK_FIRST_CHILD, TASK_FIRST_GERR, TASK_FIRST_GROUP, TASK_NEXT_SIB, TASK_PARENT, TASK_PID, TASK_STATE, TASK_STRIDE, af_enqueue, af_new_error, af_notify, af_reject, af_task_cancel_error, arg_cell, cell_alloc, cell_text_kind, copy_cell, dbg_bp_get, dbg_lines, dbg_next_file, dbg_say, dbg_tr_eval, elem_bounds, floor_mod, mul_int, selflimit, set_bool, set_closure, set_flt, set_fn, set_int, set_none, set_str, set_token, shift_int, sub_int
+from sema.check_helpers import ck_fits_kind
+
+pub def copy_value(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+               path: str, mut vm: VM, dst: int, src: int) -> None {
+    if mem[src * 4 + 0] != K_ST() {
+        copy_cell(mem, fmem, dst, src)
+        return
+    }
+    nfield: int = mem[src * 4 + 3]
+    sbase: int = mem[src * 4 + 1]
+    if vm.hp + nfield >= CELL_HEAP_MAX() {
+        selflimit("the interpreter ran out of heap cells")
+    }
+    base: int = vm.hp
+    vm.hp += nfield
+    mut f: int = 0
+    while f < nfield {
+        copy_value(mem, fmem, path, vm, base + f, sbase + f)
+        f += 1
+    }
+    mem[dst * 4 + 0] = K_ST()
+    mem[dst * 4 + 1] = base
+    mem[dst * 4 + 2] = mem[src * 4 + 2]
+    mem[dst * 4 + 3] = nfield
+    fmem[dst] = 0.0
+}
+
+# A store into storage the destination already owns: `b = a` has to leave b with
+# its own fields, and `self = other` inside a method has to write through the
+# caller's storage, so a struct of the same type is copied field by field in
+# place.  Anything else gets a fresh copy, because there is nothing to write
+# into.
+pub def assign_value(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                 path: str, mut vm: VM, dst: int, src: int) -> None {
+    if mem[src * 4 + 0] != K_ST() {
+        copy_cell(mem, fmem, dst, src)
+        return
+    }
+    if mem[dst * 4 + 0] == K_ST() {
+        if mem[dst * 4 + 2] == mem[src * 4 + 2] {
+            dbase: int = mem[dst * 4 + 1]
+            sbase: int = mem[src * 4 + 1]
+            if dbase != sbase {
+                nfield: int = mem[src * 4 + 3]
+                mut f: int = 0
+                while f < nfield {
+                    assign_value(mem, fmem, path, vm, dbase + f, sbase + f)
+                    f += 1
+                }
+            }
+            return
+        }
+    }
+    copy_value(mem, fmem, path, vm, dst, src)
+}
+
+# -------------------------------------------------------- integer arithmetic
+#
+# The self-hosted front end is built with --fast-int, so the host's own +, - and
+# * wrap through uint64_t: defined two's-complement behaviour, never a panic and
+# never undefined.  That is what lets the interpreter implement the *interpreted
+# program's* checks here, exactly the way the former C runtime header implements them
+# for the compiled program, rather than aborting with a panic about the
+# interpreter's own source line.
+#
+# Each check below is exact, not conservative: it reports an overflow if and
+# only if the real result lies outside signed 64-bit range.
+#
+# INT64_MIN cannot be written as a literal (it does not fit in signed 64 bits),
+# so it appears as (-9223372036854775807 - 1), which is how vela/codegen.py
+# writes it too.
+
+pub def add_int(path: str, mut vm: VM, a: int, b: int) -> int {
+    r: int = a + b
+    if b > 0 {
+        if r < a {
+            trap(path, vm.line, "integer overflow (addition)")
+        }
+    } else if b < 0 {
+        if r > a {
+            trap(path, vm.line, "integer overflow (addition)")
+        }
+    }
+    return r
+}
+
+# Vela's own `//` and `%` already *are* Python's floor semantics (the C compiler
+# emits vela_floor_div/vela_floor_mod for them), so the interpreter does not
+# re-derive them: it uses the operator and only supplies the two refusals the
+# compiled program performs — a zero divisor, and the one case where the C
+# runtime would trap rather than report, INT64_MIN // -1.
+def floor_div(path: str, mut vm: VM, a: int, b: int) -> int {
+    if b == 0 {
+        trap(path, vm.line, "division by zero")
+    }
+    if a == (-9223372036854775807 - 1) {
+        if b == -1 {
+            trap(path, vm.line, "integer overflow (division)")
+        }
+    }
+    return a // b
+}
+
+def pow_int(path: str, mut vm: VM, base: int, exp: int) -> int {
+    if exp < 0 {
+        trap(path, vm.line, "negative exponent for integer **")
+    }
+    mut result: int = 1
+    mut b: int = base
+    mut e: int = exp
+    while e > 0 {
+        if (e & 1) == 1 {
+            result = mul_int(path, vm, result, b)
+        }
+        e = e >> 1
+        if e > 0 {
+            b = mul_int(path, vm, b, b)
+        }
+    }
+    return result
+}
+
+pub def print_cell(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+               c: int, path: str, line: int) -> None {
+    t: int = mem[c * 4 + 0]
+    if t == K_INT() {
+        emit_int(mem[c * 4 + 1])
+        return
+    }
+    if t == K_FLT() {
+        emit_float(fmem[c])
+        return
+    }
+    if t == K_BOOL() {
+        if mem[c * 4 + 1] == 1 {
+            emit_str("True")
+        } else {
+            emit_str("False")
+        }
+        return
+    }
+    if t == K_STR() {
+        emit_str(interned(mem[c * 4 + 1]))
+        return
+    }
+    if t == K_NONE() {
+        emit_str("None")
+        return
+    }
+    # a struct or an enum value has no `print` spelling in Vela 0.1 (the plan
+    # lists printing an enum among what is out of scope for v1), and the trap
+    # below is where the interpreter says so
+    trap(path, line, "this value cannot be printed")
+}
+
+# ------------------------------------------------------------------- arrays
+#
+# An array value is a descriptor: the tag says which pool holds the elements,
+# word a is the base index into that pool, word b is the length, and for an
+# array of structs word c is the struct id (its elements are `nfield` heap cells
+# each, row-major).  There is no pointer in the language, so there is nothing to
+# dereference and nothing to free: the pools are bump-allocated and each frame
+# restores the cursors it found, which is Vela's own arena rule (SPEC 6 rule 2)
+# pointed at the interpreter's memory instead of the program's.
+
+def pool_room(path: str, mut vm: VM, base: int, n: int, cap: int, what: str) -> None {
+    if base + n > cap {
+        trap(path, vm.line, what)
+    }
+}
+
+# Allocate n zero-filled elements of `tag` and point `dst` at them.  `sid` is
+# the struct id for an array of structs and is 0 for every other kind.
+pub def alloc_array(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                mut ipool: Array[int, 2097152], mut fpool: Array[float, 1048576],
+                mut bpool: Array[u8, 33554432], path: str, mut vm: VM, tag: int,
+                n: int, sid: int, dst: int) -> None {
+    if n < 0 {
+        trap(path, vm.line, "an array length cannot be negative")
+    }
+    if tag == K_AF32() {
+        # `Array[f32, N]`: 32-bit elements, and this interpreter's float pools hold
+        # 64-bit values with no way to round to 32 -- so it refuses by name rather than
+        # storing a number the two back ends would print differently.  The corpus mode
+        # for this type is `native`, the same deal `addr` makes.
+        trap(path, vm.line,
+             "the interpreter cannot store Array[f32, N]: its float pools are 64-bit and it has no 32-bit rounding, so a program that needs f32 elements is compiled (the corpus mode is `native`)")
+    }
+    mut base: int = 0
+    if tag == K_AB() {
+        # `Array[u8]` elements are kept in the *int* pool (an element is already a number,
+        # so reading one needs no width conversion) -- which means the allocation has to
+        # come from that pool too, or every access lands outside it.  `pool_room` names
+        # the limit rather than letting an index run past the end: a program with a very
+        # large byte array -- `benches/sieve.vel` asks for 20 000 000 -- is refused here.
+        pool_room(path, vm, vm.ipc, n, 2097152, "the byte arrays this program asked for are too large for the interpreter's int pool, which `Array[u8]` uses so that an element needs no width conversion")
+        base = vm.ipc
+        vm.ipc += n
+    } else if tag == K_AA() {
+        pool_room(path, vm, vm.bpc, n, 33554432, "the byte arrays this program asked for are too large")
+        base = vm.bpc
+        vm.bpc += n
+    } else if tag == K_AF() {
+        pool_room(path, vm, vm.fpc, n, 1048576, "the float arrays this program asked for are too large")
+        base = vm.fpc
+        vm.fpc += n
+    } else if tag == K_AX() {
+        nfield: int = stb_get(mem, sid, STB_SIZE())
+        if nfield <= 0 {
+            trap(path, vm.line, "an array of structs needs a struct with fields")
+        }
+        pool_room(path, vm, vm.hp, n * nfield, CELL_HEAP_MAX(),
+                  "the struct arrays this program asked for are too large")
+        base = vm.hp
+        # zero-fill exactly as C's memset zeroes a struct array: an int field
+        # reads 0, which is what a zero-filled Vela array has to give
+        mut c: int = 0
+        while c < n * nfield {
+            set_int(mem, fmem, base + c, 0)
+            c += 1
+        }
+        vm.hp += n * nfield
+    } else {
+        pool_room(path, vm, vm.ipc, n, 2097152, "the arrays this program asked for are too large")
+        base = vm.ipc
+        vm.ipc += n
+    }
+    mem[dst * 4 + 0] = tag
+    mem[dst * 4 + 1] = base
+    mem[dst * 4 + 2] = n
+    mem[dst * 4 + 3] = sid
+    fmem[dst] = 0.0
+}
+
+pub def elem_load(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+              mut ipool: Array[int, 2097152], mut fpool: Array[float, 1048576],
+              mut bpool: Array[u8, 33554432], path: str, mut vm: VM, ac: int, idx: int,
+              dst: int) -> None {
+    tag: int = mem[ac * 4 + 0]
+    base: int = mem[ac * 4 + 1]
+    n: int = mem[ac * 4 + 2]
+    if not is_array(tag) {
+        trap(path, vm.line, "this value cannot be indexed")
+    }
+    elem_bounds(path, vm, n, idx)
+    if tag == K_AB() {
+        # `Array[u8]` lives in the *int* pool, so an element is already a number and no
+        # width conversion is needed.  The byte pool is only for `bool` (0/1).
+        set_int(mem, fmem, dst, ipool[base + idx])
+        return
+    }
+    if tag == K_AA() {
+        set_bool(mem, fmem, dst, bpool[base + idx] != 0)
+        return
+    }
+    if tag == K_AF() {
+        set_flt(mem, fmem, dst, fpool[base + idx])
+        return
+    }
+    if tag == K_AS() {
+        set_str(mem, fmem, dst, ipool[base + idx])
+        return
+    }
+    if tag == K_AX() {
+        sid: int = mem[ac * 4 + 3]
+        nfield: int = stb_get(mem, sid, STB_SIZE())
+        mem[dst * 4 + 0] = K_ST()
+        mem[dst * 4 + 1] = base + idx * nfield
+        mem[dst * 4 + 2] = sid
+        mem[dst * 4 + 3] = nfield
+        fmem[dst] = 0.0
+        return
+    }
+    # K_AI and K_A32 share the int pool; only the store truncates for i32
+    set_int(mem, fmem, dst, ipool[base + idx])
+}
+
+pub def elem_store(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+               mut ipool: Array[int, 2097152], mut fpool: Array[float, 1048576],
+               mut bpool: Array[u8, 33554432], path: str, mut vm: VM, ac: int,
+               idx: int, src: int) -> None {
+    tag: int = mem[ac * 4 + 0]
+    base: int = mem[ac * 4 + 1]
+    n: int = mem[ac * 4 + 2]
+    if not is_array(tag) {
+        trap(path, vm.line, "this value cannot be assigned by index")
+    }
+    elem_bounds(path, vm, n, idx)
+    st: int = mem[src * 4 + 0]
+    if tag == K_AF() {
+        if st != K_FLT() {
+            trap(path, vm.line, "this array holds floats")
+        }
+        fpool[base + idx] = fmem[src]
+        return
+    }
+    if tag == K_AS() {
+        if st != K_STR() {
+            trap(path, vm.line, "this array holds strings")
+        }
+        ipool[base + idx] = mem[src * 4 + 1]
+        return
+    }
+    if tag == K_AA() {
+        if st != K_BOOL() {
+            trap(path, vm.line, "this array holds bools")
+        }
+        if mem[src * 4 + 1] == 1 {
+            bpool[base + idx] = 1
+        } else {
+            bpool[base + idx] = 0
+        }
+        return
+    }
+    if tag == K_AB() {
+        if st != K_INT() {
+            trap(path, vm.line, "this array holds bytes")
+        }
+        # the value a compiled back end stores is the low byte of the int, so the
+        # interpreter truncates the same way instead of keeping a wider cell
+        ipool[base + idx] = mem[src * 4 + 1] % 256
+        return
+    }
+    if tag == K_AX() {
+        if st != K_ST() {
+            trap(path, vm.line, "this array holds structs")
+        }
+        sid: int = mem[ac * 4 + 3]
+        if mem[src * 4 + 2] != sid {
+            trap(path, vm.line, "this array holds a different struct")
+        }
+        nfield: int = stb_get(mem, sid, STB_SIZE())
+        ebase: int = base + idx * nfield
+        sbase: int = mem[src * 4 + 1]
+        mut f: int = 0
+        while f < nfield {
+            assign_value(mem, fmem, path, vm, ebase + f, sbase + f)
+            f += 1
+        }
+        return
+    }
+    if st != K_INT() {
+        trap(path, vm.line, "this array holds ints")
+    }
+    if tag == K_A32() {
+        # C stores through int32_t, so the value is truncated to 32 bits
+        ipool[base + idx] = (mem[src * 4 + 1] << 32) >> 32
+        return
+    }
+    ipool[base + idx] = mem[src * 4 + 1]
+}
+
+# ------------------------------------------------------------ expressions
+
+pub def eval_str_lit(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                 src: str, nd: Array[int, 2621440], e: int, dst: int) -> None {
+    off: int = nd[e * 10 + 1]
+    ln: int = nd[e * 10 + 2]
+    mut raw: str = substr(src, off, off + ln)
+    if (nd[e * 10 + 6] & 1) == 1 {
+        raw = unescape(raw)
+    }
+    mut cached: int = nt_get(mem, e, NT_LIT())
+    if cached == 0 {
+        cached = intern(raw) + 1
+        nt_put(mem, e, NT_LIT(), cached)
+    }
+    set_str(mem, fmem, dst, cached - 1)
+}
+
+# `|x: int| -> int ...` in value position: build the closure cell and copy each
+# captured binding by value into the environment.  The environment cells live
+# in the heap above `vm.hp`; `vm.hkeep` is the floor that keeps them alive when
+# the frame that created the closure returns.
+pub def eval_lambda(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                path: str, mut vm: VM, e: int) -> None {
+    fn: int = nt_get(mem, e, NT_VAL())
+    mut nc: int = 0
+    mut c: int = ft_get(mem, fn, FT_CAP())
+    while c > 0 {
+        nc += 1
+        c = cap_get(mem, c, CAP_NEXT())
+    }
+    if nc == 0 {
+        set_fn(mem, fmem, vm.dst, fn)
+        return
+    }
+    if vm.hp + nc >= CELL_HEAP_MAX() {
+        selflimit("the interpreter ran out of heap cells")
+    }
+    envbase: int = vm.hp
+    vm.hp += nc
+    c = ft_get(mem, fn, FT_CAP())
+    mut i: int = 0
+    while c > 0 {
+        copy_value(mem, fmem, path, vm, envbase + i,
+                   vm.fp + cap_get(mem, c, CAP_SRC()))
+        i += 1
+        c = cap_get(mem, c, CAP_NEXT())
+    }
+    if vm.hp > vm.hkeep {
+        vm.hkeep = vm.hp
+    }
+    set_closure(mem, fmem, vm.dst, fn, envbase, nc)
+}
+
+pub def eval_name(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+              path: str, mut vm: VM, e: int) -> None {
+    sk: int = nt_get(mem, e, NT_SYM())
+    sv: int = nt_get(mem, e, NT_VAL())
+    if sk == SYM_LOCAL() {
+        copy_cell(mem, fmem, vm.dst, vm.fp + sv)
+        return
+    }
+    if sk == SYM_VARIANT() {
+        # A bare variant name is a value: `Empty`, `Red`.  Only a variant with no
+        # payload can be written this way -- the checker refuses the other case,
+        # naming the payload -- so this is a construction with no arguments and
+        # nothing to copy: the tagged block and nothing else.
+        set_variant(mem, fmem, path, vm, sv, vm.dst)
+        return
+    }
+    if sk == SYM_FUNC() {
+        # A `def` used as a *value*: `apply(double, 21)`, `mut g: (int) -> int = double`.
+        # The function's table index is the value, and it is the same number a direct
+        # call resolves, so passing one and calling it costs nothing extra.
+        set_fn(mem, fmem, vm.dst, sv)
+        return
+    }
+    if sk == SYM_STRUCT() {
+        trap(path, vm.line, "a struct name is not a value")
+    }
+    if sk == SYM_BUILTIN() {
+        trap(path, vm.line, "a builtin is not a value")
+    }
+    trap(path, vm.line, "unresolved name")
+}
+
+# One comparison, reduced to its sign, so the six operators are one table
+# instead of six copies per value type.
+pub def cmp_sign(path: str, mut vm: VM, mut mem: Array[int, 4429824],
+             mut fmem: Array[float, 786432], l: int, r: int) -> int {
+    lt: int = mem[l * 4 + 0]
+    rt: int = mem[r * 4 + 0]
+    if lt != rt {
+        trap(path, vm.line, "a comparison needs two values of the same type")
+    }
+    if lt == K_INT() {
+        a: int = mem[l * 4 + 1]
+        b: int = mem[r * 4 + 1]
+        if a < b {
+            return -1
+        }
+        if a > b {
+            return 1
+        }
+        return 0
+    }
+    if lt == K_FLT() {
+        a2: float = fmem[l]
+        b2: float = fmem[r]
+        if a2 < b2 {
+            return -1
+        }
+        if a2 > b2 {
+            return 1
+        }
+        # `==` is the only test that separates "equal" from "unordered": NaN is false
+        # against everything on both `<` and `>`, itself included.
+        if a2 == b2 {
+            return 0
+        }
+        return 2
+    }
+    if lt == K_BOOL() {
+        a3: int = mem[l * 4 + 1]
+        b3: int = mem[r * 4 + 1]
+        if a3 < b3 {
+            return -1
+        }
+        if a3 > b3 {
+            return 1
+        }
+        return 0
+    }
+    if lt == K_STR() {
+        # interning is content-addressed, so handle equality is text equality
+        ha: int = mem[l * 4 + 1]
+        hb: int = mem[r * 4 + 1]
+        if ha == hb {
+            return 0
+        }
+        return 2
+    }
+    trap(path, vm.line, "these values cannot be compared")
+    return 0
+}
+
+pub def rel_ok(op: int, sign: int) -> bool {
+    if sign == 2 {
+        # Unordered: a NaN took part.  Every comparison involving NaN is false except
+        # `!=`, and that includes NaN against itself -- `a < b` and `a > b` are both
+        # false, which is why the sign alone cannot distinguish "equal" from
+        # "unordered".  Measured before this: the interpreter answered `nan == nan`
+        # with `true` while both compiled back ends answered `false`.
+        return op == 23
+    }
+    if op == 22 {
+        return sign == 0
+    }
+    if op == 23 {
+        return sign != 0
+    }
+    if op == 6 {
+        return sign < 0
+    }
+    if op == 7 {
+        return sign > 0
+    }
+    if op == 24 {
+        return sign <= 0
+    }
+    if op == 25 {
+        return sign >= 0
+    }
+    return False
+}
+
+# Only == and != apply to bools and strings, exactly as the checker insists; an
+# ordering on them is a program error, not a limit of the interpreter.
+pub def cmp_op_ok(path: str, mut vm: VM, mut mem: Array[int, 4429824], l: int,
+              op: int) -> None {
+    lt: int = mem[l * 4 + 0]
+    if lt == K_BOOL() {
+        if op != 22 {
+            if op != 23 {
+                trap(path, vm.line, "a bool can only be compared with == and !=")
+            }
+        }
+    }
+    if lt == K_STR() {
+        if op != 22 {
+            if op != 23 {
+                trap(path, vm.line, "a string can only be compared with == and !=")
+            }
+        }
+    }
+}
+
+pub def combine(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+            path: str, mut vm: VM, op: int, l: int, r: int, dst: int) -> None {
+    lt: int = mem[l * 4 + 0]
+    rt: int = mem[r * 4 + 0]
+    if lt != rt {
+        trap(path, vm.line, "this operator needs two values of the same type")
+    }
+    if lt == K_INT() {
+        a: int = mem[l * 4 + 1]
+        b: int = mem[r * 4 + 1]
+        if op == 1 {
+            set_int(mem, fmem, dst, add_int(path, vm, a, b))
+            return
+        }
+        if op == 2 {
+            set_int(mem, fmem, dst, sub_int(path, vm, a, b))
+            return
+        }
+        if op == 3 {
+            set_int(mem, fmem, dst, mul_int(path, vm, a, b))
+            return
+        }
+        if op == 20 {
+            set_int(mem, fmem, dst, floor_div(path, vm, a, b))
+            return
+        }
+        if op == 5 {
+            set_int(mem, fmem, dst, floor_mod(path, vm, a, b))
+            return
+        }
+        if op == 21 {
+            set_int(mem, fmem, dst, pow_int(path, vm, a, b))
+            return
+        }
+        if op == 17 {
+            set_int(mem, fmem, dst, a & b)
+            return
+        }
+        if op == 18 {
+            set_int(mem, fmem, dst, a | b)
+            return
+        }
+        if op == 19 {
+            set_int(mem, fmem, dst, a ^ b)
+            return
+        }
+        if op == 35 {
+            set_int(mem, fmem, dst, shift_int(path, vm, a, b, True))
+            return
+        }
+        if op == 36 {
+            set_int(mem, fmem, dst, shift_int(path, vm, a, b, False))
+            return
+        }
+        trap(path, vm.line, "this operator does not apply to two ints")
+    }
+    if lt == K_FLT() {
+        a2: float = fmem[l]
+        b2: float = fmem[r]
+        if op == 1 {
+            set_flt(mem, fmem, dst, a2 + b2)
+            return
+        }
+        if op == 2 {
+            set_flt(mem, fmem, dst, a2 - b2)
+            return
+        }
+        if op == 3 {
+            set_flt(mem, fmem, dst, a2 * b2)
+            return
+        }
+        if op == 4 {
+            set_flt(mem, fmem, dst, a2 / b2)
+            return
+        }
+        trap(path, vm.line, "this operator does not apply to two floats")
+    }
+    if lt == K_STR() {
+        if op == 1 {
+            # `a + b` on two strings, evaluated exactly as the `concat` builtin is
+            # (SPEC 8): intern the joined text so the result is a real `str` — with
+            # a length, comparable with `==`, and usable as an operand of another
+            # `+` — and not a new kind of value the rest of the interpreter does not
+            # know about.  The two spellings share this one line so they cannot
+            # drift, and the checked arithmetic above is not involved: joining two
+            # strings cannot overflow, and cannot fail.
+            set_str(mem, fmem, dst,
+                    intern(f"{interned(mem[l * 4 + 1])}{interned(mem[r * 4 + 1])}"))
+            return
+        }
+        trap(path, vm.line, "this operator does not apply to two strings")
+    }
+    trap(path, vm.line, "this operator does not apply to these values")
+}
+
+# The text of an int, the way `vela_int_text` writes it: a minus sign when the
+# value is negative, then the digits, with no padding and no separator.  The
+# interpreter has to build this in Vela because the runtime's version writes into
+# C memory -- and they have to agree *exactly*, which is the whole point of
+# `to_str` being one operation with one answer in all three paths.
+def ev_int_text(n: int) -> str {
+    if n == 0 {
+        return "0"
+    }
+    if n == 0 - 9223372036854775807 - 1 {
+        return "-9223372036854775808"
+    }
+    mut v: int = n
+    mut neg: bool = False
+    if v < 0 {
+        neg = True
+        v = 0 - v
+    }
+    mut out: str = ""
+    while v > 0 {
+        d: int = v - (v // 10) * 10
+        mut ch: str = "0"
+        if d == 1 { ch = "1" }
+        if d == 2 { ch = "2" }
+        if d == 3 { ch = "3" }
+        if d == 4 { ch = "4" }
+        if d == 5 { ch = "5" }
+        if d == 6 { ch = "6" }
+        if d == 7 { ch = "7" }
+        if d == 8 { ch = "8" }
+        if d == 9 { ch = "9" }
+        out = f"{ch}{out}"
+        v = v // 10
+    }
+    if neg {
+        return f"{"-"}{out}"
+    }
+    return out
+}
+
+def do_len(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+           mut ipool: Array[int, 2097152], mut fpool: Array[float, 1048576],
+           mut bpool: Array[u8, 33554432], path: str, mut vm: VM, c: int,
+           dst: int) -> None {
+    t: int = cell_text_kind(mem, c)
+    if t == K_STR() {
+        set_int(mem, fmem, dst, len(interned(mem[c * 4 + 1])))
+        return
+    }
+    if is_array(t) {
+        set_int(mem, fmem, dst, mem[c * 4 + 2])
+        return
+    }
+    trap(path, vm.line, "len needs a string or an array")
+}
+
+pub def do_builtin(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
+               mut fmem: Array[float, 786432], mut ipool: Array[int, 2097152],
+               mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+               path: str, mut vm: VM, b: int, argbase: int, nargs: int,
+               dst: int) -> None {
+    if b == B_LEN() {
+        do_len(mem, fmem, ipool, fpool, bpool, path, vm, argbase, dst)
+        return
+    }
+    if b == B_TO_FLOAT() {
+        arg_cell(mem, fmem, path, vm, argbase, K_INT())
+        set_flt(mem, fmem, dst, to_float(mem[argbase * 4 + 1]))
+        return
+    }
+    if b == B_TO_INT() {
+        arg_cell(mem, fmem, path, vm, argbase, K_FLT())
+        set_int(mem, fmem, dst, to_int(fmem[argbase]))
+        return
+    }
+    if b == B_TO_STR() {
+        # int, bool and str; a float is refused by name, because Vela's one float
+        # formatting rule is `to_str_f(x, decimals)` and a second rule here would
+        # have to reproduce printf's rounding in Vela to stay equal to it.
+        t: int = mem[argbase * 4 + 0]
+        if t == K_STR() {
+            set_str(mem, fmem, dst, mem[argbase * 4 + 1])
+            return
+        }
+        if t == K_INT() {
+            set_str(mem, fmem, dst, intern(ev_int_text(mem[argbase * 4 + 1])))
+            return
+        }
+        if t == K_BOOL() {
+            if mem[argbase * 4 + 1] != 0 {
+                set_str(mem, fmem, dst, intern("True"))
+            } else {
+                set_str(mem, fmem, dst, intern("False"))
+            }
+            return
+        }
+        if t == K_FLT() {
+            trap(path, vm.line, "`to_str` of a float has no spelling: write `to_str_f(x, 2)` (or whichever number of decimals this value needs)")
+        }
+        trap(path, vm.line, "`to_str` is defined for int, bool and str (and a float through `to_str_f`)")
+    }
+    if b == B_SQRT() {
+        arg_cell(mem, fmem, path, vm, argbase, K_FLT())
+        set_flt(mem, fmem, dst, sqrt(fmem[argbase]))
+        return
+    }
+    if b == B_FABS() {
+        arg_cell(mem, fmem, path, vm, argbase, K_FLT())
+        set_flt(mem, fmem, dst, fabs(fmem[argbase]))
+        return
+    }
+    if b == B_FLOOR() {
+        arg_cell(mem, fmem, path, vm, argbase, K_FLT())
+        set_flt(mem, fmem, dst, floor(fmem[argbase]))
+        return
+    }
+    if b == B_POW() {
+        arg_cell(mem, fmem, path, vm, argbase, K_FLT())
+        arg_cell(mem, fmem, path, vm, argbase + 1, K_FLT())
+        set_flt(mem, fmem, dst, pow(fmem[argbase], fmem[argbase + 1]))
+        return
+    }
+    if b == B_ABS() {
+        arg_cell(mem, fmem, path, vm, argbase, K_INT())
+        set_int(mem, fmem, dst, abs(mem[argbase * 4 + 1]))
+        return
+    }
+    if b == B_MIN_INT() {
+        arg_cell(mem, fmem, path, vm, argbase, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 1, K_INT())
+        set_int(mem, fmem, dst, min_int(mem[argbase * 4 + 1],
+                                        mem[(argbase + 1) * 4 + 1]))
+        return
+    }
+    if b == B_MAX_INT() {
+        arg_cell(mem, fmem, path, vm, argbase, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 1, K_INT())
+        set_int(mem, fmem, dst, max_int(mem[argbase * 4 + 1],
+                                        mem[(argbase + 1) * 4 + 1]))
+        return
+    }
+    if b == B_MIN_FLT() {
+        arg_cell(mem, fmem, path, vm, argbase, K_FLT())
+        arg_cell(mem, fmem, path, vm, argbase + 1, K_FLT())
+        set_flt(mem, fmem, dst, min_float(fmem[argbase], fmem[argbase + 1]))
+        return
+    }
+    if b == B_MAX_FLT() {
+        arg_cell(mem, fmem, path, vm, argbase, K_FLT())
+        arg_cell(mem, fmem, path, vm, argbase + 1, K_FLT())
+        set_flt(mem, fmem, dst, max_float(fmem[argbase], fmem[argbase + 1]))
+        return
+    }
+    if b >= B_PTR_LOAD() and b <= B_PTR_ADDR_OF_MUT() {
+        trap(path, vm.line,
+             "raw-pointer operations are native-only in this slice: compile and run this program with `vela build` (the interpreter has no raw memory address space)")
+    }
+    if b == B_ADDR() {
+        # The interpreter's arrays live in pools of its own, so an address inside one
+        # names nothing outside it -- a number a compiled program could not use and this
+        # one could not hand to anything.  A named refusal is the honest answer, and the
+        # corpus cases for `addr` are `native` for exactly this reason.
+        trap(path, vm.line,
+             "`addr` has no meaning in the interpreter: an address inside the interpreter's own array pools names nothing outside it, so a program that needs one is compiled (the corpus mode is `native`)")
+    }
+    if b == B_BYTES_AT() {
+        arg_cell(mem, fmem, path, vm, argbase, K_STR())
+        arg_cell(mem, fmem, path, vm, argbase + 1, K_INT())
+        s: str = interned(mem[argbase * 4 + 1])
+        i: int = mem[(argbase + 1) * 4 + 1]
+        if i < 0 {
+            trap(path, vm.line, "index out of range for bytes_at")
+        }
+        if i >= len(s) {
+            trap(path, vm.line, "index out of range for bytes_at")
+        }
+        set_int(mem, fmem, dst, bytes_at(s, i))
+        return
+    }
+    if b == B_SUBSTR() {
+        arg_cell(mem, fmem, path, vm, argbase, K_STR())
+        arg_cell(mem, fmem, path, vm, argbase + 1, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 2, K_INT())
+        s2: str = interned(mem[argbase * 4 + 1])
+        set_str(mem, fmem, dst, intern(substr(s2, mem[(argbase + 1) * 4 + 1],
+                                              mem[(argbase + 2) * 4 + 1])))
+        return
+    }
+    if b == B_UNESCAPE() {
+        arg_cell(mem, fmem, path, vm, argbase, K_STR())
+        set_str(mem, fmem, dst, intern(unescape(interned(mem[argbase * 4 + 1]))))
+        return
+    }
+    if b == B_INTERN() {
+        # a string value already *is* an intern handle here, and the table is
+        # content-addressed, so this is the identity
+        arg_cell(mem, fmem, path, vm, argbase, K_STR())
+        set_int(mem, fmem, dst, mem[argbase * 4 + 1])
+        return
+    }
+    if b == B_INTERNED() {
+        arg_cell(mem, fmem, path, vm, argbase, K_INT())
+        h: int = mem[argbase * 4 + 1]
+        check: str = interned(h)
+        set_str(mem, fmem, dst, h)
+        return
+    }
+    if b == B_ARGC() {
+        # the host command line is `vm.exe run FILE arg...`, so the interpreted
+        # program's argv is the host's from index 2 on: argc() - 2 values
+        #
+        # `vm.exe debug FILE CMDDIR arg...` puts one argument of its own in
+        # front of the program's, and the program must not see it: a breakpoint
+        # is not allowed to change what the program prints or returns, and the
+        # program's own argv is part of what it prints.  So the count is one
+        # shorter and `arg(i)` skips the directory (DESIGN.md §10.4).
+        set_int(mem, fmem, dst, argc() - 2 - vm.dbg_on)
+        return
+    }
+    if b == B_ARG() {
+        arg_cell(mem, fmem, path, vm, argbase, K_INT())
+        i2: int = mem[argbase * 4 + 1]
+        if i2 < 0 {
+            trap(path, vm.line, "index out of range for the argument list")
+        }
+        if i2 >= argc() - 2 - vm.dbg_on {
+            trap(path, vm.line, "index out of range for the argument list")
+        }
+        if i2 == 0 {
+            set_str(mem, fmem, dst, intern(arg(2 + vm.dbg_on)))
+            return
+        }
+        set_str(mem, fmem, dst, intern(arg(i2 + 2 + vm.dbg_on)))
+        return
+    }
+    if b == B_READ_TEXT() {
+        arg_cell(mem, fmem, path, vm, argbase, K_STR())
+        set_str(mem, fmem, dst,
+                intern(read_text(interned(mem[argbase * 4 + 1]))))
+        return
+    }
+    if b == B_WRITE_TEXT() {
+        arg_cell(mem, fmem, path, vm, argbase, K_STR())
+        arg_cell(mem, fmem, path, vm, argbase + 1, K_STR())
+        ok: bool = write_text(interned(mem[argbase * 4 + 1]),
+                              interned(mem[(argbase + 1) * 4 + 1]))
+        set_bool(mem, fmem, dst, ok)
+        return
+    }
+    if b == B_TOKEN_NEW() {
+        set_token(mem, fmem, dst)
+        return
+    }
+    if b == B_RT_NEW() {
+        arg_cell(mem, fmem, path, vm, argbase, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 1, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 2, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 3, K_STR())
+        op: int = mem[argbase * 4 + 1]
+        a: int = mem[(argbase + 1) * 4 + 1]
+        c: int = mem[(argbase + 2) * 4 + 1]
+        text: str = interned(mem[(argbase + 3) * 4 + 1])
+        set_int(mem, fmem, dst, rt_new(op, a, c, text))
+        return
+    }
+    if b == B_RT_INT() {
+        arg_cell(mem, fmem, path, vm, argbase, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 1, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 2, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 3, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 4, K_STR())
+        op: int = mem[argbase * 4 + 1]
+        h: int = mem[(argbase + 1) * 4 + 1]
+        a: int = mem[(argbase + 2) * 4 + 1]
+        c: int = mem[(argbase + 3) * 4 + 1]
+        text: str = interned(mem[(argbase + 4) * 4 + 1])
+        set_int(mem, fmem, dst, rt_int(op, h, a, c, text))
+        return
+    }
+    if b == B_RT_TEXT() {
+        arg_cell(mem, fmem, path, vm, argbase, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 1, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 2, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 3, K_INT())
+        arg_cell(mem, fmem, path, vm, argbase + 4, K_STR())
+        op: int = mem[argbase * 4 + 1]
+        h: int = mem[(argbase + 1) * 4 + 1]
+        a: int = mem[(argbase + 2) * 4 + 1]
+        c: int = mem[(argbase + 3) * 4 + 1]
+        text: str = interned(mem[(argbase + 4) * 4 + 1])
+        set_str(mem, fmem, dst, intern(rt_text(op, h, a, c, text)))
+        return
+    }
+    if b == B_NOW() {
+        set_flt(mem, fmem, dst, now())
+        return
+    }
+    if b == B_CONCAT() {
+        arg_cell(mem, fmem, path, vm, argbase, K_STR())
+        arg_cell(mem, fmem, path, vm, argbase + 1, K_STR())
+        set_str(mem, fmem, dst,
+                intern(f"{interned(mem[argbase * 4 + 1])}{interned(mem[(argbase + 1) * 4 + 1])}"))
+        return
+    }
+    if b == B_RUN_CMD() {
+        arg_cell(mem, fmem, path, vm, argbase, K_STR())
+        set_int(mem, fmem, dst, run_command(interned(mem[argbase * 4 + 1])))
+        return
+    }
+    if b == B_ENV() {
+        arg_cell(mem, fmem, path, vm, argbase, K_STR())
+        set_str(mem, fmem, dst,
+                intern(env(interned(mem[argbase * 4 + 1]))))
+        return
+    }
+    if b == B_PANIC() {
+        arg_cell(mem, fmem, path, vm, argbase, K_STR())
+        trap(path, vm.line, interned(mem[argbase * 4 + 1]))
+    }
+    if b == B_EMIT_NL() {
+        emit_nl()
+        set_none(mem, fmem, dst)
+        return
+    }
+    if b == B_EMIT_STR() {
+        arg_cell(mem, fmem, path, vm, argbase, K_STR())
+        emit_str(interned(mem[argbase * 4 + 1]))
+        set_none(mem, fmem, dst)
+        return
+    }
+    if b == B_EMIT_INT() {
+        arg_cell(mem, fmem, path, vm, argbase, K_INT())
+        emit_int(mem[argbase * 4 + 1])
+        set_none(mem, fmem, dst)
+        return
+    }
+    if b == B_EMIT_FLT() {
+        arg_cell(mem, fmem, path, vm, argbase, K_FLT())
+        emit_float(fmem[argbase])
+        set_none(mem, fmem, dst)
+        return
+    }
+    if b == B_WARN_NL() {
+        warn_nl()
+        set_none(mem, fmem, dst)
+        return
+    }
+    if b == B_WARN_STR() {
+        arg_cell(mem, fmem, path, vm, argbase, K_STR())
+        warn_str(interned(mem[argbase * 4 + 1]))
+        set_none(mem, fmem, dst)
+        return
+    }
+    if b == B_WARN_INT() {
+        arg_cell(mem, fmem, path, vm, argbase, K_INT())
+        warn_int(mem[argbase * 4 + 1])
+        set_none(mem, fmem, dst)
+        return
+    }
+    if b == B_PRINT() {
+        mut i3: int = 0
+        while i3 < nargs {
+            if i3 > 0 {
+                emit_str(" ")
+            }
+            print_cell(mem, fmem, argbase + i3, path, vm.line)
+            i3 += 1
+        }
+        emit_nl()
+        set_none(mem, fmem, dst)
+        return
+    }
+    selflimit("this builtin is not implemented yet")
+}
+
+# One contiguous cell per argument, reserved before any of them is evaluated.
+# Without this, `f(g(1), 2)` is wrong: evaluating `g(1)` grows the stack, so the
+# cell `2` lands in is no longer beside the first argument, while the callee
+# copies its parameters from `base + i`.  An argument list is a list, so it is
+# laid out as one.
+pub def reserve_args(nd: Array[int, 2621440], mut vm: VM, args: int) -> int {
+    n: int = count_chain(nd, args)
+    mut i: int = 0
+    while i < n {
+        c: int = cell_alloc(vm)
+        i += 1
+    }
+    return n
+}
+
+# ---------------------------------------------------------------- structs
+#
+# A struct value is a descriptor too: word a is the first of its `nfield` cells
+# in the heap and word c its struct id, so the layout a method or a field access
+# needs comes from the resolver's table rather than from the node.
+
+pub def field_cell(mem: Array[int, 4429824], path: str, mut vm: VM, recv: int,
+               name: int) -> int {
+    if mem[recv * 4 + 0] != K_ST() {
+        trap(path, vm.line, "only a struct has fields")
+    }
+    sid: int = mem[recv * 4 + 2]
+    idx: int = find_field(mem, sid, name)
+    if idx < 0 {
+        trap(path, vm.line, "this struct has no field of that name")
+    }
+    return mem[recv * 4 + 1] + idx
+}
+
+# ------------------------------------------------------------------- enums
+#
+# An enum value *is* a struct value with a tag inside it: `stride` heap cells, cell
+# 0 the tag and cells 1.. the payload of whichever variant the tag names, where
+# `stride` is 1 + the widest variant (the enum's layout row, `ENB_SID()`).  The
+# value cell itself is an ordinary `K_ST` cell, so `copy_value`, `assign_value`,
+# `elem_load`/`elem_store` for `Array[E, N]` and the frame-escape rule in
+# `enter_call` all work unchanged.  The tag rides in the first *payload* cell
+# instead of a word of its own, which is exactly why they can.
+#
+# The tag is the variant's record index **plus one**.  Zero is what a zero-filled
+# array element holds, so "no variant was ever written here" stays distinguishable
+# from "variant 0", and a `match` on an element nobody wrote is refused instead of
+# answered with the first variant.  (`enum_in_array` writes every element before
+# reading it and says so; this is what makes that a requirement rather than a hope.)
+
+def variant_stride(mem: Array[int, 4429824], vi: int) -> int {
+    return enb_get(mem, vrb_get(mem, vi, VRB_ENUM()), ENB_STRIDE())
+}
+
+# The block, allocated and tagged, with `dst` pointing at it.  The payload is the
+# caller's job: it has the values.
+pub def set_variant(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                path: str, mut vm: VM, vi: int, dst: int) -> int {
+    stride: int = variant_stride(mem, vi)
+    if vm.hp + stride >= CELL_HEAP_MAX() {
+        selflimit("the interpreter ran out of heap cells")
+    }
+    base: int = vm.hp
+    vm.hp += stride
+    set_int(mem, fmem, base, vi + 1)
+    mem[dst * 4 + 0] = K_ST()
+    mem[dst * 4 + 1] = base
+    mem[dst * 4 + 2] = enb_get(mem, vrb_get(mem, vi, VRB_ENUM()), ENB_SID())
+    mem[dst * 4 + 3] = stride
+    fmem[dst] = 0.0
+    return base
+}
+
+# Does pattern `p` match the value in `cell`?  Tests only: no binding is written
+# until the whole pattern is known to match (`pat_bind`), so a failed later
+# subpattern cannot leave half a binding behind.  A nested enum payload is a
+# K_ST cell of its own (`base + 1 + j`), which is why the test recurses with
+# that cell instead of a flattened offset.
+pub def pat_test(nd: Array[int, 2621440], mem: Array[int, 4429824], p: int,
+             cell: int) -> int {
+    k: int = nd_kind(nd, p)
+    if k == 47 {
+        return 1
+    }
+    if k == 50 {
+        mut a: int = nd[p * 10 + 1]
+        while a > 0 {
+            if pat_test(nd, mem, a, cell) == 1 {
+                return 1
+            }
+            a = nd_nx(nd, a)
+        }
+        return 0
+    }
+    if k == 49 {
+        if nt_get(mem, p, NT_SYM()) == SYM_VARIANT() {
+            vi: int = nt_get(mem, p, NT_VAL())
+            if mem[cell * 4 + 0] != K_ST() {
+                return 0
+            }
+            base: int = mem[cell * 4 + 1]
+            if mem[base * 4 + 1] != vi + 1 {
+                return 0
+            }
+            mut ch: int = nd[p * 10 + 2]
+            mut j: int = 0
+            while ch > 0 {
+                if pat_test(nd, mem, ch, base + 1 + j) == 0 {
+                    return 0
+                }
+                ch = nd_nx(nd, ch)
+                j += 1
+            }
+            return 1
+        }
+        # a binding matches anything
+        return 1
+    }
+    return 0
+}
+
+# Copy the values a matched pattern binds into the frame slots the resolver gave
+# the binding names.  `copy_value`, not `copy_cell`: a payload field may itself
+# be a struct or an enum, and the arm's local must own its cells.  The walk only
+# follows an or-alternative `pat_test` says matched, so it binds the same
+# alternative the test accepted.
+pub def pat_bind(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
+             mut fmem: Array[float, 786432], path: str, mut vm: VM, p: int,
+             cell: int) -> None {
+    k: int = nd_kind(nd, p)
+    if k == 50 {
+        mut a: int = nd[p * 10 + 1]
+        while a > 0 {
+            if pat_test(nd, mem, a, cell) == 1 {
+                pat_bind(nd, mem, fmem, path, vm, a, cell)
+                return
+            }
+            a = nd_nx(nd, a)
+        }
+        return
+    }
+    if k == 49 {
+        if nt_get(mem, p, NT_SYM()) == SYM_VARIANT() {
+            base: int = mem[cell * 4 + 1]
+            mut ch: int = nd[p * 10 + 2]
+            mut j: int = 0
+            while ch > 0 {
+                pat_bind(nd, mem, fmem, path, vm, ch, base + 1 + j)
+                ch = nd_nx(nd, ch)
+                j += 1
+            }
+            return
+        }
+        slot: int = nt_get(mem, p, NT_SLOT())
+        copy_value(mem, fmem, path, vm, vm.fp + slot, cell)
+        return
+    }
+    # a wildcard binds nothing
+}
+
+# ------------------------------------------------------------- statements
+
+# The runtime half of the narrow-store rule.  `check.vel`'s `ck_narrow_store`
+# refuses a value the *compiler* can compute that does not fit the destination's
+# width; this is for the one only the run can see (`mut big: int = 5000000000` then
+# `mut x: i32 = big`), and the two have to agree or the interpreter and a compiled
+# binary print two answers for one program — which is the hole
+# `hole_narrowing_binding_i32` was recorded as.  The message and the exit status
+# are the runtime's (`vela_fit_u8` in the former C runtime header, which both back ends
+# call), so all three paths say the same sentence and stop the same way.
+pub def narrow_check(mem: Array[int, 4429824], path: str, vm: VM, dstp: int,
+                 c: int) -> None {
+    k: int = unpack_kind(dstp)
+    if k != K_U8() and k != K_I32() {
+        return
+    }
+    t: int = mem[c * 4 + 0]
+    if t != K_INT() and t != K_U8() and t != K_I32() {
+        # a float, a bool, a `str`, a struct, `None`: either not an integer value
+        # at all (and the checker has already refused the conversion), or a value
+        # of a narrow kind that by construction fits its own width
+        return
+    }
+    v: int = mem[c * 4 + 1]
+    if ck_fits_kind(v, k) {
+        return
+    }
+    trap(path, vm.line,
+         f"{ck_int_text(v)}{" does not fit in "}{ck_kind_name(k)}")
+}
+
+pub def store_name(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+               path: str, mut vm: VM, nd: Array[int, 2621440], tgt: int,
+               src: int) -> None {
+    if nd_kind(nd, tgt) != 25 {
+        selflimit("this assignment target is not a name yet")
+    }
+    sk: int = nt_get(mem, tgt, NT_SYM())
+    sv: int = nt_get(mem, tgt, NT_VAL())
+    if sk != SYM_LOCAL() {
+        trap(path, vm.line, "this assignment target is not a local variable")
+    }
+    narrow_check(mem, path, vm, nt_get(mem, tgt, NT_LIT()), src)
+    assign_value(mem, fmem, path, vm, vm.fp + sv, src)
+}
+
+# A store target is a name or an indexed element.  Both are handled here so that
+# a statement never has to know which it has — and so that the evaluation of the
+# target's own subexpressions happens in one place, once.
+# The declared width of what an *element* or a *field* store writes into.  Both are
+# compile-time facts of the destination's *type* even when the value is not: an
+# element takes its array's element kind, a field its own declared kind.  (A target
+# that is not one of the two shapes, or a base whose kind this cannot read, answers
+# `K_BAD` and the check then leaves it alone rather than guessing.)
+pub def dst_packed_of(nd: Array[int, 2621440], mem: Array[int, 4429824], vm: VM,
+                  tgt: int) -> int {
+    if nd_kind(nd, tgt) == 31 {
+        base: int = nd[tgt * 10 + 1]
+        return pack_kind(elem_kind_of(unpack_kind(nt_get(mem, base, NT_LIT()))), 0)
+    }
+    if nd_kind(nd, tgt) == 32 {
+        base2: int = nd[tgt * 10 + 1]
+        if nd_kind(nd, base2) == 25 {
+            sid: int = unpack_len(nt_get(mem, base2, NT_LIT()))
+            idx: int = find_field(mem, sid, nd[tgt * 10 + 2])
+            if idx >= 0 {
+                return sfl_get(mem, stb_get(mem, sid, STB_FOFF()) + idx * 2 + 1)
+            }
+        }
+    }
+    return K_BAD()
+}
+
+# The cell a *place* names, without copying anything on the way down.
+#
+# A field store used to evaluate its base as an expression, which is right for `p.x`
+# (the name's cell holds the struct's own storage) and silently wrong for `o.m.i.x`:
+# reading `o.m.i` gives a *copy* of the inner struct -- value semantics, correctly --
+# so the store landed in the copy and the program printed the old field.  Measured
+# before this: `o.i.x = 5; print(o.i.x)` printed `1` on the interpreter while the C
+# back end printed `5`, and the single-level `p.x = 5` printed `5` on both, which is
+# what made the bug look like it was about nesting rather than about copying.
+#
+# Answers `-1` when the chain is not a place (an element, a call's result, an
+# `extern c` value), and the caller keeps the old path for those.
+pub def place_cell(nd: Array[int, 2621440], mem: Array[int, 4429824], path: str,
+               mut vm: VM, tgt: int) -> int {
+    if nd_kind(nd, tgt) == 25 {
+        if nt_get(mem, tgt, NT_SYM()) != SYM_LOCAL() {
+            return -1
+        }
+        return vm.fp + nt_get(mem, tgt, NT_VAL())
+    }
+    if nd_kind(nd, tgt) == 32 {
+        inner: int = place_cell(nd, mem, path, vm, nd[tgt * 10 + 1])
+        if inner < 0 {
+            return -1
+        }
+        return field_cell(mem, path, vm, inner, nd[tgt * 10 + 2])
+    }
+    return -1
+}
+
+# ------------------------------------------------------------------ debugger
+#
+# `vm.exe debug file.vel <cmddir>` runs this same interpreter with a stopwatch
+# on it: before a statement runs, if the session is armed and this line is the
+# one it is waiting for, the interpreter writes `stopped <line> <reason>` and
+# then blocks until the driver has written the next command file.  The protocol,
+# the reason it is a file channel rather than stdin, and what it cannot do are
+# in DESIGN.md §10; the shape here is only what that section promises.
+#
+# Three rules hold the whole thing together:
+#
+#   * a statement whose line is not armed — the normal case, and every statement
+#     under `vm.exe run` — pays one compare against zero and then runs exactly as
+#     it does without this section.  A breakpoint must not change what the
+#     program prints or returns, and the cheapest way to keep that promise is to
+#     touch nothing;
+#   * `pause` is re-entrant.  A command like `vars` runs interpreted code in the
+#     paused frame, that code is made of statements, and every statement goes
+#     through the very function that called `pause`.  The `dbg_on` guard in
+#     `dbg_gate` is what stops the debugger from debugging itself;
+#   * a frame's identity is `vm.vdepth`, not `vm.depth`.  `enter_call` increments
+#     `depth` and then a `pause` inside that frame recurses back into `exec_stmt`,
+#     so the depth a statement sees is not the depth its own call created;
+#     `vdepth` has one writer and one place that moves it, so it reads the same
+#     either side of that recursion and a frame can file its record at a slot
+#     nothing else can be using (vm_state.vel carries the same note).
+
+# --------------------------------------------------------------- the protocol
+#
+# Constants rather than magic numbers: these kinds are part of the wire format,
+# so a change here is a change the driver has to be told about.
+
+def D_STOP() -> int { return 1 }   # stopped on a breakpoint
+
+# The one test on the hot path.  `dbg_on == 0` is the whole cost of a feature
+# the run does not use.
+def dbg_bp_hit(mut mem: Array[int, 4429824], vm: VM, line: int) -> bool {
+    if vm.dbg_on == 0 {
+        return False
+    }
+    if vm.dbg_arm == 0 {
+        return False
+    }
+    if vm.vdepth <= vm.dbg_depth {
+        return False
+    }
+    mut i: int = 0
+    while i < vm.dbg_nbp {
+        if dbg_bp_get(mem, i) == line {
+            return True
+        }
+        i += 1
+    }
+    return False
+}
+
+# Which kind of step stop this statement is, or 0 for "keep running".
+#
+#   step  a different line from the one we stopped on
+#   next  a different line at this depth or shallower — an inner frame's
+#         statements are skipped over, which is what `next` means
+#   out   a depth shallower than the frame we asked to leave
+def dbg_step_stop(nd: Array[int, 2621440], vm: VM, s: int) -> int {
+    if vm.dbg_on == 0 {
+        return 0
+    }
+    if vm.dbg_arm == 0 {
+        return 0
+    }
+    if vm.dbg_step == D_NEXT() {
+        if vm.vdepth <= vm.dbg_depth {
+            return D_NEXT()
+        }
+        return 0
+    }
+    if vm.dbg_step == D_OUT() {
+        if vm.vdepth < vm.dbg_depth {
+            return D_OUT()
+        }
+        return 0
+    }
+    if vm.dbg_step == D_STEP() {
+        # A `pass` on the line we stopped on is not a step: the line number is
+        # what the user is looking at, so a statement that does not change it has
+        # not moved anywhere.
+        if nd[s * 10 + 5] != vm.dbg_line {
+            return D_STEP()
+        }
+        return 0
+    }
+    return 0
+}
+
+pub def dbg_gate(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+             nd: Array[int, 2621440], path: str, mut vm: VM, s: int) -> None {
+    if vm.dbg_on == 0 {
+        return
+    }
+    reason: int = dbg_step_stop(nd, vm, s)
+    if reason != 0 {
+        dbg_pause(mem, fmem, nd, path, vm, reason)
+        return
+    }
+    if vm.dbg_arm == 1 {
+        if dbg_bp_hit(mem, vm, vm.line) {
+            dbg_pause(mem, fmem, nd, path, vm, D_STOP())
+        }
+    }
+}
+
+# ----------------------------------------------------------------- the pause
+
+def dbg_pause(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+              nd: Array[int, 2621440], path: str, mut vm: VM,
+              reason: int) -> None {
+    warn_str("stopped ")
+    warn_int(vm.line)
+    warn_str(" ")
+    dbg_reason(reason)
+    warn_nl()
+    vm.dbg_arm = 0
+    vm.dbg_line = vm.line
+    vm.dbg_depth = vm.vdepth
+    # which function's body `vars` should walk: the frame that filed a record at
+    # this depth, which is the frame the program is stopped in
+    vm.dbg_fn = -1
+    if vm.vdepth > 0 {
+        vm.dbg_fn = dbg_tr_eval(mem, vm.vdepth)
+    }
+    mut go: int = 1
+    while go == 1 {
+        dbg_say("ready")
+        t: str = dbg_next_file(vm, vm.dbg_dir)
+        go = dbg_lines(mem, fmem, nd, path, vm, t)
+    }
+}
+
+# The reasons are fixed words: the event is written as pieces so that no text is
+# built on the pause path at all.
+def dbg_reason(reason: int) -> None {
+    if reason == D_STOP() {
+        warn_str("breakpoint")
+        return
+    }
+    if reason == D_NEXT() {
+        warn_str("next")
+        return
+    }
+    if reason == D_OUT() {
+        warn_str("out")
+        return
+    }
+    warn_str("step")
+}
+
+# ------------------------------------------------------- async executor
+#
+# One cooperative FIFO job queue and a shared-settlement Promise table, both in
+# the unused tail of `mem` below MEM_CAP.  A job is either an async task START
+# (run the function body, then settle its Promise) or an observer HANDLER job
+# (invoke a combinator callback / adopt a returned future).  Settling a Promise
+# only enqueues jobs; callbacks are never invoked inline, even for an already
+# settled source.  `await` on a pending Promise drains this same queue until the
+# Promise settles, then returns/raises; `block_on` is the root boundary and
+# drains to quiescence.  `afail` is sticky across ordinary calls (unlike `unwind`,
+# which `?` clears at every call boundary) and is consumed by the task runner.
+
+pub def unwinding(vm: VM) -> bool {
+    return vm.unwind != 0 or vm.afail != 0
+}
+
+pub def af_new_task(mut mem: Array[int, 4429824], mut vm: VM,
+                path: str, pid: int, parent: int) -> None {
+    pb: int = MEM_PROM() + pid * PROM_STRIDE()
+    mem[pb + 5] = 1
+    tb: int = MEM_TASK() + pid * TASK_STRIDE()
+    mut i: int = 0
+    while i < TASK_STRIDE() {
+        mem[tb + i] = 0
+        i += 1
+    }
+    mem[tb + TASK_PARENT()] = parent
+    mem[tb + TASK_FIRST_CHILD()] = -1
+    mem[tb + TASK_NEXT_SIB()] = -1
+    mem[tb + TASK_STATE()] = 0
+    mem[tb + TASK_CANCEL()] = 0
+    mem[tb + TASK_CERR()] = 0
+    mem[tb + TASK_FIRST_GROUP()] = -1
+    mem[tb + TASK_FIRST_GERR()] = 0
+    mem[tb + TASK_PID()] = pid
+    if parent >= 0 {
+        ptb: int = MEM_TASK() + parent * TASK_STRIDE()
+        mem[tb + TASK_NEXT_SIB()] = mem[ptb + TASK_FIRST_CHILD()]
+        mem[ptb + TASK_FIRST_CHILD()] = pid
+    }
+}
+
+pub def af_new_group(mut mem: Array[int, 4429824], mut vm: VM,
+                 path: str) -> int {
+    gid: int = vm.ngrp
+    if gid >= GROUP_MAX() {
+        trap(path, vm.line, "too many TaskGroups")
+    }
+    vm.ngrp = gid + 1
+    gb: int = MEM_GROUP() + gid * GROUP_STRIDE()
+    mut i: int = 0
+    while i < GROUP_STRIDE() {
+        mem[gb + i] = 0
+        i += 1
+    }
+    owner: int = vm.cur_task - 1
+    mem[gb + GROUP_OWNER()] = owner
+    mem[gb + GROUP_NEXT_OWNED()] = -1
+    if owner >= 0 {
+        tb: int = MEM_TASK() + owner * TASK_STRIDE()
+        mem[gb + GROUP_NEXT_OWNED()] = mem[tb + TASK_FIRST_GROUP()]
+        mem[tb + TASK_FIRST_GROUP()] = gid
+        if mem[tb + TASK_CANCEL()] != 0 {
+            mem[gb + GROUP_CANCEL()] = 1
+            ce: int = mem[tb + TASK_CERR()]
+            if ce != 0 {
+                eb: int = MEM_ERRT() + ce * ERR_STRIDE()
+                mem[gb + GROUP_CANCEL_LINE()] = mem[eb + 1]
+            }
+        }
+    }
+    return gid
+}
+
+pub def af_cancel_owned_groups(mut mem: Array[int, 4429824],
+                           mut fmem: Array[float, 786432], path: str,
+                           mut vm: VM, tid: int, line: int) -> None {
+    tb: int = MEM_TASK() + tid * TASK_STRIDE()
+    mut gid: int = mem[tb + TASK_FIRST_GROUP()]
+    while gid >= 0 {
+        gb: int = MEM_GROUP() + gid * GROUP_STRIDE()
+        if mem[gb + GROUP_PENDING()] > 0 {
+            af_group_cancel(mem, fmem, path, vm, gid, line)
+        }
+        gid = mem[gb + GROUP_NEXT_OWNED()]
+    }
+}
+
+pub def af_group_cancel(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                    path: str, mut vm: VM, gid: int, line: int) -> bool {
+    gb: int = MEM_GROUP() + gid * GROUP_STRIDE()
+    if mem[gb + GROUP_PENDING()] <= 0 {
+        return False
+    }
+    mem[gb + GROUP_CANCEL()] = 1
+    mem[gb + GROUP_CANCEL_LINE()] = line
+    mut oid: int = mem[gb + GROUP_HEAD_OBS()]
+    while oid > 0 {
+        ob: int = MEM_OBS() + oid * OBS_STRIDE()
+        cpid: int = mem[ob + 1]
+        cpb: int = MEM_PROM() + cpid * PROM_STRIDE()
+        if mem[cpb + 0] == 0 {
+            af_cancel_pid(mem, fmem, path, vm, cpid, line)
+        }
+        oid = mem[ob + OB_GROUP_NEXT()]
+    }
+    return True
+}
+
+pub def af_cancel_pid(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                  path: str, mut vm: VM, pid: int, line: int) -> bool {
+    pb: int = MEM_PROM() + pid * PROM_STRIDE()
+    if mem[pb + 0] != 0 {
+        return False
+    }
+    if mem[pb + 5] == 0 {
+        e0: int = af_new_error(mem, vm, path, 1, line, intern("cancelled"))
+        af_reject(mem, fmem, path, vm, pid, e0)
+        return True
+    }
+    tb: int = MEM_TASK() + pid * TASK_STRIDE()
+    st: int = mem[tb + TASK_STATE()]
+    if st == 0 {
+        mem[tb + TASK_CANCEL()] = 1
+        e1: int = af_task_cancel_error(mem, vm, path, pid, line)
+        mem[tb + TASK_STATE()] = 2
+        af_reject(mem, fmem, path, vm, pid, e1)
+        return True
+    }
+    if st == 1 {
+        first: bool = mem[tb + TASK_CANCEL()] == 0
+        if first {
+            mem[tb + TASK_CANCEL()] = 1
+            af_task_cancel_error(mem, vm, path, pid, line)
+        }
+        if first {
+            cerr: int = mem[tb + TASK_CERR()]
+            eb: int = MEM_ERRT() + cerr * ERR_STRIDE()
+            cline: int = mem[eb + 1]
+            af_cancel_owned_groups(mem, fmem, path, vm, pid, cline)
+            mut cpid: int = mem[tb + TASK_FIRST_CHILD()]
+            while cpid >= 0 {
+                cpb: int = MEM_PROM() + cpid * PROM_STRIDE()
+                if mem[cpb + 0] == 0 {
+                    af_cancel_pid(mem, fmem, path, vm, cpid, cline)
+                }
+                ctb: int = MEM_TASK() + cpid * TASK_STRIDE()
+                cpid = mem[ctb + TASK_NEXT_SIB()]
+            }
+        }
+        return True
+    }
+    return False
+}
+
+pub def af_group_adopt(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                   path: str, mut vm: VM, gid: int, pid: int,
+                   line: int) -> None {
+    gb: int = MEM_GROUP() + gid * GROUP_STRIDE()
+    oid: int = af_new_obs(mem, vm, path, pid, 0, 5, 0, 0, 0, 0, 0, 0)
+    ob: int = MEM_OBS() + oid * OBS_STRIDE()
+    mem[ob + OB_GROUP()] = gid
+    mem[ob + OB_GROUP_NEXT()] = mem[gb + GROUP_HEAD_OBS()]
+    mem[gb + GROUP_HEAD_OBS()] = oid
+    mem[gb + GROUP_PENDING()] += 1
+    af_register_obs(mem, vm, path, oid)
+    if mem[gb + GROUP_CANCEL()] != 0 or mem[gb + GROUP_FIRST_ERR()] != 0 {
+        pb: int = MEM_PROM() + pid * PROM_STRIDE()
+        if mem[pb + 0] == 0 {
+            af_cancel_pid(mem, fmem, path, vm, pid, line)
+        }
+    }
+}
+
+pub def af_group_child_done(mut mem: Array[int, 4429824],
+                        mut fmem: Array[float, 786432], path: str, mut vm: VM,
+                        oid: int) -> None {
+    ob: int = MEM_OBS() + oid * OBS_STRIDE()
+    gid: int = mem[ob + OB_GROUP()]
+    srcp: int = mem[ob + 1]
+    gb: int = MEM_GROUP() + gid * GROUP_STRIDE()
+    if mem[gb + GROUP_PENDING()] > 0 {
+        mem[gb + GROUP_PENDING()] -= 1
+    }
+    pb: int = MEM_PROM() + srcp * PROM_STRIDE()
+    if mem[pb + 0] != 2 {
+        return
+    }
+    if mem[gb + GROUP_FIRST_ERR()] != 0 {
+        return
+    }
+    e: int = mem[pb + 2]
+    mem[gb + GROUP_FIRST_ERR()] = e
+    owner: int = mem[gb + GROUP_OWNER()]
+    if owner >= 0 {
+        otb: int = MEM_TASK() + owner * TASK_STRIDE()
+        if mem[otb + TASK_FIRST_GERR()] == 0 {
+            mem[otb + TASK_FIRST_GERR()] = e
+        }
+    }
+    if mem[gb + GROUP_CANCEL()] == 0 {
+        mem[gb + GROUP_CANCEL()] = 1
+        eb: int = MEM_ERRT() + e * ERR_STRIDE()
+        cline: int = mem[eb + 1]
+        mem[gb + GROUP_CANCEL_LINE()] = cline
+        mut oid2: int = mem[gb + GROUP_HEAD_OBS()]
+        while oid2 > 0 {
+            cob: int = MEM_OBS() + oid2 * OBS_STRIDE()
+            cpid: int = mem[cob + 1]
+            cpb: int = MEM_PROM() + cpid * PROM_STRIDE()
+            if mem[cpb + 0] == 0 {
+                af_cancel_pid(mem, fmem, path, vm, cpid, cline)
+            }
+            oid2 = mem[cob + OB_GROUP_NEXT()]
+        }
+    }
+}
+
+pub def af_new_promise(mut mem: Array[int, 4429824], mut vm: VM, path: str) -> int {
+    pid: int = vm.nfut
+    if pid >= PROM_MAX() {
+        trap(path, vm.line, "too many futures")
+    }
+    vm.nfut = pid + 1
+    b: int = MEM_PROM() + pid * PROM_STRIDE()
+    mut i: int = 0
+    while i < PROM_STRIDE() {
+        mem[b + i] = 0
+        i += 1
+    }
+    return pid
+}
+
+pub def af_new_obs(mut mem: Array[int, 4429824], mut vm: VM, path: str,
+               src: int, dest: int, kind: int,
+               okfn: int, okenv: int, oknc: int,
+               errfn: int, errenv: int, errnc: int) -> int {
+    oid: int = vm.nobs + 1
+    if oid > OBS_MAX() {
+        trap(path, vm.line, "too many future observers")
+    }
+    vm.nobs = oid
+    b: int = MEM_OBS() + oid * OBS_STRIDE()
+    mut i: int = 0
+    while i < OBS_STRIDE() {
+        mem[b + i] = 0
+        i += 1
+    }
+    mem[b + 0] = 0
+    mem[b + 1] = src
+    mem[b + 2] = dest
+    mem[b + 3] = kind
+    mem[b + 4] = okfn
+    mem[b + 5] = okenv
+    mem[b + 6] = oknc
+    mem[b + 7] = errfn
+    mem[b + 8] = errenv
+    mem[b + 9] = errnc
+    return oid
+}
+
+pub def af_register_obs(mut mem: Array[int, 4429824], mut vm: VM, path: str,
+                    oid: int) -> None {
+    ob: int = MEM_OBS() + oid * OBS_STRIDE()
+    pid: int = mem[ob + 1]
+    pb: int = MEM_PROM() + pid * PROM_STRIDE()
+    tail: int = mem[pb + 4]
+    if tail == 0 {
+        mem[pb + 3] = oid
+    } else {
+        mem[MEM_OBS() + tail * OBS_STRIDE() + 0] = oid
+    }
+    mem[pb + 4] = oid
+    if mem[pb + 0] != 0 {
+        af_enqueue(mem, vm, path, 1, oid, 0, 0, 0)
+    }
+}
+
+pub def af_settle_ok(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                 path: str, mut vm: VM, pid: int, src_cell: int) -> None {
+    pb: int = MEM_PROM() + pid * PROM_STRIDE()
+    if mem[pb + 0] != 0 {
+        trap(path, vm.line, "a Promise was settled twice")
+    }
+    if vm.hp >= CELL_HEAP_MAX() {
+        selflimit("the interpreter ran out of heap cells")
+    }
+    c: int = vm.hp
+    vm.hp += 1
+    copy_value(mem, fmem, path, vm, c, src_cell)
+    if vm.hp > vm.hkeep {
+        vm.hkeep = vm.hp
+    }
+    mem[pb + 0] = 1
+    mem[pb + 1] = c
+    mem[pb + 2] = 0
+    af_notify(mem, vm, path, pid)
+}

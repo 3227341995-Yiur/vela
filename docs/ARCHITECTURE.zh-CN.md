@@ -20,14 +20,21 @@ compiler/
     core/              core：src/state.vel（lib 根）、support.vel、modreg.vel、
                        tables.vel、type_info.vel
     lexer/             src/lexer.vel（lib）、src/main.vel（bin vela-lexer）
-    syntax/            src/parser.vel（lib）：token -> AST/类型记录
-    sema/              src/resolver.vel（lib 根）、generics.vel、checker.vel
-    interp/            src/interpreter.vel：解释器、debugger、async 执行器
-    llvm_shim/         src/llvm_shim.vel：Vela 写的 LLVM-C 桥（llvm-sys 层）
+    syntax/            src/parser.vel（lib 根：parse_module）、parse_grammar.vel、
+                       parse_base.vel（token 谓词/类型/new_node/ty_add）
+    sema/              src/resolver.vel（lib 根）、generics.vel、checker.vel（根：
+                       ck_module 等）、check_own.vel、check_async.vel、
+                       check_helpers.vel
+    interp/            src/interpreter.vel（根：run_main/dbg_exit）、
+                       interp_exec.vel、interp_values.vel、interp_tables.vel
+    llvm_shim/         src/llvm_shim.vel（根）、shim_helpers.vel、llvm_c.vel
+                       （130 个 unsafe extern c def LLVM* + 130 个 llvm_c_* 包装；
+                       llvm-sys 层）
     llvm_backend/      src/llvm_backend.vel（lib 根：ll_emit_ir/ll_emit_object）、
                        lg.vel、lower_expr.vel、lower_stmt.vel、emit_misc.vel、
                        emit_async.vel、rt_async.vel、rt_support.vel、
-                       rt_helpers.vel、rt_io_os.vel、ir_builder.vel（10 模块 + lg）
+                       rt_helpers.vel、rt_io_os.vel、ir_builder.vel（10 模块 + lg；
+                       其中 lower_expr.vel 2,163 行是紧 SCC 例外）
     driver/            src/driver.vel（lib 根）、dump.vel、pkgctx.vel、
                        src/main.vel（bin vela）
   bootstrap/
@@ -108,7 +115,7 @@ extern 待收口为 `sys`）与迁移阶段见
 
 ## 4. 自举与标记
 
-`compiler/bootstrap/vela-seed.exe.gz` 是已检入的原生编译器二进制种子：本仓库自己的 LLVM 后端口从 Vela 编译器源码生成的 Vela 编译器可执行文件（生成或使用它都不涉及 C 代码生成器或生成的 C 编译器）。它以 gzip 压缩形式入库（2,558,972 字节；0 C 运行时导出、无 runtime object），只负责让全新 checkout 启动；`build/vela.exe` 每次构建都由源码重新产生。它是仓库唯一预编译产物、唯一可接受的 stage0；sha256、来源与可复现的重生成步骤见 [compiler/bootstrap/README.md](../compiler/bootstrap/README.md)。
+`compiler/bootstrap/vela-seed.exe.gz` 是已检入的原生编译器二进制种子：本仓库自己的 LLVM 后端口从 Vela 编译器源码生成的 Vela 编译器可执行文件（生成或使用它都不涉及 C 代码生成器或生成的 C 编译器）。它以 gzip 压缩形式入库（2,560,859 字节；0 C 运行时导出、无 runtime object），只负责让全新 checkout 启动；`build/vela.exe` 每次构建都由源码重新产生。它是仓库唯一预编译产物、唯一可接受的 stage0；sha256、来源与可复现的重生成步骤见 [compiler/bootstrap/README.md](../compiler/bootstrap/README.md)。
 
 构建逻辑是 Vela（`tools/build.vel`，编译为 `build/build.exe`）。`tools/build.ps1` 只是 stage0 启动器：从种子恢复 `build/vela.exe`，再用它编译 `tools/build.vel`。驱动的顺序：
 
@@ -138,7 +145,7 @@ extern 待收口为 `sys`）与迁移阶段见
 
 ## 6. 工具边界
 
-长期维护的工具：Vela 写的 `tools/build.vel`、`tools/check-repository.vel`、`tools/vela-pkg.vel`，以及薄的 PowerShell stage0/编解码包装 `tools/build.ps1`、`tools/seed.ps1`、`tools/check-repository.ps1`、`tests/run.ps1`；可选助手 `tools/fetch-llvm.ps1`（LLVM 下载）。`tools/link-compiler.vel` 已删除，`build/compiler.vel` 不再生成。编辑器插件、GUI/IDE 演示、一次性探针、历史计划文档与第二套后端已移出本树。仓库卫生检查由 `tools/check-repository.vel`（`tools/check-repository.ps1` 启动）完成，检查被跟踪/未跟踪的大文件、明显不应入库的文件、`compiler/pkgs` 布局以及模块行数棘轮（默认 2,000 行；`lower_expr.vel` 2,300 与 checker/interpreter/parser/shim/generics/resolver 等过渡文件有显式且不可增长的额度，见 COMPILER_ARCHITECTURE）。`llvm_backend` 包已拆为 10 模块 + `lg.vel`（最大 `lower_expr.vel` 2,162 行）。
+长期维护的工具：Vela 写的 `tools/build.vel`、`tools/check-repository.vel`、`tools/vela-pkg.vel`，以及薄的 PowerShell stage0/编解码包装 `tools/build.ps1`、`tools/seed.ps1`、`tools/check-repository.ps1`、`tests/run.ps1`；可选助手 `tools/fetch-llvm.ps1`（LLVM 下载）。`tools/link-compiler.vel` 已删除，`build/compiler.vel` 不再生成。编辑器插件、GUI/IDE 演示、一次性探针、历史计划文档与第二套后端已移出本树。仓库卫生检查由 `tools/check-repository.vel`（`tools/check-repository.ps1` 启动）完成，检查被跟踪/未跟踪的大文件、明显不应入库的文件、`compiler/pkgs` 布局以及模块行数棘轮（默认 2,000 行；`lower_expr.vel`/`interp_exec.vel` 2,300、`parse_grammar.vel`/`generics.vel` 2,200、`resolver.vel` 2,100 有显式且不可增长的额度，见 COMPILER_ARCHITECTURE）。`llvm_backend`、`checker`、`interpreter`、`parser`、`llvm_shim` 均已在包内拆为多模块（`llvm_shim` 的 `llvm_c.vel` 是唯一 LLVM-C extern 文件）。
 
 ## 7. 下一版要动的边界
 

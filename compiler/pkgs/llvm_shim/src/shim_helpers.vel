@@ -1,0 +1,1654 @@
+# build\p3b-stage\pkgs\llvm_shim\src/shim_helpers.vel - llvm_shim (module 1 of 2).
+#
+# Split out of llvm_shim.vel by the compiler module slice.  The partition
+# is the SCC condensation of the call graph in topological order (callers first),
+# then greedy line-budget chunks, so imports here go one way only.  No semantic
+# change; this file groups the definitions listed in it.
+#
+
+from llvm_c import llvm_c_addfunction, llvm_c_addglobal, llvm_c_arraytype2, llvm_c_buildadd, llvm_c_buildand, llvm_c_buildashr, llvm_c_buildbitcast, llvm_c_buildfadd, llvm_c_buildfdiv, llvm_c_buildfmul, llvm_c_buildfpext, llvm_c_buildfptosi, llvm_c_buildfptrunc, llvm_c_buildfsub, llvm_c_buildinttoptr, llvm_c_buildmul, llvm_c_buildor, llvm_c_buildptrtoint, llvm_c_buildsdiv, llvm_c_buildsext, llvm_c_buildshl, llvm_c_buildsitofp, llvm_c_buildsrem, llvm_c_buildsub, llvm_c_buildtrunc, llvm_c_buildxor, llvm_c_buildzext, llvm_c_constnull, llvm_c_constreal, llvm_c_contextdispose, llvm_c_countparamtypes, llvm_c_disposebuilder, llvm_c_disposemessage, llvm_c_disposemodule, llvm_c_disposetargetmachine, llvm_c_doubletypeincontext, llvm_c_functiontype, llvm_c_getbasicblockterminator, llvm_c_getinsertblock, llvm_c_getinttypewidth, llvm_c_getnamedfunction, llvm_c_getparamtypes, llvm_c_getreturntype, llvm_c_gettypekind, llvm_c_getvaluekind, llvm_c_globalgetvaluetype, llvm_c_isfunctionvararg, llvm_c_pointertypeincontext, llvm_c_positionbuilderatend, llvm_c_printtypetostring, llvm_c_setglobalconstant, llvm_c_setinitializer, llvm_c_setlinkage, llvm_c_typeof, llvm_c_vela_alloc, llvm_c_vela_copy, llvm_c_vela_load_i64, llvm_c_vela_load_u8, llvm_c_vela_release, llvm_c_vela_store_i64, llvm_c_vela_store_u8
+
+pub def sh_ok() -> int { return 0 }
+pub def sh_err_arg() -> int { return 1 }
+pub def sh_err_state() -> int { return 2 }
+pub def sh_err_target() -> int { return 3 }
+pub def sh_err_llvm() -> int { return 4 }
+pub def sh_err_verify() -> int { return 5 }
+pub def sh_err_emit() -> int { return 6 }
+pub def sh_err_too_long() -> int { return 7 }
+pub def sh_err_oom() -> int { return 8 }
+pub def sh_kind_type() -> int { return 1 }
+pub def sh_kind_value() -> int { return 2 }
+pub def sh_kind_block() -> int { return 3 }
+pub def sh_kind_sig() -> int { return 4 }
+pub def sh_kind_args() -> int { return 5 }
+pub def sh_max_params() -> int { return 20 }
+pub def sh_buf_max() -> int { return 67108864 }
+def sh_msg_cap() -> int { return 1024 }
+pub def sh_name_cap() -> int { return 256 }
+
+# State block offsets (see the header above).
+pub def sh_o_native() -> int { return 0 }
+pub def sh_o_tm() -> int { return 8 }
+pub def sh_o_triple() -> int { return 16 }
+pub def sh_o_buf() -> int { return 24 }
+pub def sh_o_buflen() -> int { return 32 }
+def sh_o_bufcap() -> int { return 40 }
+pub def sh_o_mods() -> int { return 48 }
+pub def sh_o_modsn() -> int { return 56 }
+def sh_o_modsc() -> int { return 64 }
+pub def sh_o_empty() -> int { return 72 }
+pub def sh_o_scratch() -> int { return 80 }
+pub def sh_o_cpu() -> int { return 88 }
+pub def sh_o_sret() -> int { return 96 }
+pub def sh_o_rtw() -> int { return 104 }
+pub def sh_o_o2() -> int { return 112 }
+def sh_o_nametmp() -> int { return 120 }
+pub def sh_o_vela() -> int { return 128 }
+def sh_o_errlen() -> int { return 136 }
+def sh_o_err() -> int { return 144 }
+def sh_size() -> int { return 1216 }
+
+# Module record offsets.
+pub def sh_md_ctx() -> int { return 0 }
+pub def sh_md_mod() -> int { return 8 }
+pub def sh_md_bld() -> int { return 16 }
+pub def sh_md_lay() -> int { return 24 }
+pub def sh_md_layn() -> int { return 32 }
+def sh_md_layc() -> int { return 40 }
+pub def sh_md_id() -> int { return 48 }
+def sh_md_slots() -> int { return 56 }
+def sh_md_slotn() -> int { return 64 }
+def sh_md_slotc() -> int { return 72 }
+pub def sh_md_size() -> int { return 80 }
+
+# Layout record offsets (stride 32; fields vector header is at +8/+16/+24).
+pub def sh_lay_type() -> int { return 0 }
+pub def sh_lay_fields() -> int { return 8 }
+pub def sh_lay_n() -> int { return 16 }
+def sh_lay_cap() -> int { return 24 }
+pub def sh_lay_stride() -> int { return 32 }
+
+# Signature / argument-list block offsets.
+def sh_sig_ret() -> int { return 0 }
+pub def sh_sig_params() -> int { return 8 }
+pub def sh_sig_n() -> int { return 168 }
+def sh_sig_vararg() -> int { return 176 }
+pub def sh_sig_m() -> int { return 184 }
+def sh_sig_size() -> int { return 192 }
+pub def sh_ar_m() -> int { return 0 }
+pub def sh_ar_vals() -> int { return 8 }
+pub def sh_ar_n() -> int { return 16 }
+def sh_ar_cap() -> int { return 24 }
+pub def sh_ar_size() -> int { return 32 }
+
+# ------------------------------------------------------------ memory access
+pub unsafe def sh_ld64(p: int, off: int) -> int {
+    return llvm_c_vela_load_i64(p + off)
+}
+
+pub unsafe def sh_st64(p: int, off: int, v: int) -> None {
+    llvm_c_vela_store_i64(p + off, v)
+}
+
+pub unsafe def sh_ld8(p: int, off: int) -> int {
+    return llvm_c_vela_load_u8(p + off)
+}
+
+unsafe def sh_st8(p: int, off: int, v: int) -> None {
+    llvm_c_vela_store_u8(p + off, v)
+}
+
+pub unsafe def sh_zalloc(n: int) -> int {
+    if n <= 0 {
+        return 0
+    }
+    p: int = llvm_c_vela_alloc(n)
+    if p == 0 {
+        return 0
+    }
+    mut i: int = 0
+    while i + 8 <= n {
+        sh_st64(p, i, 0)
+        i += 8
+    }
+    while i < n {
+        sh_st8(p, i, 0)
+        i += 1
+    }
+    return p
+}
+
+pub unsafe def sh_cstr_len(p: int) -> int {
+    if p == 0 {
+        return 0
+    }
+    mut i: int = 0
+    while sh_ld8(p, i) != 0 {
+        i += 1
+    }
+    return i
+}
+
+# Allocate a NUL-terminated C copy of a Vela string.
+unsafe def sh_cstr_dup(s: str) -> int {
+    n: int = len(s)
+    p: int = llvm_c_vela_alloc(n + 1)
+    if p == 0 {
+        return 0
+    }
+    mut i: int = 0
+    while i < n {
+        sh_st8(p, i, bytes_at(s, i))
+        i += 1
+    }
+    sh_st8(p, n, 0)
+    return p
+}
+
+# ------------------------------------------------------------- int to text
+# Vela has no str(int); messages quote numbers, so the digits are formatted
+# here exactly as the compiler's own checker does.
+def sh_int_text(v: int) -> str {
+    if v == 0 {
+        return "0"
+    }
+    if v == 0 - 9223372036854775807 - 1 {
+        return "-9223372036854775808"
+    }
+    neg: bool = v < 0
+    mut n: int = v
+    if neg {
+        n = -v
+    }
+    mut digits: str = ""
+    while n > 0 {
+        d: int = n % 10
+        n = n // 10
+        digits = f"{substr("0123456789", d, d + 1)}{digits}"
+    }
+    if neg {
+        return f"{"-"}{digits}"
+    }
+    return digits
+}
+
+# ------------------------------------------------------------- error buffer
+pub unsafe def sh_err_reset(sh: int) -> None {
+    sh_st64(sh, sh_o_errlen(), 0)
+    sh_st8(sh + sh_o_err(), 0, 0)
+}
+
+pub unsafe def sh_err_add(sh: int, s: str) -> None {
+    mut n: int = sh_ld64(sh, sh_o_errlen())
+    mut i: int = 0
+    sl: int = len(s)
+    while i < sl and n < sh_msg_cap() - 1 {
+        sh_st8(sh + sh_o_err(), n, bytes_at(s, i))
+        n += 1
+        i += 1
+    }
+    sh_st64(sh, sh_o_errlen(), n)
+    sh_st8(sh + sh_o_err(), n, 0)
+}
+
+pub unsafe def sh_err_add_int(sh: int, v: int) -> None {
+    sh_err_add(sh, sh_int_text(v))
+}
+
+pub unsafe def sh_err_add_cstr(sh: int, p: int) -> None {
+    mut n: int = sh_ld64(sh, sh_o_errlen())
+    mut i: int = 0
+    while p != 0 and n < sh_msg_cap() - 1 {
+        b: int = sh_ld8(p, i)
+        if b == 0 {
+            break
+        }
+        sh_st8(sh + sh_o_err(), n, b)
+        n += 1
+        i += 1
+    }
+    sh_st64(sh, sh_o_errlen(), n)
+    sh_st8(sh + sh_o_err(), n, 0)
+}
+
+pub unsafe def sh_fail(sh: int, s: str) -> None {
+    sh_err_reset(sh)
+    sh_err_add(sh, s)
+}
+
+unsafe def sh_fail_int(sh: int, pre: str, v: int, post: str) -> None {
+    sh_err_reset(sh)
+    sh_err_add(sh, pre)
+    sh_err_add_int(sh, v)
+    sh_err_add(sh, post)
+}
+
+# ------------------------------------------------------------- byte buffer
+unsafe def sh_buf_reset(sh: int) -> None {
+    sh_st64(sh, sh_o_buflen(), 0)
+}
+
+pub unsafe def sh_buf_ensure(sh: int, want: int) -> bool {
+    if want <= sh_ld64(sh, sh_o_bufcap()) {
+        return True
+    }
+    if want > sh_buf_max() {
+        sh_err_reset(sh)
+        sh_err_add(sh, "the byte buffer cannot hold ")
+        sh_err_add_int(sh, want)
+        sh_err_add(sh, " bytes; this layer's cap is ")
+        sh_err_add_int(sh, sh_buf_max())
+        return False
+    }
+    mut cap: int = sh_ld64(sh, sh_o_bufcap())
+    if cap == 0 {
+        cap = 4096
+    }
+    while cap < want {
+        cap = cap * 2
+    }
+    if cap > sh_buf_max() {
+        cap = sh_buf_max()
+    }
+    nd: int = llvm_c_vela_alloc(cap)
+    if nd == 0 {
+        sh_err_reset(sh)
+        sh_err_add(sh, "out of memory growing the byte buffer to ")
+        sh_err_add_int(sh, cap)
+        sh_err_add(sh, " bytes")
+        return False
+    }
+    old: int = sh_ld64(sh, sh_o_buf())
+    n: int = sh_ld64(sh, sh_o_buflen())
+    if n > 0 and old != 0 {
+        llvm_c_vela_copy(nd, old, n)
+    }
+    if old != 0 {
+        llvm_c_vela_release(old)
+    }
+    sh_st64(sh, sh_o_buf(), nd)
+    sh_st64(sh, sh_o_bufcap(), cap)
+    return True
+}
+
+unsafe def sh_buf_byte(sh: int, b: int) -> int {
+    sh_err_reset(sh)
+    if b < 0 or b > 255 {
+        sh_err_reset(sh)
+        sh_err_add(sh, "a buffer byte must be 0..255, and this one is ")
+        sh_err_add_int(sh, b)
+        return sh_err_arg()
+    }
+    mut n: int = sh_ld64(sh, sh_o_buflen())
+    if n >= sh_buf_max() {
+        sh_fail(sh, "the byte buffer is full at its cap of 67108864 bytes")
+        return sh_err_too_long()
+    }
+    if not sh_buf_ensure(sh, n + 1) {
+        return sh_err_too_long()
+    }
+    sh_st8(sh_ld64(sh, sh_o_buf()), n, b)
+    sh_st64(sh, sh_o_buflen(), n + 1)
+    return sh_ok()
+}
+
+# Make the buffer a NUL-terminated C string and return its address.  The
+# logical length is unchanged; the extra byte lives past it.
+unsafe def sh_buf_cstr(sh: int) -> int {
+    n: int = sh_ld64(sh, sh_o_buflen())
+    if not sh_buf_ensure(sh, n + 1) {
+        return 0
+    }
+    d: int = sh_ld64(sh, sh_o_buf())
+    sh_st8(d, n, 0)
+    return d
+}
+
+# Set the buffer from a C string (copy up to its NUL).  Returns a status and
+# leaves the buffer empty on failure, as the C shim's buffer_set did.
+unsafe def sh_buf_set_cstr(sh: int, p: int) -> int {
+    n: int = sh_cstr_len(p)
+    if n > sh_buf_max() {
+        sh_err_reset(sh)
+        sh_err_add(sh, "the byte buffer cannot hold ")
+        sh_err_add_int(sh, n)
+        sh_err_add(sh, " bytes; this layer's cap is ")
+        sh_err_add_int(sh, sh_buf_max())
+        sh_st64(sh, sh_o_buflen(), 0)
+        return sh_err_too_long()
+    }
+    if not sh_buf_ensure(sh, n) {
+        sh_st64(sh, sh_o_buflen(), 0)
+        return sh_err_oom()
+    }
+    if n > 0 {
+        llvm_c_vela_copy(sh_ld64(sh, sh_o_buf()), p, n)
+    }
+    sh_st64(sh, sh_o_buflen(), n)
+    return sh_ok()
+}
+
+# Copy the byte buffer's name into a fixed C scratch and check the 255-byte
+# limit the C shim documented.  Returns the address, or 0 with the error set.
+pub unsafe def sh_buf_name(sh: int, what: str, cap: int) -> int {
+    n: int = sh_ld64(sh, sh_o_buflen())
+    if n >= cap {
+        sh_err_reset(sh)
+        sh_err_add(sh, what)
+        sh_err_add(sh, " is ")
+        sh_err_add_int(sh, n)
+        sh_err_add(sh, " bytes long; this layer's limit is ")
+        sh_err_add_int(sh, cap - 1)
+        sh_err_add(sh, " bytes (the Vela side cannot allocate a buffer for us, so the cap is fixed)")
+        return 0
+    }
+    mut p: int = sh_buf_cstr(sh)
+    if p == 0 {
+        # buf_cstr failed on allocation; its message is already set
+        return 0
+    }
+    return p
+}
+
+# Build a ".s<id>" / ".t<id>" / ".c<id>" C name in the scratch area.
+pub unsafe def sh_named(sh: int, prefix: str, id: int) -> int {
+    s: str = f"{prefix}{sh_int_text(id)}"
+    d: int = sh_ld64(sh, sh_o_nametmp())
+    mut i: int = 0
+    while i < len(s) and i < 63 {
+        sh_st8(d, i, bytes_at(s, i))
+        i += 1
+    }
+    sh_st8(d, i, 0)
+    return d
+}
+
+# ------------------------------------------------------------ vector helpers
+# A vector is a 24-byte header {data, len, cap}.  The state's module list,
+# each module's slots and layouts, each layout's fields and each argument
+# list embed their header at a fixed address and call these helpers on it.
+pub unsafe def sh_vec_push(sh: int, v: int, val: int, esz: int) -> int {
+    mut n: int = sh_ld64(v, 8)
+    mut cap: int = sh_ld64(v, 16)
+    mut data: int = sh_ld64(v, 0)
+    if n >= cap {
+        mut nc: int = 8
+        if cap > 0 {
+            nc = cap * 2
+        }
+        nd: int = llvm_c_vela_alloc(nc * esz)
+        if nd == 0 {
+            sh_fail(sh, "out of memory growing a shim table")
+            return 1
+        }
+        if n > 0 {
+            llvm_c_vela_copy(nd, data, n * esz)
+        }
+        if data != 0 {
+            llvm_c_vela_release(data)
+        }
+        sh_st64(v, 0, nd)
+        sh_st64(v, 16, nc)
+        data = nd
+    }
+    mut off: int = 0
+    while off < esz {
+        if off < 8 {
+            sh_st64(data + n * esz, off, val)
+        } else {
+            sh_st64(data + n * esz, off, 0)
+        }
+        off += 8
+    }
+    sh_st64(v, 8, n + 1)
+    return 0
+}
+
+# Push an 8-byte pointer value.
+pub unsafe def sh_vec_push_ptr(sh: int, v: int, val: int) -> int {
+    return sh_vec_push(sh, v, val, 8)
+}
+
+# ------------------------------------------------------------ state creation
+unsafe def sh_state_new() -> int {
+    sh: int = sh_zalloc(sh_size())
+    if sh == 0 {
+        return 0
+    }
+    # one-byte NUL string
+    e: int = llvm_c_vela_alloc(8)
+    if e == 0 {
+        llvm_c_vela_release(sh)
+        return 0
+    }
+    sh_st8(e, 0, 0)
+    sh_st64(sh, sh_o_empty(), e)
+    c: int = sh_cstr_dup("generic")
+    sr: int = sh_cstr_dup("sret")
+    rw: int = sh_cstr_dup("returns_twice")
+    o2: int = sh_cstr_dup("default<O2>")
+    vv: int = sh_cstr_dup("vela")
+    sc: int = llvm_c_vela_alloc(320)
+    nt: int = llvm_c_vela_alloc(64)
+    if c == 0 or sr == 0 or rw == 0 or o2 == 0 or vv == 0 or sc == 0 or nt == 0 {
+        if c != 0 { llvm_c_vela_release(c) }
+        if sr != 0 { llvm_c_vela_release(sr) }
+        if rw != 0 { llvm_c_vela_release(rw) }
+        if o2 != 0 { llvm_c_vela_release(o2) }
+        if vv != 0 { llvm_c_vela_release(vv) }
+        if sc != 0 { llvm_c_vela_release(sc) }
+        if nt != 0 { llvm_c_vela_release(nt) }
+        llvm_c_vela_release(e)
+        llvm_c_vela_release(sh)
+        return 0
+    }
+    sh_st64(sh, sh_o_cpu(), c)
+    sh_st64(sh, sh_o_sret(), sr)
+    sh_st64(sh, sh_o_rtw(), rw)
+    sh_st64(sh, sh_o_o2(), o2)
+    sh_st64(sh, sh_o_vela(), vv)
+    sh_st64(sh, sh_o_scratch(), sc)
+    sh_st64(sh, sh_o_nametmp(), nt)
+    sh_st64(sh, sh_o_errlen(), 0)
+    sh_st8(sh, sh_o_err(), 0)
+    return sh
+}
+
+pub unsafe def sh_mod_unreg(sh: int, id: int) -> None {
+    d: int = sh_ld64(sh, sh_o_mods())
+    if d != 0 and id >= 1 {
+        sh_st64(d, (id - 1) * 8, 0)
+    }
+}
+
+pub unsafe def sh_owner(sh: int, handle: int) -> int {
+    id: int = handle >> 32
+    return sh_ld64(sh_ld64(sh, sh_o_mods()), (id - 1) * 8)
+}
+
+# The module named by a module handle (slot 0), with the C shim's sentences.
+pub unsafe def sh_module_of(sh: int, handle: int) -> int {
+    if handle <= 0 {
+        sh_err_reset(sh)
+        sh_err_add(sh, "handle ")
+        sh_err_add_int(sh, handle)
+        sh_err_add(sh, " is not a shim handle (a module handle is a positive integer)")
+        return 0
+    }
+    lo: int = handle & 4294967295
+    id: int = handle >> 32
+    if lo != 0 {
+        sh_err_reset(sh)
+        sh_err_add(sh, "handle ")
+        sh_err_add_int(sh, handle)
+        sh_err_add(sh, " is not a module handle: a module handle's low half is zero")
+        return 0
+    }
+    if id <= 0 {
+        sh_err_reset(sh)
+        sh_err_add(sh, "handle ")
+        sh_err_add_int(sh, handle)
+        sh_err_add(sh, " names no module")
+        return 0
+    }
+    n: int = sh_ld64(sh, sh_o_modsn())
+    mut mr: int = 0
+    if id <= n {
+        mr = sh_ld64(sh_ld64(sh, sh_o_mods()), (id - 1) * 8)
+    }
+    if mr == 0 {
+        sh_err_reset(sh)
+        sh_err_add(sh, "handle ")
+        sh_err_add_int(sh, handle)
+        sh_err_add(sh, " names module ")
+        sh_err_add_int(sh, id)
+        sh_err_add(sh, ", which is not open (it was never opened, or vshim_module_close() already ran)")
+        return 0
+    }
+    return mr
+}
+
+# ----------------------------------------------------------------- handles
+def sh_kind_name(k: int) -> str {
+    if k == 1 { return "a type" }
+    if k == 2 { return "a value" }
+    if k == 3 { return "a basic block" }
+    if k == 4 { return "a signature being built" }
+    if k == 5 { return "an argument list being built" }
+    return "nothing (it has been consumed)"
+}
+
+pub unsafe def sh_slot_add(sh: int, mrec: int, ptr: int, kind: int) -> int {
+    mut n: int = sh_ld64(mrec, sh_md_slotn())
+    mut cap: int = sh_ld64(mrec, sh_md_slotc())
+    mut data: int = sh_ld64(mrec, sh_md_slots())
+    if n >= cap {
+        mut nc: int = 64
+        if cap > 0 {
+            nc = cap * 2
+        }
+        nd: int = llvm_c_vela_alloc(nc * 16)
+        if nd == 0 {
+            sh_err_reset(sh)
+            sh_err_add(sh, "out of memory growing the handle table of module ")
+            sh_err_add_int(sh, sh_ld64(mrec, sh_md_id()))
+            return 0
+        }
+        if n > 0 {
+            llvm_c_vela_copy(nd, data, n * 16)
+        }
+        if data != 0 {
+            llvm_c_vela_release(data)
+        }
+        sh_st64(mrec, sh_md_slots(), nd)
+        sh_st64(mrec, sh_md_slotc(), nc)
+        data = nd
+    }
+    if n >= 4294967295 {
+        sh_err_reset(sh)
+        sh_err_add(sh, "module ")
+        sh_err_add_int(sh, sh_ld64(mrec, sh_md_id()))
+        sh_err_add(sh, " has produced more than 4294967295 handles")
+        return 0
+    }
+    sh_st64(data, n * 16, ptr)
+    sh_st64(data, n * 16 + 8, kind)
+    sh_st64(mrec, sh_md_slotn(), n + 1)
+    return (sh_ld64(mrec, sh_md_id()) << 32) | (n + 1)
+}
+
+# Resolve any non-module handle, checking its lifetime and its kind.
+pub unsafe def sh_lookup(sh: int, handle: int, want: int) -> int {
+    if handle <= 0 {
+        sh_err_reset(sh)
+        sh_err_add(sh, "handle ")
+        sh_err_add_int(sh, handle)
+        sh_err_add(sh, " is not a shim handle (0 is never valid)")
+        return 0
+    }
+    id: int = handle >> 32
+    slot: int = handle & 4294967295
+    n: int = sh_ld64(sh, sh_o_modsn())
+    mut mr: int = 0
+    if id >= 1 and id <= n {
+        mr = sh_ld64(sh_ld64(sh, sh_o_mods()), (id - 1) * 8)
+    }
+    if mr == 0 {
+        sh_err_reset(sh)
+        sh_err_add(sh, "handle ")
+        sh_err_add_int(sh, handle)
+        sh_err_add(sh, " belongs to module ")
+        sh_err_add_int(sh, id)
+        sh_err_add(sh, ", which is closed or was never opened")
+        return 0
+    }
+    if slot == 0 {
+        sh_err_reset(sh)
+        sh_err_add(sh, "handle ")
+        sh_err_add_int(sh, handle)
+        sh_err_add(sh, " is a module handle, and this call wants ")
+        sh_err_add(sh, sh_kind_name(want))
+        return 0
+    }
+    sn: int = sh_ld64(mr, sh_md_slotn())
+    if slot > sn {
+        sh_err_reset(sh)
+        sh_err_add(sh, "handle ")
+        sh_err_add_int(sh, handle)
+        sh_err_add(sh, " is not valid in module ")
+        sh_err_add_int(sh, id)
+        sh_err_add(sh, " (it has produced ")
+        sh_err_add_int(sh, sn)
+        sh_err_add(sh, " handles so far)")
+        return 0
+    }
+    data: int = sh_ld64(mr, sh_md_slots())
+    kind: int = sh_ld64(data, (slot - 1) * 16 + 8)
+    if kind == 0 {
+        sh_err_reset(sh)
+        sh_err_add(sh, "handle ")
+        sh_err_add_int(sh, handle)
+        sh_err_add(sh, " has already been consumed")
+        return 0
+    }
+    if kind != want {
+        sh_err_reset(sh)
+        sh_err_add(sh, "handle ")
+        sh_err_add_int(sh, handle)
+        sh_err_add(sh, " is ")
+        sh_err_add(sh, sh_kind_name(kind))
+        sh_err_add(sh, ", but this call wants ")
+        sh_err_add(sh, sh_kind_name(want))
+        return 0
+    }
+    return sh_ld64(data, (slot - 1) * 16)
+}
+
+pub unsafe def sh_consume(sh: int, handle: int) -> None {
+    id: int = handle >> 32
+    slot: int = handle & 4294967295
+    n: int = sh_ld64(sh, sh_o_modsn())
+    if id < 1 or id > n {
+        return
+    }
+    mr: int = sh_ld64(sh_ld64(sh, sh_o_mods()), (id - 1) * 8)
+    if mr == 0 {
+        return
+    }
+    sn: int = sh_ld64(mr, sh_md_slotn())
+    if slot == 0 or slot > sn {
+        return
+    }
+    data: int = sh_ld64(mr, sh_md_slots())
+    sh_st64(data, (slot - 1) * 16, 0)
+    sh_st64(data, (slot - 1) * 16 + 8, 0)
+}
+
+pub unsafe def sh_check_builder(sh: int, mrec: int) -> int {
+    bld: int = sh_ld64(mrec, sh_md_bld())
+    bb: int = llvm_c_getinsertblock(bld)
+    if bb == 0 {
+        sh_fail(sh, "the builder is not positioned in any block: call vshim_pos_at_end() with a block first")
+        return sh_err_state()
+    }
+    if llvm_c_getbasicblockterminator(bb) != 0 {
+        sh_fail(sh, "the current block already ends with a terminator (a br, cond_br or ret); appending here would place an instruction after it -- start another block with vshim_block_append() and point the builder at it")
+        return sh_err_arg()
+    }
+    return sh_ok()
+}
+
+pub unsafe def sh_is_int_type(t: int) -> bool {
+    return llvm_c_gettypekind(t) == 8
+}
+
+pub unsafe def sh_is_ptr_type(t: int) -> bool {
+    return llvm_c_gettypekind(t) == 12
+}
+
+pub unsafe def sh_is_float_type(t: int) -> bool {
+    mut k: int = llvm_c_gettypekind(t)
+    return k == 2 or k == 3
+}
+
+pub unsafe def sh_is_function_value(v: int) -> bool {
+    return llvm_c_getvaluekind(v) == 5
+}
+
+# Append the shim's short spelling of a type to the error buffer.
+unsafe def sh_err_add_type(sh: int, t: int) -> None {
+    if t == 0 {
+        sh_err_add(sh, "(null)")
+        return
+    }
+    mut k: int = llvm_c_gettypekind(t)
+    if k == 0 { sh_err_add(sh, "void") }
+    else if k == 8 {
+        mut w: int = llvm_c_getinttypewidth(t)
+        if w == 1 { sh_err_add(sh, "i1") }
+        else if w == 8 { sh_err_add(sh, "i8") }
+        else if w == 32 { sh_err_add(sh, "i32") }
+        else { sh_err_add(sh, "i64") }
+    }
+    else if k == 3 { sh_err_add(sh, "double") }
+    else if k == 12 { sh_err_add(sh, "ptr") }
+    else if k == 10 { sh_err_add(sh, "a struct") }
+    else if k == 9 {
+        sh_err_add(sh, "a function with ")
+        sh_err_add_int(sh, llvm_c_countparamtypes(t))
+        sh_err_add(sh, " parameter(s)")
+    }
+    else { sh_err_add(sh, "?") }
+}
+
+# Append an LLVM-allocated message and free it.
+unsafe def sh_err_add_msg(sh: int, p: int) -> None {
+    if p != 0 {
+        sh_err_add_cstr(sh, p)
+    }
+}
+
+# ---------------------------------------------------------------- lifecycle
+pub unsafe def vshim_state_new() -> int {
+    return sh_state_new()
+}
+
+pub unsafe def vshim_shutdown(sh: int) -> int {
+    sh_err_reset(sh)
+    tm: int = sh_ld64(sh, sh_o_tm())
+    if tm != 0 {
+        llvm_c_disposetargetmachine(tm)
+        sh_st64(sh, sh_o_tm(), 0)
+    }
+    return sh_ok()
+}
+
+unsafe def vshim_module_close(sh: int, module: int) -> int {
+    sh_err_reset(sh)
+    mr: int = sh_module_of(sh, module)
+    if mr == 0 {
+        if module > 0 and (module & 4294967295) == 0 {
+            return sh_err_state()
+        }
+        return sh_err_arg()
+    }
+    llvm_c_disposebuilder(sh_ld64(mr, sh_md_bld()))
+    llvm_c_disposemodule(sh_ld64(mr, sh_md_mod()))
+    llvm_c_contextdispose(sh_ld64(mr, sh_md_ctx()))
+    lay: int = sh_ld64(mr, sh_md_lay())
+    ln: int = sh_ld64(mr, sh_md_layn())
+    mut i: int = 0
+    while i < ln {
+        rec: int = sh_ld64(lay, i * 8)
+        if rec != 0 {
+            fd: int = sh_ld64(rec, sh_lay_fields())
+            if fd != 0 {
+                llvm_c_vela_release(fd)
+            }
+            llvm_c_vela_release(rec)
+        }
+        i += 1
+    }
+    if lay != 0 {
+        llvm_c_vela_release(lay)
+    }
+    sd: int = sh_ld64(mr, sh_md_slots())
+    if sd != 0 {
+        llvm_c_vela_release(sd)
+    }
+    sh_mod_unreg(sh, sh_ld64(mr, sh_md_id()))
+    llvm_c_vela_release(mr)
+    return sh_ok()
+}
+
+pub unsafe def vshim_type_f64(sh: int, module: int) -> int {
+    sh_err_reset(sh)
+    mr: int = sh_module_of(sh, module)
+    if mr == 0 {
+        return 0
+    }
+    t: int = llvm_c_doubletypeincontext(sh_ld64(mr, sh_md_ctx()))
+    if t == 0 {
+        sh_fail(sh, "could not create the f64 type")
+        return 0
+    }
+    return sh_slot_add(sh, mr, t, sh_kind_type())
+}
+
+pub unsafe def vshim_type_ptr(sh: int, module: int) -> int {
+    sh_err_reset(sh)
+    mr: int = sh_module_of(sh, module)
+    if mr == 0 {
+        return 0
+    }
+    t: int = llvm_c_pointertypeincontext(sh_ld64(mr, sh_md_ctx()), 0)
+    if t == 0 {
+        sh_fail(sh, "could not create the ptr type")
+        return 0
+    }
+    return sh_slot_add(sh, mr, t, sh_kind_type())
+}
+
+# -------------------------------------------------------------- signatures
+pub unsafe def vshim_sig_begin(sh: int, module: int, return_type: int) -> int {
+    sh_err_reset(sh)
+    mr: int = sh_module_of(sh, module)
+    if mr == 0 {
+        return 0
+    }
+    rt: int = sh_lookup(sh, return_type, sh_kind_type())
+    if rt == 0 {
+        return 0
+    }
+    if (return_type >> 32) != sh_ld64(mr, sh_md_id()) {
+        sh_fail(sh, "the return type belongs to another module; types cannot cross modules")
+        return 0
+    }
+    if llvm_c_gettypekind(rt) == 9 {
+        sh_fail(sh, "a function type cannot be a return type (or a parameter type): LLVM wants a pointer type there")
+        return 0
+    }
+    sig: int = sh_zalloc(sh_sig_size())
+    if sig == 0 {
+        sh_fail(sh, "out of memory allocating a signature")
+        return 0
+    }
+    sh_st64(sig, sh_sig_ret(), rt)
+    sh_st64(sig, sh_sig_m(), mr)
+    h: int = sh_slot_add(sh, mr, sig, sh_kind_sig())
+    if h == 0 {
+        llvm_c_vela_release(sig)
+        return 0
+    }
+    return h
+}
+
+pub unsafe def vshim_sig_vararg(sh: int, signature: int) -> int {
+    sh_err_reset(sh)
+    sig: int = sh_lookup(sh, signature, sh_kind_sig())
+    if sig == 0 {
+        return sh_err_arg()
+    }
+    sh_st64(sig, sh_sig_vararg(), 1)
+    return sh_ok()
+}
+
+pub unsafe def vshim_sig_finish(sh: int, signature: int) -> int {
+    sh_err_reset(sh)
+    sig: int = sh_lookup(sh, signature, sh_kind_sig())
+    if sig == 0 {
+        return 0
+    }
+    fn_ty: int = llvm_c_functiontype(sh_ld64(sig, sh_sig_ret()),
+                                  sig + sh_sig_params(),
+                                  sh_ld64(sig, sh_sig_n()),
+                                  sh_ld64(sig, sh_sig_vararg()))
+    if fn_ty == 0 {
+        sh_fail(sh, "LLVMFunctionType() returned NULL")
+        return 0
+    }
+    mr: int = sh_ld64(sig, sh_sig_m())
+    h: int = sh_slot_add(sh, mr, fn_ty, sh_kind_type())
+    if h == 0 {
+        return 0
+    }
+    sh_consume(sh, signature)
+    llvm_c_vela_release(sig)
+    return h
+}
+
+unsafe def vshim_sig_abandon(sh: int, signature: int) -> int {
+    sh_err_reset(sh)
+    sig: int = sh_lookup(sh, signature, sh_kind_sig())
+    if sig == 0 {
+        return sh_err_arg()
+    }
+    sh_consume(sh, signature)
+    llvm_c_vela_release(sig)
+    return sh_ok()
+}
+
+# ---------------------------------------------------------------- functions
+unsafe def sh_same_function_type(sh: int, a: int, b: int) -> bool {
+    if a == b {
+        return True
+    }
+    if a == 0 or b == 0 {
+        return False
+    }
+    if llvm_c_gettypekind(a) != 9 or llvm_c_gettypekind(b) != 9 {
+        return False
+    }
+    if llvm_c_isfunctionvararg(a) != llvm_c_isfunctionvararg(b) {
+        return False
+    }
+    if llvm_c_getreturntype(a) != llvm_c_getreturntype(b) {
+        return False
+    }
+    n: int = llvm_c_countparamtypes(a)
+    if n != llvm_c_countparamtypes(b) {
+        return False
+    }
+    if n > sh_max_params() {
+        return False
+    }
+    sc: int = sh_ld64(sh, sh_o_scratch())
+    pa: int = sc
+    pb: int = sc + 160
+    llvm_c_getparamtypes(a, pa)
+    llvm_c_getparamtypes(b, pb)
+    mut i: int = 0
+    while i < n {
+        if sh_ld64(pa, i * 8) != sh_ld64(pb, i * 8) {
+            return False
+        }
+        i += 1
+    }
+    return True
+}
+
+unsafe def sh_fn_add(sh: int, mr: int, name_ptr: int, name_len: int, sig_h: int) -> int {
+    ty: int = sh_lookup(sh, sig_h, sh_kind_type())
+    if ty == 0 {
+        return 0
+    }
+    if (sig_h >> 32) != sh_ld64(mr, sh_md_id()) {
+        sh_fail(sh, "the signature belongs to another module")
+        return 0
+    }
+    if llvm_c_gettypekind(ty) != 9 {
+        sh_fail(sh, "the signature handle is a type, but not a function type; build one with vshim_sig_begin/vshim_sig_finish")
+        return 0
+    }
+    if name_len == 0 {
+        sh_fail(sh, "a function needs a name")
+        return 0
+    }
+    mod: int = sh_ld64(mr, sh_md_mod())
+    existing: int = llvm_c_getnamedfunction(mod, name_ptr)
+    mut fn: int = 0
+    if existing != 0 {
+        have: int = llvm_c_globalgetvaluetype(existing)
+        if not sh_same_function_type(sh, have, ty) {
+            sh_err_reset(sh)
+            sh_err_add(sh, "\"")
+            sh_err_add_cstr(sh, name_ptr)
+            sh_err_add(sh, "\" is already declared in this module with the type ")
+            sh_err_add_type(sh, have)
+            sh_err_add(sh, ", and this declaration asks for ")
+            sh_err_add_type(sh, ty)
+            sh_err_add(sh, ": one name cannot carry two signatures, and a call through either one would be the wrong ABI (`extern c` here names a symbol this back end already declares)")
+            return 0
+        }
+        fn = existing
+    } else {
+        fn = llvm_c_addfunction(mod, name_ptr, ty)
+    }
+    if fn == 0 {
+        sh_err_reset(sh)
+        sh_err_add(sh, "LLVMAddFunction(\"")
+        sh_err_add_cstr(sh, name_ptr)
+        sh_err_add(sh, "\") returned NULL")
+        return 0
+    }
+    return sh_slot_add(sh, mr, fn, sh_kind_value())
+}
+
+pub unsafe def vshim_fn_declare_buf(sh: int, module: int, signature_type: int) -> int {
+    sh_err_reset(sh)
+    mr: int = sh_module_of(sh, module)
+    if mr == 0 {
+        return 0
+    }
+    np: int = sh_buf_name(sh, "the function name", sh_name_cap())
+    if np == 0 {
+        return 0
+    }
+    nl: int = sh_ld64(sh, sh_o_buflen())
+    return sh_fn_add(sh, mr, np, nl, signature_type)
+}
+
+pub unsafe def vshim_fn_define_buf(sh: int, module: int, signature_type: int) -> int {
+    # A function is a definition as soon as it has a body; LLVM draws no
+    # distinction at creation time, so neither does this.
+    return vshim_fn_declare_buf(sh, module, signature_type)
+}
+
+pub unsafe def vshim_fn_set_internal(sh: int, function: int) -> int {
+    sh_err_reset(sh)
+    fn: int = sh_lookup(sh, function, sh_kind_value())
+    if fn == 0 {
+        return sh_err_arg()
+    }
+    if not sh_is_function_value(fn) {
+        sh_fail(sh, "only a function can have its linkage changed")
+        return sh_err_arg()
+    }
+    llvm_c_setlinkage(fn, 8)
+    return sh_ok()
+}
+
+pub unsafe def vshim_const_f64(sh: int, module: int, value: float) -> int {
+    sh_err_reset(sh)
+    mr: int = sh_module_of(sh, module)
+    if mr == 0 {
+        return 0
+    }
+    c: int = llvm_c_constreal(llvm_c_doubletypeincontext(sh_ld64(mr, sh_md_ctx())), value)
+    if c == 0 {
+        sh_fail(sh, "LLVMConstReal(f64) returned NULL")
+        return 0
+    }
+    return sh_slot_add(sh, mr, c, sh_kind_value())
+}
+
+unsafe def sh_global_zero(sh: int, module: int, external: bool,
+                         element_type: int, count: int) -> int {
+    sh_err_reset(sh)
+    mr: int = sh_module_of(sh, module)
+    if mr == 0 {
+        return 0
+    }
+    elem: int = sh_lookup(sh, element_type, sh_kind_type())
+    if elem == 0 {
+        return 0
+    }
+    if (element_type >> 32) != sh_ld64(mr, sh_md_id()) {
+        sh_fail(sh, "the global's element type belongs to another module")
+        return 0
+    }
+    if count <= 0 {
+        sh_err_reset(sh)
+        sh_err_add(sh, "a zero-initialised global needs at least one element, not ")
+        sh_err_add_int(sh, count)
+        return 0
+    }
+    np: int = sh_buf_name(sh, "the global's name", sh_name_cap())
+    if np == 0 {
+        return 0
+    }
+    if sh_ld64(sh, sh_o_buflen()) == 0 {
+        sh_fail(sh, "a zero-initialised global needs a name")
+        return 0
+    }
+    arr: int = llvm_c_arraytype2(elem, count)
+    if arr == 0 {
+        sh_err_reset(sh)
+        sh_err_add(sh, "LLVMArrayType2(\"")
+        sh_err_add_cstr(sh, np)
+        sh_err_add(sh, "\", ")
+        sh_err_add_int(sh, count)
+        sh_err_add(sh, ") returned NULL")
+        return 0
+    }
+    init: int = llvm_c_constnull(arr)
+    if init == 0 {
+        sh_err_reset(sh)
+        sh_err_add(sh, "LLVMConstNull() returned NULL for the global \"")
+        sh_err_add_cstr(sh, np)
+        sh_err_add(sh, "\"")
+        return 0
+    }
+    mod: int = sh_ld64(mr, sh_md_mod())
+    glob: int = llvm_c_addglobal(mod, arr, np)
+    if glob == 0 {
+        sh_err_reset(sh)
+        sh_err_add(sh, "LLVMAddGlobal(\"")
+        sh_err_add_cstr(sh, np)
+        sh_err_add(sh, "\") returned NULL")
+        return 0
+    }
+    llvm_c_setinitializer(glob, init)
+    llvm_c_setglobalconstant(glob, 0)
+    if external {
+        llvm_c_setlinkage(glob, 0)
+    } else {
+        llvm_c_setlinkage(glob, 9)
+    }
+    return sh_slot_add(sh, mr, glob, sh_kind_value())
+}
+
+pub unsafe def vshim_global_zero_buf(sh: int, module: int, element_type: int,
+                                count: int) -> int {
+    return sh_global_zero(sh, module, False, element_type, count)
+}
+
+unsafe def vshim_global_ext_buf(sh: int, module: int, element_type: int,
+                               count: int) -> int {
+    return sh_global_zero(sh, module, True, element_type, count)
+}
+
+pub unsafe def vshim_pos_at_end(sh: int, module: int, block: int) -> int {
+    sh_err_reset(sh)
+    mr: int = sh_module_of(sh, module)
+    if mr == 0 {
+        return sh_err_arg()
+    }
+    bb: int = sh_lookup(sh, block, sh_kind_block())
+    if bb == 0 {
+        return sh_err_arg()
+    }
+    if (block >> 32) != sh_ld64(mr, sh_md_id()) {
+        sh_fail(sh, "the block belongs to another module")
+        return sh_err_arg()
+    }
+    llvm_c_positionbuilderatend(sh_ld64(mr, sh_md_bld()), bb)
+    return sh_ok()
+}
+
+# ------------------------------------------------ memory-free arithmetic
+# op: 1 add, 2 sub, 3 mul, 4 shl, 5 ashr, 6 sdiv, 7 srem, 8 and, 9 or, 10 xor
+unsafe def sh_int_binop(sh: int, module: int, left: int, right: int,
+                        op: int, what: str) -> int {
+    mr: int = sh_module_of(sh, module)
+    if mr == 0 {
+        return 0
+    }
+    a: int = sh_lookup(sh, left, sh_kind_value())
+    if a == 0 {
+        return 0
+    }
+    if (left >> 32) != sh_ld64(mr, sh_md_id()) {
+        sh_fail(sh, "the left operand belongs to another module")
+        return 0
+    }
+    b: int = sh_lookup(sh, right, sh_kind_value())
+    if b == 0 {
+        return 0
+    }
+    if (right >> 32) != sh_ld64(mr, sh_md_id()) {
+        sh_fail(sh, "the right operand belongs to another module")
+        return 0
+    }
+    ta: int = llvm_c_typeof(a)
+    tb: int = llvm_c_typeof(b)
+    if not sh_is_int_type(ta) or not sh_is_int_type(tb) {
+        sh_err_reset(sh)
+        sh_err_add(sh, what)
+        sh_err_add(sh, " needs two integers")
+        return 0
+    }
+    if ta != tb {
+        pa: int = llvm_c_printtypetostring(ta)
+        pb: int = llvm_c_printtypetostring(tb)
+        sh_err_reset(sh)
+        sh_err_add(sh, what)
+        sh_err_add(sh, " needs both operands to have the same type, and these are ")
+        if pa != 0 { sh_err_add_cstr(sh, pa) } else { sh_err_add(sh, "?") }
+        sh_err_add(sh, " and ")
+        if pb != 0 { sh_err_add_cstr(sh, pb) } else { sh_err_add(sh, "?") }
+        if pa != 0 { llvm_c_disposemessage(pa) }
+        if pb != 0 { llvm_c_disposemessage(pb) }
+        return 0
+    }
+    if sh_check_builder(sh, mr) != sh_ok() {
+        return 0
+    }
+    bld: int = sh_ld64(mr, sh_md_bld())
+    nm: int = sh_ld64(sh, sh_o_empty())
+    mut r: int = 0
+    if op == 1 { r = llvm_c_buildadd(bld, a, b, nm) }
+    else if op == 2 { r = llvm_c_buildsub(bld, a, b, nm) }
+    else if op == 3 { r = llvm_c_buildmul(bld, a, b, nm) }
+    else if op == 4 { r = llvm_c_buildshl(bld, a, b, nm) }
+    else if op == 5 { r = llvm_c_buildashr(bld, a, b, nm) }
+    else if op == 6 { r = llvm_c_buildsdiv(bld, a, b, nm) }
+    else if op == 7 { r = llvm_c_buildsrem(bld, a, b, nm) }
+    else if op == 8 { r = llvm_c_buildand(bld, a, b, nm) }
+    else if op == 9 { r = llvm_c_buildor(bld, a, b, nm) }
+    else { r = llvm_c_buildxor(bld, a, b, nm) }
+    if r == 0 {
+        sh_err_reset(sh)
+        sh_err_add(sh, what)
+        sh_err_add(sh, " returned NULL")
+        return 0
+    }
+    return sh_slot_add(sh, mr, r, sh_kind_value())
+}
+
+pub unsafe def vshim_build_add(sh: int, module: int, left: int, right: int) -> int {
+    sh_err_reset(sh)
+    return sh_int_binop(sh, module, left, right, 1, "an integer add")
+}
+
+pub unsafe def vshim_build_sub(sh: int, module: int, left: int, right: int) -> int {
+    sh_err_reset(sh)
+    return sh_int_binop(sh, module, left, right, 2, "an integer subtract")
+}
+
+pub unsafe def vshim_build_mul(sh: int, module: int, left: int, right: int) -> int {
+    sh_err_reset(sh)
+    return sh_int_binop(sh, module, left, right, 3, "an integer multiply")
+}
+
+pub unsafe def vshim_build_shl(sh: int, module: int, left: int, right: int) -> int {
+    sh_err_reset(sh)
+    return sh_int_binop(sh, module, left, right, 4, "an integer shift left")
+}
+
+pub unsafe def vshim_build_ashr(sh: int, module: int, left: int, right: int) -> int {
+    sh_err_reset(sh)
+    return sh_int_binop(sh, module, left, right, 5, "an integer shift right")
+}
+
+pub unsafe def vshim_build_sdiv(sh: int, module: int, left: int, right: int) -> int {
+    sh_err_reset(sh)
+    return sh_int_binop(sh, module, left, right, 6, "an integer divide")
+}
+
+pub unsafe def vshim_build_srem(sh: int, module: int, left: int, right: int) -> int {
+    sh_err_reset(sh)
+    return sh_int_binop(sh, module, left, right, 7, "an integer remainder")
+}
+
+pub unsafe def vshim_build_and(sh: int, module: int, left: int, right: int) -> int {
+    sh_err_reset(sh)
+    return sh_int_binop(sh, module, left, right, 8, "an integer and")
+}
+
+pub unsafe def vshim_build_or(sh: int, module: int, left: int, right: int) -> int {
+    sh_err_reset(sh)
+    return sh_int_binop(sh, module, left, right, 9, "an integer or")
+}
+
+pub unsafe def vshim_build_xor(sh: int, module: int, left: int, right: int) -> int {
+    sh_err_reset(sh)
+    return sh_int_binop(sh, module, left, right, 10, "an integer xor")
+}
+
+# op: 1 fadd, 2 fsub, 3 fmul, 4 fdiv
+unsafe def sh_float_binop(sh: int, module: int, left: int, right: int,
+                          op: int, what: str) -> int {
+    mr: int = sh_module_of(sh, module)
+    if mr == 0 {
+        return 0
+    }
+    a: int = sh_lookup(sh, left, sh_kind_value())
+    if a == 0 {
+        return 0
+    }
+    if (left >> 32) != sh_ld64(mr, sh_md_id()) {
+        sh_fail(sh, "the left operand belongs to another module")
+        return 0
+    }
+    b: int = sh_lookup(sh, right, sh_kind_value())
+    if b == 0 {
+        return 0
+    }
+    if (right >> 32) != sh_ld64(mr, sh_md_id()) {
+        sh_fail(sh, "the right operand belongs to another module")
+        return 0
+    }
+    ta: int = llvm_c_typeof(a)
+    tb: int = llvm_c_typeof(b)
+    if not sh_is_float_type(ta) or not sh_is_float_type(tb) or ta != tb {
+        sh_err_reset(sh)
+        sh_err_add(sh, what)
+        sh_err_add(sh, " needs two floating-point operands of the same type")
+        return 0
+    }
+    if sh_check_builder(sh, mr) != sh_ok() {
+        return 0
+    }
+    bld: int = sh_ld64(mr, sh_md_bld())
+    nm: int = sh_ld64(sh, sh_o_empty())
+    mut r: int = 0
+    if op == 1 { r = llvm_c_buildfadd(bld, a, b, nm) }
+    else if op == 2 { r = llvm_c_buildfsub(bld, a, b, nm) }
+    else if op == 3 { r = llvm_c_buildfmul(bld, a, b, nm) }
+    else { r = llvm_c_buildfdiv(bld, a, b, nm) }
+    if r == 0 {
+        sh_err_reset(sh)
+        sh_err_add(sh, what)
+        sh_err_add(sh, " returned NULL")
+        return 0
+    }
+    return sh_slot_add(sh, mr, r, sh_kind_value())
+}
+
+pub unsafe def vshim_build_fadd(sh: int, module: int, left: int, right: int) -> int {
+    sh_err_reset(sh)
+    return sh_float_binop(sh, module, left, right, 1, "a float add")
+}
+
+pub unsafe def vshim_build_fsub(sh: int, module: int, left: int, right: int) -> int {
+    sh_err_reset(sh)
+    return sh_float_binop(sh, module, left, right, 2, "a float subtract")
+}
+
+pub unsafe def vshim_build_fmul(sh: int, module: int, left: int, right: int) -> int {
+    sh_err_reset(sh)
+    return sh_float_binop(sh, module, left, right, 3, "a float multiply")
+}
+
+pub unsafe def vshim_build_fdiv(sh: int, module: int, left: int, right: int) -> int {
+    sh_err_reset(sh)
+    return sh_float_binop(sh, module, left, right, 4, "a float divide")
+}
+
+# --------------------------------------------------------- width conversions
+unsafe def sh_dest_value(sh: int, mr: int, dest_type: int, value: int) -> bool {
+    # shared prologue: the destination is a type of this module and the value
+    # is a value of this module; returns False after setting the error.
+    dt: int = sh_lookup(sh, dest_type, sh_kind_type())
+    if dt == 0 {
+        return False
+    }
+    if (dest_type >> 32) != sh_ld64(mr, sh_md_id()) {
+        sh_fail(sh, "the destination type belongs to another module")
+        return False
+    }
+    v: int = sh_lookup(sh, value, sh_kind_value())
+    if v == 0 {
+        return False
+    }
+    if (value >> 32) != sh_ld64(mr, sh_md_id()) {
+        sh_fail(sh, "the value belongs to another module")
+        return False
+    }
+    return True
+}
+
+# op: 1 zext, 2 sext, 3 trunc
+unsafe def sh_int_cast(sh: int, module: int, dest_type: int, value: int,
+                       op: int, what: str) -> int {
+    mr: int = sh_module_of(sh, module)
+    if mr == 0 {
+        return 0
+    }
+    if not sh_dest_value(sh, mr, dest_type, value) {
+        return 0
+    }
+    dt: int = sh_lookup(sh, dest_type, sh_kind_type())
+    v: int = sh_lookup(sh, value, sh_kind_value())
+    vt: int = llvm_c_typeof(v)
+    if not sh_is_int_type(vt) or not sh_is_int_type(dt) {
+        sh_err_reset(sh)
+        sh_err_add(sh, what)
+        sh_err_add(sh, " needs two integers")
+        return 0
+    }
+    vw: int = llvm_c_getinttypewidth(vt)
+    dw: int = llvm_c_getinttypewidth(dt)
+    mut bad: bool = False
+    if op == 3 {
+        if dw >= vw { bad = True }
+    } else {
+        if dw <= vw { bad = True }
+    }
+    if bad {
+        sh_err_reset(sh)
+        sh_err_add(sh, what)
+        sh_err_add(sh, " needs a destination ")
+        if op == 3 { sh_err_add(sh, "narrower") } else { sh_err_add(sh, "wider") }
+        sh_err_add(sh, " than its source, and this one is i")
+        sh_err_add_int(sh, vw)
+        sh_err_add(sh, " -> i")
+        sh_err_add_int(sh, dw)
+        return 0
+    }
+    if sh_check_builder(sh, mr) != sh_ok() {
+        return 0
+    }
+    bld: int = sh_ld64(mr, sh_md_bld())
+    nm: int = sh_ld64(sh, sh_o_empty())
+    mut r: int = 0
+    if op == 1 { r = llvm_c_buildzext(bld, v, dt, nm) }
+    else if op == 2 { r = llvm_c_buildsext(bld, v, dt, nm) }
+    else { r = llvm_c_buildtrunc(bld, v, dt, nm) }
+    if r == 0 {
+        sh_err_reset(sh)
+        sh_err_add(sh, what)
+        sh_err_add(sh, " returned NULL")
+        return 0
+    }
+    return sh_slot_add(sh, mr, r, sh_kind_value())
+}
+
+# op: 1 sitofp, 2 fptosi
+unsafe def sh_fp_cast(sh: int, module: int, dest_type: int, value: int,
+                      op: int, what: str) -> int {
+    mr: int = sh_module_of(sh, module)
+    if mr == 0 {
+        return 0
+    }
+    if not sh_dest_value(sh, mr, dest_type, value) {
+        return 0
+    }
+    dt: int = sh_lookup(sh, dest_type, sh_kind_type())
+    v: int = sh_lookup(sh, value, sh_kind_value())
+    vt: int = llvm_c_typeof(v)
+    if op == 1 {
+        if not sh_is_int_type(vt) or not sh_is_float_type(dt) {
+            sh_err_reset(sh)
+            sh_err_add(sh, what)
+            sh_err_add(sh, " needs an integer source and a floating-point destination")
+            return 0
+        }
+    } else {
+        if not sh_is_float_type(vt) or not sh_is_int_type(dt) {
+            sh_err_reset(sh)
+            sh_err_add(sh, what)
+            sh_err_add(sh, " needs a floating-point source and an integer destination")
+            return 0
+        }
+    }
+    if sh_check_builder(sh, mr) != sh_ok() {
+        return 0
+    }
+    bld: int = sh_ld64(mr, sh_md_bld())
+    nm: int = sh_ld64(sh, sh_o_empty())
+    mut r: int = 0
+    if op == 1 { r = llvm_c_buildsitofp(bld, v, dt, nm) }
+    else { r = llvm_c_buildfptosi(bld, v, dt, nm) }
+    if r == 0 {
+        sh_err_reset(sh)
+        sh_err_add(sh, what)
+        sh_err_add(sh, " returned NULL")
+        return 0
+    }
+    return sh_slot_add(sh, mr, r, sh_kind_value())
+}
+
+pub unsafe def vshim_build_sitofp(sh: int, module: int, dest_type: int,
+                              value: int) -> int {
+    sh_err_reset(sh)
+    return sh_fp_cast(sh, module, dest_type, value, 1,
+                      "an integer-to-float conversion")
+}
+
+pub unsafe def vshim_build_fptosi(sh: int, module: int, dest_type: int,
+                              value: int) -> int {
+    sh_err_reset(sh)
+    return sh_fp_cast(sh, module, dest_type, value, 2,
+                      "a float-to-integer conversion")
+}
+
+pub unsafe def vshim_build_zext(sh: int, module: int, dest_type: int,
+                            value: int) -> int {
+    sh_err_reset(sh)
+    return sh_int_cast(sh, module, dest_type, value, 1, "a zero extension")
+}
+
+pub unsafe def vshim_build_sext(sh: int, module: int, dest_type: int,
+                            value: int) -> int {
+    sh_err_reset(sh)
+    return sh_int_cast(sh, module, dest_type, value, 2, "a sign extension")
+}
+
+pub unsafe def vshim_build_trunc(sh: int, module: int, dest_type: int,
+                             value: int) -> int {
+    sh_err_reset(sh)
+    return sh_int_cast(sh, module, dest_type, value, 3, "a truncation")
+}
+
+# op: 1 fptrunc, 2 fpext
+unsafe def sh_float_cast(sh: int, module: int, dest_type: int, value: int,
+                         op: int, what: str) -> int {
+    mr: int = sh_module_of(sh, module)
+    if mr == 0 {
+        return 0
+    }
+    if not sh_dest_value(sh, mr, dest_type, value) {
+        return 0
+    }
+    dt: int = sh_lookup(sh, dest_type, sh_kind_type())
+    v: int = sh_lookup(sh, value, sh_kind_value())
+    vt: int = llvm_c_typeof(v)
+    if not sh_is_float_type(vt) or not sh_is_float_type(dt) {
+        sh_err_reset(sh)
+        sh_err_add(sh, what)
+        sh_err_add(sh, " needs two floating-point types")
+        return 0
+    }
+    mut vw: int = 32
+    if llvm_c_gettypekind(vt) == 3 { vw = 64 }
+    mut dw: int = 32
+    if llvm_c_gettypekind(dt) == 3 { dw = 64 }
+    mut bad: bool = False
+    if op == 1 {
+        if dw >= vw { bad = True }
+    } else {
+        if dw <= vw { bad = True }
+    }
+    if bad {
+        sh_err_reset(sh)
+        sh_err_add(sh, what)
+        sh_err_add(sh, " needs a destination ")
+        if op == 1 { sh_err_add(sh, "narrower") } else { sh_err_add(sh, "wider") }
+        sh_err_add(sh, " than its source, and this one is f")
+        sh_err_add_int(sh, vw)
+        sh_err_add(sh, " -> f")
+        sh_err_add_int(sh, dw)
+        return 0
+    }
+    if sh_check_builder(sh, mr) != sh_ok() {
+        return 0
+    }
+    bld: int = sh_ld64(mr, sh_md_bld())
+    nm: int = sh_ld64(sh, sh_o_empty())
+    mut r: int = 0
+    if op == 1 { r = llvm_c_buildfptrunc(bld, v, dt, nm) }
+    else { r = llvm_c_buildfpext(bld, v, dt, nm) }
+    if r == 0 {
+        sh_err_reset(sh)
+        sh_err_add(sh, what)
+        sh_err_add(sh, " returned NULL")
+        return 0
+    }
+    return sh_slot_add(sh, mr, r, sh_kind_value())
+}
+
+pub unsafe def vshim_build_fptrunc(sh: int, module: int, dest_type: int,
+                               value: int) -> int {
+    sh_err_reset(sh)
+    return sh_float_cast(sh, module, dest_type, value, 1,
+                         "an f64 -> f32 truncation")
+}
+
+pub unsafe def vshim_build_fpext(sh: int, module: int, dest_type: int,
+                             value: int) -> int {
+    sh_err_reset(sh)
+    return sh_float_cast(sh, module, dest_type, value, 2,
+                         "an f32 -> f64 extension")
+}
+
+# op: 0 ptrtoint, 1 inttoptr, 2 bitcast
+unsafe def sh_value_cast(sh: int, module: int, dest_type: int, value: int,
+                         op: int, what: str) -> int {
+    mr: int = sh_module_of(sh, module)
+    if mr == 0 {
+        return 0
+    }
+    if not sh_dest_value(sh, mr, dest_type, value) {
+        return 0
+    }
+    dt: int = sh_lookup(sh, dest_type, sh_kind_type())
+    v: int = sh_lookup(sh, value, sh_kind_value())
+    vt: int = llvm_c_typeof(v)
+    mut bad: bool = False
+    if op == 0 {
+        if llvm_c_gettypekind(vt) != 12 or not sh_is_int_type(dt) { bad = True }
+    } else if op == 1 {
+        if not sh_is_int_type(vt) or llvm_c_gettypekind(dt) != 12 { bad = True }
+    } else {
+        mut vf: bool = sh_is_float_type(vt)
+        mut df: bool = sh_is_float_type(dt)
+        mut vi: bool = sh_is_int_type(vt)
+        mut di: bool = sh_is_int_type(dt)
+        if vf and di and llvm_c_getinttypewidth(dt) == 64 {
+            # f64 -> i64: the direction a float payload is stored in
+        } else if vi and df and llvm_c_getinttypewidth(vt) == 64 {
+            # i64 -> f64: the direction it is read back in
+        } else {
+            bad = True
+        }
+    }
+    if bad {
+        sh_err_reset(sh)
+        sh_err_add(sh, what)
+        if op == 0 {
+            sh_err_add(sh, " needs a pointer source and an integer destination")
+        } else if op == 1 {
+            sh_err_add(sh, " needs an integer source and a pointer destination")
+        } else {
+            sh_err_add(sh, " is f64 <-> i64 here, and this one is not")
+        }
+        return 0
+    }
+    if sh_check_builder(sh, mr) != sh_ok() {
+        return 0
+    }
+    bld: int = sh_ld64(mr, sh_md_bld())
+    nm: int = sh_ld64(sh, sh_o_empty())
+    mut r: int = 0
+    if op == 0 { r = llvm_c_buildptrtoint(bld, v, dt, nm) }
+    else if op == 1 { r = llvm_c_buildinttoptr(bld, v, dt, nm) }
+    else { r = llvm_c_buildbitcast(bld, v, dt, nm) }
+    if r == 0 {
+        sh_err_reset(sh)
+        sh_err_add(sh, what)
+        sh_err_add(sh, " returned NULL")
+        return 0
+    }
+    return sh_slot_add(sh, mr, r, sh_kind_value())
+}
+
+pub unsafe def vshim_build_ptrtoint(sh: int, module: int, dest_type: int,
+                                value: int) -> int {
+    sh_err_reset(sh)
+    return sh_value_cast(sh, module, dest_type, value, 0,
+                         "a pointer-to-integer conversion")
+}
+
+pub unsafe def vshim_build_inttoptr(sh: int, module: int, dest_type: int,
+                                value: int) -> int {
+    sh_err_reset(sh)
+    return sh_value_cast(sh, module, dest_type, value, 1,
+                         "an integer-to-pointer conversion")
+}
+
+pub unsafe def vshim_build_bitcast(sh: int, module: int, dest_type: int,
+                               value: int) -> int {
+    sh_err_reset(sh)
+    return sh_value_cast(sh, module, dest_type, value, 2, "a bitcast")
+}
+
+# VSHIM_FCMP_*: EQ ordered, NE unordered (C's != with a NaN), the rest ordered.
+pub def sh_fcmp_predicate(p: int) -> int {
+    if p == 0 { return 1 }
+    if p == 1 { return 14 }
+    if p == 2 { return 4 }
+    if p == 3 { return 5 }
+    if p == 4 { return 2 }
+    if p == 5 { return 3 }
+    return -1
+}
+
+pub def sh_err_no_mem_or_zero() -> int {
+    return 8
+}
+
+# ------------------------------------------------------------- byte buffer
+pub unsafe def vshim_buf_reset(sh: int) -> int {
+    # no clear_error: this cannot fail and the caller may be about to read a
+    # message recorded by the call that just failed.
+    sh_buf_reset(sh)
+    return sh_ok()
+}
+
+pub unsafe def vshim_buf_byte(sh: int, b: int) -> int {
+    return sh_buf_byte(sh, b)
+}
+
+pub unsafe def vshim_buf_len(sh: int) -> int {
+    return sh_ld64(sh, sh_o_buflen())
+}
+
+pub unsafe def vshim_buf_read_byte(sh: int, index: int) -> int {
+    n: int = sh_ld64(sh, sh_o_buflen())
+    if index < 0 or index >= n {
+        return -1
+    }
+    return sh_ld8(sh_ld64(sh, sh_o_buf()), index)
+}
+
+unsafe def vshim_host_triple_buf(sh: int) -> int {
+    tp: int = sh_ld64(sh, sh_o_triple())
+    if tp == 0 {
+        sh_st64(sh, sh_o_buflen(), 0)
+        return sh_ok()
+    }
+    if sh_buf_set_cstr(sh, tp) != sh_ok() {
+        return sh_err_too_long()
+    }
+    return sh_ok()
+}
+
+pub unsafe def vshim_last_error_buf(sh: int) -> int {
+    if sh_buf_set_cstr(sh, sh + sh_o_err()) != sh_ok() {
+        return sh_err_too_long()
+    }
+    return sh_ok()
+}

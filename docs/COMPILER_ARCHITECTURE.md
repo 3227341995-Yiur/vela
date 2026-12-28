@@ -90,10 +90,28 @@ order (callers first), then greedy 1,750-line chunks — prefix/family cuts
 would create import cycles. Every module is ≤ 2,000 lines except
 `lower_expr.vel`, which is one 20-function strongly connected cluster
 (`ll_expr ↔ ll_call_expr`, async-call/combinator emission); it has a
-transitional allowance of 2,300 until its call shape is refactored. Remaining
-Phase 3 work: `checker` (5,811), `interpreter` (5,169), `parser` (3,678),
-`llvm_shim` (3,562), and tightening the widened intra-package `pub` surface
-(`ir_builder.vel` 101 `pub def`, `rt_io_os.vel` 51; there is no `pub(package)`).
+transitional allowance of 2,300 until its call shape is refactored.
+
+**Phase 3b (delivered):** the remaining monoliths were split the same way:
+`checker` (5,811) → `checker.vel` 1,742 (root, `ck_module`), `check_own.vel`
+1,562, `check_async.vel` 1,764, `check_helpers.vel` 789; `interpreter` (5,169)
+→ `interpreter.vel` 142 (root, `run_main`/`dbg_exit`), `interp_exec.vel` 2,202
+(one 23-function SCC), `interp_values.vel` 1,752, `interp_tables.vel` 1,115;
+`parser` (3,678) → `parser.vel` 219 (root, `parse_module`), `parse_grammar.vel`
+2,072 (one 32-function SCC), `parse_base.vel` 1,411 (`new_node`/`ty_add`);
+`llvm_shim` (3,562) → `llvm_shim.vel` 1,793 (root), `shim_helpers.vel` 1,654,
+`llvm_c.vel` 661. Vela cannot import `unsafe extern c def` declarations, so
+`llvm_c.vel` holds all 130 LLVM-C externs and one thin `pub unsafe def
+llvm_c_*` wrapper per extern; the rest of the shim calls the wrappers.
+External consumers import from the submodule that defines the name
+(`sema.check_helpers.ck_fits_kind`, `syntax.parse_base.new_node/ty_add`,
+`llvm_shim.shim_helpers` for 42 `vshim_*`). SCC exceptions with allowances:
+`lower_expr.vel` 2,163 (2,300), `interp_exec.vel` 2,202 (2,300),
+`parse_grammar.vel` 2,072 (2,200); not-yet-split `generics.vel` 2,125 (2,200)
+and `resolver.vel` 2,022 (2,100). Remaining Phase 3 work: refactor those SCCs
+below 2,000, split generics/resolver, tighten import/pub precision and the
+widened intra-package `pub` surfaces (`ir_builder.vel` 101, `rt_io_os.vel` 51,
+`shim_helpers.vel` 119; no `pub(package)` exists).
 
 ## 4. Migration and gates
 
@@ -120,14 +138,17 @@ Phase 3 work: `checker` (5,811), `interpreter` (5,169), `parser` (3,678),
   line-count allowances, tighten `pub`/imports from actual resolved use,
   migrate std/tools to packages, move the 47 std externs behind a `sys` package,
   add package-graph checks and incremental/parallel compilation.
-- **Verification on the final tree:** `vela check compiler --locked` (8
-  packages, both bins), IR fixpoint **51,229,561 bytes identical**, seed
-  **2,558,972 bytes** (SHA-256 `6811AFE5AA631AB8BAE8378D07FCEC82925CA30C7380497A7500C0144E5D39A2`,
-  inflated 7,919,616 bytes SHA-256 `8C3A867AEAEF90225741FB50BD8FF481B906A4494A483C7E4EC3AEDB80ED60BE`),
+- **Verification on the final tree (after Phase 3b):** `vela check compiler
+  --locked` (8 packages, both bins), IR fixpoint **51,290,871 bytes identical**,
+  seed **2,560,859 bytes** (SHA-256
+  `5BC9178F61BEA8C8E441ECC56159C54C67C4945FA33B4D45CED993C063844003`,
+  inflated 7,924,736 bytes SHA-256
+  `40E62207A9B63175F32E1942ED811F26509B139091CA8C4D9F5E6569FB4F94C8`),
   package `--out` build smoke, full suite 460/0 (868 captures), checkrepo ok
-  (1,039 tracked files; `compiler/pkgs` layout + line ratchet). The transitory
-  first package-workspace build was 51,230,027 bytes identical with seed
-  2,553,854 bytes (SHA-256 `31A26121...`).
+  (1,049 tracked files; `compiler/pkgs` layout + line ratchet). Earlier
+  milestones: Phase 3a 51,229,561 bytes identical / seed 2,558,972
+  (`6811AFE5...`); first package workspace 51,230,027 / seed 2,553,854
+  (`31A26121...`).
 
 Seed order matters: the old seed cannot build package-qualified imports, so
 Phase 1's module-only tree (built with the old seed, with the driver fixes) is

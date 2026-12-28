@@ -1,0 +1,1764 @@
+# build\p3b-stage\pkgs\sema\src/check_async.vel - checker submodule (module 2 of 4).
+#
+# Split out of checker.vel by the compiler module slice.  The partition
+# is the SCC condensation of the call graph in topological order (callers first),
+# then greedy line-budget chunks, so imports here go one way only.  No semantic
+# change; this file groups the definitions listed in it.
+#
+
+from check_helpers import MEM_OWN, OWN_NP, OWN_SNAP, OWN_SNAP_MAX, OWN_STATE, ck_bound, ck_etype, ck_fits_kind, ck_is_array_ck, ck_is_extern_scalar, ck_is_int_kind, ck_is_num_kind, ck_no_const, ck_node_module, ck_safety, ck_spell_ck, ck_type, own_nw
+from core import B_BLOCK_ON, B_CANCEL, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FAIL, B_FLAT_MAP, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_MAP, B_OPTION_NONE, B_OPTION_SOME, B_RECOVER, B_RESULT_ERR, B_RESULT_OK, B_THEN, ENB_NAME, ENB_NVAR, ENB_SID, ENB_VOFF, FT_DEF, FT_NPARAM, FT_OWNER, FT_PARAM, FT_RETTY, K_BAD, K_BOOL, K_ENUM, K_ERROR, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_U8, MET_FN, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NAME, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NFIELD, enb_get, ft_get, lam_sigty, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_kind, pack_mut, pack_param, sfl_get, stb_get, ty_base, ty_elem, ty_farity, ty_fparam, ty_fret, unpack_kind, unpack_len, vfl_get, vrb_get
+from core.modreg import decl_owner
+from core.support import ck_int_text, ck_kind_name, ck_quoted, fail
+from core.tables import find_field, find_method
+from core.type_info import builtin_kind, enum_of_row, expr_packed, find_struct, is_async_fn, param_packed, struct_of_type, type_kind, type_packed
+from sema import enum_of_type, field_is_pub, sc_ckind, sc_push
+
+pub def ck_push(mut mem: Array[int, 4429824], mut vm: VM, name: int,
+            ck: int, is_mut: bool, shape: int) -> None {
+    mut packed: int = ck
+    if is_mut {
+        packed = pack_mut(ck)
+    }
+    sc_push(mem, vm, name, SYM_LOCAL(), 0, packed, shape)
+}
+
+# The same push, for a parameter: identical in every respect but the bit that
+# says "this one arrived from the caller, so it may be an alias of something
+# else".
+pub def ck_push_par(mut mem: Array[int, 4429824], mut vm: VM, name: int,
+                ck: int, is_mut: bool, shape: int) -> None {
+    mut packed: int = ck
+    if is_mut {
+        packed = pack_mut(ck)
+    }
+    sc_push(mem, vm, name, SYM_LOCAL(), 0, pack_param(packed), shape)
+}
+
+# ------------------------------------------------------------------- entries
+
+pub def ck_find_main(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                 vm: VM) -> int {
+    mut i: int = 0
+    while i < vm.nfn {
+        if ft_get(mem, i, FT_OWNER()) < 0 {
+            if interned(nd[ft_get(mem, i, FT_DEF()) * 10 + 1]) == "main" {
+                return i
+            }
+        }
+        i += 1
+    }
+    return -1
+}
+
+# -----------------------------------------------------------------   stores
+
+# The operator numbers the parser writes, from `parser.vel` (and `dump.vel`'s
+# `op_name`): 1 +, 2 -, 3 *, 4 /, 5 %, 17 &, 18 |, 19 ^, 20 //, 21 **, 35 <<,
+# 36 >>.  They are repeated here rather than shared because the checker must not
+# silently change meaning when the parser's table grows.
+pub def ck_op_div() -> int { return 4 }
+
+# `-1` is a unary node around a literal, not a negative literal: a rule about
+# constant indices has to see through it or it misses exactly the case a reader
+# would write first.
+# Constant folding, as far as a *checker* needs it: enough to see `4`, `-1` and
+# `0 - 1` as the same kind of fact.  The bound is deliberate �?the compiler's own
+# arithmetic is wrapping (it is built with --fast-int), so a fold that could
+# overflow is declined rather than performed wrongly.  Declining means the rule
+# does not fire, which shows up as a `diff_check` difference rather than as a
+# wrong verdict.
+def ck_foldable(v: int) -> bool {
+    if v > 1073741824 {
+        return False
+    }
+    if v < -1073741824 {
+        return False
+    }
+    return True
+}
+
+pub def ck_const_int(nd: Array[int, 2621440], e: int) -> int {
+    if nd_kind(nd, e) == 20 {
+        v: int = nd[e * 10 + 1]
+        if ck_foldable(v) {
+            return v
+        }
+        return ck_no_const()
+    }
+    if nd_kind(nd, e) == 28 {
+        if nd[e * 10 + 1] != 2 {
+            return ck_no_const()
+        }
+        inner: int = ck_const_int(nd, nd[e * 10 + 2])
+        if inner == ck_no_const() {
+            return ck_no_const()
+        }
+        r: int = -inner
+        if not ck_foldable(r) {
+            return ck_no_const()
+        }
+        return r
+    }
+    if nd_kind(nd, e) == 27 {
+        l: int = ck_const_int(nd, nd[e * 10 + 2])
+        if l == ck_no_const() {
+            return ck_no_const()
+        }
+        rr: int = ck_const_int(nd, nd[e * 10 + 3])
+        if rr == ck_no_const() {
+            return ck_no_const()
+        }
+        op: int = nd[e * 10 + 1]
+        mut out: int = 0
+        if op == 1 {
+            out = l + rr
+        } else if op == 2 {
+            out = l - rr
+        } else if op == 3 {
+            out = l * rr
+        } else {
+            return ck_no_const()
+        }
+        if not ck_foldable(out) {
+            return ck_no_const()
+        }
+        return out
+    }
+    return ck_no_const()
+}
+
+# ------------------------------------------------------------- member access
+#
+# `p.x` and `p.m()` were typed by nobody either, and this one is worse than the
+# operator gap in one respect: the *name* is never looked up, so a member that
+# exists nowhere is accepted and the failure lands somewhere else.  Measured
+# 2026-09-20 on `struct Pt { y: int  def dot(...) }`:
+#
+#     print(p.zzz)     vm.exe check -> exit 0, "ok"
+#     p.dotq(q)        vm.exe check -> exit 0, "ok"
+#
+# The other two front ends both have an answer for the same source: the
+# interpreter stops with `this struct has no field of that name`
+# (eval.vel:1352, :1421 for a method) and the C back end *traps* with the same
+# words while emitting (emit.vel:609, :679), so a rename is caught by `run` and by
+# `build` -- but not by `check`, which is the front end an editor, a plugin or a
+# rename tool talks to, and therefore the front end that decides whether a line
+# has any compiler evidence at all.  Both messages below are worded like the ones
+# they replace, and use the two stage 0 texts in `CHECKER_PLAN.md` -- rule 87
+# `{struct} has no field '{name}'` and rule 126 `{struct} has no method '{name}'`.
+#
+# The lookup is the interpreter's own (`find_field` / `find_method`, eval.vel:1318
+# and :1331; that part is linked *after* this one, which Vela resolves -- the same
+# forward reference `ck_expr` already makes to `ck_extern_call`), so the two ends
+# cannot drift about what a member is.
+#
+# What this rule reaches, and what telling the two failures apart bought: the
+# receiver's kind is resolved through *both* shapes that name a place �?a plain
+# name, and a field of a place (`o.inner`, and `o.inner.x` through it) �?because a
+# member rule that stops at a plain name is silent about every receiver one field
+# deep, which is the shape real code writes.  `ck_recv_ck` answers 0 for "this
+# pass cannot tell" (a call, an array element, a literal: `P(1).scale(2.0)` is
+# legal and must stay legal) and a packed kind for everything else; that is the
+# distinction `ck_recv_struct`'s single `-1` destroyed, because the same -1 meant
+# both "cannot tell" and "not a struct", so a receiver the pass could *name* was
+# silently accepted.  `ck_recv_struct` is gone rather than kept: its return type
+# could not express the answer the rules built on it now need.
+#
+# A *method* name read as a value (`p.sum`) is still left alone: the hole being
+# closed is a name that exists nowhere at all, and `p.sum` is a different gap with
+# its own row (`hole_member_method_as_value`, `deliberate`).
+#
+# The four stage-0 texts this slice added, quoted from `CHECKER_PLAN.md` rather
+# than invented: rule 54 `{bt} has no fields`, rule 87 `{bt.name} has no field
+# '{attr}'`, rule 125 `{bt} has no method '{attr.attr}'`, rule 127
+# `{bt.name}.{attr.attr}() takes {len(expected_args)} argument(s), got
+# {len(e.args)}`.  Rule 127's behaviour reference is the interpreter's own
+# (`eval.vel:1425`, `FT_NPARAM() != nargs + 1`): the receiver is parameter 0, so a
+# method declared with N parameters takes N - 1 arguments at the call site.
+
+pub def ck_recv_ck(nd: Array[int, 2621440], mem: Array[int, 4429824], vm: VM,
+               recv: int) -> int {
+    # The receiver's packed kind, or 0 for "cannot tell".  0 is a safe sentinel:
+    # `pack_kind` returns 0 only for `K_BAD`, which no binding ever carries.
+    k: int = nd_kind(nd, recv)
+    if k == 25 {
+        i: int = ck_bound(mem, vm, nd[recv * 10 + 1])
+        if i < 0 {
+            return 0
+        }
+        return sc_ckind(mem, i)
+    }
+    if k == 32 {
+        # `o.inner`: the field's own declared type is the answer, so the lookup is
+        # one step out and recursion is the whole of it.  A field that does not
+        # exist is *not* this rule's business �?the read that named it is reported
+        # as rule 87 on its own line, and reporting it twice would bury it.
+        base: int = ck_recv_ck(nd, mem, vm, nd[recv * 10 + 1])
+        if unpack_kind(base) != K_ST() {
+            return 0
+        }
+        sid: int = unpack_len(base)
+        f: int = find_field(mem, sid, nd[recv * 10 + 2])
+        if f < 0 {
+            return 0
+        }
+        return sfl_get(mem, stb_get(mem, sid, STB_FOFF()) + f * 2 + 1)
+    }
+    if k == 31 {
+        # `match ds[1].kind`: an element of `Array[S, N]` is a value of the element's own row,
+        # and the array binding records that row as its shape (`bind_name` copies `sc_shape`),
+        # so the element's packed kind is rebuilt from it -- `K_ENUM` when the row is an
+        # enum's, which is what makes the field of an element matchable.
+        base: int = nd[recv * 10 + 1]
+        if nd_kind(nd, base) != 25 {
+            return 0
+        }
+        row: int = nt_get(mem, base, NT_ROW())
+        if row < 0 {
+            return 0
+        }
+        if enum_of_row(mem, vm, row) >= 0 {
+            return pack_kind(K_ENUM(), row)
+        }
+        return pack_kind(K_ST(), row)
+    }
+    if k == 26 {
+        callee: int = nd[recv * 10 + 1]
+        if nd_kind(nd, callee) == 25 {
+            if nt_get(mem, callee, NT_SYM()) == SYM_FUNC() {
+                f: int = nt_get(mem, callee, NT_VAL())
+                pk: int = nt_get(mem, ft_get(mem, f, FT_DEF()), NT_TY())
+                rk: int = unpack_kind(pk)
+                if rk == K_ST() or rk == K_ENUM() {
+                    return pk
+                }
+            }
+        }
+        if nd_kind(nd, callee) == 32 {
+            rc: int = ck_recv_ck(nd, mem, vm, nd[callee * 10 + 1])
+            if rc > 0 and unpack_kind(rc) == K_ST() {
+                sid: int = unpack_len(rc)
+                mi: int = find_method(mem, sid, nd[callee * 10 + 2])
+                if mi >= 0 {
+                    fn: int = met_get(mem, mi, MET_FN())
+                    pk: int = nt_get(mem, ft_get(mem, fn, FT_DEF()), NT_TY())
+                    rk: int = unpack_kind(pk)
+                    if rk == K_ST() {
+                        rname: int = stb_get(mem, unpack_len(pk), STB_NAME())
+                        rsid: int = find_struct(mem, vm, rname)
+                        if rsid >= 0 {
+                            return pack_kind(K_ST(), rsid)
+                        }
+                    }
+                    if rk == K_ST() or rk == K_ENUM() {
+                        return pk
+                    }
+                }
+            }
+        }
+    }
+    return 0
+}
+
+# ------------------------------------------ built-in Option[T] / Result[T,E]
+#
+# The two prelude generic enums are ordinary synthetic enums by the time the
+# checker runs (resolver.vel materialised every instantiation into the enum
+# tables).  What is left here is the type-directed half: a constructor such as
+# `Result.Ok(x)` does not know its instantiation until a context supplies one,
+# so the constructors are resolved against the *expected* packed type, and the
+# callee is rewritten into the same `SYM_VARIANT` record a user enum
+# construction uses.  From then on both executors see only variants.
+
+pub def ck_prelude_ctor(b: int) -> bool {
+    return b == B_OPTION_SOME() or b == B_OPTION_NONE() or b == B_RESULT_OK() or b == B_RESULT_ERR()
+}
+
+pub def ck_ty_text(mem: Array[int, 4429824], vm: VM, ck: int) -> str {
+    k: int = unpack_kind(ck)
+    if k == K_ENUM() {
+        eid: int = enum_of_row(mem, vm, unpack_len(ck))
+        if eid >= 0 {
+            return interned(enb_get(mem, eid, ENB_NAME()))
+        }
+    }
+    if k == K_ST() {
+        sid: int = unpack_len(ck)
+        if sid >= 0 {
+            return interned(stb_get(mem, sid, STB_NAME()))
+        }
+    }
+    return ck_spell_ck(ck)
+}
+
+pub def ck_public_name(name: int) -> str {
+    s: str = interned(name)
+    # a synthetic prelude variant is spelled `Some@Option<int>`: the part after
+    # `@` is the instantiation, which the message names from the enum itself
+    mut at: int = 0
+    while at < len(s) {
+        if bytes_at(s, at) == 64 {
+            return substr(s, 0, at)
+        }
+        at += 1
+    }
+    mut i: int = len(s) - 1
+    while i >= 0 and bytes_at(s, i) >= 48 and bytes_at(s, i) <= 57 {
+        i -= 1
+    }
+    if i >= 0 and bytes_at(s, i) == 36 {
+        return substr(s, 0, i)
+    }
+    return s
+}
+
+pub def ck_member_msg(mem: Array[int, 4429824], sid: int, what: str,
+                  name: int) -> str {
+    mut m: str = ck_public_name(stb_get(mem, sid, STB_NAME()))
+    m = f"{m}{what}"
+    m = f"{m}{interned(name)}"
+    return f"{m}{"'"}"
+}
+
+# `{bt} has no fields` / `{bt} has no method '{attr.attr}'`: the receiver is not a
+# struct at all, so there is no member table to look a name up in and the type
+# itself is what the message has to name.
+pub def ck_no_struct_msg(rc: int, what: str) -> str {
+    mut m: str = ck_spell_ck(rc)
+    return f"{m}{what}"
+}
+
+# The same shape with the member name quoted on the end.
+pub def ck_no_struct_name_msg(rc: int, what: str, name: int) -> str {
+    mut m: str = ck_spell_ck(rc)
+    m = f"{m}{what}"
+    m = f"{m}{interned(name)}"
+    return f"{m}{"'"}"
+}
+
+# `Pt.dot() takes 1 argument(s), got 3` �?the struct, the method, what the
+# declaration takes past the receiver, and what the call site wrote.
+pub def ck_member_arity_msg(mem: Array[int, 4429824], sid: int, name: int,
+                        want: int, got: int) -> str {
+    mut m: str = ck_public_name(stb_get(mem, sid, STB_NAME()))
+    m = f"{m}{"."}"
+    m = f"{m}{interned(name)}"
+    m = f"{m}{"() takes "}"
+    m = f"{m}{ck_int_text(want)}"
+    m = f"{m}{" argument(s), got "}"
+    return f"{m}{ck_int_text(got)}"
+}
+
+# `p.f`, and `p.f` where `f` is a method: the second is not refused here, because a
+# method name used as a value is a different (and equally real) gap, and refusing
+# it would be a rule nobody asked for.
+pub def ck_struct_module(mem: Array[int, 4429824], sid: int) -> int {
+    return decl_owner(mem, stb_get(mem, sid, STB_NAME()))
+}
+
+def ck_struct_has_private_field(mem: Array[int, 4429824], sid: int) -> bool {
+    mut i: int = 0
+    n: int = stb_get(mem, sid, STB_NFIELD())
+    while i < n {
+        if not field_is_pub(mem, sid, i) {
+            return True
+        }
+        i += 1
+    }
+    return False
+}
+
+pub def ck_ctor_privacy(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                    path: str, e: int) -> None {
+    callee: int = nd[e * 10 + 1]
+    if nd_kind(nd, callee) != 25 {
+        return
+    }
+    if nt_get(mem, callee, NT_SYM()) != SYM_STRUCT() {
+        return
+    }
+    sid: int = nt_get(mem, callee, NT_VAL())
+    if not ck_struct_has_private_field(mem, sid) {
+        return
+    }
+    if ck_node_module(mem, path, nd, e) != ck_struct_module(mem, sid) {
+        sname: str = ck_public_name(stb_get(mem, sid, STB_NAME()))
+        ck_type(path, nd_line(nd, e),
+                f"cannot construct struct '{sname}' outside its declaring module: it has private fields")
+    }
+}
+
+pub def ck_shift_count(nd: Array[int, 2621440], path: str, line: int,
+                   rhs: int) -> None {
+    v: int = ck_const_int(nd, rhs)
+    if v == ck_no_const() {
+        return
+    }
+    if v < 0 {
+        ck_safety(path, line,
+                  f"{"shift by constant "}{ck_int_text(v)}{" is out of range 0..63"}")
+        return
+    }
+    if v > 63 {
+        ck_safety(path, line,
+                  f"{"shift by constant "}{ck_int_text(v)}{" is out of range 0..63"}")
+    }
+}
+
+# ------------------------------------------------------------------ match
+#
+# `match` is the one rule in this file that needs to know *which* enum a value
+# belongs to, and the answer is the shape row the resolver wrote: a name node
+# carries the row of its binding (`NT_ROW`), and an index carries its base's row,
+# because an array's row is already the row of its elements.
+pub def ck_row_of(nd: Array[int, 2621440], mem: Array[int, 4429824], vm: VM,
+              e: int) -> int {
+    if e <= 0 {
+        return -1
+    }
+    k: int = nd_kind(nd, e)
+    if k == 51 {
+        qpk: int = nt_get(mem, e, NT_TY())
+        if unpack_kind(qpk) == K_ENUM() {
+            return unpack_len(qpk)
+        }
+        return -1
+    }
+    if k == 25 {
+        return nt_get(mem, e, NT_ROW())
+    }
+    if k == 32 {
+        # `match holder.sh`: what this needs is the *field's* type row, not the struct's,
+        # and the field record carries it -- a packed kind's `len` half is the struct-table
+        # row for a struct or an enum (`pack_kind(K_ST(), sid)` / `pack_kind(K_ENUM(),
+        # sid)`).  Without this arm the subject was reported as "not an enum value" when
+        # it is one: measured, `match holder.sh` was refused while `show(holder.sh)` --
+        # the same value as a parameter -- compiled and printed `1.5`.  That is a refusal
+        # about the expression's shape, not about its type.
+        pk: int = ck_recv_ck(nd, mem, vm, e)
+        if pk == 0 {
+            return -1
+        }
+        if unpack_kind(pk) == K_ENUM() or unpack_kind(pk) == K_ST() {
+            return unpack_len(pk)
+        }
+        return -1
+    }
+    if k == 31 {
+        return ck_row_of(nd, mem, vm, nd[e * 10 + 1])
+    }
+    if k == 26 {
+        callee: int = nd[e * 10 + 1]
+        if nd_kind(nd, callee) == 32 {
+            rc: int = ck_recv_ck(nd, mem, vm, nd[callee * 10 + 1])
+            if rc > 0 and unpack_kind(rc) == K_ST() {
+                sid: int = unpack_len(rc)
+                mi: int = find_method(mem, sid, nd[callee * 10 + 2])
+                if mi >= 0 {
+                    fn: int = met_get(mem, mi, MET_FN())
+                    defn: int = ft_get(mem, fn, FT_DEF())
+                    pk: int = nt_get(mem, defn, NT_TY())
+                    if unpack_kind(pk) == K_ENUM() {
+                        return unpack_len(pk)
+                    }
+                }
+            }
+        }
+        if nd_kind(nd, callee) == 25 {
+            sk: int = nt_get(mem, callee, NT_SYM())
+            if sk == SYM_VARIANT() {
+                vi: int = nt_get(mem, callee, NT_VAL())
+                return enb_get(mem, vrb_get(mem, vi, VRB_ENUM()), ENB_SID())
+            }
+            if sk == SYM_FUNC() {
+                f: int = nt_get(mem, callee, NT_VAL())
+                defn: int = ft_get(mem, f, FT_DEF())
+                pk: int = nt_get(mem, defn, NT_TY())
+                if unpack_kind(pk) == K_ENUM() {
+                    return unpack_len(pk)
+                }
+            }
+        }
+    }
+    return -1
+}
+
+# Does this match cover the enum it is over?  `else`/`_` always does; without a
+# wildcard arm every variant must be covered, and a variant with payload is only
+# covered when its payload patterns are themselves exhaustive.  Guarded arms do
+# not count: a guard can be false, so it cannot close a case.  The check is a
+# small pattern-matrix algorithm (`ck_cov`) over rows of pattern columns: a
+# column whose type is an enum is split by its variants, a wildcard/binding row
+# covers whatever the other rows leave, and anything else is not covered.
+pub def ck_match_complete(nd: Array[int, 2621440], mem: Array[int, 4429824], vm: VM,
+                      s: int) -> bool {
+    eid: int = enum_of_row(mem, vm, ck_row_of(nd, mem, vm, nd[s * 10 + 1]))
+    if eid < 0 {
+        return False
+    }
+    mut rows: Array[int, 4096]
+    nrows: int = ck_match_rows_build(nd, mem, s, rows)
+    mut types: Array[int, 32]
+    types[0] = pack_kind(K_ENUM(), enb_get(mem, eid, ENB_SID()))
+    return ck_cov(nd, mem, vm, rows, nrows, 1, types)
+}
+
+# The one predicate the matrix code uses for "matches anything": a wildcard
+# node, or a kind-49 node the resolver decided is a binding.  A variant
+# constructor is the only refutable pattern Vela has (there are no literal
+# patterns), so a column with no constructor is either covered by a wildcard
+# row or not covered at all.
+pub def ck_pat_wild(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                p: int) -> bool {
+    if p <= 0 {
+        return True
+    }
+    k: int = nd_kind(nd, p)
+    if k == 47 {
+        return True
+    }
+    if k == 49 {
+        if nt_get(mem, p, NT_SYM()) != SYM_VARIANT() {
+            return True
+        }
+    }
+    return False
+}
+
+pub def ck_first_alt(nd: Array[int, 2621440], root: int) -> int {
+    if nd_kind(nd, root) == 50 {
+        return nd[root * 10 + 1]
+    }
+    return root
+}
+
+# The rows of a match that contribute coverage: every alternative of every
+# unguarded arm, with a wildcard/binding row written as -1.
+pub def ck_match_rows_build(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                        s: int, mut rows: Array[int, 4096]) -> int {
+    mut nrows: int = 0
+    mut a: int = nd[s * 10 + 2]
+    while a > 0 {
+        if nd[a * 10 + 2] < 0 {
+            mut alt: int = ck_first_alt(nd, nd[a * 10 + 1])
+            while alt > 0 {
+                if nrows < 128 {
+                    if ck_pat_wild(nd, mem, alt) {
+                        rows[nrows * 32] = -1
+                    } else {
+                        rows[nrows * 32] = alt
+                    }
+                    nrows += 1
+                }
+                alt = nd_nx(nd, alt)
+            }
+        }
+        a = nd_nx(nd, a)
+    }
+    return nrows
+}
+
+# Is every tuple of values of the column types matched by some row?
+#
+# A row whose columns are all wildcards covers everything.  Otherwise pick the
+# first column where some row is a constructor, split by that enum's variants,
+# and recurse on the specialised rows: a wildcard row expands to wildcards for
+# the variant's payload fields, a row with the same constructor replaces the
+# column by the constructor's subpatterns, and rows with another constructor
+# drop out.  This is the standard algorithm for a single-column match over
+# algebraic data types, with wildcard/binding as the only irrefutable pattern.
+pub def ck_cov(nd: Array[int, 2621440], mem: Array[int, 4429824], vm: VM,
+           rows: Array[int, 4096], nrows: int, ncols: int,
+           types: Array[int, 32]) -> bool {
+    mut r: int = 0
+    while r < nrows {
+        mut allw: int = 1
+        mut c: int = 0
+        while c < ncols {
+            if not ck_pat_wild(nd, mem, rows[r * 32 + c]) {
+                allw = 0
+            }
+            c += 1
+        }
+        if allw == 1 {
+            return True
+        }
+        r += 1
+    }
+    mut pc: int = -1
+    mut c2: int = 0
+    while c2 < ncols and pc < 0 {
+        mut r2: int = 0
+        while r2 < nrows and pc < 0 {
+            if not ck_pat_wild(nd, mem, rows[r2 * 32 + c2]) {
+                pc = c2
+            }
+            r2 += 1
+        }
+        c2 += 1
+    }
+    if pc < 0 {
+        return False
+    }
+    t: int = types[pc]
+    if unpack_kind(t) != K_ENUM() {
+        return False
+    }
+    eid: int = enum_of_row(mem, vm, unpack_len(t))
+    if eid < 0 {
+        return False
+    }
+    mut types2: Array[int, 32]
+    mut rows2: Array[int, 4096]
+    mut v: int = 0
+    while v < enb_get(mem, eid, ENB_NVAR()) {
+        vi: int = enb_get(mem, eid, ENB_VOFF()) + v
+        k: int = vrb_get(mem, vi, VRB_NFIELD())
+        nc2: int = ncols - 1 + k
+        if nc2 > 32 {
+            return False
+        }
+        mut cc: int = 0
+        while cc < pc {
+            types2[cc] = types[cc]
+            cc += 1
+        }
+        foff: int = vrb_get(mem, vi, VRB_FOFF())
+        mut ff: int = 0
+        while ff < k {
+            types2[pc + ff] = vfl_get(mem, foff + ff * 2 + 1)
+            ff += 1
+        }
+        mut j: int = pc + 1
+        while j < ncols {
+            types2[j - 1 + k] = types[j]
+            j += 1
+        }
+        mut nr2: int = 0
+        mut rr: int = 0
+        while rr < nrows {
+            val: int = rows[rr * 32 + pc]
+            mut keep: int = 1
+            if not ck_pat_wild(nd, mem, val) {
+                if nt_get(mem, val, NT_VAL()) != vi {
+                    keep = 0
+                }
+            }
+            if keep == 1 {
+                if nr2 >= 128 {
+                    return False
+                }
+                mut cc2: int = 0
+                while cc2 < pc {
+                    rows2[nr2 * 32 + cc2] = rows[rr * 32 + cc2]
+                    cc2 += 1
+                }
+                if ck_pat_wild(nd, mem, val) {
+                    mut ww: int = 0
+                    while ww < k {
+                        rows2[nr2 * 32 + pc + ww] = -1
+                        ww += 1
+                    }
+                } else {
+                    mut ch: int = nd[val * 10 + 2]
+                    mut ww2: int = 0
+                    while ww2 < k {
+                        if ch > 0 {
+                            rows2[nr2 * 32 + pc + ww2] = ch
+                            ch = nd_nx(nd, ch)
+                        } else {
+                            rows2[nr2 * 32 + pc + ww2] = -1
+                        }
+                        ww2 += 1
+                    }
+                }
+                mut cc3: int = pc + 1
+                while cc3 < ncols {
+                    rows2[nr2 * 32 + cc3 - 1 + k] = rows[rr * 32 + cc3]
+                    cc3 += 1
+                }
+                nr2 += 1
+            }
+            rr += 1
+        }
+        if not ck_cov(nd, mem, vm, rows2, nr2, nc2, types2) {
+            return False
+        }
+        v += 1
+    }
+    return True
+}
+
+pub def ck_arm_names_variant(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                          s: int, vi: int) -> bool {
+    mut a: int = nd[s * 10 + 2]
+    while a > 0 {
+        mut alt: int = ck_first_alt(nd, nd[a * 10 + 1])
+        while alt > 0 {
+            if nd_kind(nd, alt) == 49 and nt_get(mem, alt, NT_SYM()) == SYM_VARIANT() {
+                if nt_get(mem, alt, NT_VAL()) == vi {
+                    return True
+                }
+            }
+            alt = nd_nx(nd, alt)
+        }
+        a = nd_nx(nd, a)
+    }
+    return False
+}
+
+pub def ck_arm_irref_variant(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                         p: int) -> bool {
+    if nd_kind(nd, p) != 49 {
+        return False
+    }
+    if nt_get(mem, p, NT_SYM()) != SYM_VARIANT() {
+        return False
+    }
+    mut ch: int = nd[p * 10 + 2]
+    while ch > 0 {
+        if not ck_pat_wild(nd, mem, ch) {
+            return False
+        }
+        ch = nd_nx(nd, ch)
+    }
+    return True
+}
+
+
+# A condition has to be a bool, and Vela will not invent one from an int or a
+# string the way Python does.  What follows is deliberately shallow: literals, a
+# name, a comparison, `and`/`or`/`not` and arithmetic are decided from what is
+# written; anything else (a call, a field, an element) answers "unknown" and is
+# left alone.  A checker that guesses here would refuse correct programs, and a
+# false refusal is worse than a missing one.
+pub def ck_cond_kind(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
+                 vm: VM, e: int) -> int {
+    k: int = nd_kind(nd, e)
+    if k == 23 {
+        return K_BOOL()
+    }
+    if k == 20 {
+        return K_INT()
+    }
+    if k == 21 {
+        return K_FLT()
+    }
+    if k == 22 {
+        return K_STR()
+    }
+    if k == 24 {
+        return K_NONE()
+    }
+    if k == 30 {
+        return K_BOOL()
+    }
+    if k == 53 {
+        return K_BOOL()
+    }
+    if k == 52 {
+        return ck_cond_kind(nd, mem, vm, nd[e * 10 + 1])
+    }
+    if k == 29 {
+        return K_BOOL()
+    }
+    if k == 28 {
+        if nd[e * 10 + 1] == 15 {
+            return K_BOOL()
+        }
+        return ck_cond_kind(nd, mem, vm, nd[e * 10 + 2])
+    }
+    if k == 27 {
+        if nd[e * 10 + 1] == ck_op_div() {
+            return K_FLT()
+        }
+        return ck_cond_kind(nd, mem, vm, nd[e * 10 + 2])
+    }
+    if k == 25 {
+        i: int = ck_bound(mem, vm, nd[e * 10 + 1])
+        if i >= 0 {
+            kk: int = unpack_kind(sc_ckind(mem, i))
+            if ck_is_array_ck(sc_ckind(mem, i)) {
+                return K_BAD()
+            }
+            return kk
+        }
+    }
+    return K_BAD()
+}
+
+pub def ck_condition(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
+                 path: str, vm: VM, s: int, word: str) -> None {
+    e: int = nd[s * 10 + 1]
+    k: int = ck_cond_kind(nd, mem, vm, e)
+    if k == K_BAD() {
+        return
+    }
+    if k == K_BOOL() {
+        return
+    }
+    ck_type(path, nd_line(nd, e),
+            f"{"'"}{word}{"' condition must be bool, got "}{ck_kind_name(k)}{""}")
+}
+
+# `s[a:b]` -- strings only.  An array slice would have to denote a *view*, and a
+# Vela array is a value with a compile-time length, so `a[1:3]` of an
+# `Array[int, 8]` has no type anybody could write down.  Refused by name instead
+# of quietly meaning something else.
+pub def ck_slice(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
+             path: str, vm: VM, e: int) -> None {
+    bt: int = ck_etype(nd, mem, vm, nd[e * 10 + 1])
+    if bt != K_STR() and bt != K_BAD() {
+        # The type is not *named* in this message, and that is deliberate: `ck_etype`
+        # answers with a bare kind (the length of an array lives in a packed word it
+        # has already thrown away), so a spelling built from it would print `?` --
+        # and a diagnostic that cannot name the type is worse than one that says what
+        # the rule is.
+        ck_type(path, nd_line(nd, e),
+                "a slice is only defined for a str: a view over an array would need a type Vela 0.1 does not have")
+        return
+    }
+    ck_slice_bound(nd, mem, path, vm, nd[e * 10 + 2])
+    ck_slice_bound(nd, mem, path, vm, nd[e * 10 + 3])
+}
+
+# A bound is a byte offset, so it is an int.  A missing bound is the -1 the parser
+# wrote and is not an expression at all -- walk_expr's `e <= 0` guard is the same
+# fact seen from resolve's side.
+def ck_slice_bound(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
+                   path: str, vm: VM, b: int) -> None {
+    if b <= 0 {
+        return
+    }
+    t: int = ck_etype(nd, mem, vm, b)
+    if t == K_BAD() {
+        return
+    }
+    if not ck_is_int_kind(t) {
+        ck_type(path, nd_line(nd, b), "a slice bound must be an int")
+    }
+}
+
+# ------------------------------------------------- a store into a narrow binding
+#
+# `u8` and `i32` hold a value the language can represent in an `int` but not in the
+# slot: `mut x: u8 = 300` has no byte that means 300.  Before this rule the answer
+# depended on which front end ran the program �?the interpreter kept 300 and the
+# compiled binary kept 44 (C's `uint8_t vl_x = 300`) �?which is one program with
+# two answers, and SAFETY.md §3 carried it as `hole_narrowing_binding_u8` under
+# SPEC 3.1's "state that refusal rather than guessing at the widening".
+#
+# The rule is one rule with two halves, because the language can only see half of
+# it: **a value the checker can compute is refused here**, and a value only the run
+# can see is refused by the runtime with the same message (`vela_fit_u8` /
+# `vela_fit_i32` in the former C runtime header, called by both back ends, so the
+# interpreter and a compiled binary print the same sentence and exit the same way).
+# A value that fits is untouched: this is not a new conversion, it is the refusal to
+# pretend one happened.
+def ck_narrow_value(nd: Array[int, 2621440], v: int) -> int {
+    if v <= 0 {
+        return ck_no_const()
+    }
+    if nd_kind(nd, v) == 20 {
+        # a literal, at its own width: `ck_foldable` bounds the *folded* case, and
+        # 3000000000 into an `i32` is exactly the value that bound would hide
+        return nd[v * 10 + 1]
+    }
+    return ck_const_int(nd, v)
+}
+
+pub def ck_narrow_store(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                    path: str, vm: VM, s: int, dstp: int, v: int) -> None {
+    k: int = unpack_kind(dstp)
+    if k != K_U8() and k != K_I32() {
+        return
+    }
+    val: int = ck_narrow_value(nd, v)
+    if val == ck_no_const() {
+        return
+    }
+    if ck_fits_kind(val, k) {
+        return
+    }
+    ck_type(path, nd_line(nd, s),
+            f"{ck_int_text(val)}{" does not fit in "}{ck_kind_name(k)}")
+}
+
+pub def own_set(mut mem: Array[int, 4429824], slot: int, v: int) -> None {
+    w: int = MEM_OWN() + OWN_STATE() + slot // 64
+    bit: int = 1 << (slot % 64)
+    if v == 1 {
+        mem[w] = mem[w] | bit
+    } else {
+        mem[w] = mem[w] & (0 - 1 - bit)
+    }
+}
+
+pub def own_snap(mut mem: Array[int, 4429824], nlocal: int) -> int {
+    nw: int = own_nw(nlocal)
+    c: int = mem[MEM_OWN()]
+    if c + nw > OWN_SNAP_MAX() {
+        panic("vela: compiler: the ownership analysis ran out of snapshot space")
+    }
+    mut i: int = 0
+    while i < nw {
+        mem[MEM_OWN() + OWN_SNAP() + c + i] = mem[MEM_OWN() + OWN_STATE() + i]
+        i += 1
+    }
+    mem[MEM_OWN()] = c + nw
+    return OWN_SNAP() + c
+}
+
+pub def own_restore(mut mem: Array[int, 4429824], nlocal: int, base: int) -> None {
+    nw: int = own_nw(nlocal)
+    mut i: int = 0
+    while i < nw {
+        mem[MEM_OWN() + OWN_STATE() + i] = mem[MEM_OWN() + base + i]
+        i += 1
+    }
+}
+
+pub def own_merge(mut mem: Array[int, 4429824], nlocal: int, base: int) -> None {
+    nw: int = own_nw(nlocal)
+    mut i: int = 0
+    while i < nw {
+        mem[MEM_OWN() + OWN_STATE() + i] = mem[MEM_OWN() + OWN_STATE() + i] | mem[MEM_OWN() + base + i]
+        i += 1
+    }
+}
+
+pub def own_union(mut mem: Array[int, 4429824], nlocal: int, base: int) -> None {
+    nw: int = own_nw(nlocal)
+    mut i: int = 0
+    while i < nw {
+        mem[MEM_OWN() + base + i] = mem[MEM_OWN() + base + i] | mem[MEM_OWN() + OWN_STATE() + i]
+        i += 1
+    }
+}
+
+# A parameter is a non-owning borrow: the callee does not own its value.
+# Moving a non-Copy binding out of a parameter would hand the caller's storage
+# to a `mut` local (`mut b: Array[...] = a` in a function whose `a` is a
+# by-value parameter), so it is refused wherever a consuming position names a
+# parameter.  Parameters occupy the first FT_NPARAM frame slots (the resolver
+# pushes them first, for `def` and for lambda alike).
+pub def ck_own_no_param_move(path: str, line: int, name: int, slot: int,
+                         mem: Array[int, 4429824]) -> None {
+    if slot < mem[MEM_OWN() + OWN_NP()] {
+        ck_safety(path, line,
+                  ck_quoted("cannot move out of borrowed parameter '", name,
+                            "': a parameter is a borrow, not an owned value"))
+    }
+}
+
+pub def ck_own_root_name(nd: Array[int, 2621440], e: int) -> int {
+    mut x: int = e
+    while x > 0 {
+        k: int = nd_kind(nd, x)
+        if k == 25 {
+            return nd[x * 10 + 1]
+        }
+        if k == 32 or k == 31 {
+            x = nd[x * 10 + 1]
+        } else {
+            return 0
+        }
+    }
+    return 0
+}
+
+# The mutability of a place is the mutability of the binding it is rooted at.
+# `ck_root_bound` is the checker's scope entry for that binding, or -1 when the
+# place is not rooted at a local (a call result, a literal, a global).
+pub def ck_root_bound(nd: Array[int, 2621440], mem: Array[int, 4429824], vm: VM,
+                  e: int) -> int {
+    mut x: int = e
+    while x > 0 {
+        k: int = nd_kind(nd, x)
+        if k == 25 {
+            return ck_bound(mem, vm, nd[x * 10 + 1])
+        }
+        if k == 32 or k == 31 {
+            x = nd[x * 10 + 1]
+        } else {
+            return -1
+        }
+    }
+    return -1
+}
+
+pub def ck_root_name(nd: Array[int, 2621440], e: int) -> int {
+    mut x: int = e
+    while x > 0 {
+        k: int = nd_kind(nd, x)
+        if k == 25 {
+            return nd[x * 10 + 1]
+        }
+        if k == 32 or k == 31 {
+            x = nd[x * 10 + 1]
+        } else {
+            return 0
+        }
+    }
+    return 0
+}
+
+pub def ck_extern_ok(pk: int) -> bool {
+    if unpack_kind(pk) == K_NONE() { return True }
+    if unpack_kind(pk) == K_PTR() { return True }
+    return ck_is_extern_scalar(pk)
+}
+
+# What an `extern c` *parameter* may be: the scalars above, plus `str`.
+#
+# A `str` crosses as a `const char *` -- the emitter wraps the argument in
+# `vela_cstr` and spells the declaration `const char *` -- which is the shape every
+# Win32 entry point that takes text takes.  The *return* stays scalar-only: a C
+# function returning a `char *` would need a length, and `strlen` is a guess at a
+# contract rather than a fact the boundary knows.
+pub def ck_is_extern_param(pk: int) -> bool {
+    if unpack_kind(pk) == K_STR() { return True }
+    if unpack_kind(pk) == K_PTR() { return True }
+    return ck_is_extern_scalar(pk)
+}
+
+# Both messages name the function, the parameter and both types: "has type float,
+# but parameter 'x' has type i32" is the whole of what a reader needs, and the
+# constant that does not fit says so in the words the literal rule already uses.
+pub def ck_extern_mismatch(fn: int, par: int, ak: int, pk: int) -> str {
+    mut m: str = f"{"'extern c' argument to '"}{interned(fn)}"
+    m = f"{m}{"' has type "}"
+    m = f"{m}{ck_spell_ck(ak)}"
+    m = f"{m}{", but parameter '"}"
+    m = f"{m}{interned(par)}"
+    m = f"{m}{"' has type "}"
+    return f"{m}{ck_spell_ck(pk)}"
+}
+
+pub def ck_extern_too_big(fn: int, v: int, pk: int) -> str {
+    mut m: str = f"{"'extern c' argument "}{ck_int_text(v)}"
+    m = f"{m}{" to '"}"
+    m = f"{m}{interned(fn)}"
+    m = f"{m}{"' does not fit in "}"
+    return f"{m}{ck_spell_ck(pk)}"
+}
+
+pub def ck_struct_fields(mem: Array[int, 4429824], path: str, vm: VM,
+                     sid: int) -> None {
+    n: int = stb_get(mem, sid, STB_NFIELD())
+    off: int = stb_get(mem, sid, STB_FOFF())
+    mut i: int = 0
+    while i < n {
+        ck: int = sfl_get(mem, off + i * 2 + 1)
+        if ck_is_array_ck(ck) {
+            ck_type(path, 0,
+                    ck_quoted("field '", sfl_get(mem, off + i * 2),
+                              "' may not be an array"))
+        }
+        i += 1
+    }
+}
+
+pub def ck_conflict_msg(name: int, first: int, second: int) -> str {
+    mut m: str = f"{"conflicting declarations of '"}{interned(name)}"
+    m = f"{m}{"': the one on line "}"
+    m = f"{m}{ck_int_text(first)}"
+    m = f"{m}{" and the one on line "}"
+    m = f"{m}{ck_int_text(second)}"
+    return f"{m}{" disagree"}"
+}
+
+# ------------------------------------------------------- typed async checks
+#
+# `await` and the Future combinators need the type pool to say what T and U are.
+# The older checker rules deliberately carried only bare kinds.  This pass is
+# still a front-end rule: it runs once, before either back end, and writes the
+# derived packed type into NT_TY on each combinator/block_on call node so that
+# `expr_packed` and the two executors read one verdict rather than guessing.
+
+pub def as_concrete_kind(k: int) -> bool {
+    if k == K_INT() { return True }
+    if k == K_FLT() { return True }
+    if k == K_BOOL() { return True }
+    if k == K_STR() { return True }
+    if k == K_U8() { return True }
+    if k == K_I32() { return True }
+    if k == K_ST() { return True }
+    if k == K_ENUM() { return True }
+    if k == K_NONE() { return True }
+    return False
+}
+
+def as_type_name(ty: Array[int, 1048576], mem: Array[int, 4429824], vm: VM,
+                 t: int) -> str {
+    if t < 0 {
+        return "<none>"
+    }
+    k: int = type_kind(ty, t, mem, vm)
+    if k == K_FUTURE() {
+        return f"{"Future["}{as_type_name(ty, mem, vm, ty_elem(ty, t))}{"]"}"
+    }
+    if k == K_ERROR() {
+        return "Error"
+    }
+    if k == K_GROUP() {
+        return "TaskGroup"
+    }
+    if k == K_FN() {
+        return "fn"
+    }
+    if k == K_ST() {
+        s: int = struct_of_type(ty, t, mem, vm)
+        if s >= 0 {
+            return interned(stb_get(mem, s, STB_NAME()))
+        }
+    }
+    if k == K_ENUM() {
+        e: int = enum_of_type(ty, t, mem, vm)
+        if e >= 0 {
+            return interned(enb_get(mem, e, ENB_NAME()))
+        }
+    }
+    return interned(ty_base(ty, t))
+}
+
+def as_same_type(ty: Array[int, 1048576], mem: Array[int, 4429824], vm: VM,
+                 a: int, b: int) -> bool {
+    if a == b {
+        return True
+    }
+    if a < 0 or b < 0 {
+        return False
+    }
+    ka: int = type_kind(ty, a, mem, vm)
+    kb: int = type_kind(ty, b, mem, vm)
+    if ka != kb {
+        return False
+    }
+    if ka == K_FN() {
+        na: int = ty_farity(ty, a)
+        if na != ty_farity(ty, b) {
+            return False
+        }
+        if not as_same_type(ty, mem, vm, ty_fret(ty, a), ty_fret(ty, b)) {
+            return False
+        }
+        mut i: int = 0
+        while i < na {
+            if not as_same_type(ty, mem, vm, ty_fparam(ty, a, i),
+                                ty_fparam(ty, b, i)) {
+                return False
+            }
+            i += 1
+        }
+        return True
+    }
+    if ka == K_FUTURE() {
+        return as_same_type(ty, mem, vm, ty_elem(ty, a), ty_elem(ty, b))
+    }
+    if ka == K_ST() {
+        return struct_of_type(ty, a, mem, vm) == struct_of_type(ty, b, mem, vm)
+    }
+    if ka == K_ENUM() {
+        return enum_of_type(ty, a, mem, vm) == enum_of_type(ty, b, mem, vm)
+    }
+    if ka == K_ERROR() {
+        return True
+    }
+    if ka == K_GROUP() {
+        return True
+    }
+    return interned(ty_base(ty, a)) == interned(ty_base(ty, b))
+}
+
+def as_cb_ret(nd: Array[int, 2621440], ty: Array[int, 1048576],
+              mut mem: Array[int, 4429824], path: str, vm: VM, cb: int,
+              exp: int, is_error: int, line: int, what: str) -> int {
+    # Returns the callback's declared result type index, or -1 after reporting.
+    # A callback is an ordinary Vela function value: a lambda, a local/param of
+    # function type, or a named `def`.  `is_error` asks for the `(Error) -> U`
+    # shape; otherwise the single parameter must be exactly `exp` (T).
+    mut pt: int = -1
+    mut rt: int = -1
+    mut known: bool = False
+    k: int = nd_kind(nd, cb)
+    if k == 48 {
+        sig: int = lam_sigty(nd, cb)
+        if ty_farity(ty, sig) != 1 {
+            ck_type(path, line, f"{what}{" callback must take exactly one parameter"}")
+            return -1
+        }
+        pt = ty_fparam(ty, sig, 0)
+        rt = ty_fret(ty, sig)
+        known = True
+    } else if k == 25 {
+        sk: int = nt_get(mem, cb, NT_SYM())
+        if sk == SYM_FUNC() {
+            f: int = nt_get(mem, cb, NT_VAL())
+            if is_async_fn(nd, mem, f) {
+                ck_type(path, line,
+                        f"{what}{" callback cannot be an `async def`: an async call returns a Future, not the callback value; write a lambda that awaits or returns the Future"}")
+                return -1
+            }
+            if ft_get(mem, f, FT_NPARAM()) != 1 {
+                ck_type(path, line,
+                        f"{what}{" callback must take exactly one parameter; '"}{interned(nd[ft_get(mem, f, FT_DEF()) * 10 + 1])}{"' takes "}{ft_get(mem, f, FT_NPARAM())}")
+                return -1
+            }
+            pn: int = ft_get(mem, f, FT_PARAM())
+            pt = nd[pn * 10 + 2]
+            rt = ft_get(mem, f, FT_RETTY())
+            known = True
+        } else if sk == SYM_LOCAL() {
+            lit: int = nt_get(mem, cb, NT_LIT())
+            if unpack_kind(lit) == K_FN() {
+                sig: int = unpack_len(lit)
+                if ty_farity(ty, sig) != 1 {
+                    ck_type(path, line,
+                            f"{what}{" callback must take exactly one parameter; this function value takes "}{ty_farity(ty, sig)}")
+                    return -1
+                }
+                pt = ty_fparam(ty, sig, 0)
+                rt = ty_fret(ty, sig)
+                known = True
+            }
+        }
+    }
+    if not known {
+        ck_type(path, line,
+                f"{what}{" callback must be a lambda, a typed function parameter/local, or a named def"}")
+        return -1
+    }
+    if is_error == 1 {
+        if type_kind(ty, pt, mem, vm) != K_ERROR() {
+            ck_type(path, line,
+                    f"{what}{" callback must take (Error) -> U; its parameter is "}{as_type_name(ty, mem, vm, pt)}")
+            return -1
+        }
+    } else {
+        if not as_same_type(ty, mem, vm, pt, exp) {
+            ck_type(path, line,
+                    f"{what}{" callback parameter has type "}{as_type_name(ty, mem, vm, pt)}{", but the future carries "}{as_type_name(ty, mem, vm, exp)}")
+            return -1
+        }
+    }
+    return rt
+}
+
+def as_packed_ok(ty: Array[int, 1048576], mem: Array[int, 4429824], vm: VM,
+                 ap: int, pp: int) -> bool {
+    if ap <= 0 or pp <= 0 {
+        return True
+    }
+    ak: int = unpack_kind(ap)
+    pk: int = unpack_kind(pp)
+    if ak == K_BAD() or pk == K_BAD() {
+        return True
+    }
+    if ak == K_FUTURE() or pk == K_FUTURE() {
+        return ak == pk and as_same_type(ty, mem, vm, unpack_len(ap), unpack_len(pp))
+    }
+    if ak == K_ERROR() or pk == K_ERROR() {
+        return ak == pk
+    }
+    if ak == K_GROUP() or pk == K_GROUP() {
+        return ak == pk
+    }
+    if ak == K_FN() or pk == K_FN() {
+        return ak == pk and as_same_type(ty, mem, vm, unpack_len(ap), unpack_len(pp))
+    }
+    if ak == K_ST() or pk == K_ST() or ak == K_ENUM() or pk == K_ENUM() {
+        return ak == pk and unpack_len(ap) == unpack_len(pp)
+    }
+    if ak == pk {
+        return True
+    }
+    if ck_is_num_kind(ak) and ck_is_num_kind(pk) {
+        return True
+    }
+    return False
+}
+
+pub def as_check_bind(ty: Array[int, 1048576], mem: Array[int, 4429824], vm: VM,
+                  path: str, line: int, vp: int, dck: int, what: str,
+                  strict: int) -> None {
+    if vp <= 0 or dck <= 0 {
+        return
+    }
+    vk: int = unpack_kind(vp)
+    dk: int = unpack_kind(dck)
+    if strict == 0 and vk != K_FUTURE() and dk != K_FUTURE() and vk != K_ERROR() and dk != K_ERROR() and vk != K_GROUP() and dk != K_GROUP() and vk != K_FN() and dk != K_FN() {
+        return
+    }
+    if as_packed_ok(ty, mem, vm, vp, dck) {
+        return
+    }
+    mut vt: str = ck_spell_ck(vp)
+    if vk == K_FUTURE() {
+        vt = as_type_name(ty, mem, vm, unpack_len(vp))
+    }
+    mut dt: str = ck_spell_ck(dck)
+    if dk == K_FUTURE() {
+        dt = as_type_name(ty, mem, vm, unpack_len(dck))
+    }
+    ck_type(path, line,
+            f"{what}{" has type "}{vt}{", but "}{dt}{" is expected here"}")
+}
+
+def as_builtin_call(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                    mut mem: Array[int, 4429824], path: str, vm: VM, e: int,
+                    b: int, inasync: int, line: int) -> int {
+    # zero-argument calls store -1 in their first-argument word; nd_nx on -1 is
+    # an out-of-range read, so every chain step in this pass is guarded.
+    a1: int = nd[e * 10 + 2]
+    mut a2: int = -1
+    mut a3: int = -1
+    if a1 > 0 {
+        a2 = nd_nx(nd, a1)
+    }
+    if a2 > 0 {
+        a3 = nd_nx(nd, a2)
+    }
+    if b == B_THEN() {
+        pp: int = expr_packed(nd, ty, mem, vm, a1)
+        if unpack_kind(pp) != K_FUTURE() {
+            ck_type(path, line, "`then` expects a Future[T] as its first argument")
+            return 0
+        }
+        ti: int = unpack_len(pp)
+        if not as_concrete_kind(type_kind(ty, ti, mem, vm)) {
+            ck_type(path, line,
+                    f"{"`then` needs Future[T] with a concrete T; this future carries "}{as_type_name(ty, mem, vm, ti)}")
+            return 0
+        }
+        okr: int = as_cb_ret(nd, ty, mem, path, vm, a2, ti, 0, line, "then on_ok")
+        errr: int = as_cb_ret(nd, ty, mem, path, vm, a3, 0, 1, line, "then on_err")
+        if okr < 0 or errr < 0 {
+            return 0
+        }
+        if not as_same_type(ty, mem, vm, okr, errr) {
+            ck_type(path, line,
+                    f"{"then's on_ok returns "}{as_type_name(ty, mem, vm, okr)}{" but on_err returns "}{as_type_name(ty, mem, vm, errr)}{"; both must answer the same U"}")
+            return 0
+        }
+        if not as_concrete_kind(type_kind(ty, okr, mem, vm)) {
+            ck_type(path, line,
+                    f"{"then's U must be a concrete value type; this callback returns "}{as_type_name(ty, mem, vm, okr)}")
+            return 0
+        }
+        pk: int = pack_kind(K_FUTURE(), okr)
+        nt_put(mem, e, NT_TY(), pk)
+        return pk
+    }
+    if b == B_MAP() {
+        pp: int = expr_packed(nd, ty, mem, vm, a1)
+        if unpack_kind(pp) != K_FUTURE() {
+            ck_type(path, line, "`map` expects a Future[T] as its first argument")
+            return 0
+        }
+        ti: int = unpack_len(pp)
+        if not as_concrete_kind(type_kind(ty, ti, mem, vm)) {
+            ck_type(path, line,
+                    f"{"`map` needs Future[T] with a concrete T; this future carries "}{as_type_name(ty, mem, vm, ti)}")
+            return 0
+        }
+        r: int = as_cb_ret(nd, ty, mem, path, vm, a2, ti, 0, line, "map")
+        if r < 0 {
+            return 0
+        }
+        if not as_concrete_kind(type_kind(ty, r, mem, vm)) {
+            ck_type(path, line,
+                    f"{"map's callback must return a concrete U; this returns "}{as_type_name(ty, mem, vm, r)}")
+            return 0
+        }
+        pk: int = pack_kind(K_FUTURE(), r)
+        nt_put(mem, e, NT_TY(), pk)
+        return pk
+    }
+    if b == B_FLAT_MAP() {
+        pp: int = expr_packed(nd, ty, mem, vm, a1)
+        if unpack_kind(pp) != K_FUTURE() {
+            ck_type(path, line, "`flat_map` expects a Future[T] as its first argument")
+            return 0
+        }
+        ti: int = unpack_len(pp)
+        if not as_concrete_kind(type_kind(ty, ti, mem, vm)) {
+            ck_type(path, line,
+                    f"{"`flat_map` needs Future[T] with a concrete T; this future carries "}{as_type_name(ty, mem, vm, ti)}")
+            return 0
+        }
+        r: int = as_cb_ret(nd, ty, mem, path, vm, a2, ti, 0, line, "flat_map")
+        if r < 0 {
+            return 0
+        }
+        if type_kind(ty, r, mem, vm) != K_FUTURE() {
+            ck_type(path, line,
+                    f"{"flat_map's callback must return Future[U], not "}{as_type_name(ty, mem, vm, r)}")
+            return 0
+        }
+        u: int = ty_elem(ty, r)
+        if not as_concrete_kind(type_kind(ty, u, mem, vm)) {
+            ck_type(path, line,
+                    f"{"flat_map's future carries a non-concrete "}{as_type_name(ty, mem, vm, u)}")
+            return 0
+        }
+        pk: int = pack_kind(K_FUTURE(), u)
+        nt_put(mem, e, NT_TY(), pk)
+        return pk
+    }
+    if b == B_RECOVER() {
+        pp: int = expr_packed(nd, ty, mem, vm, a1)
+        if unpack_kind(pp) != K_FUTURE() {
+            ck_type(path, line, "`recover` expects a Future[T] as its first argument")
+            return 0
+        }
+        ti: int = unpack_len(pp)
+        if not as_concrete_kind(type_kind(ty, ti, mem, vm)) {
+            ck_type(path, line,
+                    f"{"`recover` needs Future[T] with a concrete T; this future carries "}{as_type_name(ty, mem, vm, ti)}")
+            return 0
+        }
+        r: int = as_cb_ret(nd, ty, mem, path, vm, a2, 0, 1, line, "recover")
+        if r < 0 {
+            return 0
+        }
+        if not as_same_type(ty, mem, vm, r, ti) {
+            ck_type(path, line,
+                    f"{"recover's callback must return T ("}{as_type_name(ty, mem, vm, ti)}{"), but returns "}{as_type_name(ty, mem, vm, r)}")
+            return 0
+        }
+        pk: int = pack_kind(K_FUTURE(), ti)
+        nt_put(mem, e, NT_TY(), pk)
+        return pk
+    }
+    if b == B_BLOCK_ON() {
+        if inasync != 0 {
+            ck_type(path, line,
+                    "`block_on` cannot be used inside an `async def`: it is the explicit synchronous boundary outside async tasks; await inside the task or return the Future to the caller")
+            return 0
+        }
+        pp: int = expr_packed(nd, ty, mem, vm, a1)
+        if unpack_kind(pp) != K_FUTURE() {
+            ck_type(path, line, "`block_on` expects a Future[T]")
+            return 0
+        }
+        ti: int = unpack_len(pp)
+        if not as_concrete_kind(type_kind(ty, ti, mem, vm)) {
+            ck_type(path, line,
+                    f"{"block_on needs Future[T] with a concrete T; this future carries "}{as_type_name(ty, mem, vm, ti)}")
+            return 0
+        }
+        pk: int = type_packed(ty, ti, mem, vm)
+        nt_put(mem, e, NT_TY(), pk)
+        return pk
+    }
+    if b == B_FAIL() {
+        if inasync == 0 {
+            ck_type(path, line,
+                    "`fail` is only allowed inside the body of an `async def`: it rejects that task's Promise with an Error")
+            return 0
+        }
+        ap: int = expr_packed(nd, ty, mem, vm, a1)
+        if unpack_kind(ap) != K_STR() {
+            ck_type(path, line, "`fail` takes a str message")
+            return 0
+        }
+        pk: int = pack_kind(K_NONE(), 0)
+        nt_put(mem, e, NT_TY(), pk)
+        return pk
+    }
+    if b == B_ERROR_KIND() or b == B_ERROR_LINE() or b == B_ERROR_MESSAGE() {
+        ap: int = expr_packed(nd, ty, mem, vm, a1)
+        if unpack_kind(ap) != K_ERROR() {
+            ck_type(path, line,
+                    "the error_* builtins take an Error value from an on_err/recover callback")
+            return 0
+        }
+        if b == B_ERROR_MESSAGE() {
+            nt_put(mem, e, NT_TY(), K_STR())
+            return K_STR()
+        }
+        nt_put(mem, e, NT_TY(), K_INT())
+        return K_INT()
+    }
+    if b == B_CANCEL() {
+        fp: int = expr_packed(nd, ty, mem, vm, a1)
+        if unpack_kind(fp) != K_FUTURE() {
+            ck_type(path, line, "`cancel` expects a Future[T] as its argument")
+            return 0
+        }
+        ti: int = unpack_len(fp)
+        if not as_concrete_kind(type_kind(ty, ti, mem, vm)) {
+            ck_type(path, line,
+                    f"{"`cancel` needs Future[T] with a concrete T; this future carries "}{as_type_name(ty, mem, vm, ti)}")
+            return 0
+        }
+        return K_BOOL()
+    }
+    if b == B_GROUP_NEW() {
+        return K_GROUP()
+    }
+    if b == B_GROUP_ADOPT() {
+        if unpack_kind(expr_packed(nd, ty, mem, vm, a1)) != K_GROUP() {
+            ck_type(path, line, "`group_adopt` expects a TaskGroup as its first argument")
+            return 0
+        }
+        fp: int = expr_packed(nd, ty, mem, vm, a2)
+        if unpack_kind(fp) != K_FUTURE() {
+            ck_type(path, line, "`group_adopt` expects a Future[T] as its argument")
+            return 0
+        }
+        ti: int = unpack_len(fp)
+        if not as_concrete_kind(type_kind(ty, ti, mem, vm)) {
+            ck_type(path, line,
+                    f"{"`group_adopt` needs Future[T] with a concrete T; this future carries "}{as_type_name(ty, mem, vm, ti)}")
+            return 0
+        }
+        return K_NONE()
+    }
+    if b == B_GROUP_CANCEL() {
+        if unpack_kind(expr_packed(nd, ty, mem, vm, a1)) != K_GROUP() {
+            ck_type(path, line, "`group_cancel` expects a TaskGroup argument")
+            return 0
+        }
+        return K_BOOL()
+    }
+    if b == B_GROUP_WAIT() {
+        if inasync == 0 {
+            ck_type(path, line,
+                    "`group_wait` is only allowed inside the body of an `async def`: it is a structured wait point for the current task")
+            return 0
+        }
+        if unpack_kind(expr_packed(nd, ty, mem, vm, a1)) != K_GROUP() {
+            ck_type(path, line, "`group_wait` expects a TaskGroup argument")
+            return 0
+        }
+        return K_NONE()
+    }
+    return builtin_kind(b)
+}
+
+def aw_call(nd: Array[int, 2621440], ty: Array[int, 1048576],
+            mut mem: Array[int, 4429824], path: str, vm: VM, e: int,
+            inasync: int) -> int {
+    callee: int = nd[e * 10 + 1]
+    ck: int = nd_kind(nd, callee)
+    if ck == 32 {
+        aw_expr(nd, ty, mem, path, vm, nd[callee * 10 + 1], inasync)
+        mut a: int = nd[e * 10 + 2]
+        while a > 0 {
+            aw_expr(nd, ty, mem, path, vm, a, inasync)
+            a = nd_nx(nd, a)
+        }
+        return 0
+    }
+    if ck != 25 {
+        mut a: int = nd[e * 10 + 2]
+        while a > 0 {
+            aw_expr(nd, ty, mem, path, vm, a, inasync)
+            a = nd_nx(nd, a)
+        }
+        return 0
+    }
+    # Walk arguments first so an inner await/combinator reports at its own line
+    # and files its own result before this call asks for it.
+    mut a: int = nd[e * 10 + 2]
+    while a > 0 {
+        aw_expr(nd, ty, mem, path, vm, a, inasync)
+        a = nd_nx(nd, a)
+    }
+    sk: int = nt_get(mem, callee, NT_SYM())
+    sv: int = nt_get(mem, callee, NT_VAL())
+    if sk == SYM_BUILTIN() {
+        return as_builtin_call(nd, ty, mem, path, vm, e, sv, inasync,
+                               nd_line(nd, e))
+    }
+    if sk == SYM_FUNC() {
+        rt: int = ft_get(mem, sv, FT_RETTY())
+        mut p: int = ft_get(mem, sv, FT_PARAM())
+        mut ag: int = nd[e * 10 + 2]
+        while ag > 0 and p > 0 {
+            apo: int = expr_packed(nd, ty, mem, vm, ag)
+            ppo: int = param_packed(nd, ty, mem, vm, p)
+            if is_async_fn(nd, mem, sv) {
+                if not as_packed_ok(ty, mem, vm, apo, ppo) {
+                    mut apn: str = ck_spell_ck(apo)
+                    if unpack_kind(apo) == K_FUTURE() {
+                        apn = as_type_name(ty, mem, vm, unpack_len(apo))
+                    }
+                    ck_type(path, nd_line(nd, e),
+                            f"{"argument to `async def "}{interned(nd[ft_get(mem, sv, FT_DEF()) * 10 + 1])}{"` has type "}{apn}{", but the parameter expects "}{ck_spell_ck(ppo)}")
+                }
+            } else if unpack_kind(apo) == K_FUTURE() or unpack_kind(ppo) == K_FUTURE() or unpack_kind(apo) == K_ERROR() or unpack_kind(ppo) == K_ERROR() or unpack_kind(apo) == K_GROUP() or unpack_kind(ppo) == K_GROUP() {
+                if not as_packed_ok(ty, mem, vm, apo, ppo) {
+                    ck_type(path, nd_line(nd, e),
+                            f"{"argument to '"}{interned(nd[callee * 10 + 1])}{"' has a different type from its parameter "}{interned(nd[p * 10 + 1])}")
+                }
+            }
+            p = nd_nx(nd, p)
+            ag = nd_nx(nd, ag)
+        }
+        if is_async_fn(nd, mem, sv) {
+            if not as_concrete_kind(unpack_kind(type_packed(ty, rt, mem, vm))) {
+                ck_type(path, nd_line(nd, e),
+                        "this `async def` has no concrete Future payload")
+            }
+            return pack_kind(K_FUTURE(), rt)
+        }
+        return type_packed(ty, rt, mem, vm)
+    }
+    if sk == SYM_LOCAL() {
+        lit: int = nt_get(mem, callee, NT_LIT())
+        if unpack_kind(lit) == K_FN() {
+            sig: int = unpack_len(lit)
+            return type_packed(ty, ty_fret(ty, sig), mem, vm)
+        }
+        return 0
+    }
+    if sk == SYM_STRUCT() {
+        return pack_kind(K_ST(), sv)
+    }
+    if sk == SYM_VARIANT() {
+        return pack_kind(K_ENUM(),
+                         enb_get(mem, vrb_get(mem, sv, VRB_ENUM()), ENB_SID()))
+    }
+    return 0
+}
+
+pub def aw_expr(nd: Array[int, 2621440], ty: Array[int, 1048576],
+            mut mem: Array[int, 4429824], path: str, vm: VM, e: int,
+            inasync: int) -> int {
+    if e <= 0 {
+        return 0
+    }
+    k: int = nd_kind(nd, e)
+    if k == 20 { return K_INT() }
+    if k == 21 { return K_FLT() }
+    if k == 22 { return K_STR() }
+    if k == 23 { return K_BOOL() }
+    if k == 24 { return K_NONE() }
+    if k == 48 {
+        # the lambda body is its own function record and is walked from the
+        # function loop, so this expression is just its checked signature
+        return pack_kind(K_FN(), lam_sigty(nd, e))
+    }
+    if k == 44 {
+        inner: int = nd[e * 10 + 1]
+        ip: int = aw_expr(nd, ty, mem, path, vm, inner, inasync)
+        if unpack_kind(ip) != K_FUTURE() {
+            ck_type(path, nd_line(nd, e),
+                    "`await` needs Future[T]: call an `async def`, or await a binding declared Future[T]")
+            return 0
+        }
+        ti: int = unpack_len(ip)
+        if not as_concrete_kind(type_kind(ty, ti, mem, vm)) {
+            ck_type(path, nd_line(nd, e),
+                    f"{"`await` cannot unwrap "}{as_type_name(ty, mem, vm, ti)}{": only concrete scalar/str/struct/enum payloads are implemented"}")
+            return 0
+        }
+        return type_packed(ty, ti, mem, vm)
+    }
+    if k == 25 {
+        lit: int = nt_get(mem, e, NT_LIT())
+        if lit != 0 {
+            return lit
+        }
+        return 0
+    }
+    if k == 26 {
+        if nt_get(mem, e, NT_TY()) > 0 {
+            return nt_get(mem, e, NT_TY())
+        }
+        return aw_call(nd, ty, mem, path, vm, e, inasync)
+    }
+    if k == 27 {
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], inasync)
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 3], inasync)
+        return 0
+    }
+    if k == 28 {
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], inasync)
+        if nd[e * 10 + 1] == 15 { return K_BOOL() }
+        return 0
+    }
+    if k == 29 {
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], inasync)
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 3], inasync)
+        return K_BOOL()
+    }
+    if k == 30 {
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], inasync)
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 3], inasync)
+        return K_BOOL()
+    }
+    if k == 31 {
+        bp: int = aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], inasync)
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], inasync)
+        if unpack_kind(bp) == K_STR() { return K_STR() }
+        return 0
+    }
+    if k == 32 {
+        bp: int = aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], inasync)
+        if unpack_kind(bp) == K_ST() {
+            sid: int = unpack_len(bp)
+            f: int = find_field(mem, sid, nd[e * 10 + 2])
+            if f >= 0 {
+                return sfl_get(mem, stb_get(mem, sid, STB_FOFF()) + f * 2 + 1)
+            }
+        }
+        return 0
+    }
+    if k == 33 {
+        mut a: int = nd[e * 10 + 1]
+        while a > 0 {
+            aw_expr(nd, ty, mem, path, vm, a, inasync)
+            a = nd_nx(nd, a)
+        }
+        return 0
+    }
+    if k == 34 {
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], inasync)
+        mut a: int = nd[e * 10 + 2]
+        if a > 0 { aw_expr(nd, ty, mem, path, vm, a, inasync) }
+        a = nd[e * 10 + 3]
+        if a > 0 { aw_expr(nd, ty, mem, path, vm, a, inasync) }
+        return 0
+    }
+    if k == 35 or k == 36 {
+        mut a: int = nd[e * 10 + 2]
+        while a > 0 {
+            aw_expr(nd, ty, mem, path, vm, a, inasync)
+            a = nd_nx(nd, a)
+        }
+        return 0
+    }
+    if k == 51 {
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], inasync)
+        return nt_get(mem, e, NT_TY())
+    }
+    if k == 52 {
+        pt: int = aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], inasync)
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], inasync)
+        pe: int = aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 3], inasync)
+        if pt > 0 and pe > 0 and not as_packed_ok(ty, mem, vm, pt, pe) {
+            ck_type(path, nd_line(nd, e),
+                    "both arms of a conditional expression must have the same type")
+        }
+        return pt
+    }
+    if k == 53 {
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], inasync)
+        mut l: int = nd[e * 10 + 2]
+        while l > 0 {
+            aw_expr(nd, ty, mem, path, vm, nd[l * 10 + 2], inasync)
+            l = nd_nx(nd, l)
+        }
+        return K_BOOL()
+    }
+    if k == 54 {
+        aw_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], inasync)
+        return 0
+    }
+    return 0
+}

@@ -1,0 +1,2072 @@
+# build\p3b-stage\pkgs\syntax\src/parse_grammar.vel - parser submodule (module 1 of 3).
+#
+# Split out of parser.vel by the compiler module slice.  The partition
+# is the SCC condensation of the call graph in topological order (callers first),
+# then greedy line-budget chunks, so imports here go one way only.  No semantic
+# change; this file groups the definitions listed in it.
+#
+
+# Consumes '{' statements '}' and returns the first statement of the chain.
+# The number of statements is left in cx.rslot, because a Vela function has
+# exactly one return value and threading a second one through a pool would be
+# worse than one documented out-parameter.
+
+from core import FLAG_GENERIC, FLAG_SIG, FLAG_UNSAFE, NK_IMPL, NK_TRAIT, nd_kind, nd_nx
+from lexer import Ctx, name_eq, tk_flag, tk_ival, tk_kind, tk_len, tk_off
+from parse_base import at_close, at_eof, at_from_import_shape, at_kw, at_name, at_nl, at_op, at_op2, at_unpack_shape, aug_base, defers_chain, defers_count, defers_stamp, end_of_stmt, flt_add, fstr_join, fstr_to_str, impl_head_ahead, is_aug, is_cmp_op, is_name_at, kw_as_name, name_id, new_node, parse_enumdef, parse_import, parse_pattern_arm, parse_targs, parse_tparams, parse_trait_ref, parse_type, perr, ti_kind, ti_line, ti_val, tok_text, ty_add, typeargs_ahead
+
+def parse_body(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+               mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+               mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    cx.rslot = 0
+    if cx.err != 0 {
+        return -1
+    }
+    if not at_op(tk, cx, 33) {
+        perr(cx, f"{"expected '{' to open a block, found '"}{tok_text(src, tk, cx)}{"'"}", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    mut head: int = -1
+    mut tail: int = -1
+    mut count: int = 0
+    # How deep the blocks are: a `defer` is only legal at depth 1, i.e. written
+    # directly in a function body -- see `parse_defer`.  Counted here rather than in
+    # `parse_if`/`parse_while`/`parse_for`/`parse_match` because every block in this
+    # language goes through this one function, and one counter cannot drift from
+    # four call sites.
+    cx.bdepth += 1
+    while cx.err == 0 and not at_close(tk, cx) {
+        if at_nl(tk, cx) {
+            cx.ti += 1
+            continue
+        }
+        s: int = parse_stmt(src, tk, tkf, nd, ty, flt, cx, 0)
+        if s >= 0 {
+            if head < 0 {
+                head = s
+            } else {
+                nd[tail * 10 + 7] = s
+            }
+            tail = s
+            count += 1
+        }
+        if cx.err != 0 {
+            break
+        }
+        end_of_stmt(src, tk, cx)
+    }
+    cx.bdepth -= 1
+    if cx.err != 0 {
+        return head
+    }
+    if at_eof(tk, cx) {
+        perr(cx, "missing '}': a block is never closed", ti_line(tk, cx))
+        return head
+    }
+    cx.ti += 1
+    cx.rslot = count
+    return head
+}
+
+# ---------------------------------------------------------------------------
+# statements
+
+# `defer { ... }` -- a block that runs when the function it is written in is left.
+#
+# The parser is where this lives because both ways out of a function are parser
+# facts: the block is **appended to the end of the function body** (so resolve,
+# check, both back ends and the interpreter's fall-through all see one ordinary
+# statement list, walked once and slot-assigned once), and the same statements are
+# **hung off every `return` node's slot 8** (so an early return runs them too, after
+# the value has been computed).  A body that ends in a `return` runs them through
+# slot 8 only; the appended copy is then unreachable, which is what a dead statement
+# is, and the LLVM back end opens its "dead" block for exactly that case.
+#
+# Three rules, each a refusal instead of a wrong answer:
+#   * a `defer` belongs to a function body -- not to a file's top level, not to a
+#     struct body, and not to another `defer`;
+#   * not inside a loop: the block is registered once, statically, so a `defer` in a
+#     loop would run once after a loop that ran a thousand times;
+#   * `return`, `break` and `continue` may not appear in the block itself: a cleanup
+#     that leaves the function through another door would skip every cleanup that is
+#     still pending.
+def parse_defer(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                mut flt: Array[float, 524288], mut cx: Ctx, line: int,
+                iserr: int) -> int {
+    cx.ti += 1
+    if cx.fndef == 0 {
+        perr(cx, "a `defer` belongs to a function body", line)
+        return -1
+    }
+    if cx.aux > 0 {
+        perr(cx, "a `defer` may not appear inside a loop: it registers once, so it would run once after a loop that ran many times -- move it out of the loop", line)
+        return -1
+    }
+    if cx.bdepth != 1 {
+        perr(cx, "a `defer` must be written directly in the function body: a `defer` inside a conditional block runs even when the block did not -- move it up, and let it check what it needs", line)
+        return -1
+    }
+    if not at_op(tk, cx, 33) {
+        perr(cx, "a `defer` needs a block: write `defer { ... }`", line)
+        return -1
+    }
+    mut saved: int = cx.indef
+    cx.indef = 1
+    first: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
+    cnt: int = cx.rslot
+    cx.indef = saved
+    if cx.err != 0 {
+        return -1
+    }
+    rec: int = new_node(nd, cx, 42, line)
+    nd[rec * 10 + 1] = first
+    nd[rec * 10 + 2] = cnt
+    nd[rec * 10 + 3] = iserr
+    # most recent first: the chain is the order the cleanups have to run in.  The
+    # two kinds are two chains, because one of them runs only on the error path.
+    if iserr == 1 {
+        nd[rec * 10 + 7] = cx.efirst
+        cx.efirst = rec
+    } else {
+        nd[rec * 10 + 7] = cx.dfirst
+        cx.dfirst = rec
+    }
+    return new_node(nd, cx, 15, line)
+}
+
+# `a, b = f()`, `a, _ = f()`, `_, b = f()`.  The targets are name nodes in a
+# chain, and `_` is a name node whose name word is 0 -- see the header's kind-46
+# note for why the marker is the absent handle rather than a second kind.
+#
+# Nothing here decides whether the right-hand side is a struct or how many
+# fields it has: both are questions about types, and types do not exist until
+# resolve has read the function and struct tables.  So this function's whole job
+# is the shape, and resolve refuses the shapes it cannot honour.
+def parse_unpack(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                 mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                 mut flt: Array[float, 524288], mut cx: Ctx,
+                 line: int) -> int {
+    n: int = new_node(nd, cx, 46, line)
+    mut head: int = -1
+    mut tail: int = -1
+    mut count: int = 0
+    mut more: int = 1
+    while more == 1 {
+        if not at_name(tk, cx) {
+            if kw_as_name(tk, cx, ti_line(tk, cx)) {
+                return -1
+            }
+            perr(cx,
+                 "a name to unpack into must be a plain name or `_`: write `a, b = f()` and read `x.field` for anything else",
+                 ti_line(tk, cx))
+            return -1
+        }
+        tline: int = ti_line(tk, cx)
+        t: int = new_node(nd, cx, 25, tline)
+        if tok_text(src, tk, cx) == "_" {
+            nd[t * 10 + 1] = 0
+        } else {
+            nd[t * 10 + 1] = name_id(src, tk, cx)
+        }
+        if head < 0 {
+            head = t
+        } else {
+            nd[tail * 10 + 7] = t
+        }
+        tail = t
+        count += 1
+        cx.ti += 1
+        if at_op(tk, cx, 11) {
+            cx.ti += 1
+        } else {
+            more = 0
+        }
+    }
+    if not at_op(tk, cx, 8) {
+        perr(cx,
+             "a name to unpack into must be a plain name or `_`: write `a, b = f()` and read `x.field` for anything else",
+             ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    val: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+    if cx.err != 0 {
+        return -1
+    }
+    nd[n * 10 + 1] = head
+    nd[n * 10 + 2] = val
+    nd[n * 10 + 3] = count
+    nd[n * 10 + 4] = -1
+    return n
+}
+
+# `unsafe` — the explicit capability boundary for the foreign function interface
+# (task-13).  Three forms, and nothing else:
+#
+#   unsafe def f(...) -> T { ... }        an unsafe function: its body is an
+#                                         unsafe context and calling it needs one
+#   unsafe extern c def f(...) -> T       a C declaration: the only spelling of
+#                                         one, and a call to it needs an unsafe
+#                                         context
+#   unsafe { ... }                        an unsafe block statement inside a
+#                                         function body
+#
+# The parser only records the shapes.  The rules are the checker's (a call site
+# outside an unsafe context is a type error with the line of the call), and the
+# flag bit `FLAG_UNSAFE` in a def node's word 6 is how the checker learns that a
+# function is one: 256, the next bit above the generic (64) and trait-signature
+# (128) bits, both of which already live in the same word.
+#
+# The block is node kind 62: word 1 is the first statement, word 2 the count --
+# the same two words an `if` then-body uses (kind 10 words 2/3), so the resolver,
+# the checker and the two back ends treat its body exactly like any other block.
+def parse_unsafe_stmt(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                      mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                      mut flt: Array[float, 524288], mut cx: Ctx, line: int) -> int {
+    cx.ti += 1
+    if at_kw(tk, cx, 1) {
+        if cx.instruct == 1 {
+            # A method is called through a receiver (`p.m()`), which resolves to
+            # a method record and not to a `SYM_FUNC` name; the capability check
+            # reads direct calls.  Until the method path carries it too, an
+            # `unsafe def` is refused where it could only be a hole.
+            perr(cx, "a method cannot be an `unsafe def`: write a top-level `unsafe def` and pass the value as a parameter", line)
+            return -1
+        }
+        return parse_funcdef(src, tk, tkf, nd, ty, flt, cx, FLAG_UNSAFE())
+    }
+    if at_kw(tk, cx, 23) {
+        cx.ti += 1
+        if not at_name(tk, cx) {
+            perr(cx, "expected 'c' after 'extern'", line)
+            return -1
+        }
+        if not name_eq(src, tk_off(tk, cx.ti), tk_len(tk, cx.ti), "c") {
+            perr(cx, "'extern' declares C functions only: write 'extern c'",
+                 line)
+            return -1
+        }
+        cx.ti += 1
+        if not at_kw(tk, cx, 1) {
+            perr(cx, "expected a function definition after 'unsafe extern c'", line)
+            return -1
+        }
+        return parse_funcdef(src, tk, tkf, nd, ty, flt, cx, 8 + FLAG_UNSAFE())
+    }
+    if at_op(tk, cx, 33) {
+        # A block, not a function: it needs a function body to live in the way a
+        # `defer` does.  The statements are an ordinary block (`parse_body`), so
+        # declarations inside it are scoped to it and a `return` in it returns
+        # from the enclosing function.
+        if cx.fndef == 0 {
+            perr(cx, "an `unsafe` block belongs to a function body", line)
+            return -1
+        }
+        first: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
+        cnt: int = cx.rslot
+        if cx.err != 0 {
+            return -1
+        }
+        n: int = new_node(nd, cx, 62, line)
+        nd[n * 10 + 1] = first
+        nd[n * 10 + 2] = cnt
+        return n
+    }
+    perr(cx, "`unsafe` must be followed by `def`, `extern c def`, or a `{ ... }` block", line)
+    return -1
+}
+
+pub def parse_stmt(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+               mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+               mut flt: Array[float, 524288], mut cx: Ctx, top: int) -> int {
+    if cx.err != 0 {
+        return -1
+    }
+    line: int = ti_line(tk, cx)
+    if (top == 1 or cx.instruct == 1) and at_name(tk, cx) and tok_text(src, tk, cx) == "pub" {
+        cx.ti += 1
+        d: int = parse_stmt(src, tk, tkf, nd, ty, flt, cx, top)
+        if d > 0 {
+            kd: int = nd_kind(nd, d)
+            if top == 1 {
+                if kd == 2 or kd == 4 or kd == 35 or kd == NK_TRAIT() {
+                    nd[d * 10 + 6] = nd[d * 10 + 6] | 32
+                    return d
+                }
+            } else {
+                if kd == 2 or kd == 5 or kd == 6 {
+                    nd[d * 10 + 6] = nd[d * 10 + 6] | 32
+                    return d
+                }
+            }
+        }
+        if cx.err == 0 {
+            perr(cx, "`pub` applies only to a top-level def, struct or enum, or a struct field or method", line)
+        }
+        return -1
+    }
+    # `import` is keyword 26 as of MODULES_PLAN.md step 1 (vela.vel's keyword_id), and it is
+    # recognised here, above every expression and assignment arm, so the shape `import "b.vel"`
+    # never reaches the expression grammar: before this arm existed it came out as "expected a
+    # newline between statements, found 'b.vel'" -- a complaint about the string that says
+    # nothing about the construct.  `top` separates the two positions the same token can be in:
+    # a declaration of the file (top level) and a statement in the wrong place (any block).
+    if at_kw(tk, cx, 26) {
+        return parse_import(src, tk, nd, cx, line, top)
+    }
+    # The corpus's other spelling, `from mathlib import add`.
+    #
+    # It desugars to the `import` this front end already has: the module is bound exactly
+    # as `import mathlib` binds it, and the names after `import` are checked only for
+    # shape.  That is enough for the spelling to *work* -- the loader merges every
+    # imported declaration into one namespace, so `add(...)` is reachable unqualified --
+    # and it is deliberately not more than that: an alias (`add as plus`) does not yet
+    # rebind, and a name two modules both declare still resolves to whichever file kept
+    # the plain name.  Both limits are pinned by cases rather than left to be discovered.
+    if at_from_import_shape(src, tk, cx, top) {
+        if top != 1 {
+            perr(cx,
+                 "`from ... import ...` declares what the file uses, so it belongs at the top level",
+                 line)
+            return -1
+        }
+        cx.ti += 1
+        if not at_name(tk, cx) {
+            perr(cx, "expected a module name after `from`: write `from geometry import area`",
+                 line)
+            return -1
+        }
+        off: int = tk_off(tk, cx.ti)
+        mut end: int = off + tk_len(tk, cx.ti)
+        cx.ti += 1
+        while at_op(tk, cx, 13) {
+            cx.ti += 1
+            if not at_name(tk, cx) {
+                perr(cx, "expected a module name after '.' in this `from`", line)
+                return -1
+            }
+            end = tk_off(tk, cx.ti) + tk_len(tk, cx.ti)
+            cx.ti += 1
+        }
+        if not at_kw(tk, cx, 26) {
+            perr(cx, "expected `import` after the module name: write `from geometry import area`",
+                 line)
+            return -1
+        }
+        cx.ti += 1
+        if not at_name(tk, cx) {
+            perr(cx, "`from ... import` needs a name to import: write `from geometry import area`",
+                 line)
+            return -1
+        }
+        # Every imported name records a kind-45 pair on the import node's slot
+        # 8, chained through pair slot 7.  The loader turns each pair into the
+        # target module's unique private symbol name.
+        mut head: int = 0
+        mut tail: int = 0
+        mut more: int = 1
+        while more == 1 {
+            if not at_name(tk, cx) {
+                perr(cx, "expected a name to import after ',' in this `from` import", line)
+                return -1
+            }
+            imported: int = intern(substr(src, tk_off(tk, cx.ti),
+                                          tk_off(tk, cx.ti) + tk_len(tk, cx.ti)))
+            mut local: int = imported
+            cx.ti += 1
+            if at_name(tk, cx) {
+                if tok_text(src, tk, cx) == "as" {
+                    cx.ti += 1
+                    if not at_name(tk, cx) {
+                        perr(cx, "expected a name after `as` in this `from` import", line)
+                        return -1
+                    }
+                    local = intern(substr(src, tk_off(tk, cx.ti),
+                                          tk_off(tk, cx.ti) + tk_len(tk, cx.ti)))
+                    cx.ti += 1
+                }
+            }
+            pr: int = new_node(nd, cx, 45, line)
+            nd[pr * 10 + 1] = imported
+            nd[pr * 10 + 2] = local
+            if head == 0 {
+                head = pr
+            } else {
+                nd[tail * 10 + 7] = pr
+            }
+            tail = pr
+            if at_op(tk, cx, 11) {
+                cx.ti += 1
+            } else {
+                more = 0
+            }
+        }
+        n: int = new_node(nd, cx, 40, line)
+        nd[n * 10 + 1] = off
+        nd[n * 10 + 2] = end - off
+        nd[n * 10 + 3] = 0
+        nd[n * 10 + 4] = 0
+        nd[n * 10 + 6] = 0
+        nd[n * 10 + 8] = head
+        return n
+    }
+
+    # `async def f(...)`: async is a property of the *function*, not of a call site.
+    # Calling one answers a future; `await` is the only way to the value.  The flag
+    # rides in the def node word 6 (bit 16 -- 1 is a `mut` parameter, 2 a declaration,
+    # 8 "extern, no body"), which is where `add_function` and the checker read it.
+    if at_name(tk, cx) {
+        if name_eq(src, tk_off(tk, cx.ti), tk_len(tk, cx.ti), "async") {
+            if tk_kind(tk, cx.ti + 1) == 1 and tk_ival(tk, cx.ti + 1) == 1 {
+                # the body is parsed with this set, so `await` can be confined to it
+                mut saveda: int = cx.inasync
+                cx.inasync = 1
+                cx.ti += 1
+                ad: int = parse_funcdef(src, tk, tkf, nd, ty, flt, cx, 0)
+                cx.inasync = saveda
+                if ad > 0 {
+                    nd[ad * 10 + 6] = nd[ad * 10 + 6] | 16
+                }
+                return ad
+            }
+        }
+    }
+    if at_kw(tk, cx, 1) {
+        return parse_funcdef(src, tk, tkf, nd, ty, flt, cx, 0)
+    }
+    if at_kw(tk, cx, 30) {
+        # `unsafe` opens the FFI capability boundary (task-13).  All three shapes
+        # are parsed in `parse_unsafe_stmt`: `unsafe def` (an unsafe function),
+        # `unsafe extern c def` (a C declaration) and `unsafe { ... }` (a block).
+        return parse_unsafe_stmt(src, tk, tkf, nd, ty, flt, cx, line)
+    }
+    if at_kw(tk, cx, 23) {
+        # A bare `extern c def` is no longer a declaration: the boundary has to
+        # be spelled out.  Refusing it here, at the place the reader wrote it,
+        # is the whole difference between a reviewable boundary and a comment.
+        perr(cx, "an `extern c` declaration is an unsafe boundary: write `unsafe extern c def ...`", line)
+        return -1
+    }
+    if at_kw(tk, cx, 21) {
+        return parse_structdef(src, tk, tkf, nd, ty, flt, cx)
+    }
+    if at_kw(tk, cx, 3) {
+        return parse_if(src, tk, tkf, nd, ty, flt, cx)
+    }
+    if at_kw(tk, cx, 4) {
+        perr(cx, "'elif' must follow an 'if' block", line)
+        return -1
+    }
+    if at_kw(tk, cx, 6) {
+        return parse_while(src, tk, tkf, nd, ty, flt, cx)
+    }
+    if at_kw(tk, cx, 7) {
+        return parse_for(src, tk, tkf, nd, ty, flt, cx)
+    }
+    # `trait` and `impl` are *contextual*: they open a declaration only at the
+    # top level in the shapes `trait Name {` and `impl Trait for Type {`.  They
+    # stay ordinary names everywhere else (the compiler's own generics pass has
+    # parameters called `trait` and `impl`), the same choice `from`/`as` made.
+    if top == 1 and at_name(tk, cx) {
+        if tok_text(src, tk, cx) == "trait" {
+            if is_name_at(tk, cx, 1) {
+                return parse_traitdef(src, tk, tkf, nd, ty, flt, cx)
+            }
+        }
+        if tok_text(src, tk, cx) == "impl" {
+            if impl_head_ahead(tk, cx) {
+                return parse_impldef(src, tk, tkf, nd, ty, flt, cx)
+            }
+        }
+    }
+
+    if at_kw(tk, cx, 24) {
+        return parse_enumdef(src, tk, tkf, nd, ty, flt, cx)
+    }
+    if at_kw(tk, cx, 25) {
+        return parse_match(src, tk, tkf, nd, ty, flt, cx)
+    }
+    if at_kw(tk, cx, 27) {
+        return parse_defer(src, tk, tkf, nd, ty, flt, cx, line, 0)
+    }
+    if at_kw(tk, cx, 28) {
+        return parse_defer(src, tk, tkf, nd, ty, flt, cx, line, 1)
+    }
+    if at_kw(tk, cx, 2) {
+        if cx.indef == 1 {
+            perr(cx, "a `defer` block may not `return`: the cleanups still pending would be skipped", line)
+            return -1
+        }
+        cx.ti += 1
+        n: int = new_node(nd, cx, 9, line)
+        nd[n * 10 + 1] = -1
+        if at_nl(tk, cx) or at_eof(tk, cx) {
+            return n
+        }
+        v: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+        nd[n * 10 + 1] = v
+        return n
+    }
+    if at_kw(tk, cx, 10) {
+        if cx.indef == 1 {
+            perr(cx, "a `defer` block may not `break`: it is not inside the loop it looks like it is in", line)
+            return -1
+        }
+        if cx.aux == 0 {
+            perr(cx, "'break' outside a loop", line)
+            return -1
+        }
+        cx.ti += 1
+        return new_node(nd, cx, 13, line)
+    }
+    if at_kw(tk, cx, 11) {
+        if cx.indef == 1 {
+            perr(cx, "a `defer` block may not `continue`: it is not inside the loop it looks like it is in", line)
+            return -1
+        }
+        if cx.aux == 0 {
+            perr(cx, "'continue' outside a loop", line)
+            return -1
+        }
+        cx.ti += 1
+        return new_node(nd, cx, 14, line)
+    }
+    if at_kw(tk, cx, 12) {
+        cx.ti += 1
+        return new_node(nd, cx, 15, line)
+    }
+    # `a, b = f()` -- several names out of one struct value.  This used to be a
+    # refusal that named the shape (before it, the statement reached the
+    # expression grammar and the reader got "expected a newline between
+    # statements, found ','": a complaint about a token, not about the
+    # construct).  It is the feature now, and the arm sits above the expression
+    # grammar because the comma after the first name is what the expression
+    # grammar cannot read.
+    if at_unpack_shape(tk, cx) {
+        return parse_unpack(src, tk, tkf, nd, ty, flt, cx, line)
+    }
+    return parse_simple(src, tk, tkf, nd, ty, flt, cx)
+}
+
+# `flag` is what goes into the node's flag word: 8 for extern declarations, 0 otherwise
+def parse_funcdef(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                  mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                  mut flt: Array[float, 524288], mut cx: Ctx, flag: int) -> int {
+    line: int = ti_line(tk, cx)
+    cx.ti += 1
+    if not at_name(tk, cx) {
+        if kw_as_name(tk, cx, line) {
+            return -1
+        }
+        perr(cx, "expected a function name", line)
+        return -1
+    }
+    nm: int = name_id(src, tk, cx)
+    cx.ti += 1
+    mut fflag: int = flag
+    mut tph: int = -1
+    if at_op(tk, cx, 14) {
+        if (flag & FLAG_SIG()) != 0 {
+            perr(cx, "a trait method signature cannot declare its own type parameters: put them on the trait", line)
+            return -1
+        }
+        tph = parse_tparams(src, tk, nd, ty, flt, cx)
+        if cx.err != 0 {
+            return -1
+        }
+        fflag = flag | FLAG_GENERIC()
+    }
+    if not at_op(tk, cx, 9) {
+        perr(cx, "expected '(' after the function name", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    mut phead: int = -1
+    mut ptail: int = -1
+    mut pcount: int = 0
+    if not at_op(tk, cx, 10) {
+        while cx.err == 0 {
+            mut pflag: int = 0
+            if at_kw(tk, cx, 19) {
+                pflag = 1
+                cx.ti += 1
+            }
+            if not at_name(tk, cx) {
+                if kw_as_name(tk, cx, ti_line(tk, cx)) {
+                    return -1
+                }
+                perr(cx, "expected a parameter name", ti_line(tk, cx))
+                return -1
+            }
+            pline: int = ti_line(tk, cx)
+            pnm: int = name_id(src, tk, cx)
+            cx.ti += 1
+            if not at_op(tk, cx, 12) {
+                perr(cx, f"{"parameter '"}{interned(pnm)}{"'"}{" has no type annotation"}", pline)
+                return -1
+            }
+            cx.ti += 1
+            pt: int = parse_type(src, tk, ty, cx)
+            if cx.err != 0 {
+                return -1
+            }
+            pn: int = new_node(nd, cx, 3, pline)
+            nd[pn * 10 + 1] = pnm
+            nd[pn * 10 + 2] = pt
+            nd[pn * 10 + 6] = pflag
+            if phead < 0 {
+                phead = pn
+            } else {
+                nd[ptail * 10 + 7] = pn
+            }
+            ptail = pn
+            pcount += 1
+            if at_op(tk, cx, 11) {
+                cx.ti += 1
+                continue
+            }
+            break
+        }
+    }
+    if not at_op(tk, cx, 10) {
+        perr(cx, "expected ')' after the parameters", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    if not at_op(tk, cx, 26) {
+        perr(cx, f"{"function '"}{interned(nm)}{"' has no return type annotation"}", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    rt: int = parse_type(src, tk, ty, cx)
+    if cx.err != 0 {
+        return -1
+    }
+    # Flag 8 is `extern c`: a *declaration*, so there is no body to parse.  The
+    # three `-1`s below are the whole of how a foreign function is marked — the
+    # resolver copies word 8 into `FT_BODY`, the checker and the emitter ask
+    # whether it is negative, and no flag has to be threaded through either.
+    mut body: int = -1
+    mut bcount: int = 0
+    if (fflag & (8 + FLAG_SIG())) == 0 {
+        mut savedfn: int = cx.fndef
+        mut savedd: int = cx.dfirst
+        mut savede: int = cx.efirst
+        mut savedin: int = cx.instruct
+        cx.fndef = 1
+        cx.dfirst = -1
+        cx.efirst = -1
+        cx.instruct = 0
+        body = parse_body(src, tk, tkf, nd, ty, flt, cx)
+        bcount = cx.rslot
+        cx.fndef = savedfn
+        cx.instruct = savedin
+        # `defer`: the records were collected most-recent-first while the body was
+        # parsed.  One chain per kind serves every exit, and the appended copy is what
+        # makes the block part of the body for everybody who *walks* it -- resolve
+        # assigns its slots, the checker checks it, and a body that falls off the end
+        # runs it.
+        #
+        # The `errdefer` group goes in as ONE marker statement (kind 43) rather than as
+        # bare statements: the marker is what the checker reads to refuse `errdefer` in
+        # a function whose result is not an enum with an `Err` variant, and the block
+        # itself is run by the back ends through `ret + 9`.  The marker sits after the
+        # body's last `return`, which is dead code -- and `errdefer` in a function that
+        # can fall off the end is refused by the checker, so there is no live path that
+        # would reach it.
+        if cx.dfirst > 0 or cx.efirst > 0 {
+            mut dchain: int = -1
+            mut echain: int = -1
+            mut mcount: int = 0
+            if cx.dfirst > 0 {
+                dchain = defers_chain(nd, cx.dfirst)
+                mcount += defers_count(nd, cx.dfirst)
+            }
+            mut marker: int = -1
+            if cx.efirst > 0 {
+                echain = defers_chain(nd, cx.efirst)
+                # the marker carries the *errdefer's* line, not the `def`'s: it is the
+                # node the checker refuses, so `at file:N` names the line a reader fixes
+                marker = new_node(nd, cx, 43, nd[cx.efirst * 10 + 5])
+                nd[marker * 10 + 1] = echain
+                nd[marker * 10 + 2] = defers_count(nd, cx.efirst)
+                mcount += 1
+            }
+            defers_stamp(nd, body, dchain, echain)
+            if body < 0 {
+                body = dchain
+            } else {
+                mut t: int = body
+                while nd_nx(nd, t) > 0 {
+                    t = nd_nx(nd, t)
+                }
+                if dchain > 0 {
+                    nd[t * 10 + 7] = dchain
+                    mut t2: int = dchain
+                    while nd_nx(nd, t2) > 0 {
+                        t2 = nd_nx(nd, t2)
+                    }
+                    t = t2
+                }
+                if marker > 0 {
+                    nd[t * 10 + 7] = marker
+                }
+            }
+            bcount += mcount
+        }
+        cx.dfirst = savedd
+        cx.efirst = savede
+    }
+    n: int = new_node(nd, cx, 2, line)
+    nd[n * 10 + 1] = nm
+    nd[n * 10 + 2] = rt
+    nd[n * 10 + 3] = phead
+    nd[n * 10 + 4] = pcount
+    nd[n * 10 + 6] = fflag
+    nd[n * 10 + 8] = body
+    if tph >= 0 {
+        # The body-count word is not read anywhere; a generic declaration uses it
+        # for the type parameter chain head instead.
+        nd[n * 10 + 9] = tph
+    } else {
+        nd[n * 10 + 9] = bcount
+    }
+    return n
+}
+
+# A struct body is an ordinary block: its statements are either field
+# declarations (`name: T`) or `def`s.  Telling them apart is the *dumper's* and
+# the interpreter's job, so the parser stores the block as it stands and one
+# shape of body covers both.
+def parse_structdef(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                    mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                    mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    line: int = ti_line(tk, cx)
+    cx.ti += 1
+    if not at_name(tk, cx) {
+        perr(cx, "expected a struct name", line)
+        return -1
+    }
+    nm: int = name_id(src, tk, cx)
+    cx.ti += 1
+    mut tph: int = -1
+    if at_op(tk, cx, 14) {
+        tph = parse_tparams(src, tk, nd, ty, flt, cx)
+        if cx.err != 0 {
+            return -1
+        }
+    }
+    mut savedin: int = cx.instruct
+    cx.instruct = 1
+    body: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
+    cx.instruct = savedin
+    bcount: int = cx.rslot
+    n: int = new_node(nd, cx, 4, line)
+    nd[n * 10 + 1] = nm
+    nd[n * 10 + 2] = body
+    nd[n * 10 + 3] = bcount
+    nd[n * 10 + 4] = tph
+    if tph >= 0 {
+        nd[n * 10 + 6] = FLAG_GENERIC()
+    }
+    return n
+}
+
+# `trait Ord { def lt(a: Self, b: Self) -> bool }`
+#
+# A trait is a named set of required operations.  Its methods are *signatures*:
+# `parse_funcdef` with FLAG_SIG() reads name, parameters and result type and
+# stops -- there is no body.  `Self` is an ordinary type name in those
+# signatures, standing for whichever type an `impl` binds the trait to; the
+# generics pass is what substitutes and checks it.
+def parse_traitdef(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                   mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                   mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    line: int = ti_line(tk, cx)
+    cx.ti += 1
+    if not at_name(tk, cx) {
+        perr(cx, "expected a trait name", line)
+        return -1
+    }
+    nm: int = name_id(src, tk, cx)
+    cx.ti += 1
+    if at_op(tk, cx, 14) {
+        perr(cx, "a trait cannot take type parameters in this slice: its methods are already generic over Self", line)
+        return -1
+    }
+    if not at_op(tk, cx, 33) {
+        perr(cx, f"{"expected '{' to open the trait body, found '"}{tok_text(src, tk, cx)}{"'"}", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    mut head: int = -1
+    mut tail: int = -1
+    mut count: int = 0
+    while cx.err == 0 and not at_close(tk, cx) {
+        if at_nl(tk, cx) {
+            cx.ti += 1
+            continue
+        }
+        if not at_kw(tk, cx, 1) {
+            perr(cx, "a trait body holds method signatures: write `def name(params) -> Type`", ti_line(tk, cx))
+            return -1
+        }
+        m: int = parse_funcdef(src, tk, tkf, nd, ty, flt, cx, FLAG_SIG())
+        if cx.err != 0 {
+            return -1
+        }
+        if m >= 0 {
+            if head < 0 {
+                head = m
+            } else {
+                nd[tail * 10 + 7] = m
+            }
+            tail = m
+            count += 1
+        }
+        end_of_stmt(src, tk, cx)
+    }
+    if cx.err != 0 {
+        return -1
+    }
+    if at_eof(tk, cx) {
+        perr(cx, "missing '}': a trait body is never closed", ti_line(tk, cx))
+        return -1
+    }
+    if count == 0 {
+        perr(cx, "a trait needs at least one method signature", line)
+        return -1
+    }
+    cx.ti += 1
+    n: int = new_node(nd, cx, NK_TRAIT(), line)
+    nd[n * 10 + 1] = nm
+    nd[n * 10 + 2] = head
+    nd[n * 10 + 3] = count
+    return n
+}
+
+# `impl Ord for Point { def lt(a: Point, b: Point) -> bool { ... } }`
+#
+# The body is parsed as an ordinary block, so its methods are kind-2 `def`
+# nodes exactly like a struct's methods.  The generics pass validates them
+# against the trait signature, gives each a mangled top-level function name
+# (`Ord$Point$lt`) and turns the block into those functions.
+def parse_impldef(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                  mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                  mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    line: int = ti_line(tk, cx)
+    cx.ti += 1
+    if not at_name(tk, cx) {
+        perr(cx, "expected a trait name after 'impl'", line)
+        return -1
+    }
+    tn: int = parse_trait_ref(src, tk, cx)
+    if cx.err != 0 {
+        return -1
+    }
+    if not at_kw(tk, cx, 7) {
+        perr(cx, "expected 'for' after the trait name in an impl", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    tt: int = parse_type(src, tk, ty, cx)
+    if cx.err != 0 {
+        return -1
+    }
+    if not at_op(tk, cx, 33) {
+        perr(cx, f"{"expected '{' to open the impl body, found '"}{tok_text(src, tk, cx)}{"'"}", ti_line(tk, cx))
+        return -1
+    }
+    mut savedin: int = cx.instruct
+    cx.instruct = 0
+    body: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
+    cx.instruct = savedin
+    cnt: int = cx.rslot
+    n: int = new_node(nd, cx, NK_IMPL(), line)
+    nd[n * 10 + 1] = tn
+    nd[n * 10 + 2] = tt
+    nd[n * 10 + 3] = body
+    nd[n * 10 + 4] = cnt
+    return n
+}
+
+def parse_if(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+             mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+             mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    line: int = ti_line(tk, cx)
+    cx.ti += 1
+    cond: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+    then_head: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
+    then_count: int = cx.rslot
+    # `else` and `elif` may continue on a following line. Only consume newlines
+    # when the lookahead really is a continuation; otherwise the outer block still
+    # needs that newline as the statement terminator.
+    mut ahead: int = 0
+    while cx.err == 0 and tk_kind(tk, cx.ti + ahead) == 6 {
+        ahead += 1
+    }
+    mut next_kw: int = 0
+    if cx.err == 0 and tk_kind(tk, cx.ti + ahead) == 1 {
+        next_kw = tk_ival(tk, cx.ti + ahead)
+    }
+    if cx.err == 0 and (next_kw == 4 or next_kw == 5) {
+        cx.ti += ahead
+    }
+    mut else_head: int = -1
+    mut else_count: int = 0
+    if cx.err == 0 and at_kw(tk, cx, 4) {
+        # `elif cond { ... }` is an `if` node in the else branch, exactly like
+        # `else if`; parse_if consumes the current `elif` keyword.
+        else_head = parse_if(src, tk, tkf, nd, ty, flt, cx)
+        else_count = 1
+    } else if cx.err == 0 and at_kw(tk, cx, 5) {
+        cx.ti += 1
+        if at_kw(tk, cx, 3) {
+            else_head = parse_if(src, tk, tkf, nd, ty, flt, cx)
+            else_count = 1
+        } else {
+            else_head = parse_body(src, tk, tkf, nd, ty, flt, cx)
+            else_count = cx.rslot
+        }
+    }
+    n: int = new_node(nd, cx, 10, line)
+    nd[n * 10 + 1] = cond
+    nd[n * 10 + 2] = then_head
+    nd[n * 10 + 3] = then_count
+    nd[n * 10 + 4] = else_head
+    nd[n * 10 + 8] = else_count
+    return n
+}
+
+def parse_while(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    line: int = ti_line(tk, cx)
+    cx.ti += 1
+    cond: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+    cx.aux += 1
+    body: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
+    bcount: int = cx.rslot
+    cx.aux -= 1
+    n: int = new_node(nd, cx, 11, line)
+    nd[n * 10 + 1] = cond
+    nd[n * 10 + 2] = body
+    nd[n * 10 + 3] = bcount
+    return n
+}
+
+def parse_for(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+              mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+              mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    line: int = ti_line(tk, cx)
+    cx.ti += 1
+    if not at_name(tk, cx) {
+        perr(cx, "expected a loop variable", line)
+        return -1
+    }
+    var: int = name_id(src, tk, cx)
+    cx.ti += 1
+    if not at_kw(tk, cx, 8) {
+        perr(cx, "expected 'in' after the loop variable", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    if at_kw(tk, cx, 9) {
+        # `for i in range(...)`: the integer range loop, unchanged.  It is the one
+        # iterable the parser still recognises by spelling, because the loop node
+        # carries the three bounds and every stage already lowers that shape.
+        if not at_op2(tk, cx, 1, 9) {
+            perr(cx, "'range' is a function: write range(0, n)", ti_line(tk, cx))
+            return -1
+        }
+        cx.ti += 1
+        cx.ti += 1
+        mut start: int = -1
+        mut stop: int = -1
+        mut step: int = -1
+        mut nargs: int = 0
+        if not at_op(tk, cx, 10) {
+            while cx.err == 0 {
+                a: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+                if nargs == 0 {
+                    start = a
+                } else if nargs == 1 {
+                    stop = a
+                } else if nargs == 2 {
+                    step = a
+                }
+                nargs += 1
+                if at_op(tk, cx, 11) {
+                    cx.ti += 1
+                    continue
+                }
+                break
+            }
+        }
+        if not at_op(tk, cx, 10) {
+            perr(cx, "expected ')' to close range(...)", ti_line(tk, cx))
+            return -1
+        }
+        cx.ti += 1
+        if nargs < 1 or nargs > 3 {
+            perr(cx, "range() takes 1 to 3 arguments", line)
+            return -1
+        }
+        if nargs == 1 {
+            # `range(n)` is sugar for `range(0, n)`, and the single argument landed in
+            # `start` (the first one parsed), NOT in `stop`.  This line read `stop` until
+            # it was measured: with one argument `stop` was still -1, so the loop node
+            # carried `stop = -1` and every walker that followed it -- the dumper, the C
+            # back end, the LLVM back end and the interpreter -- dereferenced node -1 and
+            # died with 0xC000000D.  `check` accepted the program, so nothing caught it,
+            # and no corpus file used a one-argument `range`, which is why it survived.
+            kept: int = start
+            zero: int = new_node(nd, cx, 20, line)
+            nd[zero * 10 + 1] = 0
+            start = zero
+            stop = kept
+        }
+        cx.aux += 1
+        body: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
+        bcount: int = cx.rslot
+        cx.aux -= 1
+        n: int = new_node(nd, cx, 12, line)
+        nd[n * 10 + 1] = var
+        nd[n * 10 + 2] = start
+        nd[n * 10 + 3] = stop
+        nd[n * 10 + 4] = step
+        nd[n * 10 + 8] = body
+        nd[n * 10 + 9] = bcount
+        return n
+    }
+    # `for x in expr`: the iterable is any expression.  Whether it is iterable at
+    # all -- an array, a `str`, a struct with `next`, a struct with `iter()` -- is
+    # the resolver's question, because only the type tables can answer it.
+    it: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+    if cx.err != 0 {
+        return -1
+    }
+    cx.aux += 1
+    body2: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
+    bcount2: int = cx.rslot
+    cx.aux -= 1
+    n2: int = new_node(nd, cx, 56, line)
+    nd[n2 * 10 + 1] = var
+    nd[n2 * 10 + 2] = it
+    nd[n2 * 10 + 3] = body2
+    nd[n2 * 10 + 4] = bcount2
+    return n2
+}
+
+# `match s { Circle(r) { ... } else { ... } }`
+#
+# A statement, not an expression (ENUMS_PLAN.md's decision, and the same rule the
+# rest of Vela already keeps: a value-producing expression cannot be a statement,
+# so an expression-producing `match` would be the one exception).  `else` is the
+# exhaustiveness escape hatch and takes no binding; which arm is legal where -- a
+# duplicate arm, an arm after `else`, a missing variant -- is the checker's
+# question, not the parser's, because the answer needs the enum's variant list.
+def parse_match(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    line: int = ti_line(tk, cx)
+    cx.ti += 1
+    subj: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+    if cx.err != 0 {
+        return -1
+    }
+    if not at_op(tk, cx, 33) {
+        perr(cx, f"{"expected '{' to open the match body, found '"}{tok_text(src, tk, cx)}{"'"}", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    mut head: int = -1
+    mut tail: int = -1
+    mut count: int = 0
+    while cx.err == 0 and not at_close(tk, cx) {
+        if at_nl(tk, cx) {
+            cx.ti += 1
+            continue
+        }
+        a: int = parse_arm(src, tk, tkf, nd, ty, flt, cx)
+        if a >= 0 {
+            if head < 0 {
+                head = a
+            } else {
+                nd[tail * 10 + 7] = a
+            }
+            tail = a
+            count += 1
+        }
+        if cx.err != 0 {
+            break
+        }
+        end_of_stmt(src, tk, cx)
+    }
+    if cx.err != 0 {
+        return -1
+    }
+    if at_eof(tk, cx) {
+        perr(cx, "missing '}': a match body is never closed", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    if count == 0 {
+        perr(cx, "a match needs at least one arm", line)
+        return -1
+    }
+    n: int = new_node(nd, cx, 37, line)
+    nd[n * 10 + 1] = subj
+    nd[n * 10 + 2] = head
+    nd[n * 10 + 3] = count
+    return n
+}
+
+def parse_arm(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+              mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+              mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    line: int = ti_line(tk, cx)
+    pat: int = parse_pattern_arm(src, tk, tkf, nd, ty, flt, cx)
+    if pat < 0 {
+        return -1
+    }
+    mut guard: int = -1
+    if at_kw(tk, cx, 3) {
+        cx.ti += 1
+        guard = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+        if cx.err != 0 {
+            return -1
+        }
+    }
+    body: int = parse_body(src, tk, tkf, nd, ty, flt, cx)
+    bodyc: int = cx.rslot
+    n: int = new_node(nd, cx, 38, line)
+    nd[n * 10 + 1] = pat
+    nd[n * 10 + 2] = guard
+    nd[n * 10 + 3] = 0
+    nd[n * 10 + 4] = body
+    nd[n * 10 + 8] = bodyc
+    return n
+}
+
+# `mut x: int = 0`, `x: int = 0`, `x = e`, `x += e`, `f(x)`
+def parse_simple(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                 mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                 mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    line: int = ti_line(tk, cx)
+    if at_kw(tk, cx, 19) {
+        cx.ti += 1
+        if not at_name(tk, cx) {
+            # `mut import: int = 1` is the program SPEC.md 1.3 named as legal in 0.1 and
+            # promised a renaming.  This is that sentence: the refusal says which word
+            # arrived and which document claimed it, rather than "expected a name".
+            if kw_as_name(tk, cx, line) {
+                return -1
+            }
+            perr(cx, "expected a variable name after 'mut'", line)
+            return -1
+        }
+        nm: int = name_id(src, tk, cx)
+        cx.ti += 1
+        # `mut a, b = f()`: `mut` marks one binding, and an unpacking declares one
+        # binding per name.  Without this arm the reader was told "a 'mut' binding
+        # needs an initialiser or a type", which is true of the token it was looking
+        # at and says nothing about the statement that was written.
+        if at_op(tk, cx, 11) {
+            perr(cx,
+                 "`mut` declares one binding: write the unpacking without it (`a, b = f()` binds two read-only names) and declare a `mut` binding of its own where a value has to change",
+                 line)
+            return -1
+        }
+        mut decl: int = -1
+        if at_op(tk, cx, 12) {
+            cx.ti += 1
+            decl = parse_type(src, tk, ty, cx)
+        }
+        mut val: int = -1
+        if at_op(tk, cx, 8) {
+            cx.ti += 1
+            val = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+        } else if decl < 0 {
+            perr(cx, "a 'mut' binding needs an initialiser or a type", line)
+            return -1
+        }
+        if cx.err != 0 {
+            return -1
+        }
+        n: int = new_node(nd, cx, 6, line)
+        tgt: int = new_node(nd, cx, 25, line)
+        nd[tgt * 10 + 1] = nm
+        nd[n * 10 + 1] = tgt
+        nd[n * 10 + 2] = val
+        nd[n * 10 + 3] = decl
+        nd[n * 10 + 6] = 3
+        return n
+    }
+    if at_name(tk, cx) and at_op2(tk, cx, 1, 12) {
+        nm2: int = name_id(src, tk, cx)
+        cx.ti += 1
+        cx.ti += 1
+        decl2: int = parse_type(src, tk, ty, cx)
+        mut val2: int = -1
+        if at_op(tk, cx, 8) {
+            cx.ti += 1
+            val2 = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+        }
+        if cx.err != 0 {
+            return -1
+        }
+        n2: int = new_node(nd, cx, 6, line)
+        tgt2: int = new_node(nd, cx, 25, line)
+        nd[tgt2 * 10 + 1] = nm2
+        nd[n2 * 10 + 1] = tgt2
+        nd[n2 * 10 + 2] = val2
+        nd[n2 * 10 + 3] = decl2
+        nd[n2 * 10 + 6] = 2
+        return n2
+    }
+    lhs: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+    if cx.err != 0 {
+        return -1
+    }
+    if at_op(tk, cx, 8) {
+        cx.ti += 1
+        val3: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+        n3: int = new_node(nd, cx, 6, line)
+        nd[n3 * 10 + 1] = lhs
+        nd[n3 * 10 + 2] = val3
+        nd[n3 * 10 + 3] = -1
+        return n3
+    }
+    if is_aug(tk, cx) {
+        base: int = aug_base(ti_val(tk, cx))
+        cx.ti += 1
+        val4: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+        n4: int = new_node(nd, cx, 7, line)
+        nd[n4 * 10 + 1] = lhs
+        nd[n4 * 10 + 2] = val4
+        nd[n4 * 10 + 3] = base
+        return n4
+    }
+    n5: int = new_node(nd, cx, 8, line)
+    nd[n5 * 10 + 1] = lhs
+    return n5
+}
+
+# ---------------------------------------------------------------------------
+# expressions, loosest binding outermost
+#
+# Every level is its own function so that the precedence is the call graph: to
+# read the grammar you read these signatures in order.
+
+def parse_expr(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+               mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+               mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    # `a if cond else b` is Python's conditional expression: lower precedence
+    # than `or`, right-associative, and lazy -- only the chosen arm is
+    # evaluated.  It is parsed here rather than in parse_atom because the
+    # `if` keyword follows a complete operand expression.
+    e: int = parse_or(src, tk, tkf, nd, ty, flt, cx)
+    if cx.err != 0 {
+        return -1
+    }
+    if at_kw(tk, cx, 3) {
+        line: int = ti_line(tk, cx)
+        cx.ti += 1
+        cond: int = parse_or(src, tk, tkf, nd, ty, flt, cx)
+        if cx.err != 0 {
+            return -1
+        }
+        if not at_kw(tk, cx, 5) {
+            perr(cx, "a conditional expression needs 'else': write `a if cond else b`",
+                 ti_line(tk, cx))
+            return -1
+        }
+        cx.ti += 1
+        other: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+        if cx.err != 0 {
+            return -1
+        }
+        n: int = new_node(nd, cx, 52, line)
+        nd[n * 10 + 1] = e
+        nd[n * 10 + 2] = cond
+        nd[n * 10 + 3] = other
+        return n
+    }
+    return e
+}
+
+def parse_or(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+             mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+             mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    mut node: int = parse_and(src, tk, tkf, nd, ty, flt, cx)
+    while cx.err == 0 and at_kw(tk, cx, 14) {
+        line: int = ti_line(tk, cx)
+        cx.ti += 1
+        rhs: int = parse_and(src, tk, tkf, nd, ty, flt, cx)
+        n: int = new_node(nd, cx, 29, line)
+        nd[n * 10 + 1] = 14
+        nd[n * 10 + 2] = node
+        nd[n * 10 + 3] = rhs
+        node = n
+    }
+    return node
+}
+
+def parse_and(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+              mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+              mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    mut node: int = parse_not(src, tk, tkf, nd, ty, flt, cx)
+    while cx.err == 0 and at_kw(tk, cx, 13) {
+        line: int = ti_line(tk, cx)
+        cx.ti += 1
+        rhs: int = parse_not(src, tk, tkf, nd, ty, flt, cx)
+        n: int = new_node(nd, cx, 29, line)
+        nd[n * 10 + 1] = 13
+        nd[n * 10 + 2] = node
+        nd[n * 10 + 3] = rhs
+        node = n
+    }
+    return node
+}
+
+def parse_not(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+              mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+              mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    if cx.err != 0 {
+        return -1
+    }
+    if at_kw(tk, cx, 15) {
+        line: int = ti_line(tk, cx)
+        cx.ti += 1
+        operand: int = parse_not(src, tk, tkf, nd, ty, flt, cx)
+        n: int = new_node(nd, cx, 28, line)
+        nd[n * 10 + 1] = 15
+        nd[n * 10 + 2] = operand
+        return n
+    }
+    return parse_cmp(src, tk, tkf, nd, ty, flt, cx)
+}
+
+# One comparison keeps the existing kind-30 node; a chain of two or more
+# comparisons becomes kind 53 with one kind-54 link per operator.  The middle
+# operand of `a < b < c` is the link-1 rhs and the link-2 left-hand side --
+# there is one node for it, so every stage evaluates it once.  A chain is
+# left-associative in the operand list but no comparison result is fed back as
+# an operand: each link is tested by the checker against the *previous operand*
+# (Python semantics), which is why `1 == 1 == 1` means `(1 == 1) and (1 == 1)`.
+def parse_cmp(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+              mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+              mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    left: int = parse_bitor(src, tk, tkf, nd, ty, flt, cx)
+    if cx.err != 0 {
+        return -1
+    }
+    if not is_cmp_op(tk, cx) {
+        return left
+    }
+    op: int = ti_val(tk, cx)
+    line: int = ti_line(tk, cx)
+    cx.ti += 1
+    right: int = parse_bitor(src, tk, tkf, nd, ty, flt, cx)
+    if cx.err != 0 {
+        return -1
+    }
+    if not is_cmp_op(tk, cx) {
+        n: int = new_node(nd, cx, 30, line)
+        nd[n * 10 + 1] = op
+        nd[n * 10 + 2] = left
+        nd[n * 10 + 3] = right
+        return n
+    }
+    head: int = new_node(nd, cx, 54, line)
+    nd[head * 10 + 1] = op
+    nd[head * 10 + 2] = right
+    mut tail: int = head
+    mut count: int = 1
+    while cx.err == 0 and is_cmp_op(tk, cx) {
+        op2: int = ti_val(tk, cx)
+        line2: int = ti_line(tk, cx)
+        cx.ti += 1
+        right2: int = parse_bitor(src, tk, tkf, nd, ty, flt, cx)
+        if cx.err != 0 {
+            return -1
+        }
+        lk: int = new_node(nd, cx, 54, line2)
+        nd[lk * 10 + 1] = op2
+        nd[lk * 10 + 2] = right2
+        nd[tail * 10 + 7] = lk
+        tail = lk
+        count += 1
+    }
+    n2: int = new_node(nd, cx, 53, line)
+    nd[n2 * 10 + 1] = left
+    nd[n2 * 10 + 2] = head
+    nd[n2 * 10 + 3] = count
+    return n2
+}
+
+def parse_bitor(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    mut node: int = parse_bitxor(src, tk, tkf, nd, ty, flt, cx)
+    while cx.err == 0 and at_op(tk, cx, 18) {
+        line: int = ti_line(tk, cx)
+        cx.ti += 1
+        rhs: int = parse_bitxor(src, tk, tkf, nd, ty, flt, cx)
+        n: int = new_node(nd, cx, 27, line)
+        nd[n * 10 + 1] = 18
+        nd[n * 10 + 2] = node
+        nd[n * 10 + 3] = rhs
+        node = n
+    }
+    return node
+}
+
+def parse_bitxor(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                 mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                 mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    mut node: int = parse_bitand(src, tk, tkf, nd, ty, flt, cx)
+    while cx.err == 0 and at_op(tk, cx, 19) {
+        line: int = ti_line(tk, cx)
+        cx.ti += 1
+        rhs: int = parse_bitand(src, tk, tkf, nd, ty, flt, cx)
+        n: int = new_node(nd, cx, 27, line)
+        nd[n * 10 + 1] = 19
+        nd[n * 10 + 2] = node
+        nd[n * 10 + 3] = rhs
+        node = n
+    }
+    return node
+}
+
+def parse_bitand(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                 mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                 mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    mut node: int = parse_shift(src, tk, tkf, nd, ty, flt, cx)
+    while cx.err == 0 and at_op(tk, cx, 17) {
+        line: int = ti_line(tk, cx)
+        cx.ti += 1
+        rhs: int = parse_shift(src, tk, tkf, nd, ty, flt, cx)
+        n: int = new_node(nd, cx, 27, line)
+        nd[n * 10 + 1] = 17
+        nd[n * 10 + 2] = node
+        nd[n * 10 + 3] = rhs
+        node = n
+    }
+    return node
+}
+
+def parse_shift(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    mut node: int = parse_additive(src, tk, tkf, nd, ty, flt, cx)
+    while cx.err == 0 and (at_op(tk, cx, 35) or at_op(tk, cx, 36)) {
+        op: int = ti_val(tk, cx)
+        line: int = ti_line(tk, cx)
+        cx.ti += 1
+        rhs: int = parse_additive(src, tk, tkf, nd, ty, flt, cx)
+        n: int = new_node(nd, cx, 27, line)
+        nd[n * 10 + 1] = op
+        nd[n * 10 + 2] = node
+        nd[n * 10 + 3] = rhs
+        node = n
+    }
+    return node
+}
+
+def parse_additive(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                   mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                   mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    mut node: int = parse_multiplicative(src, tk, tkf, nd, ty, flt, cx)
+    while cx.err == 0 and (at_op(tk, cx, 1) or at_op(tk, cx, 2)) {
+        op: int = ti_val(tk, cx)
+        line: int = ti_line(tk, cx)
+        cx.ti += 1
+        rhs: int = parse_multiplicative(src, tk, tkf, nd, ty, flt, cx)
+        n: int = new_node(nd, cx, 27, line)
+        nd[n * 10 + 1] = op
+        nd[n * 10 + 2] = node
+        nd[n * 10 + 3] = rhs
+        node = n
+    }
+    return node
+}
+
+def parse_multiplicative(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                         mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                         mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    mut node: int = parse_unary(src, tk, tkf, nd, ty, flt, cx)
+    while cx.err == 0 and (at_op(tk, cx, 3) or at_op(tk, cx, 4) or at_op(tk, cx, 5) or at_op(tk, cx, 20)) {
+        op: int = ti_val(tk, cx)
+        line: int = ti_line(tk, cx)
+        cx.ti += 1
+        rhs: int = parse_unary(src, tk, tkf, nd, ty, flt, cx)
+        n: int = new_node(nd, cx, 27, line)
+        nd[n * 10 + 1] = op
+        nd[n * 10 + 2] = node
+        nd[n * 10 + 3] = rhs
+        node = n
+    }
+    return node
+}
+
+def parse_unary(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    if cx.err != 0 {
+        return -1
+    }
+    # `await f(x)`: wait for the future a call to an `async def` answered, and answer
+    # its value.  The word is *contextual* -- it is the operator only when the next
+    # token is not `.`, so `await.x` (a member of something called `await`) still
+    # parses as a member call and the word is not reserved.
+    #
+    # The operand is a future: its packed kind carries the *result type index* of the
+    # `async def` it came from, which is what makes `await` statically typed -- the
+    # expression is worth that type, not an `int` that the caller has to reinterpret.
+    if at_name(tk, cx) {
+        w: str = tok_text(src, tk, cx)
+        if w == "await" and not at_op2(tk, cx, 1, 13) {
+            # `await` belongs to the body of an `async def` and nowhere else: outside
+            # one there is no thread to join, so the spelling is refused here rather
+            # than accepted and mis-meant.
+            if cx.inasync == 0 {
+        perr(cx, "`await` is only allowed inside the body of an `async def`", ti_line(tk, cx))
+                return -1
+            }
+            line: int = ti_line(tk, cx)
+            cx.ti += 1
+            operand: int = parse_unary(src, tk, tkf, nd, ty, flt, cx)
+            if cx.err != 0 {
+                return -1
+            }
+            n: int = new_node(nd, cx, 44, line)
+            nd[n * 10 + 1] = operand
+            return n
+        }
+    }
+    if at_op(tk, cx, 2) or at_op(tk, cx, 1) or at_op(tk, cx, 32) {
+        op: int = ti_val(tk, cx)
+        line: int = ti_line(tk, cx)
+        cx.ti += 1
+        operand: int = parse_unary(src, tk, tkf, nd, ty, flt, cx)
+        n: int = new_node(nd, cx, 28, line)
+        nd[n * 10 + 1] = op
+        nd[n * 10 + 2] = operand
+        return n
+    }
+    return parse_power(src, tk, tkf, nd, ty, flt, cx)
+}
+
+def parse_power(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    node: int = parse_postfix(src, tk, tkf, nd, ty, flt, cx)
+    if cx.err != 0 {
+        return -1
+    }
+    if at_op(tk, cx, 21) {
+        line: int = ti_line(tk, cx)
+        cx.ti += 1
+        right: int = parse_unary(src, tk, tkf, nd, ty, flt, cx)
+        n: int = new_node(nd, cx, 27, line)
+        nd[n * 10 + 1] = 21
+        nd[n * 10 + 2] = node
+        nd[n * 10 + 3] = right
+        return n
+    }
+    return node
+}
+
+def parse_postfix(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                  mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                  mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    mut node: int = parse_atom(src, tk, tkf, nd, ty, flt, cx)
+    mut pending: int = -1
+    while cx.err == 0 {
+        if at_op(tk, cx, 44) {
+            # `expr?`: postfix error propagation.  Kinds 48 is the only node
+            # this adds; the checker and both executors give it meaning.
+            lineq: int = ti_line(tk, cx)
+            cx.ti += 1
+            qn: int = new_node(nd, cx, 51, lineq)
+            nd[qn * 10 + 1] = node
+            node = qn
+            continue
+        }
+        if at_op(tk, cx, 9) {
+            line: int = ti_line(tk, cx)
+            cx.ti += 1
+            mut ahead: int = -1
+            mut atail: int = -1
+            mut acount: int = 0
+            if not at_op(tk, cx, 10) {
+                while cx.err == 0 {
+                    a: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+                    if a >= 0 {
+                        if ahead < 0 {
+                            ahead = a
+                        } else {
+                            nd[atail * 10 + 7] = a
+                        }
+                        atail = a
+                        acount += 1
+                    }
+                    if at_op(tk, cx, 11) {
+                        cx.ti += 1
+                        continue
+                    }
+                    break
+                }
+            }
+            if not at_op(tk, cx, 10) {
+                perr(cx, "expected ')' to close the call", ti_line(tk, cx))
+                return -1
+            }
+            cx.ti += 1
+            c: int = new_node(nd, cx, 26, line)
+            nd[c * 10 + 1] = node
+            nd[c * 10 + 2] = ahead
+            nd[c * 10 + 3] = acount
+            nd[c * 10 + 4] = pending
+            pending = -1
+            node = c
+            continue
+        }
+        if at_op(tk, cx, 14) {
+            if typeargs_ahead(tk, cx) {
+                pending = parse_targs(src, tk, tkf, nd, ty, flt, cx)
+                if cx.err != 0 {
+                    return -1
+                }
+                continue
+            }
+            line2: int = ti_line(tk, cx)
+            cx.ti += 1
+            mut lower: int = -1
+            if not at_op(tk, cx, 12) {
+                lower = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+            }
+            if at_op(tk, cx, 12) {
+                cx.ti += 1
+                mut upper: int = -1
+                if not at_op(tk, cx, 15) {
+                    upper = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+                }
+                if not at_op(tk, cx, 15) {
+                    perr(cx, "expected ']' to close the slice", ti_line(tk, cx))
+                    return -1
+                }
+                cx.ti += 1
+                s: int = new_node(nd, cx, 34, line2)
+                nd[s * 10 + 1] = node
+                nd[s * 10 + 2] = lower
+                nd[s * 10 + 3] = upper
+                node = s
+                continue
+            }
+            if not at_op(tk, cx, 15) {
+                perr(cx, "expected ']' to close the index", ti_line(tk, cx))
+                return -1
+            }
+            cx.ti += 1
+            ix: int = new_node(nd, cx, 31, line2)
+            nd[ix * 10 + 1] = node
+            nd[ix * 10 + 2] = lower
+            node = ix
+            continue
+        }
+        if at_op(tk, cx, 13) {
+            line3: int = ti_line(tk, cx)
+            cx.ti += 1
+            if nd_kind(nd, node) == 25 {
+                bs: str = interned(nd[node * 10 + 1])
+                if bs == "Option" or bs == "Result" {
+                    # `Option.Some`, `Result.Ok`, ...: collapse the qualified
+                    # constructor into one name handle, which is what the
+                    # pattern parser already writes for `Option.Some(v)`.  The
+                    # resolver binds that handle to the prelude constructor
+                    # (builtin ids); the checker then rewrites it to the
+                    # concrete variant of the expected instantiation.
+                    mut mh: int = 0
+                    if at_kw(tk, cx, 18) {
+                        mh = intern("None")
+                        cx.ti += 1
+                    } else if at_name(tk, cx) {
+                        mh = name_id(src, tk, cx)
+                        cx.ti += 1
+                    }
+                    if mh != 0 {
+                        opn: int = new_node(nd, cx, 25, line3)
+                        nd[opn * 10 + 1] = intern(f"{bs}.{interned(mh)}")
+                        node = opn
+                        continue
+                    }
+                }
+            }
+            if not at_name(tk, cx) {
+                perr(cx, "expected a field name after '.'", ti_line(tk, cx))
+                return -1
+            }
+            nm: int = name_id(src, tk, cx)
+            cx.ti += 1
+            at: int = new_node(nd, cx, 32, line3)
+            nd[at * 10 + 1] = node
+            nd[at * 10 + 2] = nm
+            node = at
+            continue
+        }
+        break
+    }
+    return node
+}
+
+def parse_fstring(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                  mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                  mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    line: int = ti_line(tk, cx)
+    mut node: int = -1
+    cx.ti += 1
+    while cx.err == 0 {
+        kk: int = ti_kind(tk, cx)
+        if kk == 47 {
+            cx.ti += 1
+            break
+        }
+        if kk == 4 {
+            off: int = tk_off(tk, cx.ti)
+            ln: int = tk_len(tk, cx.ti)
+            fl: int = tk_flag(tk, cx.ti)
+            l2: int = ti_line(tk, cx)
+            cx.ti += 1
+            lit_n: int = new_node(nd, cx, 22, l2)
+            nd[lit_n * 10 + 1] = off
+            nd[lit_n * 10 + 2] = ln
+            nd[lit_n * 10 + 6] = fl
+            node = fstr_join(nd, cx, node, lit_n, l2)
+            continue
+        }
+        if kk == 45 {
+            ex_line: int = ti_line(tk, cx)
+            cx.ti += 1
+            e: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+            if cx.err != 0 {
+                return -1
+            }
+            if ti_kind(tk, cx) != 46 {
+                perr(cx, "expected '}' to close the interpolated expression",
+                     ti_line(tk, cx))
+                return -1
+            }
+            cx.ti += 1
+            node = fstr_join(nd, cx, node, fstr_to_str(nd, cx, e, ex_line), ex_line)
+            continue
+        }
+        perr(cx, "this is not part of an interpolated string", ti_line(tk, cx))
+        return -1
+    }
+    if node < 0 {
+        # `f""`: an empty literal, not the absence of a value.  Offset 0 with
+        # length 0 is the empty string in every reader of kind 22.
+        node = new_node(nd, cx, 22, line)
+        nd[node * 10 + 1] = 0
+        nd[node * 10 + 2] = 0
+        nd[node * 10 + 6] = 0
+    }
+    return node
+}
+
+def parse_atom(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+               mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+               mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    if cx.err != 0 {
+        return -1
+    }
+    line: int = ti_line(tk, cx)
+    k: int = ti_kind(tk, cx)
+    if at_kw(tk, cx, 29) {
+        # `lambda(x, y): expr` / `lambda(x: int) -> int { ... }`.  The keyword
+        # keeps a lambda distinct from a parenthesised expression and from a
+        # function type.  Typing is explicit like every Vela definition:
+        # parameter annotations and the result type after `->` are required.
+        return parse_lambda(src, tk, tkf, nd, ty, flt, cx)
+    }
+    if k == 44 {
+        return parse_fstring(src, tk, tkf, nd, ty, flt, cx)
+    }
+    if k == 2 {
+        v: int = ti_val(tk, cx)
+        cx.ti += 1
+        n: int = new_node(nd, cx, 20, line)
+        nd[n * 10 + 1] = v
+        return n
+    }
+    if k == 3 {
+        ti0: int = cx.ti
+        f: float = tkf[ti0]
+        cx.ti += 1
+        idx: int = flt_add(flt, cx, f, line)
+        n2: int = new_node(nd, cx, 21, line)
+        nd[n2 * 10 + 1] = idx
+        # The source span is kept as well as the value: the dump prints the
+        # literal the way it was written, which is exact (and does not depend
+        # on how a particular C library formats a double).
+        nd[n2 * 10 + 2] = tk_off(tk, ti0)
+        nd[n2 * 10 + 3] = tk_len(tk, ti0)
+        # flag 2 travels from the token: the lexer marks a float literal that is
+        # exactly zero, because the value itself lives in the float pool and the
+        # checker is not given the pool
+        if tk_flag(tk, ti0) == 2 {
+            nd[n2 * 10 + 6] = 2
+        }
+        return n2
+    }
+    if k == 4 {
+        off: int = tk_off(tk, cx.ti)
+        ln: int = tk_len(tk, cx.ti)
+        flag: int = tk_flag(tk, cx.ti)
+        cx.ti += 1
+        n3: int = new_node(nd, cx, 22, line)
+        nd[n3 * 10 + 1] = off
+        nd[n3 * 10 + 2] = ln
+        nd[n3 * 10 + 6] = flag
+        return n3
+    }
+    if at_name(tk, cx) {
+        nm: int = name_id(src, tk, cx)
+        cx.ti += 1
+        n4: int = new_node(nd, cx, 25, line)
+        nd[n4 * 10 + 1] = nm
+        return n4
+    }
+    if at_kw(tk, cx, 16) {
+        cx.ti += 1
+        n5: int = new_node(nd, cx, 23, line)
+        nd[n5 * 10 + 1] = 1
+        return n5
+    }
+    if at_kw(tk, cx, 17) {
+        cx.ti += 1
+        n6: int = new_node(nd, cx, 23, line)
+        nd[n6 * 10 + 1] = 0
+        return n6
+    }
+    if at_kw(tk, cx, 18) {
+        cx.ti += 1
+        return new_node(nd, cx, 24, line)
+    }
+    if at_op(tk, cx, 9) {
+        cx.ti += 1
+        inner: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+        if at_op(tk, cx, 11) {
+            perr(cx, "tuples are not supported", ti_line(tk, cx))
+            return -1
+        }
+        if not at_op(tk, cx, 10) {
+            perr(cx, "expected ')' to close the group", ti_line(tk, cx))
+            return -1
+        }
+        cx.ti += 1
+        return inner
+    }
+    if at_op(tk, cx, 14) {
+        cx.ti += 1
+        mut ahead: int = -1
+        mut atail: int = -1
+        mut acount: int = 0
+        if not at_op(tk, cx, 15) {
+            while cx.err == 0 {
+                e: int = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+                if e >= 0 {
+                    if ahead < 0 {
+                        ahead = e
+                    } else {
+                        nd[atail * 10 + 7] = e
+                    }
+                    atail = e
+                    acount += 1
+                }
+                if at_op(tk, cx, 11) {
+                    cx.ti += 1
+                    if at_op(tk, cx, 15) {
+                        break
+                    }
+                    continue
+                }
+                break
+            }
+        }
+        if not at_op(tk, cx, 15) {
+            perr(cx, "expected ']' to close the array literal", ti_line(tk, cx))
+            return -1
+        }
+        cx.ti += 1
+        if acount == 0 {
+            perr(cx, "an empty array literal has no element type", line)
+            return -1
+        }
+        n7: int = new_node(nd, cx, 33, line)
+        nd[n7 * 10 + 1] = ahead
+        nd[n7 * 10 + 2] = acount
+        return n7
+    }
+    perr(cx, "unexpected token in expression", line)
+    return -1
+}
+
+# `lambda(x: int, y: int) -> int: x + y` and
+# `lambda(x: int) -> int { ... }`: required parameter and result annotations.
+#
+# Node kind 48 mirrors a `def` node's field layout where the two overlap:
+#
+#   0 kind=48   1 name (synthetic)   2 return type   3 first param
+#   4 param count   5 line   6 flags | signature type index << 6
+#   7 nx (always -1 for a lambda)    8 body (first stmt or expr)
+#   9 body count (block) or 3 (expression body marker, unused)
+#
+# Low flag bit 1 means an expression body.  A lambda's parameter list must carry
+# type annotations, like a `def`'s; the result type is always written, which is
+# what makes the checker's rule explicit and lets the resolver build the
+# function record before the checker runs.
+def parse_lambda(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                 mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                 mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    line: int = ti_line(tk, cx)
+    cx.ti += 1
+    if not at_op(tk, cx, 9) {
+        perr(cx, "expected '(' after 'lambda'", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    mut phead: int = -1
+    mut ptail: int = -1
+    mut pcount: int = 0
+    if not at_op(tk, cx, 10) {
+        while cx.err == 0 {
+            mut pflag: int = 0
+            if at_kw(tk, cx, 19) {
+                pflag = 1
+                cx.ti += 1
+            }
+            if not at_name(tk, cx) {
+                if kw_as_name(tk, cx, ti_line(tk, cx)) {
+                    return -1
+                }
+                perr(cx, f"{"expected a lambda parameter name, found '"}{tok_text(src, tk, cx)}{"'"}", ti_line(tk, cx))
+                return -1
+            }
+            pline: int = ti_line(tk, cx)
+            pnm: int = name_id(src, tk, cx)
+            cx.ti += 1
+            if not at_op(tk, cx, 12) {
+                perr(cx, f"{"lambda parameter '"}{interned(pnm)}{"' has no type annotation"}", pline)
+                return -1
+            }
+            cx.ti += 1
+            pt: int = parse_type(src, tk, ty, cx)
+            if cx.err != 0 {
+                return -1
+            }
+            pn: int = new_node(nd, cx, 3, pline)
+            nd[pn * 10 + 1] = pnm
+            nd[pn * 10 + 2] = pt
+            nd[pn * 10 + 6] = pflag
+            if phead < 0 {
+                phead = pn
+            } else {
+                nd[ptail * 10 + 7] = pn
+            }
+            ptail = pn
+            pcount += 1
+            if at_op(tk, cx, 11) {
+                cx.ti += 1
+                if at_op(tk, cx, 10) {
+                    break
+                }
+                continue
+            }
+            break
+        }
+    }
+    if not at_op(tk, cx, 10) {
+        perr(cx, "expected ')' to close the lambda parameter list", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    if not at_op(tk, cx, 26) {
+        perr(cx, "expected '->' and a result type after the lambda parameter list", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    rt: int = parse_type(src, tk, ty, cx)
+    if cx.err != 0 {
+        return -1
+    }
+    # the signature type record `(T1, ..., Tn) -> R`: the record first, then
+    # one type record per parameter immediately after it (`ty_fparam` reads
+    # them at `sig + 1 + j`)
+    sig: int = ty_add(ty, cx, intern("fn"), rt, pcount, line)
+    mut pp: int = phead
+    while pp > 0 {
+        ty_add(ty, cx, nd[pp * 10 + 2], -1, -1, line)
+        pp = nd_nx(nd, pp)
+    }
+    mut flags: int = 0
+    mut body: int = -1
+    mut bcount: int = 0
+    mut saved_fn: int = cx.fndef
+    mut saved_d: int = cx.dfirst
+    mut saved_e: int = cx.efirst
+    mut saved_aux: int = cx.aux
+    mut saved_in: int = cx.indef
+    mut saved_async: int = cx.inasync
+    cx.fndef = 0
+    cx.dfirst = -1
+    cx.efirst = -1
+    cx.aux = 0
+    cx.indef = 0
+    # A lambda body is a synchronous function body even when the lambda literal
+    # appears inside an `async def`: `await`/`fail` belong to the async function,
+    # not to every callback written inside it.
+    cx.inasync = 0
+    if at_op(tk, cx, 33) {
+        body = parse_body(src, tk, tkf, nd, ty, flt, cx)
+        bcount = cx.rslot
+    } else {
+        if not at_op(tk, cx, 12) {
+            perr(cx, "expected ':' or '{' to begin the lambda body", ti_line(tk, cx))
+            return -1
+        }
+        cx.ti += 1
+        if at_op(tk, cx, 33) {
+            body = parse_body(src, tk, tkf, nd, ty, flt, cx)
+            bcount = cx.rslot
+        } else {
+            flags = 1
+            body = parse_expr(src, tk, tkf, nd, ty, flt, cx)
+            bcount = 3
+        }
+    }
+    cx.fndef = saved_fn
+    cx.dfirst = saved_d
+    cx.efirst = saved_e
+    cx.aux = saved_aux
+    cx.indef = saved_in
+    cx.inasync = saved_async
+    if cx.err != 0 {
+        return -1
+    }
+    n: int = new_node(nd, cx, 48, line)
+    nd[n * 10 + 1] = intern(f"{"lambda@"}{line}")
+    nd[n * 10 + 2] = rt
+    nd[n * 10 + 3] = phead
+    nd[n * 10 + 4] = pcount
+    nd[n * 10 + 6] = (sig * 64) + flags
+    nd[n * 10 + 7] = -1
+    nd[n * 10 + 8] = body
+    nd[n * 10 + 9] = bcount
+    return n
+}

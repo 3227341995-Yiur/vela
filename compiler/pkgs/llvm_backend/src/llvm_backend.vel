@@ -173,7 +173,8 @@ from emit_async import ll_async_globals, ll_emit_async_helpers, ll_entry, ll_enu
 from emit_misc import ll_capture_store_slot, ll_declare_fn, ll_emit_async_runner, ll_emit_expr_return, ll_rt_globals
 from ir_builder import LL_NODES, LL_SLOTS, ll_at, ll_br, ll_buf, ll_call_n, ll_ck, ll_ckst, ll_emit_arena_helpers, ll_emit_host_helpers, ll_fail, ll_new, ll_out_byte, ll_path_global, ll_ret, ll_ret_void, ll_type_of, ll_word_addr, ll_zero
 from lg import LG
-from llvm_shim import vshim_buf_len, vshim_buf_read_byte, vshim_build_alloca, vshim_build_bitcast, vshim_build_gep_field, vshim_build_inttoptr, vshim_build_load, vshim_build_store, vshim_build_trunc, vshim_emit_object_buf, vshim_fn_param, vshim_fn_set_returns_twice, vshim_fn_sret_param, vshim_module_ir_buf, vshim_type_array, vshim_verify
+from llvm_shim import vshim_build_alloca, vshim_build_gep_field, vshim_build_load, vshim_build_store, vshim_emit_object_buf, vshim_fn_param, vshim_fn_set_returns_twice, vshim_fn_sret_param, vshim_module_ir_buf, vshim_type_array, vshim_verify
+from llvm_shim.shim_helpers import vshim_buf_len, vshim_buf_read_byte, vshim_build_bitcast, vshim_build_inttoptr, vshim_build_trunc
 from lower_stmt import ll_body, ll_intern_body, ll_reserve_body, ll_reserve_expr
 from rt_async import ll_declare_thunk
 from rt_helpers import ll_narrow, ll_payload_cell_of

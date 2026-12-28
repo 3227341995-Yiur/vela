@@ -204,10 +204,10 @@ workspace 根是 `compiler/vela.pkg`（虚拟工作区，`members` 按目录列�
 |---|---|---|---|---|---|
 | `core` | `src/state.vel` | — | `support.vel`、`modreg.vel`、`tables.vel`、`type_info.vel` | 编译器共享数据模型与查询：池布局/常量/`VM`/访问器；诊断与文本/路径 helper；装载器声明登记表；struct 字段/方法/main 查表；与后端无关的类型查询 | 无 |
 | `lexer` | `src/lexer.vel` | `vela-lexer`（`src/main.vel`） | — | 源文本 → token 流（`tk`/`tkf`）+ `Ctx`；独立 lexer 是薄的 CLI 入口 | 无 |
-| `syntax` | `src/parser.vel` | — | — | token + `Ctx` → AST 节点（`nd`）/类型记录（`ty`）/浮点表 | `core`、`lexer` |
-| `sema` | `src/resolver.vel` | — | `generics.vel`、`checker.vel` | 泛型单态化 → 名字解析/表构建 → 类型/所有权/FFI 检查与诊断；公共入口 `gen_expand`、`resolve_module`、`ck_module` | `core`、`lexer`、`syntax` |
-| `interp` | `src/interpreter.vel` | — | — | 类型检查后的程序 → 解释执行；含 debugger、async/task 执行器；入口 `run_main`、`dbg_exit` | `core`、`sema` |
-| `llvm_shim` | `src/llvm_shim.vel` | — | — | **llvm-sys 层**：130 个 `unsafe extern c def LLVM*`（唯一 LLVM-C 对象面）+ 142 个 Vela `unsafe def vshim_*`（其中 87 个导出；状态块地址 `sh` 作为首参显式传递） | 无 |
+| `syntax` | `src/parser.vel` | — | `parse_grammar.vel`（递归下降文法簇）、`parse_base.vel`（token 谓词/类型/节点 helper） | token + `Ctx` → AST 节点（`nd`）/类型记录（`ty`）/浮点表；入口 `parse_module`（根），`new_node`/`ty_add`（`parse_base`，generics 使用） | `core`、`lexer` |
+| `sema` | `src/resolver.vel` | — | `generics.vel`、`checker.vel`（根：`ck_module`/`ck_expr`/`ck_stmt`…）、`check_own.vel`、`check_async.vel`、`check_helpers.vel`（`ck_fits_kind` 等 kind/比较/diag helper） | 泛型单态化 → 名字解析/表构建 → 类型/所有权/FFI 检查与诊断；公共入口 `gen_expand`、`resolve_module`、`ck_module` | `core`、`lexer`、`syntax` |
+| `interp` | `src/interpreter.vel`（根：`run_main`/`dbg_exit`/`dbg_session`/`af_run_main`） | — | `interp_exec.vel`（执行/调用/async 回调簇）、`interp_values.vel`（值/数组/内置/步骤）、`interp_tables.vel`（常量/偏移） | 类型检查后的程序 → 解释执行；含 debugger、async/task 执行器；入口 `run_main`、`dbg_exit` | `core`、`sema` |
+| `llvm_shim` | `src/llvm_shim.vel`（构建/查询类 `vshim_*`，含 `vshim_open`/`vshim_build_*`/`vshim_emit_object_buf`） | — | `llvm_c.vel`（**唯一** 130 个 `unsafe extern c def LLVM*` + 130 个 `pub unsafe def llvm_c_*` 薄包装）、`shim_helpers.vel`（状态/缓冲/错误/40+ 个 `vshim_*`；`sh` 状态块地址作为首参） | **llvm-sys 层**：142 个 Vela `unsafe def vshim_*`（87 个被 llvm_backend 导出使用；46 在根、42 在 shim_helpers） | 无 |
 | `llvm_backend` | `src/llvm_backend.vel` | — | `lg.vel`、`lower_expr.vel`、`lower_stmt.vel`、`emit_misc.vel`、`emit_async.vel`、`rt_async.vel`、`rt_support.vel`、`rt_helpers.vel`、`rt_io_os.vel`、`ir_builder.vel`（§2.6） | 已检查程序 → LLVM IR / COFF 对象（`ll_emit_ir`、`ll_emit_object`）；生成 `vl$*` 运行时 helper（mem/ptr/host/io/os/arena/rt/async）与 `vshim_*` 调用 | `core`、`llvm_shim` |
 | `driver` | `src/driver.vel` | `vela`（`src/main.vel`） | `dump.vel`、`pkgctx.vel` | CLI 与模块装载/登记（`Load`、`rename_*`、`bind_alias`、`module_path`、`package context`）；构建/链接驱动（`lld-link`+LLVM-C.lib） | `core`、`lexer`、`syntax`、`sema`、`interp`、`llvm_backend` |
 
@@ -347,11 +347,44 @@ async call ↔ combinator 等），不先重构调用形状就无法再切；把
 "包内多模块共享私有实现的代价"——若按前缀硬切或把它们当独立包，会恶化成环
 或重复代码；后续可在包内引入真正的 `pub(package)` 可见性后再收紧。
 
-下一步的同类拆分（未在本轮做）：`checker.vel`（5,811 行）、
-`interpreter.vel`（5,169 行）、`parser.vel`（3,678 行）、`llvm_shim.vel`
-（3,562 行）仍各是单模块；目标仍是包内 ≤ 2,000–2,500 行/模块，边界按 SCC +
-家族划分（建议：checker → types/own/ffi/diag；interpreter → eval/exec/
-debugger/async_exec；parser → expr/stmt/decl；shim → core/build/emit）。
+### 2.7 Phase 3b：`checker`/`interpreter`/`parser`/`llvm_shim` 的包内拆分（已交付）
+
+方法同 §2.6：调用图（标识符使用）→ Tarjan SCC → 缩点拓扑序（调用者在前）→
+1,750 行贪心分块；每块一个模块，块 0 留在原文件（`checker.vel`/`interpreter.vel`/
+`parser.vel`/`llvm_shim.vel` 作为包内根，保持既有包外 import 的模块路径）；
+每块重新生成外部 `from core…`/`from llvm_shim…` import 与包内 `from <module>…`
+import；只给被别的模块引用的 def 加 `pub`（包括 `unsafe def`）。外部消费者按
+符号落点改为从子模块 import（`interpreter → sema.check_helpers.ck_fits_kind`、
+`generics → syntax.parse_base.new_node/ty_add`、`llvm_backend → llvm_shim.shim_helpers`
+的 42 个 `vshim_*`）。**没有**改变任何函数的语义或 `pub` 面（只增不减的
+`pub` 提取规则见 §5）。
+
+| 原文件（行） | 现在（行） | 拆分 |
+|---|---|---|
+| `sema/src/checker.vel`（5,811） | `checker.vel` 1,742（根：`ck_module`/`ck_expr`/`ck_stmt`/`ck_binop`/`ck_block`/`ck_function`/`ck_match`/`ck_expect`/…）、`check_own.vel` 1,562（所有权 + extern/FFI + 声明/索引/成员 helper）、`check_async.vel` 1,764（`as_*`/`aw_*` async 检查、match 穷尽/诊断、条件检查）、`check_helpers.vel` 789（kind/比较适配/private field/`ck_fits_kind` 等） | 4 模块，全部 ≤ 2,000 |
+| `interp/src/interpreter.vel`（5,169） | `interpreter.vel` 142（根：`run_main`/`af_run_main`/`dbg_exit`/`dbg_session`/`dbg_call_name`）、`interp_exec.vel` 2,202（`eval_expr`/`eval_call`/`exec_*`/`call_*`/`af_call_cb`/`af_do_builtin`/`af_drive_to_idle`/`enter_call`/`run_body`… 的**单 SCC 23 函数** 2,187 行）、`interp_values.vel` 1,752（值/数组/内置/模式 helper + debugger 步进/断点 + async 组/promise helper）、`interp_tables.vel` 1,115（常量/状态偏移 + 少量 helper） | 4 模块；`interp_exec.vel` 为紧 SCC 例外（额度 2,300） |
+| `syntax/src/parser.vel`（3,678） | `parser.vel` 219（根：`parse_module`）、`parse_grammar.vel` 2,072（递归下降文法：`parse_expr`/`parse_additive`/…/`parse_stmt`/`parse_funcdef`/`parse_structdef` 等的**单 SCC 32 函数** 2,060 行）、`parse_base.vel` 1,411（token 谓词、`parse_type`/`parse_tparams`、`new_node`/`ty_add`、`parse_import`、`perr` 等） | 3 模块；`parse_grammar.vel` 为紧 SCC 例外（额度 2,200） |
+| `llvm_shim/src/llvm_shim.vel`（3,562） | `llvm_shim.vel` 1,793（根：构建/查询类 `vshim_*` 46 个 + 少量 sh helper）、`shim_helpers.vel` 1,654（状态/缓冲/错误/字符串 helper + 另 42 个 `vshim_*`）、`llvm_c.vel` 661（130 个 `unsafe extern c def LLVM*` + 130 个 `pub unsafe def llvm_c_*` 薄包装） | 3 模块；`llvm_c.vel` 是唯一允许写 `unsafe extern c def` 的文件 |
+
+**`llvm_shim` 的前置约束（本轮修复的模块系统缺口）**：Vela 的
+`unsafe extern c def` 不是可 import 的导出符号（loader 不把它计入跨模块
+`pub` 名称，`from` 导入也拒绝/不解析它），所以"把 extern 声明留在模块 A、
+其它模块直接调用"做不到。本轮没有改 loader/可见性语义，而是把 **全部 130 个
+extern 声明集中到叶子模块 `llvm_c.vel`，并为每个 extern 生成一个同签名的
+`pub unsafe def llvm_c_<name>` 薄包装**（无语义、只转交参数）；shim 的其余
+模块只调用包装。`llvm_c.vel` 是编译器里唯一出现 `unsafe extern c def` 的文件
+（`driver` 仍有 1 个 `_exit`）；llvm_backend 仍只通过 `vshim_*` 使用 shim。
+`llvm_c.vel` 的 130 个包装全为 `pub unsafe def`（只被本包跨模块调用；不暴露给
+包外）；`_exit` 仍在 driver。这也意味着 **FFI ABI 仍不是成熟设计**：指针/
+handle 以 `int` 过 x86-64 C ABI、无句柄模型/平台层、`sh` 状态指针显式传递；
+本轮只解决了"extern 不能跨模块"的组织问题。
+
+仍然未做的同类工作：`generics.vel`（2,125 行）与 `resolver.vel`（2,022 行）
+仍是单模块（超过 2,000，现额度 2,200/2,100）；`lower_expr.vel`（2,163）、
+`interp_exec.vel`（2,202）、`parse_grammar.vel`（2,072）各自是一个强连通簇，
+需先重构调用形状才能降到 2,000 以下；`checker`/`interpreter`/`parser` 的
+模块划分是按 SCC 拓扑+行数预算得到的（不是按概念上的 types/own/ffi 边界手工
+划分），模块名只是内容的近似标签，边界以头注释列出的函数为准。
 
 ---
 
@@ -442,11 +475,12 @@ debugger/async_exec；parser → expr/stmt/decl；shim → core/build/emit）。
    `compiler/src` 作为编译器构建输入（历史文档/基线记录除外）。
 2. **模块行数棘轮**（`tools/check-repository.vel` 已实现）：
    - 任何 `compiler/pkgs/**.vel` 文件超过 **2,000 行**即失败，除非列在
-     `module_line_allowance` 的显式过渡名单：`lower_expr.vel` 2,300（表达式
-     lowering 的那个强连通簇，见 §2.6）、`checker.vel` 5,900、
-     `interpreter.vel` 5,300、`parser.vel` 3,800、`llvm_shim.vel` 3,700、
-     `generics.vel` 2,200、`resolver.vel` 2,100。名单内的文件**不得增长**（超过
-     额度即失败），只能随 Phase 3 拆分逐步下调/删除条目；其余模块上限 2,000。
+     `module_line_allowance` 的显式过渡名单：`lower_expr.vel` 2,300、
+     `interp_exec.vel` 2,300、`parse_grammar.vel` 2,200（三个都是强连通簇，
+     见 §2.6/§2.7）、`generics.vel` 2,200、`resolver.vel` 2,100（尚未拆的
+     单模块）。名单内的文件**不得增长**（超过额度即失败），只能随后续拆分逐步
+     下调/删除条目；其余模块上限 2,000。`checker`/`interpreter`/`parser`/
+     `llvm_shim` 原有的 5,900/5,300/3,800/3,700 额度已随 §2.7 拆分删除。
    - 以后新增模块默认上限 2,000 行；Phase 3 完成后目标上限 1,500 行。
 3. **依赖门禁**：每个包 `vela.pkg` 声明的 `[dependency.*]` 必须等于其源码
    import 的包集合（`vela lock`/`vela check` 的解析会拒绝未声明依赖）；包级
@@ -460,14 +494,17 @@ debugger/async_exec；parser → expr/stmt/decl；shim → core/build/emit）。
 
 ### 3.4 后续阶段（未在本轮完成，诚实列出）
 
-- **Phase 3 — 大型包内模块拆分（`llvm_backend` 切片已交付，其余未做）**：
-  `llvm_backend` 已按 SCC 拓扑拆为 10 模块 + `lg.vel`（§2.6；除
-  `lower_expr.vel` 2,162 行外均 ≤ 2,000）。剩余：`checker`（5,811 行）、
-  `interpreter`（5,169 行）、`parser`（3,678 行）、`llvm_shim`（3,562 行）按
-  同样方法拆；再拆 `lower_expr` 的表达式强连通簇（需先重构其相互递归形状）；
-  去除行数过渡名单；导入/pub 从"使用方集合"改为精确的公共 API（并由
-  `check-repository` 对照 `pub` 与外部使用），并引入 `pub(package)` 或等价
-  的包内可见性以收紧后端模块间 100+ 个 `pub def` 的公共面。
+- **Phase 3 — 大型包内模块拆分（`llvm_backend`、`checker`、`interpreter`、
+  `parser`、`llvm_shim` 已交付；其余未做）**：`llvm_backend` 按 SCC 拓扑拆为
+  10 模块 + `lg.vel`（§2.6）；`checker` 4 模块、`interpreter` 4 模块、
+  `parser` 3 模块、`llvm_shim` 3 模块（含 `llvm_c.vel` 的 130 个 extern +
+  包装，§2.7）。剩余：`generics`（2,125）、`resolver`（2,022）的拆分；
+  `lower_expr`（2,163）、`interp_exec`（2,202）、`parse_grammar`（2,072）三个
+  强连通簇需先重构其相互递归形状才能降到 2,000 以下；去除行数过渡名单；
+  导入/pub 从"使用方集合"改为精确的公共 API（并由 `check-repository` 对照
+  `pub` 与外部使用），并引入 `pub(package)` 或等价的包内可见性以收紧模块间
+  的 `pub` 面（后端 `ir_builder.vel` 101 个 `pub def`、`rt_io_os.vel` 51、
+  shim `shim_helpers.vel` 119）。
 - **Phase 4 — 仓库级 workspace**：`library/std` 迁移为带 `vela.pkg` 的 std
   包（`stdlib` 覆盖层保留）；`tools/` 的 `vela-pkg`、`build`、
   `check-repository`、`tests/run_tests` 成为包/bin；根 `vela.pkg` 统一整个
@@ -547,14 +584,19 @@ git 提交而不是保留拼接生成物。
    多模块程序的 AST 摘要而非单个链接产物，digest 数值变化是预期的。`vela-pkg`
    自己的 `mem` 布局（3,741,696）与编译器（4,429,824）不同步，是既有事实；
    `pkg_cli` 等包测试未改动语义。
-9. **仍未拆完的大文件**：`llvm_backend` 包已拆为 10 模块 + `lg.vel`（最大
-   `lower_expr.vel` 2,162 行，其余 ≤ 2,000），但它仍是一个包、不独立发布；
-   `lower_expr.vel` 的表达式 lowering 强连通簇（20 个互相递归函数）没有降到
-   2,000 以下，需要后续重构其调用形状；`checker.vel` 5,811 行、
-   `interpreter.vel` 5,169 行、`parser.vel` 3,678 行、`llvm_shim.vel` 3,562 行
-   仍是单模块；后端跨模块引用使包内 `pub` 面明显变宽（`ir_builder.vel` 101 个
-   `pub def`、`rt_io_os.vel` 51 个），因为 Vela 没有 `pub(package)`。`stdlib`
-   47 个 extern 仍未收口到 `sys`；仓库级 workspace/std 包未迁移；这些都在
+9. **仍未拆完/仍偏大的模块**：包内拆分之后，>2,000 行的文件只剩
+   `interp_exec.vel` 2,202（23 函数单 SCC）、`lower_expr.vel` 2,163（20 函数
+   单 SCC）、`parse_grammar.vel` 2,072（32 函数单 SCC）、`generics.vel` 2,125
+   （尚未拆）、`resolver.vel` 2,022（尚未拆）。前三个是强连通簇，机械移动无法
+   再切，需先重构调用形状（例如 `ll_expr ↔ ll_call_expr`、递归下降的
+   `parse_expr → … → parse_atom → parse_expr`、`eval_expr ↔ exec_* ↔ af_*`）；
+   后两个可按下一次切片拆分。包内跨模块引用使 `pub` 面变宽（`ir_builder.vel`
+   101 个 `pub def`、`rt_io_os.vel` 51、`shim_helpers.vel` 119、`check_async.vel`
+   46、`interp_tables.vel` 77），因为 Vela 没有 `pub(package)`，`pub` 对整个
+   程序可见。`llvm_c.vel` 的 130 个 `LLVM-C` extern + 包装说明"extern 不能跨
+   模块"是用包装层绕过的，不是语言设计上的解决；x64 int 指针桥/ABI 仍是债。
+   `stdlib` 47 个 extern 仍未收口到 `sys`（由 ffi-dev 的 task-37 并行处理，
+   本轮未触碰 `library/std/src`）；仓库级 workspace/std 包未迁移；这些都在
    §3.4 的 Phase 3/4。
 10. **回滚**：见 §3.5。另：本轮删除了 `tools/link-compiler.vel`；需要旧拼接
     路径时只能从 `63df312` 之前的提交恢复，不能靠保留 `build/compiler.vel`。
@@ -625,10 +667,33 @@ powershell -ExecutionPolicy Bypass -File tools\check-repository.ps1
   - 过程中另一次全量运行（Phase 2 树、修复后）是 459/460，失败项是
     `fixpoint-g2.exe` 复制用了 `/` 路径（`cmd copy` 不接受），改为
     `win_path()` 转 `\` 后过滤重跑 1/1；最终树 460/0 已确认。
+- **Phase 3b（`checker`/`interpreter`/`parser`/`llvm_shim` 包内拆分）**：
+  - `checker` 4 模块、`interpreter` 4 模块、`parser` 3 模块、`llvm_shim` 3 模块
+    （`llvm_c.vel` 130 extern + 130 包装、`shim_helpers.vel`）（§2.7）；
+    `vela-pkg check compiler --locked` 通过；没有触碰 `library/std/src`；
+  - 全量构建：**IR fixpoint 51,290,871 bytes identical**；`-RegenerateSeed`
+    产出 gzip **2,560,859 字节**，SHA-256
+    `5BC9178F61BEA8C8E441ECC56159C54C67C4945FA33B4D45CED993C063844003`；
+    解压 `build/vela.exe` **7,924,736 字节**，SHA-256
+    `40E62207A9B63175F32E1942ED811F26509B139091CA8C4D9F5E6569FB4F94C8`；
+    包构建冒烟 `vela-pkg build compiler --out` 通过；
+  - **完整套件 460 passed / 0 failed（460 checks，868 captures，含
+    `selfhost_fixpoint`）**；digest 62 条重录后 62/62；`checkrepo` ok，
+    **1,049 tracked files**（`checker`/`interpreter`/`parser`/`llvm_shim` 旧额度
+    已删除；`lower_expr.vel`/`interp_exec.vel` 2,300、`parse_grammar.vel`/
+    `generics.vel` 2,200、`resolver.vel` 2,100）；
+  - 行数表（before → after）：checker 5,811 → 1,742+1,562+1,764+789；
+    interpreter 5,169 → 142+2,202+1,752+1,115；parser 3,678 →
+    219+2,072+1,411；llvm_shim 3,562 → 1,793+1,654+661；编译器共 38 个 `.vel`
+    模块（~45,233 全行 / ~43,627 非空行）；
+  - 外部消费者 import 更新：`interpreter → sema.check_helpers.ck_fits_kind`、
+    `generics → syntax.parse_base.new_node/ty_add`、`llvm_backend → llvm_shim`
+    根（46 个 `vshim_*`）+ `llvm_shim.shim_helpers`（42 个）。
 - **构建顺序注意**：旧 seed 不能直接构建包限定 import 的源码；阶段一用旧 seed
   构建“模块树 + 修复过的 driver”，重打包得到模块化 seed，阶段二再由它构建
   workspace。`pkg_owner` 修复后必须再重打包一次 seed（最终 seed 如上）。
 - **未测/未做**：没有增量编译、并行目标构建、按包独立目标文件；没有在非
-  Windows 上验证（路径/ABI 假定仍是 Windows x64）；`checker`/`interpreter`/
-  `parser`/`llvm_shim` 的包内拆分、`lower_expr` 强连通簇重构、`sys` 包
-  （std 47 个 extern）、std/tools 包化未做（见 §3.4）。
+  Windows 上验证（路径/ABI 假定仍是 Windows x64）；`generics`/`resolver`
+  尚未拆；`interp_exec`/`lower_expr`/`parse_grammar` 强连通簇尚未重构到
+  2,000 以下；import/pub 仍由“标识符出现”生成（过宽）；`sys` 包（std 47 个
+  extern，ffi-dev task-37 并行）、std/tools 包化未做（见 §3.4）。
