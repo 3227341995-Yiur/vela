@@ -2,55 +2,66 @@
 
 Vela 是一门新语言，不对 0.1 原型承担兼容义务。它应当**像 Python 一样简单易用**，
 同时在原生性能、并发、安全与编译速度上具备竞争力。本路线图取代历史计划和会话
-记录，严格区分实测基线、进行中的工作与目标；未完成的事项不写成已完成。
+记录，严格区分实测基线、已完成里程碑、下一步工作与目标；未完成的事项不写成已完成。
 
-## 0. 当前最高优先级与基线（main `12f0a00`，2026-12-28）
+## 0. 当前状态与实测基线（main `6d0c60b`，2026-12-28）
 
-**当前唯一最高优先级是 Vela 完全自举**：编译器、运行期语义与标准库来自 Vela 源码
-或 Vela 编译器生成的代码，bootstrap/build/test/check 由 Vela 工具执行，只保留最小
-可复现 seed 与不可避免的平台 ABI。并行的目录对齐工作采用 Rust 风格的工程/包目录
-结构，但**保留 Vela 自有包管理器**（`vela-pkg`、`vela.pkg`、`vela.lock`、
-`[dependency.<name>]`）。严格定义、剩余非 Vela 文件清单与分阶段验收见
-[SELFHOST_CLOSURE.zh-CN.md](SELFHOST_CLOSURE.zh-CN.md)。
+`6d0c60b` 已合并 **P0 完全自举收口**（task-32、task-33）与 **P1 Rust 风格项目/包
+目录结构**（task-34）；task-35 完成了对应文档。下一步是 **task-36：编译器架构重构
+＋ FFI/OS 边界重设计**——它已 ready 但**尚未开始**：arch-dev 处于暂停状态，只有
+lead 重启后才开始。语言、安全、并发、标准库、跨平台与性能等长期目标仍在 P2。
+严格的自举定义与剩余边界清单见 [SELFHOST_CLOSURE.zh-CN.md](SELFHOST_CLOSURE.zh-CN.md)。
 
-`12f0a00` 实测事实：
+`6d0c60b` 实测事实：
 
 | 事实 | 值 |
 |---|---|
-| C 运行时导出 | **0**（0 个 `vela_llvm_*` + 0 个 raw `vela_*`） |
-| 运行期 C 文件 | `runtime/vela_runtime.h` 与 `runtime/vela_llvm_runtime.c` 已删除；链接器不再接收 runtime object；`runtime/` 只剩 LLVM-C shim：`vela_llvm_shim.c`（3,162 行）+ `.h`（763 行）= 3,925 行，102 个声明 |
-| 编译器 | `compiler/src/*.vel`，Vela 实现；LLVM 是唯一原生后端 |
-| 基准 | C++ 源（`benchmarks/matmul.cpp`、`sieve.cpp`）与旧 benchmark `.ps1` 已删除；`benchmarks/` 只有 Vela 源与历史原始结果 |
-| IR 不动点 | **49,987,412 bytes identical** |
+| C/C++ 跟踪文件 | **0**；`runtime/` 目录已删除；`tools/gen-shim-decls.ps1` 已删除；C 运行时导出仍为 **0** |
+| LLVM-C 桥 | `compiler/src/llvm_shim.vel`：3,562 行手写 Vela，含 **131 个 `unsafe extern c def` LLVM-C 入口**；指针/handle 按 Windows x64 C ABI 以 `int` 跨边界（int-pointer bridge）——这是明确的 **FFI 债**，不是成熟 FFI 设计 |
+| 编译器结构 | `compiler/src` 仍是 **13 个扁平 `.vel` 文件**（约 4.4 万行，含 3,562 行 shim），**0 `import`、0 `pub`**；`tools/link-compiler.vel` 仍把它们拼成单个源文件（task-36 对象） |
+| 构建/测试/检查工具 | Vela：`tools/build.vel` 650 行、`tools/check-repository.vel` 389 行、`tests/run_tests.vel` 892 行；另有 `tools/link-compiler.vel` 178 行、`tools/vela-pkg.vel` 2,490 行 |
+| 剩余 PowerShell | 4 个必需的 stage0/包装脚本加 1 个可选下载器：`tools/build.ps1` 52 行（stage0 启动器）、`tools/seed.ps1` 38 行（gzip 编解码）、`tests/run.ps1` 26 行、`tools/check-repository.ps1` 37 行；可选 `tools/fetch-llvm.ps1` 193 行 |
+| 工具链边界 | 构建/链接路径没有 `cl.exe`/`vcvars`；MSVC/UCRT 库目录（`libcmt.lib` 等）仍是链接输入；`benches/run_bench.vel` 仍自带 `find_vcvars`（不在构建路径） |
+| 外部 ABI | LLVM 23.1.1（`LLVM-C.dll`、`LLVM-C.lib`、`lld-link`、头文件）与 Windows x64 ABI 仍是外部依赖；`library/std/src` 仍有 **48 个分散的 `unsafe extern c def`**，分布在 5 个模块（net 18、mem 16、sync 9、thread 3、fs 2） |
+| IR 不动点 | **51,019,172 bytes identical** |
 | 完整测试 | **460 passed / 0 failed**（460 checks，868 captures，含 `selfhost_fixpoint`） |
-| Seed | `compiler/bootstrap/vela-seed.exe.gz`，预编译原生编译器，2,510,943 字节，SHA-256 `48CD060BE327FB574914DE666B6E89B121A6BE10A9D7E1EBBBF3A6056E3E6D8C` |
-| 仓库门禁 | `checkrepo` ok；1011 tracked files |
+| Seed | `compiler/bootstrap/vela-seed.exe.gz`：**2,551,645 字节**，SHA-256 `307392C43F6502B34CC6A85C3417C8618E5FFE11FF6340F5CCDAFB7049012D16`；解压 `build/vela.exe`：**7,907,328 字节**，SHA-256 `B34B2A14F39F4DB718824A1BFFA43FC9A6851BF95A452D1DD9400AB908E2F12A`；唯一 tracked 二进制，确定性 gzip 编解码 + `/brepro`，`-RegenerateSeed` 已验证可复现（`compiler/bootstrap/README.md`）；仍是预编译 stage0 |
+| 目录布局 | Rust 风格结构：仓库 `benches/`（由 `benchmarks/` 改名）、`compiler/`、`library/std/src/`、`examples/`、`tests/`、`tools/`、`docs/`；`vela new` 脚手架为 `src/`、`tests/`、`examples/`、`benches/`；Vela 保留自有包管理器（`vela-pkg`、`vela.pkg`、`vela.lock`、`[dependency.<name>]`）；workspace fixture 仍用 `packages/`（由 `members` 显式列出） |
+| 基准 | `benches/` 只有 Vela 基准源与 `benches/results/` 历史原始结果；C++ 对照源与旧 benchmark `.ps1` 此前已删除 |
+| 仓库门禁 | `checkrepo` ok；**1013 tracked files** |
 
-仍未清除、不得写成已完成：LLVM-C shim C 文件；5 个 PowerShell 脚本
-（`tools/build.ps1`、`tools/check-repository.ps1`、`tools/fetch-llvm.ps1`、
-`tools/gen-shim-decls.ps1`、`tests/run.ps1`）；构建中的 MSVC `cl.exe`/`vcvars64`、
-LLVM 23.1.1（`LLVM-C.dll`、`lld-link`、头文件）与 Windows SDK/UCRT 库；预编译
-seed；Windows-only 平台假设。**C 运行时导出为 0 不等于“零 C 文件”，也不等于“完全
-自举”。**
+仍未清除、也不隐藏的剩余债：
 
-当前工作（2026-12-28）：
+- **FFI 设计**：`compiler/src/llvm_shim.vel` 中 131 个 LLVM-C extern，加上标准库
+  48 个分散 extern；x64 int 指针桥、显式 shim state handle、缺少可移植 ABI 层，
+  都不是成熟 FFI/OS 设计。目标为 `sys/pal` + `llvm-sys`（task-36）。
+- **PowerShell stage0**：构建/测试/检查逻辑已在 Vela，但干净检出仍需要
+  `build.ps1`/`seed.ps1`/`run.ps1`/`check-repository.ps1`；`seed.ps1` 是规范
+  gzip 编解码（Vela 尚无 gzip 原语）。`fetch-llvm.ps1` 为可选下载器。
+- **MSVC/UCRT 库目录**仍是链接输入；`benches/run_bench.vel` 仍自带 `find_vcvars`
+  （不在构建路径）。
+- **预编译 seed stage0**：单一、文档化、可复现，但仍是冷启动用的预编译二进制。
+- **跨平台 / ABI**：OS 层与 LLVM-C 桥仍是 Windows x64 only。
+- **编译器架构**：13 个扁平文件、0 `import`、0 `pub`，由 `link-compiler.vel` 拼接；
+  根仓库仍没有 `vela.pkg` 清单（包使用 Vela 包管理器）。
+- **P2 语言/运行时缺口**：安全引用/生命周期、async 方法、Send/Sync、M:N 调度、
+  标准库广度、跨平台、性能与编译速度测量。
 
-- **P0 自举收口，进行中**：task-32 shim-dev——LLVM-C shim C→Vela，若可行删除最后的
-  C 源；task-33 bootstrap-dev——Vela-native build/test/check/bootstrap 工具，去掉
-  PowerShell 与 MSVC `cl`，seed 最小可复现；task-35 docs-dev——路线图、收口计划与
-  状态同步。
-- **P1 目录布局，进行中**：task-34 layout-dev——Rust 风格项目/包目录结构对齐：仓库
-  `benchmarks/`→`benches/`，标准包脚手架 `src/`、`tests/`、`examples/`、`benches/`，
-  Vela 自有包管理器与清单格式不变。`12f0a00` 尚未迁移。
-- **暂停 / backlog**：task-25 安全 `&T`/`&mut T` 引用与生命周期在自举主线完成后
-  重启；task-19 编译速度、task-15 内建/诊断/语法 backlog 待办。
+当前工作顺序（2026-12-28）：
+
+- **已完成/合入**：task-32 shim-dev（`6dee340`）、task-33 bootstrap-dev
+  （`6d0c60b`）、task-34 layout-dev（`db1ea07`）、task-35 docs-dev（已合入）。
+- **下一步 / ready，lead 重启 arch-dev 前未开始**：task-36 编译器架构重构与
+  FFI/OS 边界重设计。
+- **暂停**：task-25 安全 `&T`/`&mut T` 引用与生命周期（ref2-dev）。
+- **backlog**：task-19 编译速度；task-15 内建/诊断/语法。
 
 ## 1. 用户目标
 
 | 目标 | 含义 | 当前状态 |
 |---|---|---|
 | 对齐 Python 的便捷上手性 | 语法简单、可读、熟悉：`async/await`、字符串插值与拼接、`print`、`for`、import、解构，少仪式感；新特性不要求理解编译器内部。 | 设计约束，不是基准。保留便捷表面，重构实现。 |
-| 运行时快于 C++ | 在声明的工作负载、机器和优化级别上，Vela 原生代码快于等价的 C++ 程序；打平、落后和方差都报告。 | **2026-12-25（`c373a46`）已测量，不作领先声明。** 启用 LLVM `default<O2>` 后，matmul 比其 `691819c` 自身快约 2.08×，但仍比 MSVC `/O2` C++ 串行慢约 15%；sieve 与未检查的 C++ 持平。C++ 对照源已在 `12f0a00` 删除；对当前树作任何结论前必须重新做同口径对照测量。原始数据与限制：[基线](PERFORMANCE_SAFETY_BASELINE.md)。 |
+| 运行时快于 C++ | 在声明的工作负载、机器和优化级别上，Vela 原生代码快于等价的 C++ 程序；打平、落后和方差都报告。 | **2026-12-25（`c373a46`）已测量，不作领先声明。** 启用 LLVM `default<O2>` 后，matmul 比其 `691819c` 自身快约 2.08×，但仍比 MSVC `/O2` C++ 串行慢约 15%；sieve 与未检查的 C++ 持平。C++ 对照源此前已删除；对当前树作任何结论前必须重新做同口径对照测量。原始数据与限制：[基线](PERFORMANCE_SAFETY_BASELINE.md) 与 `benches/results/`。 |
 | 安全性至少对齐 Rust | 安全 Vela 无内存不安全、无静默 UB：索引/溢出/转换检查、安全代码无 null 与裸地址、无 use-after-free、FFI 受审计。 | **目标，尚未认证。** 边界/溢出/收窄测试通过，ownership/move 切片已合并；但安全 `&T`/`&mut T` 引用、生命周期/NLL 与 `Drop` 仍缺（task-25 暂停）；`mem`/`extern c` 仍是逃逸口。实测限制见 [基线](PERFORMANCE_SAFETY_BASELINE.md)。 |
 | 高并发、低延迟、低占用 | 大量异步任务/连接复用少量 OS 线程；p50/p99 尾延迟低，单任务与空闲内存占用小。 | **目标，尚未测量。** 当前 async 是单线程协作式 FIFO（类型化 Future/Promise、cancel、TaskGroup）；M:N 调度、Send/Sync 与尾延迟/占用测量未完成。 |
 | 编译速度达到 Rust 的 100 倍 | 匹配的源码、工具链与工作负载上，Vela 编译墙钟时间比 rustc 少 100 倍。 | **进取目标，尚无同口径 rustc 基线。** 小程序的构建时间记录在 2026-12-25 基线中；当时整编译器 `default<O2>` 的 IR 生成每代耗时 19–20 s。task-19 待办。实际差距更小就如实报告。 |
@@ -68,78 +79,81 @@ seed；Windows-only 平台假设。**C 运行时导出为 0 不等于“零 C �
   LLVM/LTO 耗时、确切命令。Rust 对比需编译等价工作并采用相同优化/输出目标。
 - **安全性**：每条断言给出拒绝用例、期望诊断，并验证解释器与 LLVM 都执行该规则；
   显式 FFI 的不安全使用单独计数。
-- 原始结果放在基准旁或带日期的报告中，文档链接原始数据，不以散文代替测量。
+- 原始结果放在基准旁（`benches/results/`）或带日期的报告中；文档链接原始数据，
+  不以散文代替测量。
 
 ## 3. 里程碑
 
-### P0 — 完全自举收口（最高优先级，进行中）
+### P0 — 完全自举收口（已完成，合并于 `6d0c60b`）
 
-**目标：** Vela 编译器、运行期语义与标准库来自 Vela 源码或 Vela 编译器生成的代码；
-bootstrap/build/test/check 由 Vela 工具从最小、可复现的 seed 运行；仓库没有实现
-Vela 语义的 C/C++ 代码，只保留不可避免的平台 ABI。
+**按 [SELFHOST_CLOSURE.zh-CN.md](SELFHOST_CLOSURE.zh-CN.md) 的定义已达成：** 编译器、
+运行期语义与标准库来自 Vela 源码或 Vela 编译器生成的代码；bootstrap/build/test/
+check 逻辑在 Vela；没有 C/C++ 跟踪源；`runtime/` 已删除；LLVM-C 桥是手写 Vela；
+唯一 tracked bootstrap 二进制有文档且可复现；PowerShell 缩为最小 stage0 启动器、
+gzip 编解码和薄包装。这**不**意味着没有外部 ABI、没有 seed、没有脚本——剩余债
+见第 0 节与 SELFHOST_CLOSURE。
 
-#### P0.1 LLVM-C shim → Vela（task-32，进行中）
+已落地：
 
-- 把 `runtime/vela_llvm_shim.c/.h`（3,925 行、102 个声明）用 typed raw pointers 与
-  `unsafe extern c` 迁入 Vela。
-- 删除 C shim 及其头文件；若可行同时删除 `gen-shim-decls.ps1` 依赖。仓库应没有
-  C/C++ 源，除非是真正不可避免的最小 ABI；此类例外必须逐个列出原因与验收标准，
-  不能计为“已删除”。
-- 验收：不再有 C shim（或只剩文档化的最小例外）；Vela 编译器可构建、可运行；
-  fixpoint 逐字节一致；完整套件全绿且不劣于 460/0（868 captures）；`checkrepo` ok；
-  seed 大小/SHA-256 已更新并记录。
+- **P0.1 LLVM-C shim → Vela（task-32，completed/merged `6dee340`）**：
+  `runtime/vela_llvm_shim.c/.h`（3,925 行、102 声明）已删除，`runtime/` 目录与
+  `tools/gen-shim-decls.ps1` 一并删除。`compiler/src/llvm_shim.vel`（3,562 行、
+  131 个 `unsafe extern c def` LLVM-C 入口）承担桥接、句柄表、校验与缓冲。x64
+  int 指针桥是诚实的 FFI 债。
+- **P0.2 Vela-native bootstrap/build/test/check（task-33，completed/merged
+  `6d0c60b`）**：`tools/build.vel`、`tools/check-repository.vel`、
+  `tests/run_tests.vel` 承担构建、fixpoint、seed 重打包、测试与卫生检查逻辑。
+  PowerShell 只剩 stage0/包装与 gzip 编解码（52/38/26/37 行）及可选
+  `tools/fetch-llvm.ps1`（193 行）。构建/链接路径无 `cl.exe`/`vcvars`；
+  MSVC/UCRT 库目录仍是链接输入。
+- **P0.3 最小、可复现 seed（task-33，completed）**：唯一 tracked 二进制
+  2,551,645 字节，SHA-256
+  `307392C43F6502B34CC6A85C3417C8618E5FFE11FF6340F5CCDAFB7049012D16`；
+  解压 7,907,328 字节，SHA-256
+  `B34B2A14F39F4DB718824A1BFFA43FC9A6851BF95A452D1DD9400AB908E2F12A`。
+  规范 gzip 编解码（`tools/seed.ps1`）、`/brepro` 链接与 `-RegenerateSeed` 记录在
+  `compiler/bootstrap/README.md`。
+- **P0.4 文档与门禁（task-35，completed）**：本路线图、SELFHOST_CLOSURE 与
+  FEATURE_GAP_MATRIX 记录最终事实与剩余边界。
 
-#### P0.2 Vela-native bootstrap/build/test/check 工具（task-33，进行中）
+`6d0c60b` 的 P0 退出数据：C/C++ 跟踪文件 = 0；`runtime/` 已删除；C 运行时导出 = 0；
+构建 fixpoint **51,019,172 bytes identical**；完整套件 **460 passed / 0 failed
+（460 checks，868 captures）**；`checkrepo` ok，**1013 tracked files**；seed hash
+已记录。剩余债（FFI 设计、PowerShell stage0 编解码、MSVC/UCRT 库目录、预编译 seed、
+跨平台/LLVM-C ABI、编译器架构）见第 0 节与 SELFHOST_CLOSURE。
 
-- 把 bootstrap、build、test、check 逻辑移入可由 seed 运行的 Vela 工具。
-- 移除 PowerShell，或缩到最小且文档化的 stage0 包装；通过定位 Windows SDK/UCRT
-  库并用显式库路径调用 `lld-link`，去掉 MSVC `cl.exe`/`vcvars64` 依赖。P0.1 落地前
-  允许用 `cl` 编译 shim C；落地后不应再需要。
-- seed 成为唯一文档化的预编译 stage0 资产；可复现性与最小化是交付内容。
+### P1 — Rust 风格项目/包目录结构（已完成，已合并）
 
-#### P0.3 最小、可复现 seed（task-33，进行中）
+**已达成（task-34，合并 `db1ea07`，最终 `6d0c60b`）：**
 
-- 只追踪一个引导二进制（`compiler/bootstrap/vela-seed.exe.gz`），内容只含引导
-  编译器本身——不含 LLVM、预编译标准库缓存、测试产物或第二个编译器。
-- 记录其大小与 SHA-256，并写明如何由上一代重建。重建必须复现 fixpoint；二进制
-  hash 是否可复现要连同确切条件（例如压缩元数据）一起报告，不能默认成立。
-- seed 是冷启动 stage0，不是生产后端。
+- 仓库顶层 `benchmarks/` 改名为 `benches/`；`benches/` 只含 Vela 基准源与
+  `benches/results/`。
+- `vela new` 脚手架生成标准 `src/`、`tests/`、`examples/`、`benches/` 目录；
+  layout-dev 更新了包目标、夹具、manifest/golden 与路径引用，并同步了
+  PACKAGES/README/ARCHITECTURE。
+- Vela 保留自有包管理器与清单：`vela-pkg`、`vela.pkg`、`vela.lock`、
+  `[dependency.<name>]`。这是目录结构对齐，不是克隆其他语言的包格式。workspace
+  fixture 仍用 `packages/`（成员显式列出）；根仓库仍无 `vela.pkg` 清单，编译器
+  仍由 `tools/link-compiler.vel` 拼接（task-36 范围）。
 
-#### P0.4 文档与门禁（task-35 + lead）
+### 下一步 — task-36 编译器架构重构与 FFI/OS 边界重设计（ready；未开始）
 
-- 让本路线图、[SELFHOST_CLOSURE.zh-CN.md](SELFHOST_CLOSURE.zh-CN.md)、
-  [FEATURE_GAP_MATRIX.zh-CN.md](FEATURE_GAP_MATRIX.zh-CN.md) 与布局相关文档和实测
-  事实保持一致。
-- 每个剩余非 Vela 文件与外部依赖都列出职责及移除/替代验收标准。
+**状态：** ready；**未开始**，等 lead 重启 arch-dev。
 
-#### P0 退出条件（实测，不是散文）
+- **编译器架构**：`compiler/src` 仍是 13 个扁平 `.vel` 文件（约 4.4 万行，含
+  3,562 行 shim）、0 `import`、0 `pub`；`tools/link-compiler.vel` 把它们拼成单个
+  源文件。目标：真实文件模块、显式 import/可见性、拆分编译组件与 LLVM-C 桥，
+  减少共享全局表与拼接。
+- **FFI/OS 边界**：`compiler/src/llvm_shim.vel` 的 131 个 `unsafe extern c def`
+  LLVM-C 入口，加上标准库 48 个分散 extern（net 18、mem 16、sync 9、thread 3、
+  fs 2）；x64 int 指针桥不是可移植 ABI 层。目标 `sys/pal` + `llvm-sys`，设计
+  能力/句柄边界，把 OS 调用收进 PAL，而不是散落 extern。
+- **相关剩余债**：PowerShell stage0 包装与 gzip 编解码、MSVC/UCRT 库目录、预编译
+  seed stage0、跨平台/LLVM-C ABI；在后续任务移除或重设计前保持开放。
+- **验收**由 lead/arch-dev 在工作开始时定义；至少必须保持 fixpoint、460/0 套件与
+  checkrepo 全绿，并如实报告最终模块结构、extern 清单与剩余非 Vela 依赖。
 
-- C 运行时导出为 0，且没有 C/C++ 源实现 Vela 运行期或工具链语义。理想情况是仓库
-  零 C/C++ 源；任何不可避免的最小 ABI 例外必须有证据清单。
-- 干净检出 + 文档化 seed + 不可避免的 LLVM/SDK 依赖即可通过 Vela 工具运行
-  bootstrap/build/test/check。PowerShell 已移除，或只留最小且文档化的 stage0
-  包装；不依赖 MSVC `cl.exe`/`vcvars`。
-- LLVM IR 不动点逐字节一致；完整套件全绿且不劣于 460/0（868 captures）；`checkrepo`
-  ok。
-- seed 大小与 SHA-256 有记录，按文档流程可复现重建。
-- 文档已同步；shim、seed、PowerShell 或 MSVC 驱动的构建在真正清除前不得写成已清除。
-
-### P1 — Rust 风格项目/包目录结构（进行中，task-34）
-
-**目标：** 让仓库与生成项目的目录结构对齐成熟的 Rust 约定，但不替换 Vela 自有包
-管理器或清单格式。
-
-- 保留 `compiler/`、`library/std/src/`，以及 Vela 包管理器：`vela-pkg`、`vela.pkg`、
-  `vela.lock`、`[dependency.<name>]`。这是目录结构对齐，不是克隆其他语言的包格式。
-- 目标：仓库 `benchmarks/` 改为 `benches/`；`vela new` 生成标准 `src/`、`tests/`、
-  `examples/`、`benches/`；夹具、manifest/golden 与路径引用同步更新。
-- `12f0a00` 状态：尚未迁移（树仍使用 `benchmarks/`、`vela.pkg` 和当前工作区夹具
-  布局）。task-34 进行中；layout-dev 负责 PACKAGES/README/ARCHITECTURE 的路径更新，
-  task-35 不声称迁移已完成。
-- 验收：路径映射有文档；脚手架与夹具一致；完整套件、fixpoint、`checkrepo` 全绿；
-  剩余偏差如实列出。
-
-### P2 — 语言、运行时、安全与证据（P0/P1 主线之后）
+### P2 — 语言、运行时、安全与证据（task-36/lead 排期之后）
 
 #### P2.1 语言 0.2 规范与前端
 
@@ -182,13 +196,13 @@ Vela 语义的 C/C++ 代码，只保留不可避免的平台 ABI。
 
 - 把 Windows-only OS ABI 用法（Win32/UCRT 细节）替换为面向 Windows/Linux/macOS 的
   可移植平台层；可移植的 build/test/check 工具与 CI；只保留隔离的、不可避免的
-  OS ABI。
+  OS ABI。跨平台 LLVM-C ABI 层也在此完成，不再按 Windows x64 int 指针契约编译。
 
 #### P2.6 性能、编译速度与证据
 
 - 按声明的工作负载、机器和优化级别对比 C++ 运行时基准；报告打平/落后/方差。C++
-  对照源已在 `12f0a00` 删除；在 `benches/` 下恢复或补充匹配的对照程序后，才能
-  对当前树下结论。
+  对照源此前已删除；在 `benches/` 下恢复或补充匹配的对照程序后，才能对当前树
+  下结论。
 - 并发/吞吐/p99 延迟/内存占用基准。
 - 编译耗时对比 rustc，拆分冷/热时间、编译器版本、参数、源码行数、前端和
   LLVM/LTO 耗时；补充阶段剖析和真实架构工作（task-19：增量模块/前端缓存、安全前提
@@ -205,4 +219,5 @@ Vela 语义的 C/C++ 代码，只保留不可避免的平台 ABI。
 - 用编译器内建或类型特判来冒充公共库行为。
 - 用散文、挑选的小样本或未通过的测量门槛宣称速度/安全/自举达标。
 - 用其他语言的清单格式替换 Vela 自有包管理器/清单；只借鉴目录结构约定。
-- 把预编译 seed、LLVM-C shim 或 PowerShell/MSVC 驱动的构建当作完全自举。
+- 把预编译 seed stage0、PowerShell stage0 包装/gzip 编解码、MSVC/UCRT 库目录或
+  x64 int 指针 LLVM-C 桥当作已清除或成熟，直到它们被重设计。
