@@ -11,7 +11,7 @@
 # it lives, and a slot that holds some other kind is a bug in the caller.
 
 from core import K_BOOL, K_ENUM, K_F32, K_FLT, K_I32, K_INT, K_PTR, K_ST, K_STR, K_U8, VM, VRB_FOFF, is_ptr_binding, unpack_kind, vfl_get, vrb_get
-from core.support import fail, join, trap
+from core.support import trap
 from core.type_info import type_kind, type_packed
 from ir_builder import const_i32, const_i64, ll_a_gstore, ll_a_null, ll_at, ll_br, ll_buf, ll_call0, ll_call1, ll_call2, ll_call3, ll_call4, ll_cbr, ll_ck, ll_const_cstr, ll_const_slot, ll_const_text_into, ll_cstr_copy, ll_fail, ll_new, ll_ok, ll_panic_const, ll_ptr_bits, ll_ret, ll_ret_void, ll_set_str_slice, ll_str_len, ll_str_ptr, ll_type_of, rt_and, rt_ashr, rt_cmp, rt_gep, rt_gp, rt_gs, rt_gsp, rt_i2p, rt_ld, rt_ld64, rt_ld8u, rt_ldp, rt_mul, rt_or, rt_p2i, rt_sdiv, rt_sel, rt_shl, rt_st, rt_st32, rt_st64, rt_stp, rt_sub, rt_trunc32, rt_zx64
 from lg import LG

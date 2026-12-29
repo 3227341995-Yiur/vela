@@ -1,4 +1,4 @@
-# compiler/src/tables.vel - lookups over the resolver's symbol tables.
+# compiler/pkgs/core/src/tables.vel - lookups over the resolver's symbol tables.
 #
 # find_field/find_method scan a struct's field and method records; find_main
 # finds the root `main` in the function table.  They were in interpreter.vel

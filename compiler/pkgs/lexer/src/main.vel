@@ -1,10 +1,12 @@
-# compiler/src/lexer_main.vel - the standalone `vela-lexer` entry point.
+# compiler/pkgs/lexer/src/main.vel - the standalone `vela-lexer` entry point.
 #
 # The lexer itself is the `lexer` module; this file is only the command-line
 # front end (lex/count over one file).  It used to live after a `# driver`
-# marker inside lexer.vel and was cut out by tools/link-compiler.vel.
+# marker inside lexer.vel and was cut out by the now-removed
+# tools/link-compiler.vel; it is now the `vela-lexer` bin target of the lexer
+# package and imports the lexer module.
 #
-from lexer import Ctx, lex, tk_kind, tk_ival, tk_line, tk_len, tk_off
+from lexer import Ctx, lex, tk_ival, tk_kind, tk_len, tk_line, tk_off
 
 
 def dump_tokens(tk: Array[int, 3145728], mut cx: Ctx) -> None {

@@ -1,4 +1,4 @@
-# build\p3b-stage\pkgs\interp\src/interp_values.vel - interpreter submodule (module 2 of 4).
+# compiler/pkgs/interp/src/interp_values.vel - interpreter submodule (module 2 of 4).
 #
 # Split out of interpreter.vel by the compiler module slice.  The partition
 # is the SCC condensation of the call graph in topological order (callers first),
@@ -1322,7 +1322,7 @@ pub def place_cell(nd: Array[int, 2621440], mem: Array[int, 4429824], path: str,
 #     so the depth a statement sees is not the depth its own call created;
 #     `vdepth` has one writer and one place that moves it, so it reads the same
 #     either side of that recursion and a frame can file its record at a slot
-#     nothing else can be using (vm_state.vel carries the same note).
+#     nothing else can be using (core/src/state.vel carries the same note).
 
 # --------------------------------------------------------------- the protocol
 #

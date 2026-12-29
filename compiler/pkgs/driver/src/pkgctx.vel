@@ -1,4 +1,4 @@
-# compiler/src/pkgctx.vel -- the compiler side of Vela packages.
+# compiler/pkgs/driver/src/pkgctx.vel -- the compiler side of Vela packages.
 #
 # The compiler proper does not read vela.pkg, workspaces or lockfiles. The
 # package tool (tools/vela-pkg.vel) resolves them and hands the compiler a small

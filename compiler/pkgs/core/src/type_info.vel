@@ -1,4 +1,4 @@
-# compiler/src/type_info.vel - backend-neutral type queries shared by the
+# compiler/pkgs/core/src/type_info.vel - backend-neutral type queries shared by the
 # checker, interpreter and LLVM backend.
 #
 # These queries used to live in the C emitter because it was the first code generator.

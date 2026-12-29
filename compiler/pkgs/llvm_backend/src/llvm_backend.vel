@@ -1,8 +1,8 @@
 # ---------------------------------------------------------------------------
-# compiler/src/llvm_backend.vel - the in-process LLVM back end (plan step 3).
+# compiler/pkgs/llvm_backend/src/llvm_backend.vel - the in-process LLVM back end (plan step 3).
 #
 # This is the second code generator: the same AST walk `emit.vel` does, with
-# calls into the Vela LLVM-C bridge `compiler/src/llvm_shim.vel` (whose
+# calls into the Vela LLVM-C bridge `compiler/pkgs/llvm_shim/src/llvm_shim.vel` (whose
 # `vshim_*` functions keep the handle table, validation and error messages the
 # former C shim had) instead of C text on stdout.  The reason the
 # walk exists at all is the north star: `vm.exe build x.vel` must write a native
@@ -910,7 +910,7 @@ def ll_function(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
         lg.retk = type_packed(ty, ft_get(mem, f, FT_RETTY()), mem, vm)
         rk: int = unpack_kind(lg.retk)
         # a whole-function table: slots are per-function (the resolver restarts
-        # `nlocal` at 0 for every one of them, resolve.vel:633), so an entry left
+        # `nlocal` at 0 for every one of them, resolver.vel:633), so an entry left
         # over from the previous function must not answer for this one
         mut i: int = 0
         while i < LL_SLOTS() {
@@ -953,7 +953,7 @@ def ll_function(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
         # every parameter becomes an entry-block slot with the incoming value stored
         # into it, so a `mut` parameter is writable and nothing downstream has to
         # care which parameters are.  The resolver gives parameter `i` frame slot
-        # `i` (resolve.vel:633-642), which is what the body's references resolve to.
+        # `i` (resolver.vel:633-642), which is what the body's references resolve to.
         # `pbase` is 1 for a `str`-returning function, because the hidden return
         # pointer took parameter index 0.
         mut p: int = ft_get(mem, f, FT_PARAM())
@@ -1216,7 +1216,7 @@ pub def ll_emit_ir(nd: Array[int, 2621440], ty: Array[int, 1048576],
 # `vm.exe build-llvm FILE` -- the module built *in this process* through the
 # shim, verified, and written as a COFF object at `objpath`.  The object is the
 # caller's decision and the caller's scratch directory: this layer never picks
-# a name beside somebody's source (that is `build_scratch` in vm_main.vel).
+# a name beside somebody's source (that is `build_scratch` in driver/src/driver.vel).
 pub def ll_emit_object(nd: Array[int, 2621440], ty: Array[int, 1048576],
                    flt: Array[float, 524288], src: str, path: str,
                    mut mem: Array[int, 4429824], mut vm: VM,

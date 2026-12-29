@@ -1,13 +1,13 @@
 # ---------------------------------------------------------------------------
-# compiler/src/parser.vel — the parse stage, written in Vela.
+# compiler/pkgs/syntax/src/parser.vel — the parse stage, written in Vela.
 #
-# This file is one part of the self-hosted front end.  Vela has no module *loader*
-# yet (`import` became a keyword at MODULES_PLAN.md step 1 and the loader is step 2,
-# so the word is claimed but the statement is refused by name), so
-# `tools/link-compiler.vel` splices the parts together with the lexer into
-# `build/compiler.vel` — the compiler still compiles exactly one file.  That is the
-# same trick C plays with #include, and it disappears the day step 2 lands.  The
-# linker used to be `tools/link_selfhost.py`; it is written in Vela now.
+# The parser is the `syntax` package's lib root.  Every compiler module is a real
+# Vela module: the lexer is imported from the `lexer` package, core constants and
+# helpers from `core`, and this package's grammar/base modules from
+# `parse_grammar` / `parse_base` (see the from-import lines below).  The old
+# source concatenation (`tools/link-compiler.vel` -> build/compiler.vel) is gone;
+# the loader resolves imports and renames each module's top-level declarations to
+# `name$<file>`.
 #
 # ---------------------------------------------------------------------------
 # Node record — 10 ints per node, nd[i * 10 + k]:
@@ -126,11 +126,11 @@
 # declaration.
 #
 # kind 40 is the one node the *driver* consumes rather than the resolver: it is
-# the only statement that is not part of the program, it is part of how the
-# program was assembled (MODULES_PLAN.md step 2), so `resolve_module` never sees
-# it — the loader strips it out while it splices the files together.  It stores
-# its path exactly as a `str` node (kind 22) stores its text, because the loader
-# makes the path out of the same two readings: `substr` and `unescape`.
+# a declaration of what the file uses, not part of the program: the loader
+# consumes it while assembling the file's statements, so `resolve_module` never
+# sees it.  It stores its path exactly as a `str` node (kind 22) stores its
+# text, because the loader makes the path out of the same two readings:
+# `substr` and `unescape`.
 #
 # ---------------------------------------------------------------------------
 # Type record — 8 ints per type, ty[i * 8 + k]:

@@ -1,5 +1,5 @@
 # ---------------------------------------------------------------------------
-# compiler/src/generics.vel — type parameters, trait constraints, monomorphization.
+# compiler/pkgs/sema/src/generics.vel — type parameters, trait constraints, monomorphization.
 #
 # Vela's generics are *static*: a generic `def` / `struct` is a template, and
 # every use names its type arguments explicitly (`identity[int](x)`,

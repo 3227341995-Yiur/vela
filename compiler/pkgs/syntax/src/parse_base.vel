@@ -1,4 +1,4 @@
-# build\p3b-stage\pkgs\syntax\src/parse_base.vel - parser submodule (module 2 of 3).
+# compiler/pkgs/syntax/src/parse_base.vel - parser submodule (module 2 of 3).
 #
 # Split out of parser.vel by the compiler module slice.  The partition
 # is the SCC condensation of the call graph in topological order (callers first),
@@ -84,7 +84,7 @@ pub def new_node(mut nd: Array[int, 2621440], mut cx: Ctx, kind: int, line: int)
     # linked compiler needs ~66 600 nodes for its own source, measured when
     # `parse build/compiler.vel` first refused at line 18 663 of 18 966).  The
     # *node table*, which is indexed by this same number, moved into the arena's
-    # unallocated middle at the same time -- see `MEM_NT` in vm_state.vel.
+    # unallocated middle at the same time -- see `MEM_NT` in core/src/state.vel.
     #
     # The refusal then *stops*: `panic`, not a bare `return -1`.  Returning -1 is
     # what the callers cannot survive -- `nd[n4 * 10 + 1] = nm` with n4 == -1 is
@@ -350,7 +350,7 @@ pub def parse_type(src: str, tk: Array[int, 3145728], mut ty: Array[int, 1048576
         # in type position, so this arm is unambiguous.
         #
         # The layout is fixed here and read by `ty_fret`/`ty_farity`/`ty_fparam`
-        # (vm_state.vel): the signature record is allocated first, and then one
+        # (core/src/state.vel): the signature record is allocated first, and then one
         # record per parameter *immediately after it*, which is what makes the
         # parameter types reachable as `t + 1 + j` with no second table and no new
         # region in `mem`.  Sixteen parameters is this spelling's limit, and a
@@ -791,7 +791,7 @@ def at_import_end(tk: Array[int, 3145728], cx: Ctx) -> bool {
 # `import` in statement position.  The spelling is `import "path/file.vel"` (D1),
 # and this function's whole job is to turn that line into one node (kind 40) that
 # carries the path's span: *reading* the file it names is the driver's job
-# (`load_file` in `vm_main.vel`), because a parser that opens files cannot be run
+# (`load_file` in `driver/src/driver.vel`), because a parser that opens files cannot be run
 # on a file it was not given.
 #
 # Three shapes, three sentences, and only the first one is code:

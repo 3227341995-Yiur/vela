@@ -1,4 +1,4 @@
-# build\p3b-stage\pkgs\syntax\src/parse_grammar.vel - parser submodule (module 1 of 3).
+# compiler/pkgs/syntax/src/parse_grammar.vel - parser submodule (module 1 of 3).
 #
 # Split out of parser.vel by the compiler module slice.  The partition
 # is the SCC condensation of the call graph in topological order (callers first),

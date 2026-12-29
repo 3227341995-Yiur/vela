@@ -1,4 +1,4 @@
-# compiler/src/support.vel - dependency-light shared helpers.
+# compiler/pkgs/core/src/support.vel - dependency-light shared helpers.
 #
 # Moved out of the semantic stages so the module graph is a DAG: diagnostics
 # (fail_kind/fail/fail_name/trap), text quoting (ck_quoted), chain counting

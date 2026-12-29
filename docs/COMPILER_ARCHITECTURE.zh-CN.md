@@ -386,6 +386,34 @@ handle 以 `int` 过 x86-64 C ABI、无句柄模型/平台层、`sh` 状态指�
 模块划分是按 SCC 拓扑+行数预算得到的（不是按概念上的 types/own/ffi 边界手工
 划分），模块名只是内容的近似标签，边界以头注释列出的函数为准。
 
+### 2.8 import/pub 精度收口与 debugger 查找修正（小切片，已交付）
+
+- 用**字符串/注释感知的标识符扫描**（普通字符串字面量与注释不算使用；`f`
+  字符串的 `{...}` 插值表达式算使用；import 行本身不计入使用集）重新计算每个
+  编译器模块的 `from ... import ...` 列表与顶层 `pub`：去掉未使用的导入名字
+  **12 个**（13 个文件：checker 两处 `fail`、driver 的 false `dbg_exit`、shim
+  一处等）与不再被其他文件使用的 `pub` **2 个**（`interpreter.dbg_exit`、
+  `llvm_shim.vshim_shutdown`）；import 名字总数 **2,971 → 2,959**，顶层 `pub`
+  声明 **1,157 → 1,155**。变化小是诚实的：初版生成本来就只对被别的文件引用的
+  顶层符号加 `pub`；结构性"过宽"仍在——`VM`/`Ctx`/`LG` 的字段全部 `pub`（9 个
+  模块直接读写 `VM`，`Ctx` 在 lexer 外被位置构造，`LG` 在后端各模块间共享），
+  以及没有 `pub(package)`，所以模块间被引用的 helper 就是全局 `pub`。
+- 修正多模块改名后的 debugger 查找：函数表中的顶层 def 名称是
+  `dbg_exit$<file>`，driver 的 `find_function(..., "dbg_exit")`（用于
+  `debug` 模式的 after-main 钩子）现在匹配精确名或 `<name>$` 前缀；
+  driver 中仅出现在字符串里的 `dbg_exit` false import 随之删除。**诚实说明**：
+  `tests/manifest.txt` 没有 debug 会话语料，此修复只有 `check`/自编译/fixpoint
+  覆盖，未做端到端 debug 命令交互测试。
+- 清理过时的模块系统注释：`syntax/src/parser.vel` 头部不再声称 "Vela has no
+  module loader" / "`tools/link-compiler.vel` splices the parts"（改为当前
+  `syntax` 包 lib 根 + `from ... import` 的真实模型，kind 40 import 节点描述
+  改为 loader 消费而非拼接）；p3b 生成的子模块头里遗留的
+  `build\p3b-stage\...` 路径改成 `compiler/pkgs/<pkg>/src/...`；注释里的
+  `vm_state.vel`/`vm_main.vel`/`parts/*.vel`/`compiler/src/...` 旧路径、driver
+  的 `link-compiler`/`link_selfhost` 叙述、lexer bin 入口的历史说明一并更新。
+  只改注释；编译器二进制仍会因行号变化而改变（panic 行号/行表），所以这次
+  重建了 seed 并重跑了 fixpoint 与全量套件。
+
 ---
 
 ## 3. 迁移路径与验收
@@ -557,9 +585,13 @@ git 提交而不是保留拼接生成物。
    包外）；`pub` 是"导出到任何导入者"，没有包私有层。字段私有性规则意味着
    若要隐藏字段，需要工厂函数（`vm_new` 已是工厂；本轮未把 `VM` 字段藏起来，
    因为 9 个上层函数直接读写）。
-3. **导入/pub 的精度**：当前导入列表由标识符出现生成，字符串/行内注释可能
-   带来过度导入和过度 `pub`；`lexer`/`pkgctx`/`state` 是显式叶子，其余模块的
-   公共面比严格所需略宽。下一轮用解析/名字解析后的真实引用集收紧。
+3. **导入/pub 的精度**：§2.8 已用字符串/注释感知的标识符扫描重算，去掉 12 个
+   未使用导入与 2 个不再跨文件使用的 `pub`；它仍是词法级（不是解析/名字解析
+   级）近似：`f` 字符串嵌套插值、宏/反射这类未来构造可能漏算；`VM`/`Ctx`/`LG`
+   字段全部 `pub` 是结构性的（跨模块直接读写/构造），在没有 `pub(package)` 与
+   session 封装之前无法收紧；包内共享 helper 的 `pub` 是"确被引用"的宽
+   （`shim_helpers.vel` 119、`ir_builder.vel` 101、`interp_tables.vel` 77）。
+   下一轮：引入包内可见性，并把字段访问改为工厂/访问器后再隐藏字段。
 4. **包上下文与路径拼写**：包归属按导入文件路径与 context 里包根的最长前缀
    匹配；如果调用者用绝对路径而 context 是相对路径（或反之），包导入会报
    "outside every loaded package"。`vela-pkg` 生成 context 与传参是一致的；
@@ -689,11 +721,26 @@ powershell -ExecutionPolicy Bypass -File tools\check-repository.ps1
   - 外部消费者 import 更新：`interpreter → sema.check_helpers.ck_fits_kind`、
     `generics → syntax.parse_base.new_node/ty_add`、`llvm_backend → llvm_shim`
     根（46 个 `vshim_*`）+ `llvm_shim.shim_helpers`（42 个）。
+- **Phase 3c（import/pub 精度收口 + dbg 查找修复，§2.8）**：
+  - 字符串/注释感知扫描重算 import/pub：import 名字 2,971 → 2,959、顶层 `pub`
+    1,157 → 1,155（去 12 个未使用导入 + 2 个不再跨文件使用的 `pub`）；
+    `find_function(..., "dbg_exit")` 增加 `<name>$` 前缀匹配，去掉 driver 的
+    false `dbg_exit` import；
+  - 全量构建：**IR fixpoint 51,317,458 bytes identical**；`-RegenerateSeed`
+    产出 gzip **2,561,787 字节**，SHA-256
+    `3026913A4A2C2F99AADF7D7006C8510A0F8A6740F2C606755BB30CCE43F39833`；
+    解压 `build/vela.exe` **7,928,320 字节**，SHA-256
+    `3692BE95D6D6A9AB43381ACFB76EE84DDA9FF3FF3558BC0978CCBD702073382B`；
+    包构建冒烟通过；
+  - 完整套件 **460 passed / 0 failed**（460 checks，868 captures）；digest 62 条
+    重录 62/62；`checkrepo` ok，**1,049 tracked files**；`library/std/src` 未触碰；
+  - 未做端到端 debug 会话测试（语料无 debug 模式）；精度仍是词法级近似（见 §5）。
 - **构建顺序注意**：旧 seed 不能直接构建包限定 import 的源码；阶段一用旧 seed
   构建“模块树 + 修复过的 driver”，重打包得到模块化 seed，阶段二再由它构建
   workspace。`pkg_owner` 修复后必须再重打包一次 seed（最终 seed 如上）。
 - **未测/未做**：没有增量编译、并行目标构建、按包独立目标文件；没有在非
   Windows 上验证（路径/ABI 假定仍是 Windows x64）；`generics`/`resolver`
   尚未拆；`interp_exec`/`lower_expr`/`parse_grammar` 强连通簇尚未重构到
-  2,000 以下；import/pub 仍由“标识符出现”生成（过宽）；`sys` 包（std 47 个
-  extern，ffi-dev task-37 并行）、std/tools 包化未做（见 §3.4）。
+  2,000 以下；import/pub 已按字符串/注释感知扫描收紧一次，仍是词法级近似，
+  `VM`/`Ctx`/`LG` 字段全 `pub` 与无 `pub(package)` 的问题未解；`sys` 包
+  （std 47 个 extern，ffi-dev task-37 并行）、std/tools 包化未做（见 §3.4）。

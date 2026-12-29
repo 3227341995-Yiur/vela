@@ -1,4 +1,4 @@
-# build\p3b-stage\pkgs\sema\src/check_own.vel - checker submodule (module 1 of 4).
+# compiler/pkgs/sema/src/check_own.vel - checker submodule (module 1 of 4).
 #
 # Split out of checker.vel by the compiler module slice.  The partition
 # is the SCC condensation of the call graph in topological order (callers first),
@@ -8,7 +8,7 @@
 
 # --------------------------------------------------------------- scope stack
 #
-# The same stack `resolve.vel` fills, read the same way: a name is "in this
+# The same stack `resolver.vel` fills, read the same way: a name is "in this
 # scope" when it sits at or above the mark its block started at.  That is the
 # whole of Vela's shadowing rule �?shadowing across blocks is legal, rebinding
 # inside one block is not.
@@ -1382,7 +1382,7 @@ pub def ck_unsafe_call(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
 
 # Two `extern c` declarations of one name are two prototypes for one C symbol, and
 # `add_function` files a fresh function-table entry for each of them without ever
-# comparing them (`resolve.vel:284-305`: the second declaration gets its own `fn`
+# comparing them (`resolver.vel:284-305`: the second declaration gets its own `fn`
 # and its own `sc_push`, and nothing looks at the first again).  The consequence is
 # measured: the emitted C carries both prototypes, the *last* one wins at the call
 # site, and which one that is depends on nothing but the order the declarations

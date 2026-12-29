@@ -138,17 +138,17 @@ widened intra-package `pub` surfaces (`ir_builder.vel` 101, `rt_io_os.vel` 51,
   line-count allowances, tighten `pub`/imports from actual resolved use,
   migrate std/tools to packages, move the 47 std externs behind a `sys` package,
   add package-graph checks and incremental/parallel compilation.
-- **Verification on the final tree (after Phase 3b):** `vela check compiler
-  --locked` (8 packages, both bins), IR fixpoint **51,290,871 bytes identical**,
-  seed **2,560,859 bytes** (SHA-256
-  `5BC9178F61BEA8C8E441ECC56159C54C67C4945FA33B4D45CED993C063844003`,
-  inflated 7,924,736 bytes SHA-256
-  `40E62207A9B63175F32E1942ED811F26509B139091CA8C4D9F5E6569FB4F94C8`),
+- **Verification on the final tree (after the precision/debug slice):** `vela
+  check compiler --locked` (8 packages, both bins), IR fixpoint **51,317,458
+  bytes identical**, seed **2,561,787 bytes** (SHA-256
+  `3026913A4A2C2F99AADF7D7006C8510A0F8A6740F2C606755BB30CCE43F39833`,
+  inflated 7,928,320 bytes SHA-256
+  `3692BE95D6D6A9AB43381ACFB76EE84DDA9FF3FF3558BC0978CCBD702073382B`),
   package `--out` build smoke, full suite 460/0 (868 captures), checkrepo ok
   (1,049 tracked files; `compiler/pkgs` layout + line ratchet). Earlier
-  milestones: Phase 3a 51,229,561 bytes identical / seed 2,558,972
-  (`6811AFE5...`); first package workspace 51,230,027 / seed 2,553,854
-  (`31A26121...`).
+  milestones: Phase 3b 51,290,871 / seed 2,560,859 (`5BC9178F...`); Phase 3a
+  51,229,561 / seed 2,558,972 (`6811AFE5...`); first package workspace
+  51,230,027 / seed 2,553,854 (`31A26121...`).
 
 Seed order matters: the old seed cannot build package-qualified imports, so
 Phase 1's module-only tree (built with the old seed, with the driver fixes) is

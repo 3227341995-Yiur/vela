@@ -1,7 +1,7 @@
 # ---------------------------------------------------------------------------
-# compiler/src/checker.vel �?the semantic verdicts, in Vela.
+# compiler/pkgs/sema/src/checker.vel �?the semantic verdicts, in Vela.
 #
-# `resolve.vel` answers "where does this name live".  This pass answers the other
+# `resolver.vel` answers "where does this name live".  This pass answers the other
 # question: "is this program allowed to exist".  Stage 0 keeps both in one file
 # (`vela/checker.py`); the self-hosted front end grows the verdicts here, rule by
 # rule, because stage 4 deletes stage 0 and "the compiler refuses what would be
@@ -37,7 +37,7 @@ from check_async import as_concrete_kind, ck_arm_names_variant, ck_cond_kind, ck
 from check_helpers import ck_adapt_pair, ck_arg_kind, ck_bind_kind, ck_bound, ck_compare, ck_compare_pair, ck_etype, ck_is_array_ck, ck_is_int_kind, ck_is_num_kind, ck_is_scalar_kind, ck_kind_of_ck, ck_kind_pair, ck_node_module, ck_op_floordiv, ck_op_mod, ck_op_msg, ck_op_pre, ck_op_quoted, ck_op_shl, ck_op_shr, ck_payload_field, ck_private_method, ck_ptr_builtin, ck_ptr_elem_ok, ck_safety, ck_spell_array, ck_spell_ck, ck_type, ck_value_kind
 from check_own import ck_arm_duplicate, ck_async_module, ck_call_params, ck_check_main, ck_dst_packed, ck_extern_call, ck_extern_conflicts, ck_fn_is_unsafe, ck_has_break, ck_index, ck_member_read, ck_member_write, ck_own_function, ck_packed_of, ck_ptr_builtin_result, ck_push_pat_bindings, ck_record_decls, ck_same_type, ck_seen, ck_to_str, ck_unary, ck_unsafe_call
 from core import B_OPTION_NONE, B_OPTION_SOME, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_EQ, B_PTR_LOAD, B_PTR_OFFSET, B_PTR_SIZE_OF, B_PTR_STORE, B_RESULT_ERR, CAP_DSTP, CAP_NAME, CAP_NEXT, ENB_NAME, ENB_NVAR, ENB_SID, ENB_VOFF, FLAG_UNSAFE, FT_BODY, FT_CAP, FT_DEF, FT_NPARAM, FT_OWNER, FT_PARAM, FT_RETTY, K_BAD, K_BOOL, K_ENUM, K_FLT, K_INT, K_NONE, K_PTR, K_ST, K_STR, MEM_LIBROOT, MET_FN, MET_MUTSELF, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NAME, VRB_NFIELD, cap_get, enb_get, ft_get, is_mut_binding, lam_is_expr, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_kind, ptr_elem_pk, ptr_is_mut, sfl_get, stb_get, unpack_kind, unpack_len, vfl_get, vrb_get
-from core.support import ck_int_text, ck_kind_name, ck_quoted, count_chain, fail
+from core.support import ck_int_text, ck_kind_name, ck_quoted, count_chain
 from core.tables import find_method
 from core.type_info import enum_of_row, find_variant, param_packed, shape_of_type, type_packed
 from sema import enum_prelude_kind, method_is_pub, row_of_packed, sc_ckind

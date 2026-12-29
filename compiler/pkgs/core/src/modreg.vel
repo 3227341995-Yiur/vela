@@ -1,4 +1,4 @@
-# compiler/src/modreg.vel - the module loader's declaration registry.
+# compiler/pkgs/core/src/modreg.vel - the module loader's declaration registry.
 #
 # The loader records every top-level declaration as (name, file index, kind,
 # exported bit) in the loader tables of `mem`; the generics pass and the

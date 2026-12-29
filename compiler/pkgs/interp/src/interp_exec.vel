@@ -1,4 +1,4 @@
-# build\p3b-stage\pkgs\interp\src/interp_exec.vel - interpreter submodule (module 1 of 4).
+# compiler/pkgs/interp/src/interp_exec.vel - interpreter submodule (module 1 of 4).
 #
 # Split out of interpreter.vel by the compiler module slice.  The partition
 # is the SCC condensation of the call graph in topological order (callers first),
@@ -11,7 +11,7 @@
 # `Array[float, 4] = [0.0]` literal is zero-padded by the compiler.
 
 from core import B_BLOCK_ON, B_CANCEL, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FAIL, B_FLAT_MAP, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_MAP, B_PRINT, B_RECOVER, B_THEN, CAP_DST, CAP_NEXT, CELL_HEAP_MAX, CELL_STACK_MAX, C_BREAK, C_CONT, C_NEXT, C_RET, C_STOP, FT_BODY, FT_CAP, FT_DEF, FT_NLOCAL, FT_NPARAM, FT_PARAM, K_AB, K_BOOL, K_ENUM, K_ERROR, K_FLT, K_FN, K_FUTURE, K_GROUP, K_INT, K_ST, K_STR, MET_FN, MET_MUTSELF, NT_LIT, NT_ROW, NT_SLOT, NT_SYM, NT_VAL, STB_SIZE, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_NFIELD, cap_get, ft_get, is_array, lam_is_expr, met_get, nd_kind, nd_nx, nt_get, stb_get, ty_len, unpack_kind, vrb_get
-from core.support import count_chain, fail, trap
+from core.support import count_chain, trap
 from core.tables import find_method
 from core.type_info import find_variant, is_async_fn, iter_done_tag, iter_step_row, iter_value_tag
 from interp_tables import ERR_STRIDE, GROUP_FIRST_ERR, GROUP_PENDING, GROUP_STRIDE, JOBQ_CAP, JOBQ_STRIDE, MEM_ERRT, MEM_GROUP, MEM_JOBQ, MEM_OBS, MEM_PROM, MEM_TASK, OBS_STRIDE, PROM_STRIDE, TASK_CANCEL, TASK_FIRST_GERR, TASK_STATE, TASK_STRIDE, af_cur_cancel, af_enqueue, af_new_error, af_reject, af_root_failure, af_set_error, af_set_future, af_set_group, af_task_cancel_error, af_task_groups_pending, as_bool, cell_alloc, check_kinds, copy_cell, dbg_tr_set, neg_int, selflimit, selflimit_kind, set_bool, set_flt, set_int, set_none, set_str
@@ -943,7 +943,7 @@ def enter_call(nd: Array[int, 2621440], ty: Array[int, 1048576],
 
     # The frame is filed here, where a call is created, and *before* the body
     # runs, so a stop inside the callee can name the frame it is in.  `vdepth` is
-    # the debugger's own counter (vm_state.vel): it has this one writer and this
+    # the debugger's own counter (core/src/state.vel): it has this one writer and this
     # one place that moves it back, so a `pause` that recurses through `exec_stmt`
     # cannot move it out from under the frame that is filing its record.
     if vm.dbg_on == 1 {

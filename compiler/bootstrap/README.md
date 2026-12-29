@@ -8,10 +8,10 @@ nothing else compiled by anything but the repository itself.
 |---|---|
 | file | `compiler/bootstrap/vela-seed.exe.gz` |
 | format | raw gzip stream of one Windows x64 PE executable, no tar wrapper |
-| compressed size | 2,560,859 bytes |
-| sha256 (gzip file) | `5BC9178F61BEA8C8E441ECC56159C54C67C4945FA33B4D45CED993C063844003` |
-| inflated size | 7,924,736 bytes |
-| sha256 (inflated `build/vela.exe`) | `40E62207A9B63175F32E1942ED811F26509B139091CA8C4D9F5E6569FB4F94C8` |
+| compressed size | 2,561,787 bytes |
+| sha256 (gzip file) | `3026913A4A2C2F99AADF7D7006C8510A0F8A6740F2C606755BB30CCE43F39833` |
+| inflated size | 7,928,320 bytes |
+| sha256 (inflated `build/vela.exe`) | `3692BE95D6D6A9AB43381ACFB76EE84DDA9FF3FF3558BC0978CCBD702073382B` |
 
 ## What it is
 
@@ -29,11 +29,11 @@ next. Nothing else in the tree is prebuilt.
 
 ## How it was produced
 
-From a checkout whose `compiler/bootstrap/vela-seed.exe.gz` was the
-Phase 3a seed (2,558,972 bytes,
-`6811AFE5AA631AB8BAE8378D07FCEC82925CA30C7380497A7500C0144E5D39A2`), with
-`checker`, `interpreter` and `parser` split into package modules and the LLVM-C
-externs wrapped in `llvm_shim`'s `llvm_c.vel`:
+From a checkout whose `compiler/bootstrap/vela-seed.exe.gz` was the Phase 3b
+seed (2,560,859 bytes,
+`5BC9178F61BEA8C8E441ECC56159C54C67C4945FA33B4D45CED993C063844003`), with the
+string/comment-aware import/pub precision pass and the `dbg_exit` mangled-name
+lookup fix in the driver:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -RegenerateSeed
@@ -98,10 +98,12 @@ may write a different (equally valid) stream for the same executable; only
 After changing anything under `compiler/` (the fixpoint must stay green), run
 `tools\build.ps1 -RegenerateSeed`, then update the size and both sha256 values
 in this table in the same commit. The seed this one was built from was
-2,558,972 bytes
-(`6811AFE5AA631AB8BAE8378D07FCEC82925CA30C7380497A7500C0144E5D39A2`, the
-package workspace with `llvm_backend` split into family modules); before that
-the package workspace seed was 2,553,854 bytes
+2,560,859 bytes
+(`5BC9178F61BEA8C8E441ECC56159C54C67C4945FA33B4D45CED993C063844003`, the
+package modules for checker/interpreter/parser/llvm_shim); before that the
+Phase 3a seed was 2,558,972 bytes
+(`6811AFE5AA631AB8BAE8378D07FCEC82925CA30C7380497A7500C0144E5D39A2`), the
+package workspace seed was 2,553,854 bytes
 (`31A26121B0121A214DB3E8598B19236082D4A89CEAB3A42ED31D528384FD6ECF`), the
 first package-workspace seed was 2,552,694 bytes
 (`6E2D1B85358935F8A14C5FF51C73BE63E5B83C13E938AAA51425AC839C4D8BE9`), the

@@ -29,7 +29,7 @@
 # and only after the backslash.
 
 from core import FT_BODY, FT_DEF, FT_NPARAM, FT_OWNER, FT_RETTY, K_ENUM, K_F32, K_FLT, K_FN, K_I32, K_INT, K_NONE, K_ST, K_STR, K_U8, NT_LIT, NT_SLOT, NT_SYM, NT_VAL, STB_NAME, SYM_LOCAL, SYM_VARIANT, VM, ft_get, is_array, nd_kind, nd_line, nd_nx, nt_get, pack_kind, stb_get, unpack_kind, unpack_len
-from core.support import fail, join, trap
+from core.support import trap
 from core.type_info import local_kind, type_kind, type_packed
 from ir_builder import const_i32, const_i64, ll_a_gload, ll_a_gstore, ll_a_i32, ll_a_null, ll_a_put, ll_a_put32, ll_a_word, ll_at, ll_bounds_check, ll_br, ll_buf, ll_call0, ll_call1, ll_call2, ll_call4, ll_call_n, ll_cbr, ll_ck, ll_ckst, ll_concat_into, ll_const_cstr, ll_const_slot, ll_eq0, ll_fail, ll_imp, ll_int_text_into, ll_new, ll_null_ptr, ll_ok, ll_panic_bounds, ll_panic_const, ll_panic_dynamic, ll_ptr_bits, ll_ret, ll_ret_void, ll_set_str_slice, ll_str_temp, ll_substr_into, ll_type_of, ll_word_addr
 from lg import LG

@@ -1,14 +1,14 @@
 # ============================================================================
-# compiler/src/lexer.vel — Vela's lexer, written in Vela.
+# compiler/pkgs/lexer/src/lexer.vel — Vela's lexer, written in Vela.
 #
 # This is the independent lexer: the compiler in `build/compiler.vel` has its own
 # `lex` and `count` modes, and this file is the same token stream as a program
 # of its own, which is what `tools/build.ps1` step 4 builds.  Build it with the
 # compiler in the tree:
-#     build/vela.exe build compiler/src/lexer.vel
+#     build/vela.exe build compiler/pkgs/lexer/src/lexer.vel
 # and then, with no Python involved at any point:
-#     build/vela.exe lex   compiler/src/lexer.vel     # dump tokens
-#     build/vela.exe count compiler/src/lexer.vel     # count them
+#     build/vela.exe lex   compiler/pkgs/lexer/src/lexer.vel     # dump tokens
+#     build/vela.exe count compiler/pkgs/lexer/src/lexer.vel     # count them
 #
 # What it is held to is recorded, not compared: `tests/manifest.txt` has a `dumps`
 # case for this file, so its token stream, syntax tree and emitted C are pinned
@@ -43,7 +43,7 @@ pub struct Ctx {
     pub rslot: int
     pub err: int
     pub aux: int
-    # `defer` bookkeeping (parts/parser.vel): `dfirst` is the innermost function's
+    # `defer` bookkeeping (syntax/src/parser.vel): `dfirst` is the innermost function's
     # defer records chained most-recent-first, `fndef` says whether a `defer` is
     # legal where the parser stands, `indef` is 1 while a defer *block* is being
     # parsed (where `return`/`break`/`continue` are refused -- a cleanup that jumps
@@ -82,8 +82,8 @@ pub struct Ctx {
 # now: with the OS-helper slice the linked source is 262 002 tokens of the old
 # 262 144, so the pool uses the same 524288-token layout team/refs raised to.
 # A ceiling that is one feature away from refusing is not a ceiling.  The *node* pool has its
-# own limit and its own comment (`new_node` in parts/parser.vel, `MEM_NT` in
-# parts/vm_state.vel); the next time either is crossed, the honest move is to size
+# own limit and its own comment (`new_node` in syntax/src/parser.vel, `MEM_NT` in
+# core/src/state.vel); the next time either is crossed, the honest move is to size
 # it from the file rather than to guess again.
 #
 # **The float table `tkf` is indexed by token number, not by "how many floats"**,

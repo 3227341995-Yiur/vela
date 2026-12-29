@@ -1,5 +1,5 @@
 # ---------------------------------------------------------------------------
-# compiler/src/dump.vel — the canonical syntax-tree dump, written in Vela.
+# compiler/pkgs/driver/src/dump.vel — the canonical syntax-tree dump, written in Vela.
 #
 # This format is fixed by the recorded digests: `tests/manifest.txt`'s `dumps` and
 # `parse` cases hold this printer to `tests/golden/digests.txt`, one number per

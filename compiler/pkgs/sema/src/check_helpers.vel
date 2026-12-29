@@ -1,4 +1,4 @@
-# build\p3b-stage\pkgs\sema\src/check_helpers.vel - checker submodule (module 3 of 4).
+# compiler/pkgs/sema/src/check_helpers.vel - checker submodule (module 3 of 4).
 #
 # Split out of checker.vel by the compiler module slice.  The partition
 # is the SCC condensation of the call graph in topological order (callers first),

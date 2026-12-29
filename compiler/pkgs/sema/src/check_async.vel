@@ -1,4 +1,4 @@
-# build\p3b-stage\pkgs\sema\src/check_async.vel - checker submodule (module 2 of 4).
+# compiler/pkgs/sema/src/check_async.vel - checker submodule (module 2 of 4).
 #
 # Split out of checker.vel by the compiler module slice.  The partition
 # is the SCC condensation of the call graph in topological order (callers first),
@@ -9,7 +9,7 @@
 from check_helpers import MEM_OWN, OWN_NP, OWN_SNAP, OWN_SNAP_MAX, OWN_STATE, ck_bound, ck_etype, ck_fits_kind, ck_is_array_ck, ck_is_extern_scalar, ck_is_int_kind, ck_is_num_kind, ck_no_const, ck_node_module, ck_safety, ck_spell_ck, ck_type, own_nw
 from core import B_BLOCK_ON, B_CANCEL, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FAIL, B_FLAT_MAP, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_MAP, B_OPTION_NONE, B_OPTION_SOME, B_RECOVER, B_RESULT_ERR, B_RESULT_OK, B_THEN, ENB_NAME, ENB_NVAR, ENB_SID, ENB_VOFF, FT_DEF, FT_NPARAM, FT_OWNER, FT_PARAM, FT_RETTY, K_BAD, K_BOOL, K_ENUM, K_ERROR, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_U8, MET_FN, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NAME, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NFIELD, enb_get, ft_get, lam_sigty, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_kind, pack_mut, pack_param, sfl_get, stb_get, ty_base, ty_elem, ty_farity, ty_fparam, ty_fret, unpack_kind, unpack_len, vfl_get, vrb_get
 from core.modreg import decl_owner
-from core.support import ck_int_text, ck_kind_name, ck_quoted, fail
+from core.support import ck_int_text, ck_kind_name, ck_quoted
 from core.tables import find_field, find_method
 from core.type_info import builtin_kind, enum_of_row, expr_packed, find_struct, is_async_fn, param_packed, struct_of_type, type_kind, type_packed
 from sema import enum_of_type, field_is_pub, sc_ckind, sc_push

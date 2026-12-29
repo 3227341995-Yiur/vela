@@ -16,7 +16,7 @@ pub def ll_zero() -> LG {
 }
 
 # The frame-slot table this back end can address.  A slot is the resolver's own
-# frame slot (`NT_SLOT`, resolve.vel:502); `CELL_STACK_MAX` says a function may
+# frame slot (`NT_SLOT`, resolver.vel:502); `CELL_STACK_MAX` says a function may
 # have 200000 of them, and this table stops at 4096 - which every function in
 # this repository is far below - so that the limit is a sentence rather than a
 # silent wrap.

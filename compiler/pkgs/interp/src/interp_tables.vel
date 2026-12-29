@@ -1,4 +1,4 @@
-# build\p3b-stage\pkgs\interp\src/interp_tables.vel - interpreter submodule (module 3 of 4).
+# compiler/pkgs/interp/src/interp_tables.vel - interpreter submodule (module 3 of 4).
 #
 # Split out of interpreter.vel by the compiler module slice.  The partition
 # is the SCC condensation of the call graph in topological order (callers first),

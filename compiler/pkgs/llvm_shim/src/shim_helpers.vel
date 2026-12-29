@@ -1,4 +1,4 @@
-# build\p3b-stage\pkgs\llvm_shim\src/shim_helpers.vel - llvm_shim (module 1 of 2).
+# compiler/pkgs/llvm_shim/src/shim_helpers.vel - llvm_shim (module 1 of 2).
 #
 # Split out of llvm_shim.vel by the compiler module slice.  The partition
 # is the SCC condensation of the call graph in topological order (callers first),
@@ -714,7 +714,7 @@ pub unsafe def vshim_state_new() -> int {
     return sh_state_new()
 }
 
-pub unsafe def vshim_shutdown(sh: int) -> int {
+unsafe def vshim_shutdown(sh: int) -> int {
     sh_err_reset(sh)
     tm: int = sh_ld64(sh, sh_o_tm())
     if tm != 0 {

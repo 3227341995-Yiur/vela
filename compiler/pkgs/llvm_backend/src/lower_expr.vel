@@ -96,7 +96,7 @@ pub def ll_field_addr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 104857
         # `NT_VAL` and not `NT_SLOT`: the base here is a *reference* to a binding, and
         # a reference carries its frame slot in `NT_VAL` -- `NT_SLOT` is the
         # *declaration*'s own slot, filled in only for a declaration or a `for`
-        # variable (resolve.vel:503, :602), and it is zero on a name node.  Reading
+        # variable (resolver.vel:503, :602), and it is zero on a name node.  Reading
         # zero there is not a refusal: slot 0 is a real slot whenever the function has
         # any local at all, so the field would be addressed off the *first* local's
         # storage and the program would print a wrong answer instead of stopping.

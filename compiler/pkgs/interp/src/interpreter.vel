@@ -1,5 +1,5 @@
 # ---------------------------------------------------------------------------
-# compiler/src/interpreter.vel — the tree-walking evaluator.
+# compiler/pkgs/interp/src/interpreter.vel — the tree-walking evaluator.
 #
 # A value is a cell: four ints (tag, a, b, c) and one float, in one pool for the
 # whole program.  Cells 0 .. CELL_STACK_MAX are the stack — temporaries and
@@ -54,7 +54,7 @@ def dbg_session(mut vm: VM, dir: str) -> None {
 # and looks it up in the table it already has.  The five parameters are the
 # interpreter's own calling convention and none of them is read here — the event
 # is a constant, and the run's own exit status is the process's, not this line's.
-pub def dbg_exit(nd: Array[int, 2621440], ty: Array[int, 1048576],
+def dbg_exit(nd: Array[int, 2621440], ty: Array[int, 1048576],
              mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
              flt: Array[float, 524288], mut ipool: Array[int, 2097152],
              mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],

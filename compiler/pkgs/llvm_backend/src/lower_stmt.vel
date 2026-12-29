@@ -421,7 +421,7 @@ def ll_reserve_stmt(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576]
             }
             # the induction variable is a local of the loop and is assigned every
             # iteration, so it needs a slot of its own.  The resolver put it in
-            # exactly the same frame-slot space as a declaration (resolve.vel:600).
+            # exactly the same frame-slot space as a declaration (resolver.vel:600).
             slot: int = nt_get(mem, s, NT_SLOT())
             ll_note(lg, slots, slotkind, slot, K_INT(),
                     ll_alloca(lg, K_INT(), path, nd_line(nd, s)), path,

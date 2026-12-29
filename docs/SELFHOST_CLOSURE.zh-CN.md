@@ -69,7 +69,7 @@ Rust 的自举同样不是零外部依赖：bootstrap 需要预编译的 stage0 
 |---|---|---|---|
 | 代码生成后端与链接器 | LLVM 后端；系统链接器 | libLLVM（`LLVM-C.dll`/`LLVM-C.lib`）、`lld-link`、LLVM-C 头；LLVM 23.1.1 | **不可避免的外部后端/链接器依赖**；固定版本并隔离 |
 | 系统 ABI 与链接库 | libc/OS 调用、平台库；std 的平台特定底层 | UCRT/Win32（线程、锁、条件变量、文件、Winsock、TLS 等）；MSVC/UCRT 库目录（`libcmt.lib` 等）仍是链接输入 | **不可避免的平台边界**；只做参数转交，不实现语言语义；跨平台见 P2.5 |
-| stage0 引导 | 预编译 stage0 编译器 | 预编译 `compiler/bootstrap/vela-seed.exe.gz`（2,560,859 字节，可复现） | **不可避免的冷启动二进制**；已最小化到单一 tracked 资产、有 hash、可复现；仍是预编译 stage0 |
+| stage0 引导 | 预编译 stage0 编译器 | 预编译 `compiler/bootstrap/vela-seed.exe.gz`（2,561,787 字节，可复现） | **不可避免的冷启动二进制**；已最小化到单一 tracked 资产、有 hash、可复现；仍是预编译 stage0 |
 | 构建/测试驱动 | Rust 实现的 bootstrap/build 工具 | **已 Vela 化**：`tools/build.vel` 668 行、`tools/check-repository.vel` 438 行、`tests/run_tests.vel` 931 行；`tools/vela-pkg.vel` 2,490 行；`tools/link-compiler.vel` 已删除 | 工具逻辑已自举；PowerShell 只剩 stage0/编解码/薄包装（见 §5.1） |
 | LLVM 绑定层 | rustc 的 LLVM 绑定/包装 | `compiler/pkgs/llvm_shim/src/llvm_shim.vel`（独立包 `llvm_shim`，无依赖）：3,562 行手写 Vela，130 个 `unsafe extern c def` LLVM-C 声明 + 142 个 `unsafe def vshim_*`（87 个导出）；指针/handle 以 `int` 按 x64 ABI 承载 | **已隔离为 llvm-sys 包**；x64 int 指针桥仍是明确债，`sys/pal` 重设计未完成（COMPILER_ARCHITECTURE §2.5） |
 | 标准库外部调用 | 平台库/系统调用封装 | 47 个分散 `unsafe extern c def`（net 18、mem 15、sync 9、thread 3、fs 2） | **债**：target `sys/pal`（未完成；不在本轮编译器包化范围） |
@@ -90,8 +90,8 @@ Rust 的自举同样不是零外部依赖：bootstrap 需要预编译的 stage0 
 | Vela-native 工具 | `tools/build.vel` 668 行（构建、workspace check、fixpoint、seed 重打包、包构建冒烟、测试驱动）；`tools/check-repository.vel` 438 行（含模块行数棘轮）；`tests/run_tests.vel` 916 行；`tools/vela-pkg.vel` 2,490 行；`tools/link-compiler.vel` 已删除 | `tools/`、`tests/` |
 | PowerShell 缩小 | 仅剩：`tools/build.ps1` 52 行（stage0 启动器）、`tools/seed.ps1` 38 行（gzip 编解码）、`tests/run.ps1` 26 行、`tools/check-repository.ps1` 37 行；`tools/fetch-llvm.ps1` 193 行可选。无 PowerShell 构建/测试/检查逻辑 | `tools/`、`tests/run.ps1` |
 | 无 `cl.exe`/`vcvars` 的构建/链接 | 构建与链接路径不调用 C 编译器、不调用 `vcvars64.bat`/`cl.exe`；MSVC/UCRT 库目录仍是链接输入（`libcmt.lib` 等） | `tools/build.vel`、`compiler/bootstrap/README.md` |
-| 单一可复现 seed | `compiler/bootstrap/vela-seed.exe.gz` 2,560,859 字节，SHA-256 `5BC9178F61BEA8C8E441ECC56159C54C67C4945FA33B4D45CED993C063844003`；解压 `build/vela.exe` 7,924,736 字节，SHA-256 `40E62207A9B63175F32E1942ED811F26509B139091CA8C4D9F5E6569FB4F94C8`；唯一 tracked 二进制；确定性 gzip（`tools/seed.ps1`）+ `/brepro` | `compiler/bootstrap/README.md`（最终 seed 在 `pkg_owner` 修复后重建时更新） |
-| 构建与测试数据 | LLVM IR fixpoint **51,290,871 bytes identical**（包 workspace + backend/checker/interpreter/parser/shim 包内拆分）；完整测试 **460 passed / 0 failed**（460 checks，868 captures，含 `selfhost_fixpoint`）；`checkrepo` ok（1,049 tracked files） | 本次复核 |
+| 单一可复现 seed | `compiler/bootstrap/vela-seed.exe.gz` 2,561,787 字节，SHA-256 `3026913A4A2C2F99AADF7D7006C8510A0F8A6740F2C606755BB30CCE43F39833`；解压 `build/vela.exe` 7,928,320 字节，SHA-256 `3692BE95D6D6A9AB43381ACFB76EE84DDA9FF3FF3558BC0978CCBD702073382B`；唯一 tracked 二进制；确定性 gzip（`tools/seed.ps1`）+ `/brepro` | `compiler/bootstrap/README.md`（最终 seed 在 `pkg_owner` 修复后重建时更新） |
+| 构建与测试数据 | LLVM IR fixpoint **51,317,458 bytes identical**（包 workspace + 模块拆分 + import/pub 精度收口 + dbg 查找修复）；完整测试 **460 passed / 0 failed**（460 checks，868 captures，含 `selfhost_fixpoint`）；`checkrepo` ok（1,049 tracked files） | 本次复核 |
 | 目录布局 | Rust 风格（task-34，合并 `db1ea07`）：仓库 `benchmarks/`→`benches/`；`vela new` 脚手架 `src/`、`tests/`、`examples/`、`benches/`；PACKAGES/README/ARCHITECTURE 路径已同步；**保留 Vela 自有包管理器**（`vela-pkg`、`vela.pkg`、`vela.lock`、`[dependency.<name>]`）；workspace fixture 仍用 `packages/` | `db1ea07`、`6d0c60b`、`PACKAGES.zh-CN.md` |
 | 基准 | `benches/` 只有 Vela 源与 `benches/results/` 历史原始结果；C++ 对照源与旧 benchmark `.ps1` 此前已删除 | `git ls-files benches` |
 | 文档 | task-35 已合入（`56b08ac`）；本次按 `6d0c60b` 最终事实同步 ROADMAP 中英、FEATURE_GAP_MATRIX 与本文件 | 本分支提交 |
@@ -285,13 +285,13 @@ Get-FileHash compiler\bootstrap\vela-seed.exe.gz -Algorithm SHA256
 
 预期（`team/arch` 最终树：task-32/33/34/35 合并 + task-36 第一阶段/第二阶段/Phase 3 后端拆分）：
 
-- 构建：`LLVM IR fixpoint (51290871 bytes identical)`，`RESULT: ok`；
+- 构建：`LLVM IR fixpoint (51317458 bytes identical)`，`RESULT: ok`；
 - 测试：`460 passed / 0 failed`（460 checks，868 captures，含 `selfhost_fixpoint`）；
 - 仓库：`check-repository: 1049 tracked files, limit 5 MB ...`，`RESULT: ok`；
 - seed hash：
-  `5BC9178F61BEA8C8E441ECC56159C54C67C4945FA33B4D45CED993C063844003`；
+  `3026913A4A2C2F99AADF7D7006C8510A0F8A6740F2C606755BB30CCE43F39833`；
 - 解压 `build/vela.exe`：7,919,616 字节，SHA-256
-  `40E62207A9B63175F32E1942ED811F26509B139091CA8C4D9F5E6569FB4F94C8`；
+  `3692BE95D6D6A9AB43381ACFB76EE84DDA9FF3FF3558BC0978CCBD702073382B`；
 - `tools/build.vel -RegenerateSeed` 的两次连续构建已验证 seed 字节一致（详见
   `compiler/bootstrap/README.md`）。
 

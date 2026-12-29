@@ -1,5 +1,5 @@
 # ---------------------------------------------------------------------------
-# compiler/src/resolver.vel — binding and layout, before a single line runs.
+# compiler/pkgs/sema/src/resolver.vel — binding and layout, before a single line runs.
 #
 # The tree the parser hands over is deliberately unlabelled: a name node holds
 # an intern handle and nothing else, a declaration does not say which frame slot
@@ -7,7 +7,7 @@
 # with no owner — compiler/AST.md §9 lists all of it.  This pass resolves; it does
 # not judge.  `undeclared = 1` and `1 = 2` are refused here because a name cannot
 # be bound, not because a rule was checked: the verdicts proper are
-# `compiler/src/checker.vel`, which runs after this one and judges what it
+# `compiler/pkgs/sema/src/checker.vel`, which runs after this one and judges what it
 # resolved.
 #
 # This pass supplies what is missing, once, into the node and symbol tables:
