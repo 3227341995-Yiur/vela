@@ -1,0 +1,11 @@
+struct S {
+    x: int
+}
+
+unsafe def f() -> None {
+    s: S = S(1)
+    p: *mut int = ptr_addr_of_mut(s.x)
+    ptr_store(p, 2)
+}
+
+

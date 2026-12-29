@@ -11,7 +11,7 @@
 # the thing it came from — a field read, a declaration's initialiser, a
 # constructor's argument.
 
-from core import B_ABS, B_ADDR, B_ARG, B_ARGC, B_BYTES_AT, B_CONCAT, B_EMIT_FLT, B_EMIT_INT, B_EMIT_NL, B_EMIT_STR, B_ENV, B_FABS, B_FLOOR, B_INTERN, B_INTERNED, B_LEN, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_PANIC, B_POW, B_PRINT, B_PTR_ADDR_OF_MUT, B_PTR_LOAD, B_READ_TEXT, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_RUN_CMD, B_SQRT, B_SUBSTR, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WARN_INT, B_WARN_NL, B_WARN_STR, B_WRITE_TEXT, CAP_NEXT, CAP_SRC, CELL_HEAP_MAX, ENB_SID, ENB_STRIDE, FT_CAP, K_A32, K_AA, K_AB, K_AF, K_AF32, K_AS, K_AX, K_BAD, K_BOOL, K_FLT, K_I32, K_INT, K_NONE, K_ST, K_STR, K_U8, NT_LIT, NT_SLOT, NT_SYM, NT_VAL, STB_FOFF, STB_SIZE, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, cap_get, elem_kind_of, enb_get, ft_get, is_array, nd_kind, nd_nx, nt_get, nt_put, pack_kind, sfl_get, stb_get, unpack_kind, unpack_len, vrb_get
+from core import B_ABS, B_ADDR, B_ARG, B_ARGC, B_BYTES_AT, B_CONCAT, B_EMIT_FLT, B_EMIT_INT, B_EMIT_NL, B_EMIT_STR, B_ENV, B_FABS, B_FLOOR, B_INTERN, B_INTERNED, B_LEN, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_PANIC, B_POW, B_PRINT, B_READ_TEXT, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_RUN_CMD, B_SQRT, B_SUBSTR, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WARN_INT, B_WARN_NL, B_WARN_STR, B_WRITE_TEXT, CAP_NEXT, CAP_SRC, CELL_HEAP_MAX, ENB_SID, ENB_STRIDE, FT_CAP, K_A32, K_AA, K_AB, K_AF, K_AF32, K_AS, K_AX, K_BAD, K_BOOL, K_FLT, K_I32, K_INT, K_NONE, K_ST, K_STR, K_U8, NT_LIT, NT_SLOT, NT_SYM, NT_VAL, STB_FOFF, STB_SIZE, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, cap_get, elem_kind_of, enb_get, ft_get, is_array, is_ptr_builtin, nd_kind, nd_nx, nt_get, nt_put, pack_kind, sfl_get, stb_get, unpack_kind, unpack_len, vrb_get
 from core.support import ck_int_text, ck_kind_name, count_chain, trap
 from core.tables import find_field
 from interp_tables import D_NEXT, D_OUT, D_STEP, ERR_STRIDE, GROUP_CANCEL, GROUP_CANCEL_LINE, GROUP_FIRST_ERR, GROUP_HEAD_OBS, GROUP_MAX, GROUP_NEXT_OWNED, GROUP_OWNER, GROUP_PENDING, GROUP_STRIDE, MEM_ERRT, MEM_GROUP, MEM_OBS, MEM_PROM, MEM_TASK, OBS_MAX, OBS_STRIDE, OB_GROUP, OB_GROUP_NEXT, PROM_MAX, PROM_STRIDE, TASK_CANCEL, TASK_CERR, TASK_FIRST_CHILD, TASK_FIRST_GERR, TASK_FIRST_GROUP, TASK_NEXT_SIB, TASK_PARENT, TASK_PID, TASK_STATE, TASK_STRIDE, af_enqueue, af_new_error, af_notify, af_reject, af_task_cancel_error, arg_cell, cell_alloc, cell_text_kind, copy_cell, dbg_bp_get, dbg_lines, dbg_next_file, dbg_say, dbg_tr_eval, elem_bounds, floor_mod, mul_int, selflimit, set_bool, set_closure, set_flt, set_fn, set_int, set_none, set_str, set_token, shift_int, sub_int
@@ -812,7 +812,7 @@ pub def do_builtin(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
         set_flt(mem, fmem, dst, max_float(fmem[argbase], fmem[argbase + 1]))
         return
     }
-    if b >= B_PTR_LOAD() and b <= B_PTR_ADDR_OF_MUT() {
+    if is_ptr_builtin(b) {
         trap(path, vm.line,
              "raw-pointer operations are native-only in this slice: compile and run this program with `vela build` (the interpreter has no raw memory address space)")
     }

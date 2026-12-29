@@ -484,11 +484,28 @@ run           owned_text                              tests/cases/core/owned_tex
 run           io_file                                 tests/cases/core/io_file.vel
 # --- typed raw pointers (unsafe, native-only slice; docs/MEMORY_MODEL.zh-CN.md) ---
 native        ptr_basic                                tests/cases/core/ptr_basic.vel
+native        ptr_struct                               tests/cases/core/ptr_struct.vel
+native        ptr_scalars                              tests/cases/core/ptr_scalars.vel
+native        ptr_ops                                  tests/cases/core/ptr_ops.vel
+panic         ptr_narrow_overflow                      tests/cases/core/ptr_narrow_overflow.vel
+refuse-interp ptr_interp_boundary                      tests/cases/core/ptr_interp_boundary.vel
 refuse        ptr_safe_refuse                         tests/cases/core/check_cases/ptr_safe_refuse.vel
 refuse        ptr_mut_refuse                          tests/cases/core/check_cases/ptr_mut_refuse.vel
 refuse        ptr_value_refuse                        tests/cases/core/check_cases/ptr_value_refuse.vel
 refuse        ptr_arith_refuse                        tests/cases/core/check_cases/ptr_arith_refuse.vel
 refuse        ptr_compare_refuse                      tests/cases/core/check_cases/ptr_compare_refuse.vel
+refuse        ptr_const_to_mut_refuse                tests/cases/core/check_cases/ptr_const_to_mut_refuse.vel
+refuse        ptr_arg_const_to_mut_refuse            tests/cases/core/check_cases/ptr_arg_const_to_mut_refuse.vel
+refuse        ptr_addr_mut_nonmut_refuse             tests/cases/core/check_cases/ptr_addr_mut_nonmut_refuse.vel
+refuse        ptr_addr_temp_refuse                   tests/cases/core/check_cases/ptr_addr_temp_refuse.vel
+refuse        ptr_cast_const_mut_refuse              tests/cases/core/check_cases/ptr_cast_const_mut_refuse.vel
+refuse        ptr_cast_no_type_refuse                tests/cases/core/check_cases/ptr_cast_no_type_refuse.vel
+refuse        ptr_from_int_safe_refuse               tests/cases/core/check_cases/ptr_from_int_safe_refuse.vel
+refuse        ptr_store_struct_refuse                tests/cases/core/check_cases/ptr_store_struct_refuse.vel
+refuse        ptr_free_const_refuse                  tests/cases/core/check_cases/ptr_free_const_refuse.vel
+refuse        ptr_memcpy_type_refuse                 tests/cases/core/check_cases/ptr_memcpy_type_refuse.vel
+refuse        ptr_addr_mut_field_nonmut_refuse       tests/cases/core/check_cases/ptr_addr_mut_field_nonmut_refuse.vel
+refuse        ptr_addr_safe_refuse                   tests/cases/core/check_cases/ptr_addr_safe_refuse.vel
 
 # --- FFI safety boundary (task-13: unsafe) ---
 run           unsafe_block_ok                           tests/cases/core/unsafe_block_ok.vel

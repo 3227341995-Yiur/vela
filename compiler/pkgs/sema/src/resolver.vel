@@ -34,7 +34,7 @@
 # block currently open.  Lookup walks backwards, so the innermost declaration
 # wins, which is exactly Vela's shadowing rule.
 
-from core import B_ABS, B_ADDR, B_ARG, B_ARGC, B_BLOCK_ON, B_BYTES_AT, B_CANCEL, B_CONCAT, B_EMIT_FLT, B_EMIT_INT, B_EMIT_NL, B_EMIT_STR, B_ENV, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FABS, B_FAIL, B_FLAT_MAP, B_FLOOR, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_INTERN, B_INTERNED, B_LEN, B_MAP, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_OPTION_NONE, B_OPTION_SOME, B_PANIC, B_POW, B_PRINT, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_EQ, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_OFFSET, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_READ_TEXT, B_RECOVER, B_RESULT_ERR, B_RESULT_OK, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_RUN_CMD, B_SQRT, B_SUBSTR, B_THEN, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WARN_INT, B_WARN_NL, B_WARN_STR, B_WRITE_TEXT, CAP_DST, CAP_DSTP, CAP_MAX, CAP_NAME, CAP_NEXT, CAP_SRC, CAP_SRCP, CELL_STACK_MAX, ENB_NAME, ENB_NMAX, ENB_NVAR, ENB_SID, ENB_STRIDE, ENB_VOFF, FPUB_MAX, FT_BODY, FT_CAP, FT_DEF, FT_NLOCAL, FT_NPARAM, FT_OWNER, FT_PARAM, FT_RETTY, K_AX, K_BAD, K_ENUM, K_ERROR, K_F32, K_FN, K_FUTURE, K_GROUP, K_INT, K_PTR, K_ST, MEM_FPUB, MEM_LPARENT, MEM_MPUB, MEM_SOWN, MET_FN, MET_MUTSELF, MET_NAME, MET_STRUCT, MPUB_MAX, NT_LIT, NT_ROW, NT_SLOT, NT_SYM, NT_TY, NT_VAL, SCOPE_BASE, SCOPE_MAX, SCOPE_SHAPE, STB_FOFF, STB_MOFF, STB_NAME, STB_NFIELD, STB_NMETH, STB_SIZE, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NAME, VRB_NFIELD, VRB_TAG, cap_get, cap_put, enb_get, enb_put, ft_get, ft_put, is_ptr_binding, lam_is_expr, met_put, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_kind, sc_owner, sfl_get, sfl_put, stb_get, stb_put, ty_base, ty_elem, ty_farity, ty_is_fn, ty_len, unpack_kind, unpack_len, vfl_get, vfl_put, vrb_get, vrb_put
+from core import B_ABS, B_ADDR, B_ALLOC_ARRAY, B_ALLOC_VALUE, B_ARG, B_ARGC, B_BLOCK_ON, B_BYTES_AT, B_CANCEL, B_CONCAT, B_EMIT_FLT, B_EMIT_INT, B_EMIT_NL, B_EMIT_STR, B_ENV, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FABS, B_FAIL, B_FLAT_MAP, B_FLOOR, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_INTERN, B_INTERNED, B_LEN, B_MAP, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_OPTION_NONE, B_OPTION_SOME, B_PANIC, B_POW, B_PRINT, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_CAST, B_PTR_EQ, B_PTR_FREE, B_PTR_FROM_INT, B_PTR_IS_ALIGNED, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_MEMCPY, B_PTR_MEMMOVE, B_PTR_NULL, B_PTR_OFFSET, B_PTR_REALLOC, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_READ_TEXT, B_RECOVER, B_RESULT_ERR, B_RESULT_OK, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_RUN_CMD, B_SQRT, B_SUBSTR, B_THEN, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WARN_INT, B_WARN_NL, B_WARN_STR, B_WRITE_TEXT, CAP_DST, CAP_DSTP, CAP_MAX, CAP_NAME, CAP_NEXT, CAP_SRC, CAP_SRCP, CELL_STACK_MAX, ENB_NAME, ENB_NMAX, ENB_NVAR, ENB_SID, ENB_STRIDE, ENB_VOFF, FPUB_MAX, FT_BODY, FT_CAP, FT_DEF, FT_NLOCAL, FT_NPARAM, FT_OWNER, FT_PARAM, FT_RETTY, K_AX, K_BAD, K_ENUM, K_ERROR, K_F32, K_FN, K_FUTURE, K_GROUP, K_INT, K_PTR, K_ST, MEM_FPUB, MEM_LPARENT, MEM_MPUB, MEM_SOWN, MET_FN, MET_MUTSELF, MET_NAME, MET_STRUCT, MPUB_MAX, NT_LIT, NT_ROW, NT_SLOT, NT_SYM, NT_TY, NT_VAL, SCOPE_BASE, SCOPE_MAX, SCOPE_SHAPE, STB_FOFF, STB_MOFF, STB_NAME, STB_NFIELD, STB_NMETH, STB_SIZE, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NAME, VRB_NFIELD, VRB_TAG, cap_get, cap_put, enb_get, enb_put, ft_get, ft_put, is_ptr_binding, lam_is_expr, met_put, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_kind, sc_owner, sfl_get, sfl_put, stb_get, stb_put, ty_base, ty_elem, ty_farity, ty_is_fn, ty_len, unpack_kind, unpack_len, vfl_get, vfl_put, vrb_get, vrb_put
 from core.support import ck_int_text, ck_quoted, count_chain, fail, fail_kind, fail_name
 from core.type_info import enum_of_row, expr_packed, expr_row_of, find_enum, find_struct, find_variant, iter_elem_packed, param_packed, shape_of_type, struct_of_type, type_kind, type_packed
 
@@ -144,6 +144,16 @@ def builtin_id(h: int) -> int {
     if s == "ptr_align_of" { return B_PTR_ALIGN_OF() }
     if s == "ptr_addr_of" { return B_PTR_ADDR_OF() }
     if s == "ptr_addr_of_mut" { return B_PTR_ADDR_OF_MUT() }
+    if s == "ptr_cast" { return B_PTR_CAST() }
+    if s == "ptr_is_aligned" { return B_PTR_IS_ALIGNED() }
+    if s == "ptr_realloc" { return B_PTR_REALLOC() }
+    if s == "ptr_free" { return B_PTR_FREE() }
+    if s == "ptr_null" { return B_PTR_NULL() }
+    if s == "alloc_value" { return B_ALLOC_VALUE() }
+    if s == "alloc_array" { return B_ALLOC_ARRAY() }
+    if s == "ptr_from_int" { return B_PTR_FROM_INT() }
+    if s == "ptr_memcpy" { return B_PTR_MEMCPY() }
+    if s == "ptr_memmove" { return B_PTR_MEMMOVE() }
     if s == "Option.Some" { return B_OPTION_SOME() }
     if s == "Option.None" { return B_OPTION_NONE() }
     if s == "Result.Ok" { return B_RESULT_OK() }
@@ -187,6 +197,10 @@ def builtin_arity(b: int) -> int {
     if b == B_PTR_STORE() { return 2 }
     if b == B_PTR_OFFSET() { return 2 }
     if b == B_PTR_EQ() { return 2 }
+    if b == B_PTR_REALLOC() { return 2 }
+    if b == B_PTR_MEMCPY() { return 3 }
+    if b == B_PTR_MEMMOVE() { return 3 }
+    if b == B_PTR_NULL() { return 0 }
     if b == B_THEN() { return 3 }
     if b == B_MAP() { return 2 }
     if b == B_FLAT_MAP() { return 2 }

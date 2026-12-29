@@ -1,0 +1,4 @@
+unsafe def f() -> *const int {
+    return ptr_addr_of(1 + 2)
+}
+

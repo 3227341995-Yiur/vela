@@ -1,0 +1,6 @@
+def f() -> *const int {
+    x: int = 1
+    p: *const int = ptr_addr_of(x)
+    return p
+}
+

@@ -1,0 +1,12 @@
+struct A {
+    x: int
+}
+struct B {
+    x: int
+}
+
+unsafe def f(p: *mut A, b: B) -> None {
+    ptr_store(p, b)
+}
+
+

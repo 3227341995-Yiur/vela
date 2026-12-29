@@ -1,0 +1,77 @@
+# Typed raw pointers over every scalar pointee kind (bool, f32, str), nested
+# pointers, function-value pointees, and generic functions/structs carrying
+# pointers.  Native-only.
+def add1(x: int) -> int {
+    return x + 1
+}
+
+def idp[T](p: *mut T) -> *mut T {
+    return p
+}
+
+unsafe def read_via[T](p: *const T) -> T {
+    return ptr_load(p)
+}
+
+struct Holder[T] { v: T }
+
+unsafe def main() -> None {
+    # bool pointee
+    mut bp: *mut bool = alloc_value(True)
+    print(ptr_load(bp))
+    ptr_store(bp, False)
+    print(ptr_load(bp))
+
+    # f32 pointee: a float is allocated, then viewed as *mut f32 (4 bytes)
+    fp: *mut f32 = ptr_cast(alloc_value(2.5))
+    print(ptr_size_of(fp))
+    print(ptr_align_of(fp))
+    ptr_store(fp, 3.5)
+    print(ptr_load(fp))
+
+    # str pointee: 16 bytes copied, the variable itself is updated through it
+    mut s: str = "hello"
+    mut ps: *mut str = ptr_addr_of_mut(s)
+    print(ptr_load(ps))
+    mut s3: str = "world"
+    ptr_store(ps, s3)
+    print(s)
+    ps2: *mut str = alloc_value(s)
+    print(ptr_load(ps2))
+    print(ptr_size_of(ps2))
+    ptr_free(ps2)
+
+    # function value through a pointer: a function value is a closure record,
+    # and the pointer stores/loads that record pointer
+    f: (int) -> int = add1
+    mut fv: *mut (int) -> int = alloc_value(f)
+    print(ptr_size_of(fv))
+    g: (int) -> int = ptr_load(fv)
+    print(g(41))
+    h: (int) -> int = f
+    print(h(1))
+    ptr_free(fv)
+
+    # generics carrying pointers: pointer type argument in a function, a
+    # pointer-returning generic, and a generic struct whose field is T = *mut int
+    mut gx: int = 7
+    print(read_via[int](ptr_addr_of(gx)))
+    mut x: int = 5
+    r: *mut int = idp[int](ptr_addr_of_mut(x))
+    ptr_store(r, 12)
+    print(x)
+    mut pv: *mut int = ptr_addr_of_mut(x)
+    rp: *mut *mut int = idp[*mut int](ptr_addr_of_mut(pv))
+    print(ptr_load(ptr_load(rp)))
+    hh: Holder[*mut int] = Holder[*mut int](ptr_addr_of_mut(x))
+    print(ptr_load(hh.v))
+    ptr_store(hh.v, 21)
+    print(x)
+
+    ptr_free(bp)
+    ptr_free(fp)
+}
+
+
+
+

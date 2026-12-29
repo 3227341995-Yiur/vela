@@ -1,0 +1,4 @@
+unsafe def to_mut(p: *const int) -> *mut int {
+    return p
+}
+

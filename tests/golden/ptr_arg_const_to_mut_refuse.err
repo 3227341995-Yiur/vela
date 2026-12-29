@@ -1,0 +1,2 @@
+vela: type error: a *const int cannot be used where *mut int is expected: only *mut T converts to *const T, not the other way round
+  at tests/cases/core/check_cases/ptr_arg_const_to_mut_refuse.vel:6

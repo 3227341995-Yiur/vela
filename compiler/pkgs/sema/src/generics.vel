@@ -38,7 +38,7 @@
 from lexer import Ctx
 from core.modreg import decl_owner, decl_record
 from syntax.parse_base import new_node, ty_add
-from core import FLAG_GENERIC, GEN_MAX, GIMPL_MAX, GINST_MAX, IMPL_MAX, IMP_MAX, MEM_GEN, MEM_GIMPL, MEM_GINST, MEM_GTOPK, MEM_IMP, MEM_IMPL, MEM_TRT, NK_IMPL, NK_TRAIT, TRT_MAX, nd_kind, nd_line, nd_nx, ty_fparam, ty_garg, ty_is_fn
+from core import FLAG_GENERIC, GEN_MAX, GIMPL_MAX, GINST_MAX, IMPL_MAX, IMP_MAX, MEM_GEN, MEM_GIMPL, MEM_GINST, MEM_GTOPK, MEM_IMP, MEM_IMPL, MEM_TRT, NK_IMPL, NK_TRAIT, TRT_MAX, nd_kind, nd_line, nd_nx, ty_fparam, ty_garg, ty_is_fn, ty_ptr_elem
 from core.support import ck_int_text, fail, fail_kind
 
 def gen_templates(mem: Array[int, 4429824]) -> int {
@@ -255,6 +255,13 @@ def gen_ty_key(ty: Array[int, 1048576], t: int) -> str {
         return s
     }
     base: str = interned(ty[t * 8 + 1])
+    # A raw pointer's pointee sits in its reserved word 5 (`ty_ptr_elem`), not in
+    # the element slot, so the array/Result fall-through below would spell every
+    # pointer type by its mutability alone and two instantiations `Box[*mut int]`
+    # and `Box[*const int]` would share one name.  The key carries the pointee.
+    if base == "*const" or base == "*mut" {
+        return f"{base}{"$"}{gen_ty_key(ty, ty_ptr_elem(ty, t))}"
+    }
     e: int = ty[t * 8 + 2]
     if e < 0 {
         return base
@@ -304,6 +311,9 @@ def gen_ty_key_self(ty: Array[int, 1048576], t: int, key: int) -> str {
         return s
     }
     base: str = interned(ty[t * 8 + 1])
+    if base == "*const" or base == "*mut" {
+        return f"{base}{"$"}{gen_ty_key_self(ty, ty_ptr_elem(ty, t), key)}"
+    }
     e: int = ty[t * 8 + 2]
     if e < 0 {
         if base == "Self" {
@@ -529,6 +539,19 @@ def gen_subst_type(mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
         return ptypes[pi]
     }
     e: int = ty[t * 8 + 2]
+    if interned(base) == "*const" or interned(base) == "*mut" {
+        # Substitute the pointee of a pointer type: `*mut T` under `T = int`
+        # becomes a fresh `*mut int` record carrying the substituted pointee.
+        pe: int = ty_ptr_elem(ty, t)
+        ne3: int = gen_subst_type(nd, ty, mem, path, cx, pe, pnames, ptypes,
+                                  np, tpl, line)
+        if ne3 == pe {
+            return t
+        }
+        r3: int = ty_add(ty, cx, ty[t * 8 + 1], -1, -1, line)
+        ty[r3 * 8 + 5] = ne3
+        return r3
+    }
     if e < 0 {
         if gen_find_template(mem, base, 2) >= 0 {
             fail_kind(path, line, "type error",

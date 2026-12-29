@@ -34,12 +34,13 @@
 # called, so every branch here is a statement about the program.
 
 from check_async import as_concrete_kind, ck_arm_names_variant, ck_cond_kind, ck_condition, ck_const_int, ck_cov, ck_ctor_privacy, ck_extern_ok, ck_first_alt, ck_is_extern_param, ck_match_complete, ck_match_rows_build, ck_member_arity_msg, ck_member_msg, ck_narrow_store, ck_no_struct_name_msg, ck_op_div, ck_pat_wild, ck_prelude_ctor, ck_public_name, ck_push, ck_push_par, ck_recv_ck, ck_root_bound, ck_root_name, ck_row_of, ck_shift_count, ck_slice, ck_struct_fields, ck_struct_module, ck_ty_text
-from check_helpers import ck_adapt_pair, ck_arg_kind, ck_arg_kind_ok, ck_bind_kind, ck_bound, ck_compare, ck_compare_pair, ck_etype, ck_is_array_ck, ck_is_int_kind, ck_is_num_kind, ck_is_scalar_kind, ck_kind_of_ck, ck_kind_pair, ck_node_module, ck_op_floordiv, ck_op_mod, ck_op_msg, ck_op_pre, ck_op_quoted, ck_op_shl, ck_op_shr, ck_payload_field, ck_private_method, ck_ptr_builtin, ck_ptr_elem_ok, ck_safety, ck_spell_array, ck_spell_ck, ck_type, ck_value_kind
+from check_helpers import ck_adapt_pair, ck_arg_kind, ck_arg_kind_ok, ck_bind_kind, ck_bound, ck_compare, ck_compare_pair, ck_etype, ck_is_array_ck, ck_is_int_kind, ck_is_num_kind, ck_is_scalar_kind, ck_kind_of_ck, ck_kind_pair, ck_node_module, ck_op_floordiv, ck_op_mod, ck_op_msg, ck_op_pre, ck_op_quoted, ck_op_shl, ck_op_shr, ck_payload_field, ck_private_method, ck_ptr_builtin, ck_safety, ck_spell_array, ck_spell_ck, ck_type, ck_value_kind
 from check_own import ck_arm_duplicate, ck_async_module, ck_call_params, ck_check_main, ck_dst_packed, ck_extern_call, ck_extern_conflicts, ck_fn_is_unsafe, ck_has_break, ck_index, ck_member_read, ck_member_write, ck_own_function, ck_packed_of, ck_ptr_builtin_result, ck_push_pat_bindings, ck_record_decls, ck_same_type, ck_seen, ck_to_str, ck_unary, ck_unsafe_call
-from core import B_OPTION_NONE, B_OPTION_SOME, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_EQ, B_PTR_LOAD, B_PTR_OFFSET, B_PTR_SIZE_OF, B_PTR_STORE, B_RESULT_ERR, CAP_DSTP, CAP_NAME, CAP_NEXT, ENB_NAME, ENB_NVAR, ENB_SID, ENB_VOFF, FLAG_UNSAFE, FT_BODY, FT_CAP, FT_DEF, FT_NPARAM, FT_OWNER, FT_PARAM, FT_RETTY, K_BAD, K_BOOL, K_ENUM, K_FLT, K_INT, K_NONE, K_PTR, K_ST, K_STR, MEM_LIBROOT, MET_FN, MET_MUTSELF, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NAME, VRB_NFIELD, cap_get, enb_get, ft_get, is_mut_binding, lam_is_expr, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_kind, ptr_elem_pk, ptr_is_mut, sfl_get, stb_get, unpack_kind, unpack_len, vfl_get, vrb_get
+from core import B_OPTION_NONE, B_OPTION_SOME, B_RESULT_ERR, CAP_DSTP, CAP_NAME, CAP_NEXT, ENB_NAME, ENB_NVAR, ENB_SID, ENB_VOFF, FLAG_UNSAFE, FT_BODY, FT_CAP, FT_DEF, FT_NPARAM, FT_OWNER, FT_PARAM, FT_RETTY, K_BAD, K_BOOL, K_ENUM, K_FLT, K_INT, K_NONE, K_PTR, K_ST, K_STR, MEM_LIBROOT, MET_FN, MET_MUTSELF, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NAME, VRB_NFIELD, cap_get, enb_get, ft_get, is_mut_binding, lam_is_expr, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_kind, sfl_get, stb_get, unpack_kind, unpack_len, vfl_get, vrb_get
 from core.support import ck_int_text, ck_kind_name, ck_quoted, count_chain
 from core.tables import find_method
 from core.type_info import enum_of_row, find_variant, param_packed, shape_of_type, type_packed
+from check_ptr import ck_expect_ptr, ck_ptr_assign, ck_ptr_call
 from sema import enum_prelude_kind, method_is_pub, row_of_packed, sc_ckind
 
 def ck_arith(nd: Array[int, 2621440], path: str, line: int, e: int, op: int,
@@ -299,6 +300,10 @@ def ck_expect(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
     if e <= 0 or expected <= 0 {
         return
     }
+    if unpack_kind(expected) == K_PTR() {
+        ck_expect_ptr(nd, mem, path, vm, e, expected)
+        return
+    }
     if unpack_kind(expected) != K_ENUM() {
         return
     }
@@ -357,7 +362,7 @@ def ck_arg_check(nd: Array[int, 2621440], mem: Array[int, 4429824],
     if v <= 0 {
         return
     }
-    if not ck_arg_kind_ok(exp, v) {
+    if not ck_arg_kind_ok(mem, exp, v) {
         ck_type(path, nd_line(nd, a),
                 f"{"this argument has type "}{ck_ty_text(mem, vm, v)}{", but the parameter expects "}{ck_ty_text(mem, vm, exp)}")
     }
@@ -1127,6 +1132,9 @@ def ck_store_name(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
         return
     }
     ck: int = sc_ckind(mem, i)
+    if nd_kind(nd, s) == 6 {
+        ck_ptr_assign(nd, mem, path, vm, ck_kind_of_ck(ck), nd[s * 10 + 2])
+    }
     if not is_mut_binding(ck) {
         # `x = e` and `x += e` are two different mistakes in stage 0's eyes �?
         # "cannot assign to" against "cannot modify" (checker.py:702, 788) �?and
@@ -1227,6 +1235,7 @@ def ck_store(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
         if fk != 0 {
             ck_kind_pair(path, nd_line(nd, s), unpack_kind(fk),
                          ck_value_kind(nd, mem, vm, nd[s * 10 + 2]))
+            ck_ptr_assign(nd, mem, path, vm, fk, nd[s * 10 + 2])
         }
         return
     }
@@ -1311,6 +1320,7 @@ def ck_stmt(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
             if v > 0 {
                 if nd[s * 10 + 3] >= 0 {
                     ck_bind_kind(nd, mem, path, vm, s, v)
+                    ck_ptr_assign(nd, mem, path, vm, nt_get(mem, s, NT_LIT()), v)
                 }
             }
         }
@@ -1504,97 +1514,9 @@ def ck_stmt(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
     # 13 break, 14 continue, 15 pass: nothing to say about them yet
 }
 
-def ck_ptr_builtin_call(nd: Array[int, 2621440], mem: Array[int, 4429824],
+def ck_ptr_builtin_call(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
                         path: str, vm: VM, e: int, b: int) -> None {
-    a1: int = nd[e * 10 + 2]
-    a2: int = nd_nx(nd, a1)
-    if b == B_PTR_LOAD() {
-        p: int = ck_packed_of(nd, mem, vm, a1)
-        if unpack_kind(p) != K_PTR() {
-            ck_type(path, nd_line(nd, e), "`ptr_load` needs a typed raw pointer argument")
-            return
-        }
-        if not ck_ptr_elem_ok(ptr_elem_pk(p)) {
-            ck_type(path, nd_line(nd, e), "`ptr_load` supports scalar pointees only (int, i32, u8, float) in this slice")
-            return
-        }
-        return
-    }
-    if b == B_PTR_STORE() {
-        p: int = ck_packed_of(nd, mem, vm, a1)
-        v: int = ck_packed_of(nd, mem, vm, a2)
-        if unpack_kind(p) != K_PTR() {
-            ck_type(path, nd_line(nd, e), "`ptr_store` needs a typed raw pointer argument")
-            return
-        }
-        if not ck_ptr_elem_ok(ptr_elem_pk(p)) {
-            ck_type(path, nd_line(nd, e), "`ptr_store` supports scalar pointees only (int, i32, u8, float) in this slice")
-            return
-        }
-        if not ptr_is_mut(p) {
-            ck_type(path, nd_line(nd, e), "`ptr_store` needs a `*mut T` pointer; a `*const T` cannot write")
-            return
-        }
-        if v != 0 and not ck_same_type(ptr_elem_pk(p), v) and not (ck_is_int_kind(unpack_kind(ptr_elem_pk(p))) and ck_is_int_kind(unpack_kind(v))) {
-            ck_type(path, nd_line(nd, e), "`ptr_store` value does not match the pointee type")
-            return
-        }
-        return
-    }
-    if b == B_PTR_OFFSET() {
-        p: int = ck_packed_of(nd, mem, vm, a1)
-        if unpack_kind(p) != K_PTR() {
-            ck_type(path, nd_line(nd, e), "`ptr_offset` needs a typed raw pointer argument")
-            return
-        }
-        if not ck_ptr_elem_ok(ptr_elem_pk(p)) {
-            ck_type(path, nd_line(nd, e), "`ptr_offset` supports scalar pointees only (int, i32, u8, float) in this slice")
-            return
-        }
-        t: int = ck_etype(nd, mem, vm, a2)
-        if t != K_BAD() and t != K_INT() {
-            ck_type(path, nd_line(nd, e), "`ptr_offset` count must be an int")
-            return
-        }
-        return
-    }
-    if b == B_PTR_EQ() {
-        x: int = ck_packed_of(nd, mem, vm, a1)
-        y: int = ck_packed_of(nd, mem, vm, a2)
-        if unpack_kind(x) != K_PTR() or unpack_kind(y) != K_PTR() {
-            ck_type(path, nd_line(nd, e), "`ptr_eq` needs two typed raw pointers")
-            return
-        }
-        if not ck_same_type(x, y) {
-            ck_type(path, nd_line(nd, e), "`ptr_eq` needs pointers of the same type")
-            return
-        }
-        return
-    }
-    if b == B_PTR_ADDR_OF() or b == B_PTR_ADDR_OF_MUT() {
-        if nd_kind(nd, a1) != 25 {
-            ck_type(path, nd_line(nd, e), "`ptr_addr_of` takes a variable name")
-            return
-        }
-        p: int = ck_packed_of(nd, mem, vm, a1)
-        if p == 0 or not ck_ptr_elem_ok(p) {
-            ck_type(path, nd_line(nd, e), "`ptr_addr_of` supports scalar variables only (int, i32, u8, float, f32) in this slice")
-            return
-        }
-        return
-    }
-    # is_null, to_int, size_of, align_of
-    p: int = ck_packed_of(nd, mem, vm, a1)
-    if unpack_kind(p) != K_PTR() {
-        ck_type(path, nd_line(nd, e), "this raw-pointer operation needs a typed raw pointer argument")
-        return
-    }
-    if b == B_PTR_SIZE_OF() or b == B_PTR_ALIGN_OF() {
-        if not ck_ptr_elem_ok(ptr_elem_pk(p)) {
-            ck_type(path, nd_line(nd, e), "`ptr_size_of`/`ptr_align_of` support scalar pointees only in this slice")
-            return
-        }
-    }
+    ck_ptr_call(nd, mem, path, vm, e, b)
 }
 
 def ck_function(nd: Array[int, 2621440], ty: Array[int, 1048576],

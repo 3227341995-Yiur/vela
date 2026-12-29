@@ -1,0 +1,2 @@
+vela: type error: `ptr_store` value does not match the pointee type: the pointer is to A, the value is B
+  at tests/cases/core/check_cases/ptr_store_struct_refuse.vel:9

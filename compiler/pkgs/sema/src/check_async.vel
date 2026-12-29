@@ -6,8 +6,8 @@
 # change; this file groups the definitions listed in it.
 #
 
-from check_helpers import MEM_OWN, OWN_NP, OWN_SNAP, OWN_SNAP_MAX, OWN_STATE, ck_bound, ck_etype, ck_fits_kind, ck_is_array_ck, ck_is_extern_scalar, ck_is_int_kind, ck_is_num_kind, ck_no_const, ck_node_module, ck_safety, ck_spell_ck, ck_type, own_nw
-from core import B_BLOCK_ON, B_CANCEL, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FAIL, B_FLAT_MAP, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_MAP, B_OPTION_NONE, B_OPTION_SOME, B_RECOVER, B_RESULT_ERR, B_RESULT_OK, B_THEN, ENB_NAME, ENB_NVAR, ENB_SID, ENB_VOFF, FT_DEF, FT_NPARAM, FT_OWNER, FT_PARAM, FT_RETTY, K_BAD, K_BOOL, K_ENUM, K_ERROR, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_U8, MET_FN, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NAME, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NFIELD, enb_get, ft_get, lam_sigty, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_kind, pack_mut, pack_param, sfl_get, stb_get, ty_base, ty_elem, ty_farity, ty_fparam, ty_fret, unpack_kind, unpack_len, vfl_get, vrb_get
+from check_helpers import MEM_OWN, OWN_NP, OWN_SNAP, OWN_SNAP_MAX, OWN_STATE, ck_bound, ck_etype, ck_fits_kind, ck_is_array_ck, ck_is_extern_scalar, ck_is_int_kind, ck_is_num_kind, ck_no_const, ck_node_module, ck_safety, ck_spell_ck, ck_type, ck_type_name, own_nw
+from core import B_BLOCK_ON, B_CANCEL, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FAIL, B_FLAT_MAP, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_MAP, B_OPTION_NONE, B_OPTION_SOME, B_RECOVER, B_RESULT_ERR, B_RESULT_OK, B_THEN, ENB_NAME, ENB_NVAR, ENB_SID, ENB_VOFF, FT_DEF, FT_NPARAM, FT_OWNER, FT_PARAM, FT_RETTY, K_BAD, K_BOOL, K_ENUM, K_ERROR, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_U8, MET_FN, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NAME, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NFIELD, enb_get, ft_get, is_ptr_builtin, lam_sigty, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_kind, pack_mut, pack_param, sfl_get, stb_get, ty_base, ty_elem, ty_farity, ty_fparam, ty_fret, unpack_kind, unpack_len, vfl_get, vrb_get
 from core.modreg import decl_owner
 from core.support import ck_int_text, ck_kind_name, ck_quoted
 from core.tables import find_field, find_method
@@ -276,20 +276,7 @@ pub def ck_prelude_ctor(b: int) -> bool {
 }
 
 pub def ck_ty_text(mem: Array[int, 4429824], vm: VM, ck: int) -> str {
-    k: int = unpack_kind(ck)
-    if k == K_ENUM() {
-        eid: int = enum_of_row(mem, vm, unpack_len(ck))
-        if eid >= 0 {
-            return interned(enb_get(mem, eid, ENB_NAME()))
-        }
-    }
-    if k == K_ST() {
-        sid: int = unpack_len(ck)
-        if sid >= 0 {
-            return interned(stb_get(mem, sid, STB_NAME()))
-        }
-    }
-    return ck_spell_ck(ck)
+    return ck_type_name(mem, vm, ck)
 }
 
 pub def ck_public_name(name: int) -> str {
@@ -1667,6 +1654,14 @@ pub def aw_expr(nd: Array[int, 2621440], ty: Array[int, 1048576],
         return 0
     }
     if k == 26 {
+        callee0: int = nd[e * 10 + 1]
+        if nd_kind(nd, callee0) == 25 {
+            if nt_get(mem, callee0, NT_SYM()) == SYM_BUILTIN() {
+                if is_ptr_builtin(nt_get(mem, callee0, NT_VAL())) {
+                    return expr_packed(nd, ty, mem, vm, e)
+                }
+            }
+        }
         if nt_get(mem, e, NT_TY()) > 0 {
             return nt_get(mem, e, NT_TY())
         }

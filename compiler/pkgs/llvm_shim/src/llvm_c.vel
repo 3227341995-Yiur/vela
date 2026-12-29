@@ -23,6 +23,8 @@ unsafe extern c def LLVMSetTarget(mod: int, triple: int) -> None
 unsafe extern c def LLVMSetModuleDataLayout(mod: int, td: int) -> None
 unsafe extern c def LLVMGetModuleDataLayout(mod: int) -> int
 unsafe extern c def LLVMABISizeOfType(td: int, ty: int) -> int
+unsafe extern c def LLVMABIAlignmentOfType(td: int, ty: int) -> int
+unsafe extern c def LLVMOffsetOfElement(td: int, ty: int, elem: int) -> int
 unsafe extern c def LLVMContextCreate() -> int
 unsafe extern c def LLVMContextDispose(ctx: int) -> None
 unsafe extern c def LLVMModuleCreateWithNameInContext(name: int, ctx: int) -> int
@@ -141,6 +143,14 @@ unsafe extern c def vela_copy(dst: int, src: int, n: int) -> int
 
 pub unsafe def llvm_c_abisizeoftype(td: int, ty: int) -> int {
     return LLVMABISizeOfType(td, ty)
+}
+
+pub unsafe def llvm_c_abialignoftype(td: int, ty: int) -> int {
+    return LLVMABIAlignmentOfType(td, ty)
+}
+
+pub unsafe def llvm_c_offsetofelement(td: int, ty: int, elem: int) -> int {
+    return LLVMOffsetOfElement(td, ty, elem)
 }
 
 pub unsafe def llvm_c_addattributeatindex(fn: int, idx: int, attr: int) -> None {

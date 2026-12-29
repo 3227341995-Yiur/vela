@@ -1,0 +1,4 @@
+unsafe def f(p: *const int) -> None {
+    ptr_free(p)
+}
+

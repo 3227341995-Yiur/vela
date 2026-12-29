@@ -19,11 +19,11 @@
 # bit 41, above the pointer bit the back end already uses for `mut` parameters.
 
 from check_async import as_check_bind, aw_expr, ck_arm_irref_variant, ck_conflict_msg, ck_const_int, ck_extern_mismatch, ck_extern_too_big, ck_find_main, ck_first_alt, ck_member_msg, ck_no_struct_msg, ck_own_no_param_move, ck_own_root_name, ck_push, ck_recv_ck, ck_struct_module, own_merge, own_restore, own_set, own_snap, own_union
-from check_helpers import MEM_OWN, OWN_NP, OWN_STATE, OWN_WORDS, ck_arg_kind, ck_bound, ck_builtin_kind, ck_etype, ck_fits_kind, ck_flt_kind, ck_is_array_ck, ck_is_int_kind, ck_is_num_kind, ck_is_scalar_kind, ck_kind_of_ck, ck_moved_use, ck_no_const, ck_node_module, ck_op_pre, ck_own_alias_err, ck_private_field, ck_private_method, ck_ptr_builtin, ck_safety, ck_spell_array, ck_spell_ck, ck_type, own_drop, own_get
-from core import B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_EQ, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_OFFSET, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_TO_STR, CAP_NAME, CAP_NEXT, CAP_SRC, CAP_SRCP, ENB_NVAR, ENB_SID, ENB_VOFF, FLAG_UNSAFE, FT_BODY, FT_CAP, FT_DEF, FT_NLOCAL, FT_NPARAM, FT_PARAM, FT_RETTY, K_AX, K_BAD, K_BOOL, K_ENUM, K_FLT, K_FN, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, MET_FN, MET_MUTSELF, NT_LIT, NT_ROW, NT_SLOT, NT_SYM, NT_TY, NT_VAL, SCOPE_BASE, STB_FOFF, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NFIELD, cap_get, elem_kind_of, enb_get, ft_get, lam_is_expr, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_elem_sid, pack_kind, ptr_elem_pk, sfl_get, stb_get, unpack_kind, unpack_len, vfl_get, vrb_get
+from check_helpers import MEM_OWN, OWN_NP, OWN_STATE, OWN_WORDS, ck_arg_kind, ck_bound, ck_builtin_kind, ck_etype, ck_fits_kind, ck_flt_kind, ck_is_array_ck, ck_is_int_kind, ck_is_num_kind, ck_is_scalar_kind, ck_kind_of_ck, ck_moved_use, ck_no_const, ck_node_module, ck_op_pre, ck_own_alias_err, ck_place_pk, ck_private_field, ck_private_method, ck_ptr_builtin, ck_safety, ck_spell_array, ck_spell_ck, ck_type, own_drop, own_get
+from core import B_ALLOC_ARRAY, B_ALLOC_VALUE, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_CAST, B_PTR_EQ, B_PTR_FREE, B_PTR_FROM_INT, B_PTR_IS_ALIGNED, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_MEMCPY, B_PTR_MEMMOVE, B_PTR_NULL, B_PTR_OFFSET, B_PTR_REALLOC, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_TO_STR, CAP_NAME, CAP_NEXT, CAP_SRC, CAP_SRCP, ENB_NVAR, ENB_SID, ENB_VOFF, FLAG_UNSAFE, FT_BODY, FT_CAP, FT_DEF, FT_NLOCAL, FT_NPARAM, FT_PARAM, FT_RETTY, K_AX, K_BAD, K_BOOL, K_ENUM, K_FLT, K_FN, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, MET_FN, MET_MUTSELF, NT_LIT, NT_ROW, NT_SLOT, NT_SYM, NT_TY, NT_VAL, SCOPE_BASE, STB_FOFF, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NFIELD, cap_get, elem_kind_of, enb_get, ft_get, lam_is_expr, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_elem_sid, pack_kind, ptr_elem_pk, ptr_is_mut, ptr_load_value_pk, ptr_pk, sfl_get, stb_get, unpack_kind, unpack_len, vfl_get, vrb_get
 from core.support import ck_int_text, ck_quoted
 from core.tables import find_field, find_method
-from core.type_info import enum_of_row, expr_packed, is_async_fn, type_kind, type_packed
+from core.type_info import array_elem_pk, enum_of_row, expr_packed, is_async_fn, type_kind, type_packed
 from sema import field_is_pub, method_is_pub, sc_ckind, sc_shape
 
 pub def ck_seen(mem: Array[int, 4429824], vm: VM, name: int, mark: int) -> bool {
@@ -1197,32 +1197,65 @@ pub def ck_packed_of(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
     return 0
 }
 
-pub def ck_ptr_builtin_result(nd: Array[int, 2621440], mem: Array[int, 4429824],
+pub def ck_ptr_builtin_result(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
                           vm: VM, e: int, b: int) -> int {
+    a1: int = nd[e * 10 + 2]
     if b == B_PTR_LOAD() {
-        return ptr_elem_pk(ck_packed_of(nd, mem, vm, nd[e * 10 + 2]))
+        return ptr_load_value_pk(ptr_elem_pk(mem, ck_expr_packed(nd, mem, vm, a1)))
     }
-    if b == B_PTR_OFFSET() {
-        return ck_packed_of(nd, mem, vm, nd[e * 10 + 2])
+    if b == B_PTR_OFFSET() or b == B_PTR_REALLOC() {
+        return ck_expr_packed(nd, mem, vm, a1)
     }
-    if b == B_PTR_EQ() or b == B_PTR_IS_NULL() {
+    if b == B_PTR_EQ() or b == B_PTR_IS_NULL() or b == B_PTR_IS_ALIGNED() {
         return K_BOOL()
     }
     if b == B_PTR_TO_INT() or b == B_PTR_SIZE_OF() or b == B_PTR_ALIGN_OF() {
         return K_INT()
     }
     if b == B_PTR_ADDR_OF() or b == B_PTR_ADDR_OF_MUT() {
-        ap: int = ck_packed_of(nd, mem, vm, nd[e * 10 + 2])
+        ap: int = ck_place_pk(nd, mem, vm, a1)
         mut m: int = 0
         if b == B_PTR_ADDR_OF_MUT() {
             m = 1
         }
-        return pack_kind(K_PTR(), ap * 2 + m)
+        if ap == 0 {
+            return 0
+        }
+        return ptr_pk(mem, ap, m)
     }
-    if b == B_PTR_STORE() {
+    if b == B_PTR_STORE() or b == B_PTR_FREE() or b == B_PTR_MEMCPY() or b == B_PTR_MEMMOVE() {
         return K_NONE()
     }
+    if b == B_ALLOC_VALUE() {
+        ap2: int = ck_expr_packed(nd, mem, vm, a1)
+        if ap2 == 0 {
+            return 0
+        }
+        return ptr_pk(mem, ap2, 1)
+    }
+    if b == B_ALLOC_ARRAY() {
+        ap3: int = ck_expr_packed(nd, mem, vm, a1)
+        if ap3 == 0 {
+            return 0
+        }
+        return ptr_pk(mem, array_elem_pk(mem, vm, ap3), 1)
+    }
+    if b == B_PTR_CAST() or b == B_PTR_NULL() or b == B_PTR_FROM_INT() {
+        return nt_get(mem, e, NT_TY())
+    }
     return 0
+}
+
+# The packed type of an expression for the checker's pointer rules: the ordinary
+# packed-kind pass first, then the field/index shapes `ck_packed_of` leaves
+# unknown (a field's packed type is the struct table's entry for it).
+pub def ck_expr_packed(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
+                    vm: VM, e: int) -> int {
+    p: int = ck_packed_of(nd, mem, vm, e)
+    if p > 0 {
+        return p
+    }
+    return ck_recv_ck(nd, mem, vm, e)
 }
 
 # Declarations first, once, before any body is walked: the verdict must not

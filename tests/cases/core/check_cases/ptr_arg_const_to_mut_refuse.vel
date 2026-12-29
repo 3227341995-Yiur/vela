@@ -1,0 +1,8 @@
+unsafe def take(p: *mut int) -> None {
+    ptr_store(p, 1)
+}
+
+unsafe def call(p: *const int) -> None {
+    take(p)
+}
+

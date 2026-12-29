@@ -1,0 +1,11 @@
+# A narrowing ptr_store must refuse an out-of-range value at run time rather
+# than silently keeping the low bits.  (The interpreter refuses the pointer
+# primitive itself, which is the native-only boundary recorded in MEMORY_MODEL.)
+unsafe def main() -> None {
+    mut b: u8 = 1
+    p: *mut u8 = ptr_addr_of_mut(b)
+    ptr_store(p, 300)
+    print(b)
+}
+
+

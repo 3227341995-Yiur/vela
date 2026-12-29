@@ -1,19 +1,15 @@
-# Vela 内存与指针模型（typed raw pointers 切片）
+# Vela 内存与指针模型（typed raw pointers）
 
-本文描述**当前提交已经实现**的切片，以及完整内存模型的目标边界。它不是完整模型：
-尚未实现的借用的引用（`&T`/`&mut T`）、智能指针、对象引用、GC 或带运行时 provenance
-的指针都在第 7 节逐条列出。本次有意先交付一个可编译、可测试、能自举的纵向切片，
-而不是把 `std.mem` 的整数地址换个名字。
+> **状态更新（2026-12-29，team/ptr-model `c543a96`，已随 main 合并）**：typed raw
+> pointers 已从早期标量切片扩展为完整切片：全部 pointee（bool/f32/str/struct/enum/
+> array/嵌套指针/函数值）、struct 字段与数组元素 `addr_of`、realloc/typed free/
+> memcpy/memmove/alignment/cast 等 20 个原语、泛型指针支持。**当前实现事实、原语
+> 语义、测试与剩余缺口以 §11 为准；§1–§9 保留为早期切片的历史记录。**
 
-**当前状态（main `2d84e00`，2026-12-29）**：本文的 typed raw pointers 切片仍是
-当前实现边界；完整内存/指针模型由 **task-25** 承担（暂停未完成，排在 llvm-sys
-typed ABI 之后）：无安全 `&T`/`&mut T`、生命周期/NLL、`Drop`/部分移动、真
-non-null 引用；typed raw pointers 仅标量 pointee、无 provenance，越界/悬垂/双重
-释放仍是 UB 且未检测；安全 `std.mem` 仍暴露裸 `int` 地址；数组/`str`/`bytes`
-切片视图缺失（只有 `str` 的 `s[a:b]`/`s[a:]`）。C 运行时已在 P0 完全自举收口
-删除：`std.mem` 的 typed 分配包装经安全 `std.sys`（`sys/windows.vel` 的
-`vela_ptr_alloc_*`/`vela_ptr_null_*` 声明）调用 LLVM 生成的 `vl$ptr_*` helper，
-不再有 `runtime/vela_llvm_runtime.c`；`std.mem` 模块自身 0 extern、无 unsafe。
+本文描述 typed raw pointers 切片及完整内存模型的目标边界。它不是完整内存模型：
+安全借用 `&T`/`&mut T`、生命周期/NLL、`Drop`/部分移动、运行时 provenance/边界检查、
+volatile/atomics、`Send`/`Sync`、数组/str/bytes 切片视图仍由后续 task-25/task-39/
+task-40 承担（§11 列明）。安全 `std.mem` 裸 `int` 地址 API 仍是安全边界缺口；
 task-25 完成前不得声称比 Rust 安全或生产成熟。
 
 ## 1. 为什么不是 `int` 包装
@@ -268,3 +264,71 @@ llvm-sys typed ABI 之后）；`std.sync`/`std.thread` 的伪安全句柄由 tas
   种子构建 arena 切片（runtime 临时保持 main 旧导出以链接旧种子生成的代码，
   IR mismatch 预期，产出修复后的 stage2），最终以 stage2 为 interim seed 跑
   `tools/build.ps1 -RegenerateSeed` 得到入库种子。
+
+## 11. typed raw pointer 完整化（task-25 第一阶段，team/ptr-model，`c543a96`）
+
+> 本节取代 §1–§9 中“仅标量 pointee / 缺 API / 泛型不支持”等早期描述；这些功能已在
+> 2026-12-29 落地（联合树包含 stdlib 内存切片）。
+
+**已实现**
+- **pointee 类型**：`*const T`/`*mut T` 支持 `bool`、`f32`、`str`、struct（含嵌套字段/
+  指针字段）、enum、`Array[T,N]`（含 struct 数组）、嵌套指针 `*mut *mut int`、函数值
+  pointee（存 Vela closure 记录指针，不是 C 函数指针 ABI）。`ptr_load`/`ptr_store`
+  对聚合值按值复制/内联拷贝。
+- **类型表示**：`K_PTR` payload 改为 pointee 描述符 id*2+mut；描述符表 `MEM_PTRD()`
+  （1,440,000，16384 条）保存完整 pointee packed kind（避免 30-bit inline payload
+  截断）。诊断用 `ck_type_name` 递归输出完整 `*mut T` 类型名。
+- **addr_of（place 规则）**：支持局部/参数变量、嵌套 struct 字段、数组元素（含嵌套
+  字段/元素）；`ptr_addr_of_mut` 要求根绑定 `mut`（含 `mut` 参数），非 mut、字段非
+  mut、临时值均拒绝；`ptr_addr_of` 只读可用且写入拒绝。
+- **原语（20 个，全部 unsafe-only）**：`ptr_load/store/offset/eq/is_null/size_of/
+  align_of/to_int/addr_of/addr_of_mut` 之外，新增/补全 `ptr_cast`（*mut→*const 允许、
+  *const→*mut 拒绝、需上下文类型）、`ptr_from_int`（仅 unsafe）、`ptr_is_aligned`、
+  `ptr_null`、`ptr_realloc`（保留内容；0 计数释放并返回 null；负数/溢出 panic；
+  失败 null 旧块有效）、`ptr_free`（typed）、`alloc_value`、`alloc_array`、
+  `ptr_memcpy`、`ptr_memmove`（按元素计数；重叠正确）；`ptr_size_of`/`ptr_align_of`/
+  `ptr_offset` 使用 LLVM 数据布局（struct 填充、数组 stride 精确）；`ptr_store` 对
+  int→i32/u8 做运行期范围检查；`ptr_eq` 允许同 pointee 的 mut/const 比较。
+- **泛型**：`gen_ty_key`/`gen_ty_key_self`/`gen_subst_type` 处理指针 pointee；
+  `idp[*mut int]`、`read_via[int]`、`Holder[*mut int]` 等通过。
+- **安全/unsafe 边界**：20 个原语均经 `is_ptr_builtin` 要求 `vm.unsd>0`；安全函数取
+  地址/解引用/alloc/cast/free 均拒绝；`ptr_cast`/`ptr_from_int` 只在 unsafe 可用，
+  无安全 int→ptr 工厂；`*mut T → *const T` 赋值/实参/返回允许、反向拒绝。
+- **解释器边界**：解释器以 `is_ptr_builtin` 对全部 20 个原语统一 native-only trap；
+  共享检查器类型/unsafe 规则一致；新 `ptr_interp_boundary` 用例记录。
+- **模块**：新增 `compiler/pkgs/sema/src/check_ptr.vel`（330 行）与
+  `compiler/pkgs/llvm_backend/src/lower_ptr.vel`（430 行）；`checker.vel` 经
+  `ck_ptr_call` 委托，`lower_expr.vel` 经 `is_ptr_builtin` 分派。`llvm_shim` 新增
+  `LLVMABIAlignmentOfType`/`LLVMOffsetOfElement` 绑定与 `vshim_type_align`/
+  `vshim_type_field_offset`。
+- **测试**：新增 positive（`ptr_struct`、`ptr_scalars`、`ptr_ops`、
+  `ptr_narrow_overflow` panic、`ptr_interp_boundary` refuse-interp）与 12 个 refuse
+  检查用例（const→mut、参数协变反向、addr_of_mut 非 mut、临时 addr_of、ptr_cast
+  const→mut/无类型、ptr_from_int 安全调用、错 struct pointee store、free const、
+  memcpy 类型不符、字段 addr_of_mut 非 mut、安全取地址）；更新 manifest/golden/digests。
+
+**验证（联合树，含 stdlib 内存切片）**
+- 正常完整构建 `tools\build.ps1 -Quiet`：`RESULT: ok`；LLVM IR fixpoint
+  **52,008,016 字节一致**；self-compile、emit、package build 通过。
+- seed：fixpoint 后以已验证 stage2 `build\vela.exe` 用 `tools\seed.ps1 pack` 重打
+  （**2,592,803 字节**）；inflate 回 exe SHA-256 与 stage2 一致，再 pack 的 gzip
+  SHA-256 与入库 seed 一致。
+- 全量测试：**480 passed, 0 failed（480 checks，895 captures）**，含
+  `selfhost_fixpoint` 与 stdlib 新 `memory_text_linear`。
+- checkrepo：**RESULT: ok**，**1,096 tracked files**（联合树）。
+- 注：seed 未因后期只改文档/注释而重打；fixpoint/测试反映 `c543a96` 编译器源码。
+
+**仍开放的缺口（不能声称完整内存模型/内存安全）**
+1. 安全借用 `&T`/`&mut T`、生命周期/NLL、独占别名、跨调用/返回/字段/数组/切片借用、
+   `Drop`/部分移动、未初始化规则未实现。
+2. 无 provenance/运行期边界/有效性/对齐/别名检测；越界、悬垂、双重释放、UAF、
+   未对齐、重叠 memcpy、`ptr_from_int` 伪造地址仍是 unsafe UB 合同；`ptr_offset`
+   不做边界/乘法溢出检查；Miri-like 检测未做。
+3. `str`/`bytes`/数组切片视图整体缺失（只有 `str` 的 `s[a:b]`/`s[a:]`，数组切片仍
+   被拒；`Array[Array[T,N],M]` 也不是现有类型系统一部分）。
+4. `volatile`/MMIO、atomics/内存序、`Send`/`Sync`、panic 跨 FFI、`ptr::swap`/
+   `offset_from`/`read_unaligned`/`NonNull`/`transmute` 等未做；enum pointee 路径
+   实现但未有专门测试；函数 pointee 不是 C 函数指针 ABI。
+5. `std.mem` 旧裸 `int` 地址 API 仍是安全边界缺口（安全代码可用 `ptr_to_int(p)` +
+   `mem.load_i64` 绕过 typed pointer 门禁）；std.sync/std.thread 假安全（task-38）、
+   runtime `concat` malloc 不释放/arena 回收（task-39）、完整语言设计（task-40）仍未完成。
