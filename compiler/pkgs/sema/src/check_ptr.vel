@@ -1,0 +1,337 @@
+# compiler/pkgs/sema/src/check_ptr.vel - the typed raw-pointer rules.
+#
+# Everything the checker has to say about `*const T` / `*mut T` beyond the type
+# syntax itself lives here: the full primitive matrix (`ptr_load`, `ptr_store`,
+# `ptr_offset`, `ptr_eq`, `ptr_is_null`, `ptr_to_int`, `ptr_size_of`,
+# `ptr_align_of`, `ptr_addr_of(_mut)`, `ptr_cast`, `ptr_is_aligned`, `ptr_realloc`,
+# `ptr_free`, `ptr_null`, `alloc_value`, `alloc_array`, `ptr_from_int`,
+# `ptr_memcpy`, `ptr_memmove`), the place rules for `ptr_addr_of`, and the
+# pointer assignment rule (*mut T -> *const T allowed, the reverse refused).
+#
+# Every primitive is gated on `vm.unsd > 0` by the caller (`ck_expr` in
+# checker.vel), so nothing here can be reached from safe code.
+
+from core import B_ALLOC_ARRAY, B_ALLOC_VALUE, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_CAST, B_PTR_EQ, B_PTR_FREE, B_PTR_FROM_INT, B_PTR_IS_ALIGNED, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_MEMCPY, B_PTR_MEMMOVE, B_PTR_NULL, B_PTR_OFFSET, B_PTR_REALLOC, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, K_INT, K_PTR, NT_SYM, NT_TY, NT_VAL, SYM_BUILTIN, VM, is_array, nd_kind, nd_line, nd_nx, nt_get, nt_put, ptr_elem_pk, ptr_is_mut, unpack_kind
+from check_helpers import ck_place_pk, ck_place_root_mut, ck_place_root_name, ck_ptr_assignable, ck_ptr_pointee_eq, ck_ptr_pointee_ok, ck_ptr_value_ok, ck_type, ck_type_name
+from check_own import ck_expr_packed
+from core.type_info import array_elem_pk
+
+# `expected` is a pointer type: either this expression is one of the primitives
+# whose result type comes from context (`ptr_cast`, `ptr_null`, `ptr_from_int`),
+# in which case the expected type is filed in `NT_TY` for the lowering, or it is
+# an ordinary pointer value which must satisfy the pointer assignment rule.
+pub def ck_expect_ptr(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
+                   path: str, vm: VM, e: int, expected: int) -> None {
+    if nd_kind(nd, e) == 26 {
+        callee: int = nd[e * 10 + 1]
+        if nd_kind(nd, callee) == 25 {
+            if nt_get(mem, callee, NT_SYM()) == SYM_BUILTIN() {
+                b: int = nt_get(mem, callee, NT_VAL())
+                if b == B_PTR_CAST() or b == B_PTR_NULL() or b == B_PTR_FROM_INT() {
+                    if not ck_ptr_pointee_ok(ptr_elem_pk(mem, expected)) {
+                        ck_type(path, nd_line(nd, e),
+                                "a typed raw pointer cannot point at this type: it has no byte layout")
+                    }
+                    nt_put(mem, e, NT_TY(), expected)
+                    return
+                }
+            }
+        }
+    }
+    ac: int = ck_expr_packed(nd, mem, vm, e)
+    if ac <= 0 {
+        return
+    }
+    ck_ptr_assign_pk(nd, mem, path, vm, expected, ac, e)
+}
+
+# The one pointer-assignment message pair, shared by bindings, returns, argument
+# passing, field/element stores and explicit casts.
+pub def ck_ptr_assign_pk(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                      path: str, vm: VM, exp: int, got: int, at: int) -> None {
+    if unpack_kind(got) != K_PTR() {
+        ck_type(path, nd_line(nd, at),
+                f"{"this expression has type "}{ck_type_name(mem, vm, got)}{", but "}{ck_type_name(mem, vm, exp)}{" is expected here"}")
+        return
+    }
+    if ck_ptr_assignable(mem, exp, got) {
+        return
+    }
+    if not ck_ptr_pointee_eq(ptr_elem_pk(mem, exp), ptr_elem_pk(mem, got)) {
+        ck_type(path, nd_line(nd, at),
+                f"{"this expression has type "}{ck_type_name(mem, vm, got)}{", but "}{ck_type_name(mem, vm, exp)}{" is expected here"}")
+        return
+    }
+    ck_type(path, nd_line(nd, at),
+            f"{"a "}{ck_type_name(mem, vm, got)}{" cannot be used where "}{ck_type_name(mem, vm, exp)}{" is expected: only *mut T converts to *const T, not the other way round"}")
+}
+
+# `target_pk` is the packed type of a storage location (binding or field) and
+# `vnode` the value going into it.  Only pointer targets are judged here; the
+# family rule for everything else stays with `ck_kind_pair`.
+pub def ck_ptr_assign(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
+                   path: str, vm: VM, target_pk: int, vnode: int) -> None {
+    if target_pk <= 0 or unpack_kind(target_pk) != K_PTR() {
+        return
+    }
+    got: int = ck_expr_packed(nd, mem, vm, vnode)
+    if got <= 0 {
+        return
+    }
+    ck_ptr_assign_pk(nd, mem, path, vm, target_pk, got, vnode)
+}
+
+def ptr_count_check(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                 path: str, vm: VM, a: int, what: str) -> None {
+    p: int = ck_expr_packed(nd, mem, vm, a)
+    if p == 0 {
+        return
+    }
+    if unpack_kind(p) != K_INT() {
+        ck_type(path, nd_line(nd, a),
+                f"{"`"}{what}{"` needs an int count"}")
+    }
+}
+
+def ptr_arg_check(nd: Array[int, 2621440], mem: Array[int, 4429824],
+               path: str, vm: VM, a: int, what: str) -> int {
+    p: int = ck_expr_packed(nd, mem, vm, a)
+    if unpack_kind(p) != K_PTR() {
+        ck_type(path, nd_line(nd, a),
+                f"{"`"}{what}{"` needs a typed raw pointer argument"}")
+        return 0
+    }
+    return p
+}
+
+# `e` is the call node, `b` its builtin id.
+pub def ck_ptr_call(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
+                 path: str, vm: VM, e: int, b: int) -> None {
+    a1: int = nd[e * 10 + 2]
+    mut a2: int = 0
+    if a1 > 0 {
+        a2 = nd_nx(nd, a1)
+    }
+    mut a3: int = 0
+    if a2 > 0 {
+        a3 = nd_nx(nd, a2)
+    }
+    if b == B_PTR_LOAD() {
+        p: int = ptr_arg_check(nd, mem, path, vm, a1, "ptr_load")
+        if p == 0 {
+            return
+        }
+        pk: int = ptr_elem_pk(mem, p)
+        if not ck_ptr_pointee_ok(pk) {
+            ck_type(path, nd_line(nd, e),
+                    f"{"`ptr_load` cannot read a value of pointee type "}{ck_type_name(mem, vm, pk)}")
+        }
+        return
+    }
+    if b == B_PTR_STORE() {
+        p2: int = ptr_arg_check(nd, mem, path, vm, a1, "ptr_store")
+        if p2 == 0 {
+            return
+        }
+        if not ptr_is_mut(p2) {
+            ck_type(path, nd_line(nd, e),
+                    "`ptr_store` needs a `*mut T` pointer; a `*const T` cannot write")
+            return
+        }
+        pk2: int = ptr_elem_pk(mem, p2)
+        v: int = ck_expr_packed(nd, mem, vm, a2)
+        if not ck_ptr_value_ok(pk2, v) {
+            if v > 0 {
+                ck_type(path, nd_line(nd, a2),
+                        f"{"`ptr_store` value does not match the pointee type: the pointer is to "}{ck_type_name(mem, vm, pk2)}{", the value is "}{ck_type_name(mem, vm, v)}")
+            }
+        }
+        return
+    }
+    if b == B_PTR_OFFSET() {
+        p3: int = ptr_arg_check(nd, mem, path, vm, a1, "ptr_offset")
+        if p3 == 0 {
+            return
+        }
+        pk3: int = ptr_elem_pk(mem, p3)
+        if not ck_ptr_pointee_ok(pk3) {
+            ck_type(path, nd_line(nd, e),
+                    f"{"`ptr_offset` cannot stride over pointee type "}{ck_type_name(mem, vm, pk3)}")
+        }
+        ptr_count_check(nd, mem, path, vm, a2, "ptr_offset")
+        return
+    }
+    if b == B_PTR_EQ() {
+        x: int = ptr_arg_check(nd, mem, path, vm, a1, "ptr_eq")
+        y: int = ptr_arg_check(nd, mem, path, vm, a2, "ptr_eq")
+        if x == 0 or y == 0 {
+            return
+        }
+        if not ck_ptr_pointee_eq(ptr_elem_pk(mem, x), ptr_elem_pk(mem, y)) {
+            ck_type(path, nd_line(nd, e),
+                    f"{"`ptr_eq` needs pointers to the same pointee type: "}{ck_type_name(mem, vm, x)}{" and "}{ck_type_name(mem, vm, y)}")
+        }
+        return
+    }
+    if b == B_PTR_IS_NULL() or b == B_PTR_TO_INT() or b == B_PTR_SIZE_OF() or b == B_PTR_ALIGN_OF() or b == B_PTR_IS_ALIGNED() {
+        mut nm: str = "ptr_is_null"
+        if b == B_PTR_TO_INT() {
+            nm = "ptr_to_int"
+        } elif b == B_PTR_SIZE_OF() {
+            nm = "ptr_size_of"
+        } elif b == B_PTR_ALIGN_OF() {
+            nm = "ptr_align_of"
+        } elif b == B_PTR_IS_ALIGNED() {
+            nm = "ptr_is_aligned"
+        }
+        p4: int = ptr_arg_check(nd, mem, path, vm, a1, nm)
+        if p4 == 0 {
+            return
+        }
+        pk4: int = ptr_elem_pk(mem, p4)
+        if not ck_ptr_pointee_ok(pk4) {
+            ck_type(path, nd_line(nd, e),
+                    f"{"`"}{nm}{"` cannot describe pointee type "}{ck_type_name(mem, vm, pk4)}")
+        }
+        return
+    }
+    if b == B_PTR_ADDR_OF() or b == B_PTR_ADDR_OF_MUT() {
+        k: int = nd_kind(nd, a1)
+        if k != 25 and k != 32 and k != 31 {
+            ck_type(path, nd_line(nd, e),
+                    "`ptr_addr_of` needs a place: a variable, a struct field or an array element; a temporary value has no stable address")
+            return
+        }
+        pk5: int = ck_place_pk(nd, mem, vm, a1)
+        if pk5 == 0 or not ck_ptr_pointee_ok(pk5) {
+            ck_type(path, nd_line(nd, e),
+                    "`ptr_addr_of` needs a place whose type has a byte layout")
+            return
+        }
+        if b == B_PTR_ADDR_OF_MUT() and not ck_place_root_mut(nd, mem, vm, a1) {
+            rn: str = ck_place_root_name(nd, vm, a1)
+            ck_type(path, nd_line(nd, e),
+                    f"{"`ptr_addr_of_mut` needs a mutable place: '"}{rn}{"' was not declared `mut`"}")
+        }
+        return
+    }
+    if b == B_PTR_CAST() {
+        src: int = ptr_arg_check(nd, mem, path, vm, a1, "ptr_cast")
+        t: int = nt_get(mem, e, NT_TY())
+        if t <= 0 or unpack_kind(t) != K_PTR() {
+            ck_type(path, nd_line(nd, e),
+                    "`ptr_cast` needs a known pointer result type: give it a binding annotation, a return type or a parameter type")
+            return
+        }
+        if not ck_ptr_pointee_ok(ptr_elem_pk(mem, t)) {
+            ck_type(path, nd_line(nd, e),
+                    "`ptr_cast` cannot target a type with no byte layout")
+            return
+        }
+        if src == 0 {
+            return
+        }
+        if ptr_is_mut(t) and not ptr_is_mut(src) {
+            ck_type(path, nd_line(nd, e),
+                    f"{"`ptr_cast` cannot turn "}{ck_type_name(mem, vm, src)}{" into "}{ck_type_name(mem, vm, t)}{": converting a *const pointer to *mut is refused"}")
+        }
+        return
+    }
+    if b == B_PTR_REALLOC() {
+        p6: int = ptr_arg_check(nd, mem, path, vm, a1, "ptr_realloc")
+        if p6 == 0 {
+            return
+        }
+        if not ptr_is_mut(p6) {
+            ck_type(path, nd_line(nd, e),
+                    "`ptr_realloc` needs a `*mut T` pointer; a `*const T` cannot be reallocated")
+            return
+        }
+        ptr_count_check(nd, mem, path, vm, a2, "ptr_realloc")
+        return
+    }
+    if b == B_PTR_FREE() {
+        p7: int = ptr_arg_check(nd, mem, path, vm, a1, "ptr_free")
+        if p7 == 0 {
+            return
+        }
+        if not ptr_is_mut(p7) {
+            ck_type(path, nd_line(nd, e),
+                    "`ptr_free` needs a `*mut T` pointer; a `*const T` cannot be freed")
+        }
+        return
+    }
+    if b == B_PTR_NULL() {
+        t2: int = nt_get(mem, e, NT_TY())
+        if t2 <= 0 or unpack_kind(t2) != K_PTR() {
+            ck_type(path, nd_line(nd, e),
+                    "`ptr_null` needs a known pointer result type: give it a binding annotation, a return type or a parameter type")
+            return
+        }
+        if not ck_ptr_pointee_ok(ptr_elem_pk(mem, t2)) {
+            ck_type(path, nd_line(nd, e),
+                    "`ptr_null` cannot point at a type with no byte layout")
+        }
+        return
+    }
+    if b == B_ALLOC_VALUE() {
+        x: int = ck_expr_packed(nd, mem, vm, a1)
+        if x == 0 {
+            ck_type(path, nd_line(nd, e),
+                    "`alloc_value` needs a value whose type this pass can name (a literal, a binding or a constructor)")
+            return
+        }
+        if not ck_ptr_pointee_ok(x) {
+            ck_type(path, nd_line(nd, e),
+                    f"{"`alloc_value` cannot allocate a value of type "}{ck_type_name(mem, vm, x)}")
+        }
+        return
+    }
+    if b == B_ALLOC_ARRAY() {
+        xr: int = ck_expr_packed(nd, mem, vm, a1)
+        if xr == 0 or not is_array(unpack_kind(xr)) {
+            ck_type(path, nd_line(nd, e),
+                    "`alloc_array` needs an array value; its element type and length decide the allocation")
+            return
+        }
+        ek: int = array_elem_pk(mem, vm, xr)
+        if not ck_ptr_pointee_ok(ek) {
+            ck_type(path, nd_line(nd, e),
+                    f"{"`alloc_array` cannot allocate elements of type "}{ck_type_name(mem, vm, ek)}")
+        }
+        return
+    }
+    if b == B_PTR_FROM_INT() {
+        t3: int = nt_get(mem, e, NT_TY())
+        if t3 <= 0 or unpack_kind(t3) != K_PTR() {
+            ck_type(path, nd_line(nd, e),
+                    "`ptr_from_int` needs a known pointer result type: give it a binding annotation, a return type or a parameter type")
+            return
+        }
+        ptr_count_check(nd, mem, path, vm, a1, "ptr_from_int")
+        return
+    }
+    if b == B_PTR_MEMCPY() or b == B_PTR_MEMMOVE() {
+        mut nm2: str = "ptr_memcpy"
+        if b == B_PTR_MEMMOVE() {
+            nm2 = "ptr_memmove"
+        }
+        d: int = ptr_arg_check(nd, mem, path, vm, a1, nm2)
+        s: int = ptr_arg_check(nd, mem, path, vm, a2, nm2)
+        if d == 0 or s == 0 {
+            return
+        }
+        if not ptr_is_mut(d) {
+            ck_type(path, nd_line(nd, a1),
+                    f"{"`"}{nm2}{"` needs a `*mut T` destination; a `*const T` cannot be written"}")
+            return
+        }
+        if not ck_ptr_pointee_eq(ptr_elem_pk(mem, d), ptr_elem_pk(mem, s)) {
+            ck_type(path, nd_line(nd, e),
+                    f"{"`"}{nm2}{"` needs both pointers to the same element type: "}{ck_type_name(mem, vm, d)}{" and "}{ck_type_name(mem, vm, s)}")
+            return
+        }
+        ptr_count_check(nd, mem, path, vm, a3, nm2)
+        return
+    }
+}

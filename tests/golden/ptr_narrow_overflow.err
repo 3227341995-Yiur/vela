@@ -1,0 +1,2 @@
+vela: panic: 300 does not fit in u8
+  at tests/cases/core/ptr_narrow_overflow.vel:7

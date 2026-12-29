@@ -1,0 +1,445 @@
+# compiler/pkgs/llvm_backend/src/lower_ptr.vel - typed raw-pointer lowering.
+#
+# The pointer primitives after the arguments have been evaluated by `ll_expr`
+# (lower_expr.vel): load/store over every pointee type (scalars, bool, f32, str,
+# struct, enum, arrays, nested pointers, function values), element-strided
+# offset, alignment, cast/null/int reconstruction, typed allocation, realloc,
+# free and element-count memcpy/memmove.
+#
+# Layout facts (size and alignment of a pointee) come from LLVM's own data
+# layout through `vshim_type_size`/`vshim_type_align`, so a struct stride
+# includes exactly the padding LLVM uses.  The backend has no struct-offset API
+# need here: offsets are only produced by GEP on the struct's named type, which
+# is already the layout the loads and stores use.
+
+from core import K_BAD, K_BOOL, K_ENUM, K_F32, K_FLT, K_FN, K_I32, K_INT, K_PTR, K_ST, K_STR, K_U8, VM, is_array, ptr_elem_pk, unpack_kind, unpack_len
+from core.support import trap
+from core.type_info import array_elem_pk, enum_of_row
+from ir_builder import const_i64, ll_at, ll_br, ll_call1, ll_call2, ll_call3, ll_cbr, ll_ck, ll_ckst, ll_new, ll_null_ptr, ll_panic_const, ll_ptr_bits, ll_type_of
+from lg import LG
+from llvm_shim import vshim_build_entry_alloca, vshim_build_gep, vshim_build_icmp, vshim_build_load, vshim_build_store, vshim_const_bool, vshim_const_i64, vshim_type_align, vshim_type_size
+from llvm_shim.shim_helpers import vshim_build_and, vshim_build_fpext, vshim_build_fptrunc, vshim_build_inttoptr, vshim_build_mul, vshim_build_ptrtoint, vshim_build_sext, vshim_build_zext
+from rt_io_os import ll_enum_ty, ll_sty_of
+from rt_support import ll_adapt, ll_fit, ll_wide
+
+# The IR type of a *value* of this packed type (0 for arrays, whose value in
+# this back end is the address of their elements and never an inline aggregate).
+pub unsafe def ll_ptr_value_type(mut lg: LG, mem: Array[int, 4429824], vm: VM,
+                       mut lit: Array[int, 263168], path: str, line: int,
+                       pk: int) -> int {
+    unsafe {
+    k: int = unpack_kind(pk)
+    if k == K_ST() {
+        sid: int = unpack_len(pk)
+        if enum_of_row(mem, vm, sid) >= 0 {
+            return ll_enum_ty(lg, mem, vm, lit, sid, path, line)
+        }
+        return ll_sty_of(lg, mem, vm, lit, sid, path, line)
+    }
+    if k == K_ENUM() {
+        return ll_enum_ty(lg, mem, vm, lit, unpack_len(pk), path, line)
+    }
+    if k == K_STR() {
+        return lg.t_str
+    }
+    if k == K_PTR() or k == K_FN() {
+        return lg.t_ptr
+    }
+    if is_array(k) {
+        return 0
+    }
+    return ll_type_of(lg, k)
+    }
+}
+
+# Byte size of a pointee (the stride of `ptr_offset`, the count of `alloc_*`).
+pub unsafe def ll_ptr_elem_size(mut lg: LG, mem: Array[int, 4429824], vm: VM,
+                      mut lit: Array[int, 263168], path: str, line: int,
+                      pk: int) -> int {
+    unsafe {
+    k: int = unpack_kind(pk)
+    if k == K_INT() or k == K_FLT() or k == K_PTR() or k == K_FN() {
+        return 8
+    }
+    if k == K_I32() or k == K_F32() {
+        return 4
+    }
+    if k == K_U8() or k == K_BOOL() {
+        return 1
+    }
+    if k == K_STR() {
+        return 16
+    }
+    if k == K_ST() or k == K_ENUM() {
+        t: int = ll_ptr_value_type(lg, mem, vm, lit, path, line, pk)
+        if t == 0 {
+            trap(path, line, "this pointee type has no IR layout")
+        }
+        return ll_ck(lg, "the size of a pointee type",
+                     vshim_type_size(lg.sh, lg.m, t))
+    }
+    if is_array(k) {
+        n: int = unpack_len(pk)
+        ek: int = array_elem_pk(mem, vm, pk)
+        return n * ll_ptr_elem_size(lg, mem, vm, lit, path, line, ek)
+    }
+    trap(path, line, "this pointee type has no byte size")
+    return 0
+    }
+}
+
+# ABI alignment of a pointee (`ptr_align_of`, `ptr_is_aligned`).
+pub unsafe def ll_ptr_elem_align(mut lg: LG, mem: Array[int, 4429824], vm: VM,
+                       mut lit: Array[int, 263168], path: str, line: int,
+                       pk: int) -> int {
+    unsafe {
+    k: int = unpack_kind(pk)
+    if k == K_INT() or k == K_FLT() or k == K_PTR() or k == K_FN() {
+        return 8
+    }
+    if k == K_I32() or k == K_F32() {
+        return 4
+    }
+    if k == K_U8() or k == K_BOOL() {
+        return 1
+    }
+    if k == K_STR() {
+        return 8
+    }
+    if k == K_ST() or k == K_ENUM() {
+        t: int = ll_ptr_value_type(lg, mem, vm, lit, path, line, pk)
+        if t == 0 {
+            trap(path, line, "this pointee type has no IR alignment")
+        }
+        return ll_ck(lg, "the alignment of a pointee type",
+                     vshim_type_align(lg.sh, lg.m, t))
+    }
+    if is_array(k) {
+        ek2: int = array_elem_pk(mem, vm, pk)
+        return ll_ptr_elem_align(lg, mem, vm, lit, path, line, ek2)
+    }
+    trap(path, line, "this pointee type has no alignment")
+    return 1
+    }
+}
+
+# Read one value of pointee kind `pk` from `p`.  Aggregate results (str, struct,
+# enum) are copied into the slot the reservation pass gave this call node, which
+# is what every aggregate consumer in this back end expects (the value is the
+# address of its storage).  An array result is the loaded handle itself: the
+# element buffer at `p` *is* the array.
+pub unsafe def ll_ptr_load_value(mut lg: LG, mem: Array[int, 4429824], vm: VM,
+                       mut lit: Array[int, 263168], path: str, line: int,
+                       e: int, p: int, pk: int) -> int {
+    unsafe {
+    k: int = unpack_kind(pk)
+    if is_array(k) {
+        return p
+    }
+    if k == K_F32() {
+        raw: int = ll_ck(lg, "loading an f32 through a raw pointer",
+                         vshim_build_load(lg.sh, lg.m, lg.t_f32, p))
+        return ll_ck(lg, "widening a loaded f32 to float",
+                     vshim_build_fpext(lg.sh, lg.m, lg.t_f64, raw))
+    }
+    if k == K_STR() or k == K_ST() or k == K_ENUM() {
+        dst: int = lit[e]
+        if dst == 0 {
+            trap(path, line,
+                 "this pointer load's aggregate result was never given a slot in the entry block")
+        }
+        t: int = ll_ptr_value_type(lg, mem, vm, lit, path, line, pk)
+        if t == 0 {
+            trap(path, line, "this pointee type has no IR value spelling")
+        }
+        v: int = ll_ck(lg, "loading a pointer's pointee aggregate",
+                       vshim_build_load(lg.sh, lg.m, t, p))
+        ll_ckst(lg, "storing a pointer load's aggregate result",
+                vshim_build_store(lg.sh, lg.m, v, dst))
+        return dst
+    }
+    t2: int = ll_type_of(lg, k)
+    if t2 == 0 {
+        trap(path, line, "this pointee type has no IR value spelling")
+    }
+    return ll_ck(lg, "loading through a raw pointer",
+                 vshim_build_load(lg.sh, lg.m, t2, p))
+    }
+}
+
+# Store the already-evaluated value `v` of source kind `sk` through `p` as a
+# pointee of packed kind `pk`.
+pub unsafe def ll_ptr_store_pk(mut lg: LG, mem: Array[int, 4429824], vm: VM,
+                     mut lit: Array[int, 263168], path: str, line: int,
+                     p: int, pk: int, v: int, sk: int) -> None {
+    unsafe {
+    k: int = unpack_kind(pk)
+    if is_array(k) {
+        bytes: int = ll_ptr_elem_size(lg, mem, vm, lit, path, line, pk)
+        if bytes > 0 {
+            # memmove: the source array may be the block the pointer names (or
+            # overlap it), and a store must still copy the value as it was.
+            ll_call3(lg, lg.f_memmove, p, v, const_i64(lg, bytes))
+        }
+        return
+    }
+    if k == K_STR() or k == K_ST() or k == K_ENUM() {
+        t: int = ll_ptr_value_type(lg, mem, vm, lit, path, line, pk)
+        if t == 0 {
+            trap(path, line, "this pointee type has no IR value spelling")
+        }
+        sv: int = ll_ck(lg, "loading a value to store through a raw pointer",
+                        vshim_build_load(lg.sh, lg.m, t, v))
+        ll_ckst(lg, "storing a value through a raw pointer",
+                vshim_build_store(lg.sh, lg.m, sv, p))
+        return
+    }
+    if k == K_F32() {
+        mut v32: int = v
+        if sk != K_F32() {
+            v32 = ll_ck(lg, "narrowing a float into an f32 pointee",
+                        vshim_build_fptrunc(lg.sh, lg.m, lg.t_f32, v))
+        }
+        ll_ckst(lg, "storing an f32 through a raw pointer",
+                vshim_build_store(lg.sh, lg.m, v32, p))
+        return
+    }
+    mut sv2: int = v
+    if k == K_INT() {
+        if sk == K_U8() or sk == K_I32() {
+            sv2 = ll_wide(lg, sk, v)
+        }
+    } elif k == K_U8() or k == K_I32() {
+        # Narrowing store: widen a narrow source first, then the range-checked
+        # `ll_fit` (the same check a narrow binding uses) refuses values that
+        # do not fit instead of silently keeping the low bits.
+        mut w: int = v
+        mut srck: int = sk
+        if sk == K_U8() or sk == K_I32() {
+            w = ll_wide(lg, sk, v)
+            srck = K_INT()
+        }
+        sv2 = ll_fit(lg, k, srck, w, path, line)
+    } elif k == K_FLT() {
+        sv2 = ll_fit(lg, K_FLT(), sk, v, path, line)
+    } else {
+        sv2 = ll_adapt(lg, k, sk, v)
+    }
+    t2: int = ll_type_of(lg, k)
+    if t2 == 0 {
+        trap(path, line, "this pointee type has no IR value spelling")
+    }
+    ll_ckst(lg, "storing through a raw pointer",
+            vshim_build_store(lg.sh, lg.m, sv2, p))
+    }
+}
+
+# Element-strided offset: one byte-level GEP with a compile-time stride, which
+# is exact for struct/array/enum pointees (the stride comes from LLVM layout).
+pub unsafe def ll_ptr_offset_by(mut lg: LG, mem: Array[int, 4429824], vm: VM,
+                      mut lit: Array[int, 263168], path: str, line: int,
+                      p: int, pk: int, n: int) -> int {
+    unsafe {
+    size: int = ll_ptr_elem_size(lg, mem, vm, lit, path, line, pk)
+    mut off: int = n
+    if size != 0 {
+        off = ll_ck(lg, "a pointer offset in bytes",
+                    vshim_build_mul(lg.sh, lg.m, n, const_i64(lg, size)))
+    }
+    return ll_ck(lg, "offsetting a raw pointer",
+                 vshim_build_gep(lg.sh, lg.m, lg.t_i8, p, off))
+    }
+}
+
+pub unsafe def ll_ptr_eq_bits(mut lg: LG, x: int, y: int) -> int {
+    x64: int = ll_ck(lg, "comparing raw pointers",
+                     vshim_build_ptrtoint(lg.sh, lg.m, lg.t_i64, x))
+    y64: int = ll_ck(lg, "comparing raw pointers",
+                     vshim_build_ptrtoint(lg.sh, lg.m, lg.t_i64, y))
+    return ll_ck(lg, "comparing raw pointers",
+                 vshim_build_icmp(lg.sh, lg.m, 0, x64, y64))
+}
+
+pub unsafe def ll_ptr_null_bits(mut lg: LG, p: int) -> int {
+    p64: int = ll_ck(lg, "testing a raw pointer for null",
+                     vshim_build_ptrtoint(lg.sh, lg.m, lg.t_i64, p))
+    return ll_ck(lg, "testing a raw pointer for null",
+                 vshim_build_icmp(lg.sh, lg.m, 0, p64, const_i64(lg, 0)))
+}
+
+pub unsafe def ll_ptr_is_aligned_to(mut lg: LG, mem: Array[int, 4429824], vm: VM,
+                          mut lit: Array[int, 263168], path: str, line: int,
+                          p: int, pk: int) -> int {
+    a: int = ll_ptr_elem_align(lg, mem, vm, lit, path, line, pk)
+    if a <= 1 {
+        return vshim_const_bool(lg.sh, lg.m, True)
+    }
+    bits: int = ll_ptr_bits(lg, p)
+    masked: int = ll_ck(lg, "masking a pointer's address for alignment",
+                        vshim_build_and(lg.sh, lg.m, bits, const_i64(lg, a - 1)))
+    return ll_ck(lg, "testing a raw pointer's alignment",
+                 vshim_build_icmp(lg.sh, lg.m, 0, masked, const_i64(lg, 0)))
+}
+
+pub unsafe def ll_ptr_from_int_bits(mut lg: LG, n: int) -> int {
+    return ll_ck(lg, "reconstructing a pointer from an integer",
+                 vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, n))
+}
+
+# Allocate one value of packed type `pk` and store the evaluated value `v`
+# (address for struct/str/enum, element handle for arrays, value otherwise).
+# A zero-byte allocation (empty struct/array) answers a fresh non-null block if
+# the host gives one, without a store.
+pub unsafe def ll_alloc_value_of(mut lg: LG, mem: Array[int, 4429824], vm: VM,
+                       mut lit: Array[int, 263168], path: str, line: int,
+                       v: int, pk: int, sk: int) -> int {
+    size: int = ll_ptr_elem_size(lg, mem, vm, lit, path, line, pk)
+    p: int = ll_call1(lg, lg.f_malloc, const_i64(lg, size))
+    if size == 0 {
+        return p
+    }
+    here: int = lg.cur
+    okb: int = ll_new(lg, "ptr-alloc-ok")
+    jb: int = ll_new(lg, "ptr-alloc-join")
+    ll_at(lg, here, "positioning the builder at a typed allocation's null test")
+    ll_cbr(lg, ll_ptr_null_bits(lg, p), jb, okb)
+    ll_at(lg, okb, "positioning the builder at a typed allocation's store")
+    ll_ptr_store_pk(lg, mem, vm, lit, path, line, p, pk, v, sk)
+    ll_br(lg, jb)
+    ll_at(lg, jb, "positioning the builder after a typed allocation")
+    return p
+}
+
+# Allocate `n * sizeof(T)` bytes for the elements of the evaluated array whose
+# element handle is `src` and packed array type is `arrpk`, and copy them.
+pub unsafe def ll_alloc_array_of(mut lg: LG, mem: Array[int, 4429824], vm: VM,
+                       mut lit: Array[int, 263168], path: str, line: int,
+                       src: int, arrpk: int) -> int {
+    n: int = unpack_len(arrpk)
+    if n < 0 {
+        trap(path, line, "this array type has a negative length")
+    }
+    size: int = n * ll_ptr_elem_size(lg, mem, vm, lit, path, line,
+                                     array_elem_pk(mem, vm, arrpk))
+    p: int = ll_call1(lg, lg.f_malloc, const_i64(lg, size))
+    if size == 0 {
+        return p
+    }
+    here: int = lg.cur
+    okb: int = ll_new(lg, "ptr-alloc-array-ok")
+    jb: int = ll_new(lg, "ptr-alloc-array-join")
+    ll_at(lg, here, "positioning the builder at an array allocation's null test")
+    ll_cbr(lg, ll_ptr_null_bits(lg, p), jb, okb)
+    ll_at(lg, okb, "positioning the builder at an array allocation's copy")
+    ll_call3(lg, lg.f_memmove, p, src, const_i64(lg, size))
+    ll_br(lg, jb)
+    ll_at(lg, jb, "positioning the builder after an array allocation")
+    return p
+}
+
+# `ptr_realloc(p, n)`: n elements of the pointee, content preserved (the host
+# realloc copies the old bytes), failure leaves the old block untouched and
+# answers null, n == 0 frees and answers null, n < 0 and n*sizeof(T) overflow
+# panic at the call site.
+pub unsafe def ll_ptr_realloc_to(mut lg: LG, mem: Array[int, 4429824], vm: VM,
+                       mut lit: Array[int, 263168], path: str, line: int,
+                       p: int, pk: int, n: int) -> int {
+    size: int = ll_ptr_elem_size(lg, mem, vm, lit, path, line, pk)
+    if size == 0 {
+        return p
+    }
+    slot: int = ll_ck(lg, "a pointer reallocation result slot",
+                      vshim_build_entry_alloca(lg.sh, lg.m, lg.t_ptr, 8))
+    maxn: int = 9223372036854775807 // size
+    zero: int = const_i64(lg, 0)
+    here: int = lg.cur
+    negb: int = ll_new(lg, "ptr-realloc-neg")
+    ok1: int = ll_new(lg, "ptr-realloc-count")
+    zb: int = ll_new(lg, "ptr-realloc-zero")
+    nzb: int = ll_new(lg, "ptr-realloc-move")
+    ovb: int = ll_new(lg, "ptr-realloc-overflow")
+    ok2: int = ll_new(lg, "ptr-realloc-bytes")
+    jb: int = ll_new(lg, "ptr-realloc-join")
+    ll_at(lg, here, "positioning the builder at a reallocation's negative-count test")
+    ll_cbr(lg, ll_ck(lg, "a reallocation count test",
+                     vshim_build_icmp(lg.sh, lg.m, 2, n, zero)), negb, ok1)
+    ll_at(lg, negb, "positioning the builder at a reallocation's negative-count panic")
+    ll_panic_const(lg, "ptr_realloc: negative element count", 60, path, line)
+    ll_br(lg, jb)
+    ll_at(lg, ok1, "positioning the builder at a reallocation's zero-count test")
+    ll_cbr(lg, ll_ck(lg, "a zero reallocation count test",
+                     vshim_build_icmp(lg.sh, lg.m, 0, n, zero)), zb, nzb)
+    ll_at(lg, zb, "positioning the builder at a reallocation's free path")
+    ll_call1(lg, lg.f_free, p)
+    ll_ckst(lg, "storing a reallocation's null result",
+            vshim_build_store(lg.sh, lg.m, ll_null_ptr(lg), slot))
+    ll_br(lg, jb)
+    ll_at(lg, nzb, "positioning the builder at a reallocation's overflow test")
+    ll_cbr(lg, ll_ck(lg, "a reallocation size test",
+                     vshim_build_icmp(lg.sh, lg.m, 4, n, const_i64(lg, maxn))), ovb, ok2)
+    ll_at(lg, ovb, "positioning the builder at a reallocation's overflow panic")
+    ll_panic_const(lg, "ptr_realloc: element count times size overflows", 61, path, line)
+    ll_br(lg, jb)
+    ll_at(lg, ok2, "positioning the builder at a reallocation's host call")
+    bytes: int = ll_ck(lg, "a reallocation byte count",
+                       vshim_build_mul(lg.sh, lg.m, n, const_i64(lg, size)))
+    q: int = ll_call2(lg, lg.f_realloc, p, bytes)
+    ll_ckst(lg, "storing a reallocation's result",
+            vshim_build_store(lg.sh, lg.m, q, slot))
+    ll_br(lg, jb)
+    ll_at(lg, jb, "positioning the builder after a reallocation")
+    return ll_ck(lg, "loading a reallocation's result",
+                 vshim_build_load(lg.sh, lg.m, lg.t_ptr, slot))
+}
+
+# `ptr_memcpy`/`ptr_memmove`: n elements of the common pointee type.  Negative
+# counts and count*size overflow panic at the call site; a zero byte count
+# performs no call, so a null source/destination with count 0 is harmless.
+pub unsafe def ll_ptr_memcopy_elem(mut lg: LG, mem: Array[int, 4429824], vm: VM,
+                         mut lit: Array[int, 263168], path: str, line: int,
+                         d: int, s: int, n: int, pk: int, overlap: bool) -> int {
+    size: int = ll_ptr_elem_size(lg, mem, vm, lit, path, line, pk)
+    res: int = const_i64(lg, 0)
+    if size == 0 {
+        return res
+    }
+    maxn: int = 9223372036854775807 // size
+    zero: int = const_i64(lg, 0)
+    here: int = lg.cur
+    negb: int = ll_new(lg, "ptr-copy-neg")
+    ok1: int = ll_new(lg, "ptr-copy-count")
+    ovb: int = ll_new(lg, "ptr-copy-overflow")
+    ok2: int = ll_new(lg, "ptr-copy-bytes")
+    jb: int = ll_new(lg, "ptr-copy-join")
+    ll_at(lg, here, "positioning the builder at a pointer copy's negative-count test")
+    ll_cbr(lg, ll_ck(lg, "a pointer copy's count test",
+                     vshim_build_icmp(lg.sh, lg.m, 2, n, zero)), negb, ok1)
+    ll_at(lg, negb, "positioning the builder at a pointer copy's negative-count panic")
+    if overlap {
+        ll_panic_const(lg, "ptr_memmove: negative element count", 62, path, line)
+    } else {
+        ll_panic_const(lg, "ptr_memcpy: negative element count", 63, path, line)
+    }
+    ll_br(lg, jb)
+    ll_at(lg, ok1, "positioning the builder at a pointer copy's overflow test")
+    ll_cbr(lg, ll_ck(lg, "a pointer copy's size test",
+                     vshim_build_icmp(lg.sh, lg.m, 4, n, const_i64(lg, maxn))), ovb, ok2)
+    ll_at(lg, ovb, "positioning the builder at a pointer copy's overflow panic")
+    if overlap {
+        ll_panic_const(lg, "ptr_memmove: element count times size overflows", 64, path, line)
+    } else {
+        ll_panic_const(lg, "ptr_memcpy: element count times size overflows", 65, path, line)
+    }
+    ll_br(lg, jb)
+    ll_at(lg, ok2, "positioning the builder at a pointer copy's host call")
+    bytes: int = ll_ck(lg, "a pointer copy byte count",
+                       vshim_build_mul(lg.sh, lg.m, n, const_i64(lg, size)))
+    if overlap {
+        ll_call3(lg, lg.f_memmove, d, s, bytes)
+    } else {
+        ll_call3(lg, lg.f_memcpy, d, s, bytes)
+    }
+    ll_br(lg, jb)
+    ll_at(lg, jb, "positioning the builder after a pointer copy")
+    return res
+}

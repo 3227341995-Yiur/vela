@@ -1,0 +1,9 @@
+# The interpreter has no host address space for raw-pointer primitives: the
+# program compiles natively, and `vela run` refuses it by name.
+unsafe def main() -> None {
+    mut x: int = 5
+    p: *mut int = ptr_addr_of_mut(x)
+    print(ptr_load(p))
+}
+
+

@@ -1,0 +1,2 @@
+vela: type error: `ptr_addr_of` is a raw-pointer operation; it may only be called inside an `unsafe def` or `unsafe { ... }` block
+  at tests/cases/core/check_cases/ptr_addr_safe_refuse.vel:3

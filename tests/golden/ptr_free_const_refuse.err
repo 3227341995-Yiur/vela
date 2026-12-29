@@ -1,0 +1,2 @@
+vela: type error: `ptr_free` needs a `*mut T` pointer; a `*const T` cannot be freed
+  at tests/cases/core/check_cases/ptr_free_const_refuse.vel:2

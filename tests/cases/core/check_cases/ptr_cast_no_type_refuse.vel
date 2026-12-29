@@ -1,0 +1,3 @@
+unsafe def f(p: *mut int) -> None {
+    print(ptr_cast(p))
+}

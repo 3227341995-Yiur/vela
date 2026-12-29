@@ -6,11 +6,12 @@
 # change; this file groups the definitions listed in it.
 #
 
-from core import B_ABS, B_ARGC, B_BLOCK_ON, B_BYTES_AT, B_CANCEL, B_CONCAT, B_ENV, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FABS, B_FAIL, B_FLAT_MAP, B_FLOOR, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_INTERN, B_INTERNED, B_LEN, B_MAP, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_POW, B_PTR_ADDR_OF_MUT, B_PTR_LOAD, B_READ_TEXT, B_RECOVER, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_SQRT, B_SUBSTR, B_THEN, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WRITE_TEXT, FT_DEF, K_A32, K_AA, K_AB, K_AF, K_AF32, K_AI, K_AS, K_AX, K_BAD, K_BOOL, K_ENUM, K_ERROR, K_F32, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, K_U8, NT_LIT, NT_SYM, NT_TY, NT_VAL, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_FOFF, elem_kind_of, ft_get, line_for_file, nd_kind, nd_line, nt_get, pack_kind, path_for_line, unpack_kind, unpack_len, vfl_get, vrb_get
+from core import B_ABS, B_ALLOC_ARRAY, B_ALLOC_VALUE, B_ARGC, B_BLOCK_ON, B_BYTES_AT, B_CANCEL, B_CONCAT, B_ENV, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FABS, B_FAIL, B_FLAT_MAP, B_FLOOR, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_INTERN, B_INTERNED, B_LEN, B_MAP, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_POW, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_CAST, B_PTR_EQ, B_PTR_FREE, B_PTR_FROM_INT, B_PTR_IS_ALIGNED, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_MEMCPY, B_PTR_MEMMOVE, B_PTR_NULL, B_PTR_OFFSET, B_PTR_REALLOC, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_READ_TEXT, B_RECOVER, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_SQRT, B_SUBSTR, B_THEN, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WRITE_TEXT, ENB_NAME, FT_DEF, K_A32, K_AA, K_AB, K_AF, K_AF32, K_AI, K_AS, K_AX, K_BAD, K_BOOL, K_ENUM, K_ERROR, K_F32, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, K_U8, NT_LIT, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NAME, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_FOFF, elem_kind_of, enb_get, ft_get, is_mut_binding, is_ptr_builtin, line_for_file, nd_kind, nd_line, nt_get, pack_elem_sid, pack_kind, path_for_line, ptr_elem_pk, ptr_is_mut, ptr_load_value_pk, ptr_pk, sfl_get, stb_get, unpack_elem_sid, unpack_kind, unpack_len, vfl_get, vrb_get
 from core.modreg import loaded_before
 from core.support import ck_int_text, ck_kind_name, ck_quoted
-from core.type_info import is_async_fn
-from sema import sc_ckind, sc_find, sc_kind
+from core.tables import find_field
+from core.type_info import array_elem_pk, enum_of_row, is_async_fn
+from sema import sc_ckind, sc_find, sc_kind, sc_shape
 
 pub def ck_type(path: str, line: int, msg: str) -> None {
     warn_str("vela: type error: ")
@@ -63,6 +64,65 @@ pub def ck_spell_ck(ck: int) -> str {
     return ck_kind_name(k)
 }
 
+# The name of the struct/enum a layout row describes, or "" when the row is not
+# one this pass can name.
+pub def ck_row_name(mem: Array[int, 4429824], vm: VM, sid: int) -> str {
+    if sid < 0 or sid >= vm.nstruct {
+        return ""
+    }
+    return interned(stb_get(mem, sid, STB_NAME()))
+}
+
+# The full spelling of a packed type, with the pointee of a pointer spelled out
+# recursively.  `ck_spell_ck` has no arena to read the pointee descriptor from,
+# so diagnostics that do have `mem`/`vm` use this one.
+pub def ck_type_name(mem: Array[int, 4429824], vm: VM, ck: int) -> str {
+    k: int = unpack_kind(ck)
+    if k == K_PTR() {
+        mut s: str = "*const "
+        if ptr_is_mut(ck) {
+            s = "*mut "
+        }
+        return f"{s}{ck_type_name(mem, vm, ptr_elem_pk(mem, ck))}"
+    }
+    if k == K_ST() {
+        n: str = ck_row_name(mem, vm, unpack_len(ck))
+        if len(n) > 0 {
+            return n
+        }
+        return "struct"
+    }
+    if k == K_ENUM() {
+        row: int = unpack_len(ck)
+        if row >= 0 and row < vm.nstruct {
+            eid: int = enum_of_row(mem, vm, row)
+            if eid >= 0 {
+                return interned(enb_get(mem, eid, ENB_NAME()))
+            }
+        }
+        return "an enum value"
+    }
+    if ck_is_array_ck(ck) {
+        ek: int = elem_kind_of(k)
+        mut en: str = ck_elem_name(ek)
+        if ek == K_ST() {
+            n2: str = ck_row_name(mem, vm, unpack_elem_sid(ck))
+            if len(n2) > 0 {
+                en = n2
+            }
+            eid2: int = enum_of_row(mem, vm, unpack_elem_sid(ck))
+            if eid2 >= 0 {
+                en = interned(enb_get(mem, eid2, ENB_NAME()))
+            }
+        }
+        return f"{"Array["}{en}{", "}{ck_int_text(unpack_len(ck))}{"]"}"
+    }
+    if k == K_FN() {
+        return "a function"
+    }
+    return ck_kind_name(k)
+}
+
 pub def ck_is_array_ck(ck: int) -> bool {
     k: int = unpack_kind(ck)
     if k == K_AI() { return True }
@@ -74,6 +134,83 @@ pub def ck_is_array_ck(ck: int) -> bool {
     if k == K_A32() { return True }
     if k == K_AF32() { return True }
     return False
+}
+
+# The packed type of a *place* expression (a variable, a struct field or an array
+# element, nested in any order), or 0 when `e` is not a place.  The resolver
+# already recorded each binding's packed type in the scope table; a field's
+# packed type is the one the struct table stores for that field; an array
+# element's type is the array's stored element type (`array_elem_pk`), which for
+# `Array[f32, N]` is `f32` (the storage kind a pointer to it names).
+pub def ck_place_pk(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                 vm: VM, e: int) -> int {
+    if e <= 0 {
+        return 0
+    }
+    k: int = nd_kind(nd, e)
+    if k == 25 {
+        i: int = ck_bound(mem, vm, nd[e * 10 + 1])
+        if i < 0 {
+            return 0
+        }
+        mut p: int = ck_kind_of_ck(sc_ckind(mem, i))
+        if unpack_kind(p) == K_AX() {
+            p = pack_elem_sid(p, sc_shape(mem, i))
+        }
+        return p
+    }
+    if k == 32 {
+        base: int = ck_place_pk(nd, mem, vm, nd[e * 10 + 1])
+        if unpack_kind(base) != K_ST() {
+            return 0
+        }
+        sid: int = unpack_len(base)
+        f: int = find_field(mem, sid, nd[e * 10 + 2])
+        if f < 0 {
+            return 0
+        }
+        return sfl_get(mem, stb_get(mem, sid, STB_FOFF()) + f * 2 + 1)
+    }
+    if k == 31 {
+        base2: int = ck_place_pk(nd, mem, vm, nd[e * 10 + 1])
+        return array_elem_pk(mem, vm, base2)
+    }
+    return 0
+}
+
+# Whether the binding a place is rooted in was declared `mut` (a `mut` parameter
+# carries the same bit).  `ptr_addr_of_mut` requires this; `ptr_addr_of` does not.
+pub def ck_place_root_mut(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                       vm: VM, e: int) -> bool {
+    if e <= 0 {
+        return False
+    }
+    k: int = nd_kind(nd, e)
+    if k == 25 {
+        i: int = ck_bound(mem, vm, nd[e * 10 + 1])
+        if i < 0 {
+            return False
+        }
+        return is_mut_binding(sc_ckind(mem, i))
+    }
+    if k == 32 or k == 31 {
+        return ck_place_root_mut(nd, mem, vm, nd[e * 10 + 1])
+    }
+    return False
+}
+
+pub def ck_place_root_name(nd: Array[int, 2621440], vm: VM, e: int) -> str {
+    if e <= 0 {
+        return "?"
+    }
+    k: int = nd_kind(nd, e)
+    if k == 25 {
+        return interned(nd[e * 10 + 1])
+    }
+    if k == 32 or k == 31 {
+        return ck_place_root_name(nd, vm, nd[e * 10 + 1])
+    }
+    return "?"
 }
 
 pub def ck_bound(mut mem: Array[int, 4429824], vm: VM, name: int) -> int {
@@ -644,6 +781,9 @@ pub def ck_builtin_kind(b: int) -> int {
     if b == B_RT_NEW() { return K_INT() }
     if b == B_RT_INT() { return K_INT() }
     if b == B_RT_TEXT() { return K_STR() }
+    if b == B_PTR_EQ() or b == B_PTR_IS_NULL() or b == B_PTR_IS_ALIGNED() { return K_BOOL() }
+    if b == B_PTR_TO_INT() or b == B_PTR_SIZE_OF() or b == B_PTR_ALIGN_OF() { return K_INT() }
+    if b == B_PTR_STORE() or b == B_PTR_FREE() or b == B_PTR_MEMCPY() or b == B_PTR_MEMMOVE() { return K_NONE() }
     return K_BAD()
 }
 
@@ -715,7 +855,7 @@ pub def ck_kind_pair(path: str, line: int, d: int, a: int) -> None {
 # this pass cannot compare reliably, so they compare by kind only.  A function
 # value and an `int` meet too (`ll_adapt` turns the one into the other for the
 # runtime thread entry point).  `0` means "cannot tell" and is allowed.
-pub def ck_arg_kind_ok(exp: int, v: int) -> bool {
+pub def ck_arg_kind_ok(mem: Array[int, 4429824], exp: int, v: int) -> bool {
     if exp <= 0 or v <= 0 {
         return True
     }
@@ -739,7 +879,7 @@ pub def ck_arg_kind_ok(exp: int, v: int) -> bool {
             if em > vm2 {
                 return False
             }
-            return unpack_len(exp) // 2 == unpack_len(v) // 2
+            return ck_ptr_pointee_eq(ptr_elem_pk(mem, exp), ptr_elem_pk(mem, v))
         }
         if ck_is_array_ck(exp) {
             return unpack_len(exp) == unpack_len(v)
@@ -766,7 +906,19 @@ pub def ck_arg_kind_ok(exp: int, v: int) -> bool {
 
 pub def ck_bind_kind(nd: Array[int, 2621440], mem: Array[int, 4429824],
                  path: str, vm: VM, s: int, v: int) -> None {
-    ck_kind_pair(path, nd_line(nd, s), unpack_kind(nt_get(mem, s, NT_LIT())),
+    dpk: int = nt_get(mem, s, NT_LIT())
+    if unpack_kind(dpk) == K_PTR() {
+        vk: int = ck_value_kind(nd, mem, vm, v)
+        if vk == K_BAD() or vk == K_PTR() {
+            # A pointer value is judged by the full pointer rule (pointee and
+            # mutability) in the checker's `ck_ptr_assign`.
+            return
+        }
+        ck_type(path, nd_line(nd, s),
+                f"{"this binding is declared "}{ck_type_name(mem, vm, dpk)}{" but the value given to it is "}{ck_kind_name(vk)}{"; these are different types and Vela converts nothing implicitly"}")
+        return
+    }
+    ck_kind_pair(path, nd_line(nd, s), unpack_kind(dpk),
                  ck_value_kind(nd, mem, vm, v))
 }
 
@@ -855,10 +1007,71 @@ pub def ck_arg_kind(nd: Array[int, 2621440], mut mem: Array[int, 4429824], vm: V
 }
 
 pub def ck_ptr_builtin(b: int) -> bool {
-    return b >= B_PTR_LOAD() and b <= B_PTR_ADDR_OF_MUT()
+    return is_ptr_builtin(b)
 }
 
-pub def ck_ptr_elem_ok(pk: int) -> bool {
+# May this packed type be the pointee of a typed raw pointer?  Every value type
+# the language can lay out is allowed: scalars, `bool`, `f32`, `str`, structs,
+# enums, arrays, nested pointers and function values.  Only the opaque runtime
+# handles (Future/Error/TaskGroup/token/None) have no byte layout to point at.
+pub def ck_ptr_pointee_ok(pk: int) -> bool {
     k: int = unpack_kind(pk)
-    return k == K_INT() or k == K_I32() or k == K_U8() or k == K_FLT()
+    if k == K_BAD() or k == K_NONE() or k == K_ERROR() or k == K_FUTURE() or k == K_GROUP() or k == K_TOKEN() {
+        return False
+    }
+    return True
+}
+
+# The same pointer-type rule as `ck_arg_kind_ok`: the pointee must agree and a
+# `*const T` cannot satisfy a `*mut T`.  `*mut T -> *const T` is allowed.
+# A function type's packed kind carries its signature's type-table index, so two
+# annotations of the same signature (`(int) -> int` written twice) have different
+# payloads; those pointees compare equal, the same way `ck_same_type` treats
+# every function type as one family.
+pub def ck_ptr_pointee_eq(a: int, b: int) -> bool {
+    if a == b {
+        return True
+    }
+    if unpack_kind(a) == K_FN() and unpack_kind(b) == K_FN() {
+        return True
+    }
+    return False
+}
+
+pub def ck_ptr_assignable(mem: Array[int, 4429824], exp: int, got: int) -> bool {
+    if unpack_kind(exp) != K_PTR() or unpack_kind(got) != K_PTR() {
+        return False
+    }
+    if not ck_ptr_pointee_eq(ptr_elem_pk(mem, exp), ptr_elem_pk(mem, got)) {
+        return False
+    }
+    if ptr_is_mut(exp) and not ptr_is_mut(got) {
+        return False
+    }
+    return True
+}
+
+# May a value of packed type `vpk` be stored through a pointer whose pointee is
+# `ppk`?  Integer widths meet (the store is range-checked at run time) and float
+# widths meet; everything else -- structs, arrays, `str`, pointers, functions --
+# must be the same type.
+pub def ck_ptr_value_ok(ppk: int, vpk: int) -> bool {
+    if vpk == 0 {
+        return True
+    }
+    p: int = unpack_kind(ppk)
+    v: int = unpack_kind(vpk)
+    if p == K_INT() or p == K_I32() or p == K_U8() {
+        return ck_is_int_kind(v)
+    }
+    if p == K_FLT() or p == K_F32() {
+        return ck_flt_kind(v)
+    }
+    if p == K_FN() and v == K_FN() {
+        return True
+    }
+    if p == K_PTR() and v == K_PTR() {
+        return ck_ptr_pointee_eq(ppk, vpk)
+    }
+    return ppk == vpk
 }

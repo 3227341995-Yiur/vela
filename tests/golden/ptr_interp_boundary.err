@@ -1,0 +1,2 @@
+vela: panic: raw-pointer operations are native-only in this slice: compile and run this program with `vela build` (the interpreter has no raw memory address space)
+  at tests/cases/core/ptr_interp_boundary.vel:5

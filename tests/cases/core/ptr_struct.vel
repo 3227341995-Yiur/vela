@@ -1,0 +1,106 @@
+# Typed raw pointers over composite pointees: struct values through a pointer,
+# nested struct fields, addresses of fields and array elements (with the mut
+# check the checker enforces), struct-array stride/alignment, and pointer->array
+# and pointer->struct copies.  Native-only (the interpreter refuses `ptr_*`).
+struct Inner {
+    a: int
+    b: u8
+}
+struct Outer {
+    id: int
+    inner: Inner
+    flag: bool
+}
+
+unsafe def main() -> None {
+    # struct value through a pointer, and a copy that does not alias
+    mut o: Outer = Outer(7, Inner(41, 3), True)
+    mut p: *mut Outer = ptr_addr_of_mut(o)
+    t0: Outer = ptr_load(p)
+    print(t0.id)
+    mut q: *mut Outer = alloc_value(Outer(9, Inner(5, 2), False))
+    t1: Outer = ptr_load(q)
+    print(t1.id)
+    print(t1.inner.a)
+    ptr_store(q, o)
+    t2: Outer = ptr_load(q)
+    print(t2.inner.a)
+    copy: Outer = ptr_load(p)
+    ptr_store(ptr_addr_of_mut(o.id), 8)
+    print(copy.id)
+    print(o.id)
+
+    # addresses of nested fields
+    mut pa: *mut int = ptr_addr_of_mut(o.inner.a)
+    ptr_store(pa, 99)
+    print(o.inner.a)
+    print(ptr_load(ptr_addr_of(o.inner.a)))
+    mut pb: *mut u8 = ptr_addr_of_mut(o.inner.b)
+    ptr_store(pb, 200)
+    print(o.inner.b)
+    mut pflag: *mut bool = ptr_addr_of_mut(o.flag)
+    ptr_store(pflag, False)
+    print(ptr_load(pflag))
+
+    # nested pointer: pointer to a pointer variable
+    mut x: int = 10
+    mut px: *mut int = ptr_addr_of_mut(x)
+    mut ppx: *mut *mut int = ptr_addr_of_mut(px)
+    print(ptr_load(ptr_load(ppx)))
+    ptr_store(px, 11)
+    print(ptr_load(ptr_load(ppx)))
+    print(ptr_eq(ptr_load(ppx), px))
+    ppxc: *const *mut int = ppx
+    print(ptr_load(ptr_load(ppxc)))
+
+    # array element addresses
+    mut xs: Array[int, 4] = [10, 20, 30, 40]
+    mut pi: *mut int = ptr_addr_of_mut(xs[2])
+    ptr_store(pi, 33)
+    print(xs[2])
+    print(ptr_load(ptr_addr_of(xs[0])))
+    print(ptr_to_int(ptr_addr_of(xs[1])) - ptr_to_int(ptr_addr_of(xs[0])))
+
+    # struct array: element address, stride, alignment, load/store
+    mut arr: Array[Outer, 2] = [Outer(1, Inner(2, 3), True), Outer(4, Inner(5, 6), False)]
+    mut sp: *mut Outer = alloc_array(arr)
+    ts: Outer = ptr_load(ptr_offset(sp, 1))
+    print(ts.id)
+    print(ptr_to_int(ptr_offset(sp, 1)) - ptr_to_int(sp))
+    print(ptr_size_of(sp))
+    print(ptr_align_of(sp))
+    print(ptr_is_aligned(sp))
+    ptr_store(ptr_offset(sp, 0), Outer(8, Inner(9, 1), True))
+    ts0: Outer = ptr_load(sp)
+    print(ts0.inner.a)
+    se: Outer = ptr_load(ptr_offset(sp, 1))
+    print(se.inner.b)
+    mut ep: *mut Outer = ptr_addr_of_mut(arr[1])
+    ptr_store(ep, Outer(6, Inner(7, 8), False))
+    print(arr[1].inner.a)
+
+    # pointer to an array value: the elements are inline, the stride is the whole
+    # array, and a cast to the element pointer reaches the elements
+    mut ap: *mut Array[int, 4] = alloc_value(xs)
+    print(ptr_size_of(ap))
+    print(ptr_to_int(ptr_offset(ap, 1)) - ptr_to_int(ap))
+    ai: *mut int = ptr_cast(ap)
+    print(ptr_load(ptr_offset(ai, 2)))
+    ptr_store(ptr_offset(ai, 1), 22)
+    print(ptr_load(ptr_offset(ai, 1)))
+    mut sa: *mut Array[Outer, 2] = alloc_value(arr)
+    print(ptr_size_of(sa))
+    so: *mut Outer = ptr_cast(sa)
+    ts1: Outer = ptr_load(ptr_offset(so, 1))
+    print(ts1.id)
+    ptr_store(sa, arr)
+    ts2: Outer = ptr_load(ptr_offset(so, 0))
+    print(ts2.inner.b)
+
+    ptr_free(q)
+    ptr_free(sp)
+    ptr_free(ap)
+    ptr_free(sa)
+}
+
+

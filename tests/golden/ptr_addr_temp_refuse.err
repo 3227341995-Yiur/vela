@@ -1,0 +1,2 @@
+vela: type error: `ptr_addr_of` needs a place: a variable, a struct field or an array element; a temporary value has no stable address
+  at tests/cases/core/check_cases/ptr_addr_temp_refuse.vel:2

@@ -1,0 +1,2 @@
+vela: type error: `ptr_memcpy` needs both pointers to the same element type: *mut int and *const u8
+  at tests/cases/core/check_cases/ptr_memcpy_type_refuse.vel:2

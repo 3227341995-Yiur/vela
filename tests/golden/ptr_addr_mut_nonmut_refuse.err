@@ -1,0 +1,2 @@
+vela: type error: `ptr_addr_of_mut` needs a mutable place: 'x' was not declared `mut`
+  at tests/cases/core/check_cases/ptr_addr_mut_nonmut_refuse.vel:3

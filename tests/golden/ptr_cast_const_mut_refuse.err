@@ -1,0 +1,2 @@
+vela: type error: `ptr_cast` cannot turn *const int into *mut int: converting a *const pointer to *mut is refused
+  at tests/cases/core/check_cases/ptr_cast_const_mut_refuse.vel:2

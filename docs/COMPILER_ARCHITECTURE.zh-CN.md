@@ -848,3 +848,26 @@ powershell -ExecutionPolicy Bypass -File tools\check-repository.ps1
   但 std 整体包化、`sys` 成为独立 `vela.pkg` 包、非 Windows 平台层、增量/并行
   构建未做（见 §3.4）；编译器侧 `llvm_shim` 的 x64 `int` 指针 ABI 与完整
   指针/内存模型仍是开放债。
+
+## 附：typed raw pointer 模型（task-25 第一阶段，team/ptr-model）
+
+- **新模块**：`compiler/pkgs/sema/src/check_ptr.vel`（指针原语检查、place 规则、指针赋值规则）与
+  `compiler/pkgs/llvm_backend/src/lower_ptr.vel`（全部指针 lowering helper：load/store/offset/
+  alloc/realloc/memcpy/memmove/alignment/cast）。`checker.vel` 经 `ck_ptr_call` 委托；
+  `lower_expr.vel` 经 `is_ptr_builtin(b)` 分派，`ll_ptr_addr_of` 复用既有字段/元素地址 lowering。
+- **类型表示**：`K_PTR` packed kind 的 payload 为 pointee 描述符 id*2+mut；描述符表
+  `MEM_PTRD()`（`mem` 1,440,000，16384 条）按值规范化保存完整 pointee packed kind，使嵌套指针、
+  struct 数组、函数类型 pointee 不再受 30-bit inline payload 限制。`core/type_info.vel` 的
+  `type_packed`/`expr_packed` 与 `generics.vel` 的 `gen_ty_key`/`gen_ty_key_self`/`gen_subst_type`
+  均处理指针；`expr_packed` 对 struct 数组名重建 canonical elem row（去除 checker mut bit 污染）。
+- **布局**：`llvm_shim` 新增 `LLVMABIAlignmentOfType`/`LLVMOffsetOfElement` 绑定与
+  `vshim_type_align`/`vshim_type_field_offset`；`ptr_size_of`/`ptr_align_of`/`ptr_offset`/
+  `ptr_is_aligned` 使用 LLVM 数据布局（struct 填充、数组 stride 精确）。
+- **边界**：全部 20 个原语只在 `vm.unsd>0` 可用；`ptr_addr_of_mut` 要求根绑定 `mut`
+  （编译器中 `llvm_shim.vel` 一处 `ptr_addr_of_mut(idx)` 的 `idx` 因新规则改为 `mut idx`）；
+  `ptr_store` 的 `int→i32/u8` 运行期范围检查；解释器以 `is_ptr_builtin` 统一 trap（native-only）。
+- **验证**：`-Dev` 重建与正常 `tools\build.ps1 -Quiet` 通过；IR fixpoint 52,008,016 字节一致；
+  全量 479 passed / 0 failed（含 selfhost_fixpoint）；checkrepo ok；seed 2,592,803 字节
+  （stage2 重打并 inflate/repack 往返哈希核对）。docs/MEMORY_MODEL.zh-CN.md 记录当前事实、
+  合同与未完成项（provenance/边界检测、安全引用/借用/生命周期、切片、volatile/atomics、
+  Send/Sync、std.mem 裸 int 地址 API 等仍开放）。

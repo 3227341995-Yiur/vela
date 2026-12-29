@@ -1,0 +1,93 @@
+# Typed allocation/reallocation/free, element-count memcpy/memmove (overlap
+# safe), alignment queries, casts, null construction and int round trip.
+# Native-only.
+import std.mem as mem
+
+struct Pair {
+    a: int
+    b: u8
+}
+
+unsafe def main() -> None {
+    # alloc_array + realloc: contents survive both growth and shrink
+    mut xs: Array[int, 4] = [1, 2, 3, 4]
+    mut p: *mut int = alloc_array(xs)
+    print(ptr_load(p))
+    print(ptr_load(ptr_offset(p, 3)))
+    mut q: *mut int = ptr_realloc(p, 8)
+    print(ptr_is_null(q))
+    print(ptr_load(q))
+    print(ptr_load(ptr_offset(q, 3)))
+    ptr_store(ptr_offset(q, 7), 70)
+    print(ptr_load(ptr_offset(q, 7)))
+    mut q2: *mut int = ptr_realloc(q, 2)
+    print(ptr_load(q2))
+    print(ptr_load(ptr_offset(q2, 1)))
+    mut q0: *mut int = ptr_realloc(q2, 0)
+    print(ptr_is_null(q0))
+
+    # memmove overlapping to the right, then memcpy non-overlapping
+    mut mv: Array[int, 6] = [1, 2, 3, 4, 5, 6]
+    mut mp: *mut int = alloc_array(mv)
+    ptr_memmove(ptr_offset(mp, 1), mp, 4)
+    print(ptr_load(ptr_offset(mp, 0)))
+    print(ptr_load(ptr_offset(mp, 1)))
+    print(ptr_load(ptr_offset(mp, 2)))
+    print(ptr_load(ptr_offset(mp, 3)))
+    print(ptr_load(ptr_offset(mp, 4)))
+    print(ptr_load(ptr_offset(mp, 5)))
+    ptr_memcpy(ptr_offset(mp, 0), ptr_offset(mp, 4), 2)
+    print(ptr_load(ptr_offset(mp, 0)))
+    print(ptr_load(ptr_offset(mp, 1)))
+    print(ptr_load(ptr_offset(mp, 2)))
+    ptr_free(mp)
+
+    # composite size/alignment, field address alignment, casts and round trip
+    mut prs: Pair = Pair(5, 6)
+    mut pr: *mut Pair = alloc_value(prs)
+    print(ptr_size_of(pr))
+    print(ptr_align_of(pr))
+    print(ptr_is_aligned(pr))
+    pb: *mut u8 = ptr_addr_of_mut(prs.b)
+    print(ptr_to_int(pb) - ptr_to_int(ptr_addr_of(prs)))
+    print(ptr_is_aligned(pb))
+    bytes: *mut u8 = ptr_cast(pr)
+    mis: *mut int = ptr_cast(ptr_offset(bytes, 1))
+    print(ptr_is_aligned(mis))
+    c: *const Pair = pr
+    print(ptr_eq(c, pr))
+    raw: int = ptr_to_int(pr)
+    back: *mut Pair = ptr_from_int(raw)
+    bv2: Pair = ptr_load(back)
+    print(bv2.a)
+    print(ptr_eq(back, pr))
+    z: *mut Pair = ptr_null()
+    print(ptr_is_null(z))
+    print(ptr_is_aligned(z))
+    z2: *mut Pair = ptr_from_int(0)
+    print(ptr_is_null(z2))
+    ci: *const int = ptr_cast(pr)
+    print(ptr_load(ci))
+    ptr_free(pr)
+
+    # narrow stores inside their range still work (out-of-range panics, tested
+    # by the ptr_narrow_overflow panic case)
+    iv: *mut i32 = ptr_cast(alloc_value(0))
+    ptr_store(iv, 0 - 2147483648)
+    print(ptr_load(iv))
+    ptr_store(iv, 2147483647)
+    print(ptr_load(iv))
+    bv: *mut u8 = ptr_cast(alloc_value(0))
+    ptr_store(bv, 255)
+    print(ptr_load(bv))
+    ptr_free(iv)
+    ptr_free(bv)
+
+    # typed free of the legacy scalar alloc wrappers shares the same allocator
+    legacy: *mut int = mem.alloc_int(2)
+    ptr_store(legacy, 9)
+    print(ptr_load(legacy))
+    ptr_free(legacy)
+}
+
+

@@ -1,0 +1,4 @@
+unsafe def f(a: *mut int, b: *const u8) -> None {
+    ptr_memcpy(a, b, 1)
+}
+

@@ -1,0 +1,5 @@
+unsafe def f() -> *mut int {
+    x: int = 3
+    return ptr_addr_of_mut(x)
+}
+

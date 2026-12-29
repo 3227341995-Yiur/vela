@@ -1,0 +1,5 @@
+def f() -> *mut int {
+    p: *mut int = ptr_from_int(4096)
+    return p
+}
+

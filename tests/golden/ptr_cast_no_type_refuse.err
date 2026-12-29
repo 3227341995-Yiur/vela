@@ -1,0 +1,2 @@
+vela: type error: `ptr_cast` needs a known pointer result type: give it a binding annotation, a return type or a parameter type
+  at tests/cases/core/check_cases/ptr_cast_no_type_refuse.vel:2

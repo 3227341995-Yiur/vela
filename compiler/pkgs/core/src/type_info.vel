@@ -4,7 +4,7 @@
 # These queries used to live in the C emitter because it was the first code generator.
 # The C backend has been retired; what remains here is language semantics, not codegen.
 
-from core import B_ABS, B_ADDR, B_ARG, B_ARGC, B_BLOCK_ON, B_BYTES_AT, B_CANCEL, B_CONCAT, B_ENV, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FABS, B_FAIL, B_FLAT_MAP, B_FLOOR, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_INTERN, B_INTERNED, B_LEN, B_MAP, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_POW, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_EQ, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_OFFSET, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_READ_TEXT, B_RECOVER, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_RUN_CMD, B_SQRT, B_SUBSTR, B_THEN, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WRITE_TEXT, ENB_NAME, ENB_NVAR, ENB_SID, ENB_VOFF, FT_DEF, FT_RETTY, K_A32, K_AA, K_AB, K_AF, K_AI, K_AS, K_AX, K_BAD, K_BOOL, K_ENUM, K_ERROR, K_F32, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, K_U8, MET_FN, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NAME, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NAME, VRB_NFIELD, arr_kind_of, elem_kind_of, elem_value_kind, enb_get, ft_get, is_array, lam_sigty, met_get, nd_kind, nt_get, pack_elem_sid, pack_kind, pack_ptr, ptr_elem_pk, sfl_get, stb_get, ty_base, ty_elem, ty_fret, ty_is_fn, ty_len, ty_ptr_elem, ty_ptr_is_mut, unpack_elem_sid, unpack_kind, unpack_len, vfl_get, vrb_get
+from core import B_ABS, B_ADDR, B_ALLOC_ARRAY, B_ALLOC_VALUE, B_ARG, B_ARGC, B_BLOCK_ON, B_BYTES_AT, B_CANCEL, B_CONCAT, B_ENV, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FABS, B_FAIL, B_FLAT_MAP, B_FLOOR, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_INTERN, B_INTERNED, B_LEN, B_MAP, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_POW, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_CAST, B_PTR_EQ, B_PTR_FREE, B_PTR_FROM_INT, B_PTR_IS_ALIGNED, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_MEMCPY, B_PTR_MEMMOVE, B_PTR_NULL, B_PTR_OFFSET, B_PTR_REALLOC, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_READ_TEXT, B_RECOVER, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_RUN_CMD, B_SQRT, B_SUBSTR, B_THEN, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WRITE_TEXT, ENB_NAME, ENB_NVAR, ENB_SID, ENB_VOFF, FT_DEF, FT_RETTY, K_A32, K_AA, K_AB, K_AF, K_AI, K_AS, K_AX, K_BAD, K_BOOL, K_ENUM, K_ERROR, K_F32, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, K_U8, MET_FN, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NAME, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NAME, VRB_NFIELD, arr_kind_of, elem_kind_of, elem_value_kind, enb_get, ft_get, is_array, lam_sigty, met_get, nd_kind, nt_get, pack_elem_sid, pack_kind, pack_ptr, ptr_elem_pk, ptr_load_value_pk, ptr_pk, sfl_get, stb_get, ty_base, ty_elem, ty_fret, ty_is_fn, ty_len, ty_ptr_elem, ty_ptr_is_mut, unpack_elem_sid, unpack_kind, unpack_len, vfl_get, vrb_get
 from core.tables import find_field, find_method
 
 pub def local_kind(mem: Array[int, 4429824], e: int) -> int {
@@ -25,6 +25,29 @@ pub def is_async_fn(nd: Array[int, 2621440], mem: Array[int, 4429824], f: int) -
         return False
     }
     return (nd[d * 10 + 6] & 16) == 16
+}
+
+# The packed kind of the *stored* element of an array packed kind.  Unlike
+# `elem_value_kind` this keeps `f32` as `f32`: an element's in-memory type is
+# what a pointer to it (`*mut f32` from `ptr_addr_of(a[i])`) names.  Struct (and
+# enum-row) arrays carry their element row above the length bits.
+pub def array_elem_pk(mem: Array[int, 4429824], vm: VM, packed: int) -> int {
+    k: int = unpack_kind(packed)
+    if not is_array(k) {
+        return K_BAD()
+    }
+    ek: int = elem_kind_of(k)
+    if ek == K_ST() {
+        sid: int = unpack_elem_sid(packed)
+        if enum_of_row(mem, vm, sid) >= 0 {
+            return pack_kind(K_ENUM(), sid)
+        }
+        return pack_kind(K_ST(), sid)
+    }
+    if ek == K_F32() {
+        return pack_kind(K_F32(), 0)
+    }
+    return pack_kind(ek, 0)
 }
 
 pub def expr_packed(nd: Array[int, 2621440], ty: Array[int, 1048576],
@@ -51,7 +74,17 @@ pub def expr_packed(nd: Array[int, 2621440], ty: Array[int, 1048576],
     if k == 25 {
         sk: int = nt_get(mem, e, NT_SYM())
         if sk == SYM_LOCAL() {
-            return local_kind(mem, e)
+            mut p: int = local_kind(mem, e)
+            if unpack_kind(p) == K_AX() {
+                # The binding's packed word also carries the checker's mut/param
+                # bits (bits 41/42), which sit inside the element-row field and
+                # would corrupt `unpack_elem_sid`; rebuild the canonical array
+                # kind from kind + length and re-attach the scope's shape row,
+                # the same word the checker's `ck_packed_of` produces.
+                p = pack_elem_sid(pack_kind(K_AX(), unpack_len(p)),
+                                  nt_get(mem, e, NT_ROW()))
+            }
+            return p
         }
         if sk == SYM_VARIANT() {
             # a bare nullary variant is an expression of its enum type, just like
@@ -166,13 +199,14 @@ pub def expr_packed(nd: Array[int, 2621440], ty: Array[int, 1048576],
             # A combinator's result type depends on its callback's signature, so the
             # typed async pass files the packed result on the call node.  Prelude
             # enum constructors already use NT_TY for the concrete expected enum.
+            tnty: int = nt_get(mem, e, NT_TY())
             if sv2 == B_PTR_LOAD() {
-                return ptr_elem_pk(expr_packed(nd, ty, mem, vm, nd[e * 10 + 2]))
+                return ptr_load_value_pk(ptr_elem_pk(mem, expr_packed(nd, ty, mem, vm, nd[e * 10 + 2])))
             }
-            if sv2 == B_PTR_OFFSET() {
+            if sv2 == B_PTR_OFFSET() or sv2 == B_PTR_REALLOC() {
                 return expr_packed(nd, ty, mem, vm, nd[e * 10 + 2])
             }
-            if sv2 == B_PTR_EQ() or sv2 == B_PTR_IS_NULL() {
+            if sv2 == B_PTR_EQ() or sv2 == B_PTR_IS_NULL() or sv2 == B_PTR_IS_ALIGNED() {
                 return K_BOOL()
             }
             if sv2 == B_PTR_TO_INT() or sv2 == B_PTR_SIZE_OF() or sv2 == B_PTR_ALIGN_OF() {
@@ -181,14 +215,28 @@ pub def expr_packed(nd: Array[int, 2621440], ty: Array[int, 1048576],
             if sv2 == B_PTR_ADDR_OF() or sv2 == B_PTR_ADDR_OF_MUT() {
                 ap: int = expr_packed(nd, ty, mem, vm, nd[e * 10 + 2])
                 if sv2 == B_PTR_ADDR_OF_MUT() {
-                    return pack_kind(K_PTR(), ap * 2 + 1)
+                    return ptr_pk(mem, ap, 1)
                 }
-                return pack_kind(K_PTR(), ap * 2)
+                return ptr_pk(mem, ap, 0)
             }
-            if sv2 == B_PTR_STORE() {
+            if sv2 == B_PTR_STORE() or sv2 == B_PTR_FREE() or sv2 == B_PTR_MEMCPY() or sv2 == B_PTR_MEMMOVE() {
                 return K_NONE()
             }
-            tnty: int = nt_get(mem, e, NT_TY())
+            if sv2 == B_ALLOC_VALUE() {
+                return ptr_pk(mem, expr_packed(nd, ty, mem, vm, nd[e * 10 + 2]), 1)
+            }
+            if sv2 == B_ALLOC_ARRAY() {
+                ap2: int = expr_packed(nd, ty, mem, vm, nd[e * 10 + 2])
+                return ptr_pk(mem, array_elem_pk(mem, vm, ap2), 1)
+            }
+            # ptr_cast / ptr_null / ptr_from_int: the result type is supplied by the
+            # expected type, which the checker files in NT_TY before lowering.
+            if sv2 == B_PTR_CAST() or sv2 == B_PTR_NULL() or sv2 == B_PTR_FROM_INT() {
+                if tnty > 0 {
+                    return tnty
+                }
+                return 0
+            }
             if tnty > 0 {
                 return tnty
             }
@@ -710,7 +758,7 @@ pub def type_packed(ty: Array[int, 1048576], t: int,
         if ty_ptr_is_mut(ty, t) {
             m = 1
         }
-        return pack_kind(K_PTR(), ep * 2 + m)
+        return ptr_pk(mem, ep, m)
     }
     if k == K_FUTURE() {
         return pack_kind(K_FUTURE(), ty_elem(ty, t))

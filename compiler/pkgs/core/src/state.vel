@@ -670,10 +670,33 @@ pub def B_PTR_SIZE_OF() -> int { return 63 }
 pub def B_PTR_ALIGN_OF() -> int { return 64 }
 pub def B_PTR_ADDR_OF() -> int { return 65 }
 pub def B_PTR_ADDR_OF_MUT() -> int { return 66 }
+# The second pointer family (full pointee model): cast, alignment query,
+# typed realloc/free, typed null, typed allocation, int->pointer reconstruction,
+# and element-count memcpy/memmove.  All are unsafe primitives.
+pub def B_PTR_CAST() -> int { return 71 }
+pub def B_PTR_IS_ALIGNED() -> int { return 72 }
+pub def B_PTR_REALLOC() -> int { return 73 }
+pub def B_PTR_FREE() -> int { return 74 }
+pub def B_PTR_NULL() -> int { return 75 }
+pub def B_ALLOC_VALUE() -> int { return 76 }
+pub def B_ALLOC_ARRAY() -> int { return 77 }
+pub def B_PTR_FROM_INT() -> int { return 78 }
+pub def B_PTR_MEMCPY() -> int { return 79 }
+pub def B_PTR_MEMMOVE() -> int { return 80 }
 pub def B_TOKEN_NEW() -> int { return 67 }
 pub def B_RT_NEW() -> int { return 68 }
 pub def B_RT_INT() -> int { return 69 }
 pub def B_RT_TEXT() -> int { return 70 }
+
+pub def is_ptr_builtin(b: int) -> bool {
+    if b >= B_PTR_LOAD() and b <= B_PTR_ADDR_OF_MUT() {
+        return True
+    }
+    if b >= B_PTR_CAST() and b <= B_PTR_MEMMOVE() {
+        return True
+    }
+    return False
+}
 
 
 # The element kind of an Array record decides which pool holds its elements.
@@ -1063,12 +1086,53 @@ pub def ty_ptr_is_mut(ty: Array[int, 1048576], t: int) -> bool {
     return interned(ty_base(ty, t)) == "*mut"
 }
 
-pub def ptr_elem_pk(packed: int) -> int {
-    return unpack_len(packed) // 2
+# Pointer packed kind payload: descriptor id * 2 + mutability.  The descriptor
+# table (MEM_PTRD) holds the FULL pointee packed kind (one word each), so a
+# pointee may itself be a pointer, a struct array, a function type, or any other
+# type the language can spell -- none of those fit in the 30 payload bits inline.
+# The table is canonicalised by value, so equal pointee types share one id and
+# packed-kind equality keeps meaning pointer-type equality.
+pub def MEM_PTRD() -> int { return 1440000 }
+pub def PTRD_MAX() -> int { return 16384 }
+
+pub def ptr_pk(mut mem: Array[int, 4429824], pointee: int, m: int) -> int {
+    mut n: int = mem[MEM_PTRD()]
+    mut i: int = 0
+    while i < n {
+        if mem[MEM_PTRD() + 1 + i] == pointee {
+            return pack_kind(K_PTR(), i * 2 + m)
+        }
+        i += 1
+    }
+    if n >= PTRD_MAX() {
+        panic("vela: compiler: too many distinct pointer pointee types")
+    }
+    mem[MEM_PTRD() + 1 + n] = pointee
+    mem[MEM_PTRD()] = n + 1
+    return pack_kind(K_PTR(), n * 2 + m)
+}
+
+pub def ptr_elem_pk(mem: Array[int, 4429824], packed: int) -> int {
+    id: int = unpack_len(packed) // 2
+    n: int = mem[MEM_PTRD()]
+    if id < 0 or id >= n {
+        return K_BAD()
+    }
+    return mem[MEM_PTRD() + 1 + id]
 }
 
 pub def ptr_is_mut(packed: int) -> bool {
     return unpack_len(packed) % 2 == 1
+}
+
+# The value a `ptr_load` answers for a pointee packed kind.  `f32` is a storage
+# kind in Vela (like an Array[f32, N] element): reading it yields a `float`,
+# writing one narrows.
+pub def ptr_load_value_pk(pk: int) -> int {
+    if unpack_kind(pk) == K_F32() {
+        return K_FLT()
+    }
+    return pk
 }
 
 # ------------------------------------------------------- generics pass tables
