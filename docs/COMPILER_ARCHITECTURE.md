@@ -1,8 +1,9 @@
 # Vela compiler architecture: from a spliced source to modules and packages
 
 Companion to [COMPILER_ARCHITECTURE.zh-CN.md](COMPILER_ARCHITECTURE.zh-CN.md)
-(this file is a shorter English summary). Baseline: `main 63df312` (before the
-split). Related: [ARCHITECTURE.md](ARCHITECTURE.md),
+(this file is a shorter English summary). Current baseline: `main 2d84e00`
+(2026-12-29, final Phase 3b tree); the historical audit baseline in section 1 is
+`main 63df312` (before the split). Related: [ARCHITECTURE.md](ARCHITECTURE.md),
 [PACKAGES.zh-CN.md](PACKAGES.zh-CN.md),
 [SELFHOST_CLOSURE.zh-CN.md](SELFHOST_CLOSURE.zh-CN.md).
 
@@ -68,16 +69,17 @@ core (state, support, modreg, tables, type_info)   lexer (+bin vela-lexer)   llv
 | `syntax` | core, lexer | tokens → AST (`nd`), type records (`ty`) |
 | `sema` | core, lexer, syntax | generics monomorphization, resolver, checker; entries `gen_expand`, `resolve_module`, `ck_module` |
 | `interp` | core, sema | interpreter, debugger, async/task executor |
-| `llvm_shim` | — | **llvm-sys**: 130 `unsafe extern c def LLVM*` + 142 Vela `unsafe def vshim_*` (87 exported); state handle `sh` passed explicitly |
+| `llvm_shim` | — | **llvm-sys**: 130 `unsafe extern c def` (123 LLVM-C + 7 `vela_*` raw-memory helpers) + 130 thin `llvm_c_*` wrappers; 92 Vela `unsafe def vshim_*` (87 `pub`; 46 `pub` in the root, 41 `pub` + 5 internal in `shim_helpers.vel`); state handle `sh` passed explicitly; the driver has one `_exit` extern |
 | `llvm_backend` | core, llvm_shim | lowering, ABI, generated `vl$*` runtime helpers; entries `ll_emit_ir`, `ll_emit_object` |
 | `driver` | core, lexer, syntax, sema, interp, llvm_backend | CLI, module loader, module registry use, `--pkg-context`, build/link; bin `vela` |
 
 Package rules: acyclic; only `driver` knows every stage; `llvm_backend` must
 not import `sema`/`interp`/`driver`; within-package modules are part of the
-package (core = 5 modules, sema = 3, driver = 3 + bin entry), not separate
+package (core = 5 modules, sema = 6, driver = 3 + bin entry), not separate
 packages — splitting by responsibility, not by file count. FFI: `llvm_shim` is
-the compiler's only FFI package (`llvm_c.vel` holds all 130 LLVM-C externs plus
-one thin `llvm_c_*` wrapper each). Stdlib's **47** `unsafe extern c def`
+the compiler's only FFI package (`llvm_c.vel` holds all 130 extern declarations
+— 123 LLVM-C + 7 `vela_*` raw-memory helpers — plus one thin `llvm_c_*` wrapper
+each). Stdlib's **47** `unsafe extern c def`
 (mem 15, net 18, sync 9, thread 3, fs 2) were isolated by task-37 (merged
 `765ebc9`): they all live in `library/std/src/sys/windows.vel`, business
 modules (net/mem/sync/thread/fs) call the safe typed `std.sys` facade and have
@@ -107,11 +109,12 @@ transitional allowance of 2,300 until its call shape is refactored.
 2,072 (one 32-function SCC), `parse_base.vel` 1,411 (`new_node`/`ty_add`);
 `llvm_shim` (3,562) → `llvm_shim.vel` 1,793 (root), `shim_helpers.vel` 1,654,
 `llvm_c.vel` 661. Vela cannot import `unsafe extern c def` declarations, so
-`llvm_c.vel` holds all 130 LLVM-C externs and one thin `pub unsafe def
-llvm_c_*` wrapper per extern; the rest of the shim calls the wrappers.
+`llvm_c.vel` holds all 130 extern declarations (123 LLVM-C + 7 `vela_*`) and one
+thin `pub unsafe def llvm_c_*` wrapper per extern; the rest of the shim calls
+the wrappers.
 External consumers import from the submodule that defines the name
 (`sema.check_helpers.ck_fits_kind`, `syntax.parse_base.new_node/ty_add`,
-`llvm_shim.shim_helpers` for 42 `vshim_*`). SCC exceptions with allowances:
+  `llvm_shim.shim_helpers` for its public `vshim_*`; current 41). SCC exceptions with allowances:
 `lower_expr.vel` 2,163 (2,300), `interp_exec.vel` 2,202 (2,300),
 `parse_grammar.vel` 2,072 (2,200); not-yet-split `generics.vel` 2,125 (2,200)
 and `resolver.vel` 2,022 (2,100). Remaining Phase 3 work: refactor those SCCs
@@ -139,12 +142,15 @@ widened intra-package `pub` surfaces (`ir_builder.vel` 101, `rt_io_os.vel` 51,
   a module line-count ratchet (2,000 lines default; explicit transitional
   allowances for `lower_expr.vel`/`interp_exec.vel` 2,300, `parse_grammar.vel`/
   `generics.vel` 2,200 and `resolver.vel` 2,100; allowlisted files may not grow).
-- **Phase 3/4 (not done):** refactor the three strongly connected clusters
-  below 2,000, split `generics`/`resolver`, remove the remaining line-count
-  allowances, tighten `pub`/imports beyond the lexical scan (and add a package-
-  internal visibility), migrate std/tools and the repo root to packages
-  (`std.sys` is already the FFI layer inside std after task-37), add
-  package-graph checks and incremental/parallel compilation.
+- **Phase 3 remainder and Phase 4 (not done; task-36 as a whole is in_progress):**
+  refactor the three strongly connected clusters below 2,000, split
+  `generics`/`resolver`, remove the remaining line-count allowances, reduce
+  shared VM/table/global state, tighten `pub`/imports beyond the lexical scan
+  (`VM`/`Ctx`/`LG` fields are all `pub`; no `pub(package)` exists), migrate
+  std/tools and the repo root to packages (`std.sys` is the FFI layer inside std
+  after task-37, but it is still a std module, Windows-only, not a standalone
+  `vela.pkg` package), add package-graph checks and incremental/parallel
+  compilation (currently none).
 - **Verification on the final Phase 3b tree (including the checker consistency fix and vela-pkg array-buffer fix):** `vela
   check compiler --locked` (8 packages, both bins), IR fixpoint **51,378,068
   bytes identical**, seed **2,564,457 bytes** (SHA-256
@@ -172,10 +178,19 @@ tree. Roll back source and seed together through git; do not keep
   comments may widen them); tighten via resolved references next.
 - Package contexts depend on matching path spelling between context roots and
   importer paths; `run`/`debug` do not accept `--pkg-context`.
-- Whole-program compilation only; fixed pool caps; no incrementality;
-  `lower_expr.vel` (2,162) and the not-yet-split `checker`/`interpreter`/
-  `parser`/`llvm_shim` remain large; no `pub(package)` exists, so the backend's
-  module split widens its public `pub` surface inside the package.
+- Whole-program compilation only; fixed pool caps; no incrementality or parallel
+  compilation. Five modules are still >2,000 lines: `interp_exec.vel` (2,202),
+  `lower_expr.vel` (2,163), `generics.vel` (2,125), `parse_grammar.vel` (2,072),
+  `resolver.vel` (2,022); the first, second and fourth are single SCC clusters.
+  `shim_helpers.vel` 119 / `ir_builder.vel` 101 / `rt_io_os.vel` 51 `pub def`
+  show the widened intra-package `pub` surface.
+- The compiler's `llvm_shim` still uses the x64 `int` pointer ABI and explicit
+  `sh` state handle (typed `llvm-sys` not done); the full pointer/memory model
+  (safe `&T`/`&mut T`, lifetimes/NLL, `Drop`; typed raw pointers with
+  provenance/bounds; array/`str`/`bytes` slice views; closing `std.mem` raw
+  addresses) is task-25, paused and unfinished. `std.sync`/`std.thread` rework is
+  task-38; memory behaviour/stdlib audit task-39; complete language design
+  baseline task-40.
 - `tests/manifest.txt` compiler-source cases depend on
   `build/compiler-pkg-context.txt` produced by a build; `dumps vm` now digests
   the merged multi-module AST, so its recorded digest changed.

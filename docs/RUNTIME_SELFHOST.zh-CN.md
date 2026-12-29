@@ -11,25 +11,53 @@ object。最后的 C 源 `runtime/vela_llvm_shim.c/.h` 也已删除，LLVM-C 绑
 / `LLVM-C.dll`）、UCRT/Win32 导入库、原生 bootstrap seed 与 PowerShell 构建入口。
 以下按事实划边界，不把 LLVM-C 的外部 ABI 说成 Vela。
 
+### 状态更新（main `2d84e00`，2026-12-29）
+
+- **当前编译器布局**：编译器是 `compiler/vela.pkg` 的 8 包、38 模块 workspace
+  （`compiler/pkgs/<pkg>/src/*.vel`）；原 `compiler/src` 扁平/模块树已不存在。
+  LLVM-C 桥是独立包 `compiler/pkgs/llvm_shim`（3 模块）：`llvm_c.vel` 集中
+  130 个 `unsafe extern c def`（123 个 LLVM-C + 7 个 `vela_*` 原始内存 helper）
+  + 130 个薄包装；`llvm_shim.vel` 1,793 行 + `shim_helpers.vel` 1,654 行是 92 个
+  `unsafe def vshim_*`（87 个 `pub`）；driver 另有 1 个 `_exit` extern。
+- **当前运行时结论**：C/C++ 跟踪源 0、`runtime/` 删除、C 运行时导出 0；运行期
+  语义（边界/算术/字符串/集合/错误/arena/IO/OS/rt/async 等）由 Vela 源码或
+  Vela 编译器生成的 LLVM `vl$*` internal helper 承担；bootstrap seed 是 Vela
+  编译器生成的原生二进制（2,564,457 字节，SHA-256 `397823F3...`，解压
+  7,933,440 字节、SHA-256 `CF9F1F5C...`）。P0 完全自举收口已完成（`2d84e00`：
+  fixpoint 51,378,068 bytes、完整测试 462/0（870 captures）、checkrepo ok
+  1,056 tracked files）。**剩余非 Vela 边界不是“无”**：LLVM/OS ABI、预编译
+  seed、PowerShell stage0/gzip 编解码、MSVC/UCRT 库目录、Windows-only；FFI 设计
+  仍不成熟（编译器 `llvm_shim` 仍 x64 int 指针 ABI、typed `llvm-sys` 未做；std
+  47 个 extern 已由 task-37 收口到 `std.sys`/`sys/windows.vel`，但 `std.sys` 仍是
+  std 模块、Windows-only、能力仍是词法 `unsafe` + 人工契约）。task-25 完整
+  内存/借用模型、task-38 `std.sync`/`std.thread`、task-39 内存行为、task-40
+  完整语言设计基线仍开放；task-25 完成前不得声称比 Rust 安全或生产成熟。
+  严格口径见 [SELFHOST_CLOSURE.zh-CN.md](SELFHOST_CLOSURE.zh-CN.md)。
+- 下文的历史迁移记录（`compiler/src` 路径、C 运行时行数、旧 seed/导出数）保留为
+  当时证据；当前事实以上面和 SELFHOST_CLOSURE 为准。
+
 ## 现状：哪些是 Vela，哪些不是
 
 | 组件 | 实现语言 | 实际职责 | 是否满足运行时自举 |
 |---|---|---|---|
-| `compiler/src/*.vel` | Vela | 词法、语法、模块、检查器、LLVM IR 生成、驱动 | 是（编译器实现） |
-| `library/std/src/*.vel` | Vela | 可见 API 和库逻辑 | 部分；其下大量基础操作仍调用 C 内建，不能单独算 |
+| `compiler/pkgs/*/src/*.vel`（8 包、38 模块） | Vela | 词法、语法、模块、检查器、LLVM IR 生成、驱动 | 是（编译器实现；真实 import/pub、无拼接） |
+| `library/std/src/*/mod.vel` | Vela | 可见 API 和库逻辑；`std.sys` 是安全 typed OS/PAL 门面，`std.sys.windows` 集中 47 个 `unsafe extern c def`（task-37） | 是（库逻辑 Vela）；仍经 `std.sys` 调用生成的 `vl$*` helper 与 Win32/UCRT 平台 ABI，不是“无平台 ABI”；`std.sys` 仍是 std 模块、Windows-only |
 | `compiler/bootstrap/vela-seed.exe.gz` | 二进制（LLVM 后端从 Vela 源码生成的编译器可执行文件，gzip 压缩） | 冷启动引导种子 | 已不是 C 生成物；但仍是入库的预编译二进制种子，且依赖 `LLVM-C.dll`，不等于完整自举 |
 | `runtime/vela_runtime.h` | **已删除** | 原 static 语义 helper 与 `vela_str` ABI；`vela_str` 两字段布局现只定义在 shim 头 | 不再存在 |
 | `runtime/vela_llvm_runtime.c` | **已删除** | 原 46 行仅有注释的空占位；删除后 runtime object 彻底不再生成/链接 | 不再存在 |
-| `runtime/` | **已删除（无 C 源）** | 原 `vela_llvm_shim.c/.h`（3925 行）已由 `compiler/src/llvm_shim.vel` 取代 | 不再是 C 边界 |
-| `compiler/src/llvm_shim.vel` | Vela（约 3560 行） | LLVM-C 入口的 `unsafe extern c def` 声明 + `vshim_*` Vela 实现（句柄表、校验、错误缓冲、字节缓冲、target/context/module/IR builder 适配） | LLVM-C 的 FFI 边界在 Vela 源码里，语言语义（字符串/容器/错误/调度等）不在其中；外部 ABI 的入口仍是 libLLVM |
+| `runtime/` | **已删除（无 C 源）** | 原 `vela_llvm_shim.c/.h`（3925 行）已由 `compiler/pkgs/llvm_shim` 包取代 | 不再是 C 边界 |
+| `compiler/pkgs/llvm_shim`（3 模块） | Vela（`llvm_shim.vel` 1,793 + `shim_helpers.vel` 1,654 + `llvm_c.vel` 661 行） | `llvm_c.vel` 集中 130 个 `unsafe extern c def`（123 LLVM-C + 7 `vela_*`）+ 130 个薄包装；`vshim_*` Vela 实现（句柄表、校验、错误缓冲、字节缓冲、target/context/module/IR builder 适配） | LLVM-C 的 FFI 边界在 Vela 源码里，语言语义（字符串/容器/错误/调度等）不在其中；外部 ABI 的入口仍是 libLLVM；x64 int 指针 ABI/typed `llvm-sys` 仍是开放债 |
 | 系统库（UCRT、Windows API、`ws2_32` 等） | OS/C ABI | 内核/平台能力 | 任何原生语言都有这层外部边界，必须隔离，不算语言运行时实现 |
 
 编译器自己生成的 LLVM IR 调用模块内 `vl$*` runtime helper，不再链接任何 `vela_*` 运行时符号。bootstrap seed 现在是
 LLVM 后端从 Vela 编译器源码生成的原生可执行文件（原先 1.93MB 的生成 C 快照
 `compiler/bootstrap/vela.c` 已删除，见下节）。所以“编译器是 Vela 写的、引导
-不再是 C”是真的，“语言运行时是 Vela 实现的”目前仍是假的。把
-Winsock 调用的实现继续加进 `runtime/vela_llvm_runtime.c` 是反方向，已停止并撤销；
-不会把那种实现提交为“网络内置库”。
+不再是 C”是真的；**当前运行时语义也由 Vela 源码/编译器生成的 LLVM `vl$*`
+helper 承担，C 运行时导出为 0（P0 完全自举收口已完成）**；但外部 LLVM/OS ABI、
+预编译 seed、PowerShell stage0/gzip、MSVC/UCRT 库目录与 FFI 设计仍是开放边界，
+不等于“无外部依赖”。（历史：把 Winsock 调用的实现继续加进
+`runtime/vela_llvm_runtime.c` 是反方向，已停止并撤销；不会把那种实现提交为
+“网络内置库”。）
 
 ## 最终边界
 

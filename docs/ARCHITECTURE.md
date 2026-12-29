@@ -1,17 +1,18 @@
 # Vela architecture
 
-This document describes the tree as it exists now. It does not preserve old plans
-or present proposed features as implemented. The next language surface is in
-[REDESIGN.md](REDESIGN.md).
+This document describes the tree as it exists now. Current baseline: main
+`2d84e00` (2026-12-29). It does not preserve old plans or present proposed
+features as implemented. The next language surface is in [REDESIGN.md](REDESIGN.md).
 
 ## Invariants
 
 1. **The compiler is written in Vela.** The compiler bootstrap is a native
    binary seed -- a Vela compiler executable this repository's LLVM backend
    built from Vela sources (`compiler/bootstrap/vela-seed.exe.gz`). There is no
-   C source: the LLVM-C bridge (`compiler/pkgs/llvm_shim/src/llvm_shim.vel`) is Vela with an
-   `unsafe extern c` block for the LLVM-C entry points, and all runtime
-   semantics are generated LLVM IR.
+   C source: the LLVM-C bridge is the `compiler/pkgs/llvm_shim` package (Vela);
+   its raw `unsafe extern c` declarations live in `src/llvm_c.vel` (130
+   declarations: 123 LLVM-C + 7 `vela_*` raw-memory helpers; the driver has one
+   more `_exit` extern), and all runtime semantics are generated LLVM IR.
 2. **One native backend.** After the front end, `llvm_backend.vel` builds a
    module, runs LLVM's default O2 pipeline over it (`vshim_optimize_module`),
    emits the object through in-process libLLVM and invokes `lld-link`. There is
@@ -35,16 +36,18 @@ compiler/pkgs/           core (state, support, modreg, tables, type_info),
                          checker root, check_own, check_async, check_helpers),
                          interp (interpreter root, interp_exec, interp_values,
                          interp_tables), llvm_shim (llvm_shim root, shim_helpers,
-                         llvm_c: the 130 LLVM-C externs + llvm_c_* wrappers),
+                         llvm_c: the 130 extern declarations (123 LLVM-C + 7
+                         vela_* raw-memory helpers) + llvm_c_* wrappers),
                          llvm_backend (lib root, lg, lower_expr, lower_stmt,
                          emit_misc, emit_async, rt_async, rt_support, rt_helpers,
                          rt_io_os, ir_builder),
                          driver (+ bin vela, dump, pkgctx)
 compiler/bootstrap/      native bootstrap seed (gzip Vela compiler executable)
 library/std/src/         standard-library packages, one directory per module:
-                         <module>/mod.vel (bytes, collections, encoding, fs, io,
-                         math, mem, net, path, str, sync, test, thread, time);
-                         namespace std.*
+                         <module>/mod.vel (bytes, collections, encoding, fmt, fs,
+                         io, iter, math, mem, net, path, str, sync, sys, test,
+                         text, thread, time); namespace std.*; sys is the OS/PAL
+                         boundary (windows.vel holds the 47 unsafe extern c)
 examples/                runnable examples; never nested inside the library
 benches/             Vela runtime benchmark sources and harness
 tests/                   manifest, Vela test runner, cases/, golden/
@@ -94,7 +97,8 @@ the previous `tools/link-compiler.vel` splice has been deleted. Modules are
 still compiled as a whole program (all imported modules merged and renamed);
 there is no per-package object file or incremental build. The audit, the target
 DAG, the FFI split (`llvm_shim` is the compiler's `llvm-sys`, with all 130
-LLVM-C externs in `llvm_c.vel` behind thin wrappers; std's 47 OS/C externs were
+extern declarations in `llvm_c.vel` — 123 LLVM-C + 7 `vela_*` raw-memory
+helpers — behind thin wrappers, plus the driver's `_exit`; std's 47 OS/C externs were
 converged by task-37 into `library/std/src/sys/windows.vel` behind the safe
 typed `std.sys` facade — see [FFI_SYS_BOUNDARY.zh-CN.md](FFI_SYS_BOUNDARY.zh-CN.md))
 and the phases are in [COMPILER_ARCHITECTURE.md](COMPILER_ARCHITECTURE.md).
@@ -133,8 +137,11 @@ its body is walked. The pointer primitives (`ptr_load/store/offset/eq/is_null/
 to_int/size_of/align_of/addr_of`) are shared checker rules and LLVM lowering; the
 interpreter refuses them by name (native-only slice), because it has no host address
 space. Pointees are scalar only in this slice, and safe `&T`/`&mut T` references,
-dynamic provenance and bounds are not implemented. Details, references and the full
-gap list: [MEMORY_MODEL.zh-CN.md](MEMORY_MODEL.zh-CN.md).
+lifetimes/NLL, `Drop`, dynamic provenance and bounds are not implemented;
+out-of-bounds/dangling/double-free remain undetected UB; safe `std.mem` still
+exposes raw `int` addresses; array/`str`/`bytes` slice views are missing (only
+`str`'s `s[a:b]`/`s[a:]`). Details, references and the full gap list:
+[MEMORY_MODEL.zh-CN.md](MEMORY_MODEL.zh-CN.md); task-25 is paused and unfinished.
 
 ## Self-hosting
 
@@ -166,8 +173,9 @@ the module split cannot build the package tree (its `build` re-entered
 that decided `LLVM-C.lib`); the checked-in seed is the fixed compiler, and the
 bootstrap order is recorded in COMPILER_ARCHITECTURE §3.5.
 
-There is no C source in the repository: the compiler's LLVM-C bridge
-(`compiler/pkgs/llvm_shim/src/llvm_shim.vel`) is hand-written Vela. Linking and ordinary
+There is no C source in the repository: the compiler's LLVM-C bridge is the
+`compiler/pkgs/llvm_shim` package (hand-written Vela; raw externs in
+`src/llvm_c.vel`). Linking and ordinary
 `vela build` runs use no C compiler: the generated link batch fills `LIB` from
 the installed MSVC toolset and Windows SDK library directories (Visual Studio's
 MSVC/UCRT libraries are still needed as link inputs; no `cl.exe` is invoked and
@@ -175,7 +183,11 @@ no `vcvars64.bat` is called), and `lld-link` runs with `/brepro`, so the same
 source and compiler produce byte-identical executables. That is what makes
 `-RegenerateSeed` reproducible. The gzip codec is `tools/seed.ps1` (Vela has no
 compression primitive); `-Quiet`, `-Tests`, `-TestOnly`, `-Fast`, `-Filter`,
-`-UpdateDigests` and `-Report` are driver switches.
+`-UpdateDigests` and `-Report` are driver switches. `-Dev` is a single-generation
+dev fast path (seed inflate → build package tool → check compiler workspace → one
+self-compile → promote `build/vela.exe`; skips stage2 IR/fixpoint/seed repack and
+package-build smoke; measured 163s, binary byte-identical to the verified stage2;
+**not an acceptance gate**).
 
 ## Iteration
 

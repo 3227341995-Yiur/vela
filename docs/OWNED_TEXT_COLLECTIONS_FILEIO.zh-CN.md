@@ -9,6 +9,16 @@ BSS 默认 arena，同时在同一次合并里保留 move-only `token` kind、ru
 owned 文本、Codec 约束泛型集合与缓冲文件 IO。原生 bootstrap seed 已按新基线重新生成。
 这里记录的是本轮真实交付与明确限制，不是“标准库已成熟”的声明。
 
+> 状态更新（main `2d84e00`，2026-12-29）：本文是 task-21 当时切片记录；其中
+> `runtime/vela_llvm_runtime.c` 的 C 运行时句柄表/文件实现与“C `fopen` ANSI”
+> 描述已被后续 P0 完全自举收口取代——C/C++ 跟踪源 0、`runtime/` 删除、C 运行时
+> 导出 0，当前对应语义由 LLVM 生成的 `vl$rt_*` helper 与 `std.sys`/`sys/windows.vel`
+> 平台边界承担（task-37 后业务模块 0 extern、无 unsafe）。本切片的库 API/限制
+> 结论仍有效；完整内存/借用模型由 task-25 承担（暂停未完成），`std.sync`/
+> `std.thread` 重做由 task-38 承担，`base64` O(n²)/concat malloc 不释放由 task-39
+> 审计，完整语言设计基线由 task-40 产出。task-25 完成前不得声称比 Rust 安全或
+> 生产成熟。
+
 ## 1. 编译器 / runtime 基元
 
 - **move-only `token` kind（`K_TOKEN`=24）**：`token_new()` 产生一个零运行时数据的

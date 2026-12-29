@@ -10,6 +10,41 @@ handle / safe wrapper 设计、当前编译器的表达力阻塞、跨平台缺�
 改 `vela.pkg`/`vela.lock`/`vela-pkg`：`std.*` 仍按现有标准库规则解析，不引入 Cargo 命名或
 工具。
 
+### 状态更新（main `2d84e00`，2026-12-29）
+
+task-37 已合并入 main（`765ebc9`），本文件是当时 `592cf6a` 基线的 task-37 审计记录；
+以下为当前树状态，旧段落的 460/0、51,229,561 等数字保留为 task-37 当时的历史验证：
+
+- **std 侧结论仍成立**：47 个 `unsafe extern c def` 全部在
+  `library/std/src/sys/windows.vel`（mem 15、net 18、sync 9、thread 3、fs 2）；
+  `sys/mod.vel` 是安全 typed PAL 门面；`net`/`mem`/`sync`/`thread`/`fs` 业务模块
+  0 extern、无 unsafe。`std.sys` 仍是 std 模块（非独立 `vela.pkg` 包），平台仍
+  Windows-only，能力仍是词法 `unsafe` + 人工契约。
+- **当前 std 缺口/任务指向**：`std.mem` 仍是 raw-address 底层；`std.sync` 的
+  channel 仍是 `int` 堆 token，`Mutex`/`Condvar` 是 Copy typed handle 且公开
+  `to_word`/`from_word`（手工跨线程契约，不安全）→ task-38 重做
+  `std.sync`/`std.thread`（RAII/Send-Sync/泛型通道/typed thread spawn）；
+  `std.thread` 仍只有 `(int) -> None` 单字入口、typed handle 无法跨线程 →
+  task-38；完整内存/指针模型（安全 `&T`/`&mut T`、生命周期/NLL、`Drop`/部分
+  移动；typed raw pointers 仅标量 pointee、无 provenance，越界/悬垂/双重释放
+  仍 UB 未检测；数组/`str`/`bytes` 切片视图缺失，只有 `str` 的 `s[a:b]`/
+  `s[a:]`）→ task-25（暂停未完成）；`std.encoding.base64_encode` O(n²)/concat
+  malloc 不释放 → task-39；完整语言设计基线（宏/注解/元编程/条件编译/
+  `import *`/re-export/`pub(crate)`/模块接口/泛型 trait 完整形态/切片等）→
+  task-40。
+- **编译器侧（当前）**：`compiler/pkgs/llvm_shim` 已拆为 3 模块（`llvm_shim.vel`
+  1,793 行、`shim_helpers.vel` 1,654 行、`llvm_c.vel` 661 行）；`llvm_c.vel`
+  130 个 `unsafe extern c def` = 123 个 LLVM-C + 7 个 `vela_*` 原始内存 helper，
+  + 130 个 `llvm_c_*` 薄包装；92 个 `unsafe def vshim_*`（87 个 `pub`）；driver
+  另有 1 个 `_exit` extern。x64 `int` 指针 ABI、显式 `sh` 状态句柄、无 typed
+  能力封装仍是 FFI 债；typed `llvm-sys` 未做（task-36 仍 in_progress，下一步
+  llvm-sys typed ABI）。
+- **当前门禁**：main `2d84e00` 的 fixpoint **51,378,068 bytes identical**；完整测试
+  **462 passed / 0 failed**（462 checks，870 captures，含 `selfhost_fixpoint`）；
+  `checkrepo` ok，**1,056 tracked files**；seed 2,564,457 字节
+  （SHA-256 `397823F3...`），解压 7,933,440 字节（SHA-256 `CF9F1F5C...`）。
+  docs 已同步（本文件、FFI_BOUNDARY、PACKAGES、ROADMAP、FEATURE_GAP_MATRIX）。
+
 ## 0. 一句话结论
 
 - **迁移前**：业务模块 `net` 18、`mem` 15、`sync` 9、`thread` 3、`fs` 2，共 **47** 个
@@ -353,10 +388,14 @@ store_byte/copy/fill` 的参数与返回值就是裸地址 `int`（`tests` 与�
 
 ## 8. 仍未解决 / 不在本轮范围
 
-- **llvm_shim 的 LLVM-C FFI**（130 个 `unsafe extern c` 声明、x64 `int` 承载 C 指针/句柄）
-  仍属于编译器侧 FFI 设计，由 arch-dev 的边界/自举工作负责；本轮没有改 `compiler/**`，
-  没有把 `vshim_*` 迁入 `std.sys`，也没有把 LLVM-C 句柄 typed 化。`docs/FFI_BOUNDARY.zh-CN.md`
-  的 compiler 章节仍描述该现状（arch 并行更新，不归本轮改）。
+- **llvm_shim 的 LLVM-C FFI**（当前 `llvm_c.vel` 130 个 `unsafe extern c` 声明：
+  123 个 LLVM-C + 7 个 `vela_*` 原始内存 helper；x64 `int` 承载 C 指针/句柄）
+  仍属于编译器侧 FFI 设计；本轮 task-37 没有改 `compiler/**`，没有把 `vshim_*`
+  迁入 `std.sys`，也没有把 LLVM-C 句柄 typed 化。当前树中 `llvm_shim` 已拆为
+  3 模块（`llvm_shim.vel` 1,793 + `shim_helpers.vel` 1,654 + `llvm_c.vel` 661 行；
+  92 个 `vshim_*`，87 个 `pub`；driver `_exit` 1 个），typed `llvm-sys` 仍未做
+  （task-36 剩余 / 下一步 llvm-sys typed ABI）。`FFI_BOUNDARY.zh-CN.md` 已同步
+  当前状态。
 - **`run_command`/`shell`、`read_text`/`write_text`、`env`、`now`** 等是编译器/运行时
   builtin，不在 47 个 `extern c` 之列；仍未纳入 unsafe 能力边界（`ffi_boundary` 的既有
   缺口）。`std.fs.listing` 走 `io.shell` 即依赖此。
@@ -426,10 +465,13 @@ Get-ChildItem library/std/src -Recurse -Filter *.vel |
 ## 10. 相关文档
 
 - [FFI_BOUNDARY.zh-CN.md](FFI_BOUNDARY.zh-CN.md)：`unsafe` 语法/检查器、任务 13 边界；
-  其 §7 的“std 的 47 个 OS/C extern 尚未收口到计划中的 sys 包”在 task-37 后已过时（该
-  文档由 arch-dev 并行维护，本轮未改）。
-- [PACKAGES.zh-CN.md](PACKAGES.zh-CN.md)：`std.*` 查找规则、`library/std/src` 布局；其中
-  把 std 收口到 sys 列为后续阶段的文字同样是 task-37 之前的描述（本轮未改该文档）。
+  已按 main `2d84e00` 同步：std 的 47 个 OS/C extern 已收口到 `sys/windows.vel`，
+  业务模块 0 extern、无 unsafe；`std.sys` 仍是 std 模块、Windows-only；编译器侧
+  当前为 `llvm_c.vel` 130 个 extern（123 个 LLVM-C + 7 个 `vela_*`）+ driver
+  `_exit`，typed `llvm-sys` 未做；task-25/38/39/40 指向已列。
+- [PACKAGES.zh-CN.md](PACKAGES.zh-CN.md)：`std.*` 查找规则、`library/std/src` 布局；
+  已按 main `2d84e00` 同步 std 收口状态与 `sys` 模块，并修正包构建对 LLVM shim
+  目标的旧说明。
 - [MEMORY_MODEL.zh-CN.md](MEMORY_MODEL.zh-CN.md)：typed raw pointer、`std.mem` raw API、
   `unsafe` 原语与 §7 缺口（本文件 §4.5 的边界定义沿用）。
 - [CONCURRENCY_MODEL.zh-CN.md](CONCURRENCY_MODEL.zh-CN.md)：mutex/condvar/channel/thread

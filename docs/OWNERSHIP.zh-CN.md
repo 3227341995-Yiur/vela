@@ -3,7 +3,8 @@
 本文描述**当前代码树已经实现**的所有权规则。它是前端规则：解释器和 LLVM
 后端都在同一个检查器之后运行，所以一条规则拒绝的程序在两条执行路径上被同一
 条诊断拒绝，一条规则接受的程序在两条路径上含义相同。规则由
-`compiler/src/checker.vel` 的 "ownership" 一节实现，测试在
+`compiler/pkgs/sema/src/check_own.vel`（及 `checker.vel` 的 ownership 调用点）
+实现，测试在
 `tests/cases/core/own_*.vel` 与 `tests/cases/core/check_cases/own_*.vel`。
 
 这不是完整的借用检查器。第 6 节列出明确没有做的部分。
