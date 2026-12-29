@@ -1,104 +1,65 @@
-# library/std/src/mem/mod.vel -- memory a program owns: allocate it, read and write words in it, free it.
+﻿# library/std/src/mem/mod.vel -- memory a program owns: allocate it, read and write words in it, free it.
 #
-# The four runtime calls underneath take and answer `int` (a pointer travels as a 64-bit
-# integer), and this module is the only place that names them: `load_i64(block(lots),
-# 8)` reads the third word of a block, and nothing here can be handed a pointer that was
-# not produced by `block`.
+# This module is the raw-address floor of Vela's standard library: its public API
+# takes and answers `int` addresses on purpose (a socket buffer, a file format and
+# a C library's callback argument all hand a program a raw region), and it is the
+# one documented exception to the typed-handle rule of the sys boundary.  The
+# machine-word/pointer details still do not live here: the raw `extern c` declaration
+# declarations and the `unsafe { ... }` blocks are in `std.sys`; every function
+# below is a safe forwarder to a `std.sys` wrapper that checks null pointers,
+# non-positive sizes and negative offsets and owns the extern call.  See
+# docs/FFI_SYS_BOUNDARY.zh-CN.md (sections 3 and 4) for that boundary definition.
 #
-# Raw memory is what a socket buffer, a file format and a C library's callback argument
-# all hand a program, so this is the floor that `library/std/src/net/mod.vel` will stand on.  It is also
-# the one module where a wrong index is a segmentation fault rather than a refusal -- the
-# language cannot see the size of a `malloc` block -- so every function here is written to
-# answer 0 instead of crashing *when it can tell*: a null pointer, a zero length, or a
-# negative count are checked, an out-of-range index is not and cannot be.
+# It is also the one module where a wrong index is a segmentation fault rather
+# than a refusal -- the language cannot see the size of a `malloc` block -- so
+# every function here answers 0/False instead of crashing *when it can tell*: a
+# null pointer, a zero length, or a negative count are checked, an out-of-range
+# index is not and cannot be.
 #
-# They are `extern c` wrappers rather than the CRT's own `malloc`, and that is not taste:
-# a Vela program that declares `unsafe extern c def malloc(n: int) -> int` collides with the
-# <stdlib.h> prototype in the generated C ("'malloc': 'int64_t (int64_t)' differs in levels
-# of indirection from 'void *(size_t)'").  The runtime carries the cast.
-unsafe extern c def vela_alloc(n: int) -> int
-unsafe extern c def vela_release(p: int) -> int
-unsafe extern c def vela_load_i64(p: int) -> int
-unsafe extern c def vela_store_i64(p: int, v: int) -> int
-unsafe extern c def vela_load_u8(p: int) -> int
-unsafe extern c def vela_store_u8(p: int, v: int) -> int
-unsafe extern c def vela_copy(dst: int, src: int, n: int) -> int
+# The four runtime calls underneath used to take and answer `int`; they are now
+# compiler-generated helpers (`std.sys.windows` names them) because a Vela
+# program that declares an `extern c` malloc itself collides with
+# the <stdlib.h> prototype in the generated C ("'malloc': 'int64_t (int64_t)'
+# differs in levels of indirection from 'void *(size_t)'").  The runtime carries
+# the cast; std.sys calls the helpers, and `block` never sees an extern.
+import std.sys as sys
 
 # A block of `n` bytes, or 0 when the host refuses.  0 is the only failure this can
 # report, so a caller checks it once instead of trusting an exception that does not exist.
 pub def block(n: int) -> int {
-    unsafe {
-        return vela_alloc(n)
-    }
+    return sys.mem_alloc(n)
 }
 
 pub def release(p: int) -> bool {
-    unsafe {
-        return vela_release(p) == 0
-    }
+    return sys.mem_release(p)
 }
 
 pub def load_i64(p: int, offset: int) -> int {
-    if offset < 0 {
-        return 0
-    }
-    unsafe {
-        return vela_load_i64(p + offset)
-    }
+    return sys.mem_load_i64(p, offset)
 }
 
 # True when the word was written.
 pub def store_i64(p: int, offset: int, v: int) -> bool {
-    if offset < 0 {
-        return False
-    }
-    unsafe {
-        return vela_store_i64(p + offset, v) != 0
-    }
+    return sys.mem_store_i64(p, offset, v)
 }
 
 pub def load_byte(p: int, offset: int) -> int {
-    if offset < 0 {
-        return 0
-    }
-    unsafe {
-        return vela_load_u8(p + offset)
-    }
+    return sys.mem_load_byte(p, offset)
 }
 
 pub def store_byte(p: int, offset: int, v: int) -> bool {
-    if offset < 0 {
-        return False
-    }
-    unsafe {
-        return vela_store_u8(p + offset, v) != 0
-    }
+    return sys.mem_store_byte(p, offset, v)
 }
 
 # Copies `n` bytes from `src` to `dst`; the destination, or 0 when it could not.
 pub def copy(dst: int, src: int, n: int) -> int {
-    unsafe {
-        return vela_copy(dst, src, n)
-    }
+    return sys.mem_copy(dst, src, n)
 }
 
 # Fills `n` bytes with one value, one store at a time: a `memset` wrapper would be one
 # more symbol for a loop this short, and the loop is what a reader can check.
 pub def fill(p: int, n: int, v: int) -> bool {
-    if p == 0 {
-        return False
-    }
-    if n <= 0 {
-        return False
-    }
-    mut i: int = 0
-    while i < n {
-        if not store_byte(p, i, v) {
-            return False
-        }
-        i += 1
-    }
-    return True
+    return sys.mem_fill(p, n, v)
 }
 
 # ------------------------------------------------- typed raw pointers (unsafe)
@@ -109,21 +70,14 @@ pub def fill(p: int, n: int, v: int) -> bool {
 # an integer you can arithmetic on in safe code.  `ptr_load`, `ptr_store`,
 # `ptr_offset`, `ptr_eq`, `ptr_is_null`, `ptr_to_int`, `ptr_addr_of` and
 # `ptr_size_of`/`ptr_align_of` are compiler primitives and are only callable
-# inside `unsafe def`.
-unsafe extern c def vela_ptr_alloc_int(n: int) -> *mut int
-unsafe extern c def vela_ptr_alloc_u8(n: int) -> *mut u8
-unsafe extern c def vela_ptr_alloc_i32(n: int) -> *mut i32
-unsafe extern c def vela_ptr_alloc_float(n: int) -> *mut float
-unsafe extern c def vela_ptr_null_int() -> *const int
-unsafe extern c def vela_ptr_null_u8() -> *const u8
-unsafe extern c def vela_ptr_null_i32() -> *const i32
-unsafe extern c def vela_ptr_null_float() -> *const float
-
-pub def alloc_int(n: int) -> *mut int { unsafe { return vela_ptr_alloc_int(n) } }
-pub def alloc_u8(n: int) -> *mut u8 { unsafe { return vela_ptr_alloc_u8(n) } }
-pub def alloc_i32(n: int) -> *mut i32 { unsafe { return vela_ptr_alloc_i32(n) } }
-pub def alloc_float(n: int) -> *mut float { unsafe { return vela_ptr_alloc_float(n) } }
-pub def null_int() -> *const int { unsafe { return vela_ptr_null_int() } }
-pub def null_u8() -> *const u8 { unsafe { return vela_ptr_null_u8() } }
-pub def null_i32() -> *const i32 { unsafe { return vela_ptr_null_i32() } }
-pub def null_float() -> *const float { unsafe { return vela_ptr_null_float() } }
+# inside `unsafe def`.  The extern declarations behind these wrappers are in
+# `std.sys.windows`; `std.sys` returns the typed pointers and performs the
+# null/non-positive-count check, so safe callers still only see pointer types.
+pub def alloc_int(n: int) -> *mut int { return sys.ptr_alloc_int(n) }
+pub def alloc_u8(n: int) -> *mut u8 { return sys.ptr_alloc_u8(n) }
+pub def alloc_i32(n: int) -> *mut i32 { return sys.ptr_alloc_i32(n) }
+pub def alloc_float(n: int) -> *mut float { return sys.ptr_alloc_float(n) }
+pub def null_int() -> *const int { return sys.ptr_null_int() }
+pub def null_u8() -> *const u8 { return sys.ptr_null_u8() }
+pub def null_i32() -> *const i32 { return sys.ptr_null_i32() }
+pub def null_float() -> *const float { return sys.ptr_null_float() }

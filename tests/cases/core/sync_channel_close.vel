@@ -19,8 +19,8 @@ import std.mem as mem
 def close_sender(rec: int) -> None {
     ch: int = mem.load_i64(rec, 0)
     gate: int = mem.load_i64(rec, 8)
-    gm: int = mem.load_i64(gate, 0)
-    gcv: int = mem.load_i64(gate, 8)
+    gm: sync.Mutex = sync.mutex_from_word(mem.load_i64(gate, 0))
+    gcv: sync.Condvar = sync.condvar_from_word(mem.load_i64(gate, 8))
     sync.mutex_lock(gm)
     mem.store_i64(gate, 16, mem.load_i64(gate, 16) + 1)
     sync.condvar_wake_one(gcv)
@@ -152,14 +152,14 @@ def main() -> None {
         }
     }
     gate: int = mem.block(24)
-    gm: int = sync.mutex_new()
-    gcv: int = sync.condvar_new()
-    mem.store_i64(gate, 0, gm)
-    mem.store_i64(gate, 8, gcv)
+    gm: sync.Mutex = sync.mutex_new()
+    gcv: sync.Condvar = sync.condvar_new()
+    mem.store_i64(gate, 0, sync.mutex_to_word(gm))
+    mem.store_i64(gate, 8, sync.condvar_to_word(gcv))
     mem.store_i64(gate, 16, 0)
 
     mut recs: Array[int, 4]
-    mut hs: Array[int, 4]
+    mut hs: Array[thread.Thread, 4]
     mut i: int = 0
     while i < 4 {
         recs[i] = mem.block(24)

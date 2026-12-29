@@ -20,9 +20,9 @@ import std.mem as mem
 #   +0 shared block   +8 observed go flag
 def cond_waiter(rec: int) -> None {
     shared: int = mem.load_i64(rec, 0)
-    mu: int = mem.load_i64(shared, 0)
-    ready_cv: int = mem.load_i64(shared, 8)
-    go_cv: int = mem.load_i64(shared, 16)
+    mu: sync.Mutex = sync.mutex_from_word(mem.load_i64(shared, 0))
+    ready_cv: sync.Condvar = sync.condvar_from_word(mem.load_i64(shared, 8))
+    go_cv: sync.Condvar = sync.condvar_from_word(mem.load_i64(shared, 16))
     sync.mutex_lock(mu)
     mem.store_i64(shared, 24, mem.load_i64(shared, 24) + 1)
     sync.condvar_wake_one(ready_cv)
@@ -35,17 +35,17 @@ def cond_waiter(rec: int) -> None {
 
 def main() -> None {
     shared: int = mem.block(40)
-    mu: int = sync.mutex_new()
-    ready_cv: int = sync.condvar_new()
-    go_cv: int = sync.condvar_new()
-    mem.store_i64(shared, 0, mu)
-    mem.store_i64(shared, 8, ready_cv)
-    mem.store_i64(shared, 16, go_cv)
+    mu: sync.Mutex = sync.mutex_new()
+    ready_cv: sync.Condvar = sync.condvar_new()
+    go_cv: sync.Condvar = sync.condvar_new()
+    mem.store_i64(shared, 0, sync.mutex_to_word(mu))
+    mem.store_i64(shared, 8, sync.condvar_to_word(ready_cv))
+    mem.store_i64(shared, 16, sync.condvar_to_word(go_cv))
     mem.store_i64(shared, 24, 0)
     mem.store_i64(shared, 32, 0)
 
     mut recs: Array[int, 4]
-    mut hs: Array[int, 4]
+    mut hs: Array[thread.Thread, 4]
 
     # Holding the mutex while creating workers makes every worker block at its
     # first lock acquisition.  Main gives the mutex up inside condvar_wait.
