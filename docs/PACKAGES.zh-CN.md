@@ -3,6 +3,12 @@
 本文记录 **当前分支已经实现并有测试覆盖** 的包/工作区架构，不把目标写成现状。
 实现分两层：
 
+状态基线：main `2d84e00`（2026-12-29）。编译器是 `compiler/vela.pkg` 的 8 包
+workspace（core、lexer、syntax、sema、interp、llvm_shim、llvm_backend、driver；
+38 个 `.vel` 模块、真实 import/pub、无拼接）；fixpoint 51,378,068 bytes、全量
+462 passed / 0 failed（870 captures）、checkrepo ok、1,056 tracked files。std 与
+tools 尚未包化，根仓库仍无 `vela.pkg`；Vela 保留自有包管理器/清单/锁格式。
+
 - `tools/vela-pkg.vel` 编译成 `build/vela-pkg.exe`，负责 `vela.pkg`、工作区、
   路径依赖图、`vela.lock`、目录约定、`new`、目标发现以及逐目标调用编译器。
 - 编译器只在 `compiler/pkgs/driver/src/pkgctx.vel` 中消费一个显式的包上下文文件
@@ -225,7 +231,9 @@ dependencies = []
   由 `import std.<module>` 访问；`std` 是保留包名，包清单/依赖表不能使用。
   `library/std/src/` 顶层仍禁止扁平 `.vel` 文件（`tools/check-repository.ps1`
   已强制）。当前模块表见 `library/std/src/`（bytes、collections、encoding、fmt、
-  fs、io、iter、math、mem、net、path、str、sync、test、text、thread、time）。
+  fs、io、iter、math、mem、net、path、str、sync、sys、test、text、thread、time）；
+  `sys` 是 OS/PAL 边界（`sys/windows.vel` 集中 47 个 `unsafe extern c def`，
+  `sys/mod.vel` 是安全 typed 门面）。
 - 标准库根查找优先级：
   1. 环境变量 `VELA_STD`（显式覆盖）；
   2. 处于包/工作区模式时，`<workspace-root>/stdlib/`（独立根包的 workspace root
@@ -283,9 +291,10 @@ vela test [<dir|vela.pkg>] [--package <name>] [--target <name>] [--filter <subst
     `lock <path> is up to date` 或拒绝。
   - `manifest`：验证并打印规范化包图/目标表，只读。
 - 编译器内部（包工具使用）新增：`check <file> --pkg-context <file> [--lib-root]`、
-  `build <file> --pkg-context <file> --out <exe>`；`build` 时跳过 `.ll` 文本落盘
-  （因此包目标不依赖 `self emit-llvm` 子进程，也暂不支持需要 LLVM shim 的包
-  目标；这是 C 运行时/自举边界的已知缺口）。
+  `build <file> --pkg-context <file> --out <exe>`；`build` 时跳过 `.ll` 文本落盘，
+  因此包目标不依赖 `self emit-llvm` 子进程；"是否链接 `LLVM-C.lib`"按加载程序
+  文本判断（`LLVMContextCreate`），所以携带 `llvm_shim` 的程序（编译器自身）也
+  能经包构建产出（`vela-pkg build compiler --out` 已作为构建冒烟）。
 - 所有 `--` 选项均有严格校验：未知选项、重复的 `--package/--target/
   --target-dir/--filter`、对命令无效的选项、多余位置参数都会失败并给确定诊断。
 

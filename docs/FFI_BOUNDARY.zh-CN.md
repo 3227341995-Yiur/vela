@@ -5,6 +5,29 @@
 声明、没有句柄/生命周期规则；这些仍按 [FEATURE_GAP_MATRIX.zh-CN.md](FEATURE_GAP_MATRIX.zh-CN.md)
 和 [LANGUAGE_AUDIT.zh-CN.md](LANGUAGE_AUDIT.zh-CN.md) 的原文计算。
 
+## 当前状态（main `2d84e00`，2026-12-29）
+
+- **编译器侧**：LLVM-C 桥是独立包 `compiler/pkgs/llvm_shim`（3 模块）；
+  `llvm_c.vel` 集中 **130 个 `unsafe extern c def`**（123 个 LLVM-C + 7 个
+  `vela_*` 原始内存 helper）+ 130 个 `llvm_c_*` 薄包装；`llvm_shim.vel` +
+  `shim_helpers.vel` 是 92 个 `unsafe def vshim_*`（87 个 `pub`）；driver 另有
+  1 个 `_exit` extern。指针/handle 按 x64 C ABI 以 `int` 承载，`sh` 状态句柄
+  显式传递；typed `llvm-sys` 未做（task-36 仍 in_progress，下一步 llvm-sys
+  typed ABI）。
+- **std 侧**：47 个 `unsafe extern c def` 全部集中在 `library/std/src/sys/windows.vel`
+  （mem 15、net 18、sync 9、thread 3、fs 2）；`sys/mod.vel` 是安全 typed PAL
+  门面；`net`/`mem`/`sync`/`thread`/`fs` 业务模块 0 extern、无 unsafe。`std.sys`
+  仍是 std 模块、Windows-only、不是独立 `vela.pkg` 包；`std.mem` 仍是
+  raw-address 底层；`std.sync` 的 channel 仍是 `int` 堆 token，`Mutex`/`Condvar`
+  是 Copy typed handle 且公开 `to_word`/`from_word`（不安全，task-38）；
+  `std.thread` 仍只有 `(int) -> None` 单字入口、typed handle 无法跨线程（task-38）。
+- **能力边界**：仍只是词法 `unsafe` 上下文 + 人工契约；无 capability 值/句柄
+  生命周期/模块级策略/unsafe 方法；完整内存/指针模型由 task-25 承担（暂停未
+  完成；typed raw pointers 仅标量 pointee、无 provenance，越界/悬垂/双重释放
+  仍是未检测 UB；数组/`str`/`bytes` 切片视图缺失，只有 `str` 的 `s[a:b]`/
+  `s[a:]`；安全 `std.mem` 暴露裸 `int` 地址）。task-25/38 完成前不得声称比 Rust
+  安全或生产成熟。
+
 ## 0. 一句话
 
 - `extern c` 声明只有一种写法：**`unsafe extern c def ...`**。裸 `extern c def` 被
@@ -16,22 +39,24 @@
   也被拒绝。边界唯一的入口是写在 unsafe 上下文里的一次直接调用。否则
   `f: (i32) -> i32 = abs` 会把能力洗成普通函数值，调用点就再也看不见它。
 - 普通代码（safe 函数、普通语句）只能调用 safe 函数；标准库和编译器**自己**已经迁移：
-  `library/std/src/{mem,thread,sync,net,fs}` 共 47 个 extern 声明是
-  `unsafe extern c def`（mem 15、net 18、sync 9、thread 3、fs 2），它们的公开包装函数是 safe 的（`unsafe { ... }` 留在内部）。
+  迁移时 `library/std/src/{mem,thread,sync,net,fs}` 共 47 个 extern 声明是
+  `unsafe extern c def`（mem 15、net 18、sync 9、thread 3、fs 2），公开包装函数是
+  safe 的（`unsafe { ... }` 留在内部）；**task-37 之后**这 47 个声明已全部集中到
+  `library/std/src/sys/windows.vel`，业务模块 0 extern、无 unsafe，经 `std.sys`
+  安全门面调用（见 `docs/FFI_SYS_BOUNDARY.zh-CN.md`）。
   编译器自己的 LLVM-C 桥已独立为 `compiler/pkgs/llvm_shim` 包：
   `compiler/pkgs/llvm_shim/src/llvm_c.vel` 集中 130 个 `unsafe extern c def`
-  LLVM-C 入口（不透明 handle / C 指针以 `int` 过 x86-64 ABI，C 字符串以地址
-  `int` 传递；Vela 不能跨模块 import extern 声明，所以每个 extern 配一个同签名
-  `pub unsafe def llvm_c_*` 薄包装），`llvm_shim.vel`（1,793 行）与
-  `shim_helpers.vel`（1,654 行）是 142 个 `unsafe def vshim_*`（87 个导出）、
+  （123 个 LLVM-C 入口 + 7 个 `vela_*` 原始内存 helper；不透明 handle / C 指针
+  以 `int` 过 x86-64 ABI，C 字符串以地址 `int` 传递；Vela 不能跨模块 import
+  extern 声明，所以每个 extern 配一个同签名 `pub unsafe def llvm_c_*` 薄包装），
+  `llvm_shim.vel`（1,793 行）与
+  `shim_helpers.vel`（1,654 行）是 92 个 `unsafe def vshim_*`（87 个 `pub`）、
   句柄表、校验和错误消息，全是 Vela；`llvm_backend` 包各模块对 87 个 `vshim_*`
-  的调用（1,433 次引用）仍在 unsafe 块里，所以边界规则没有放宽。`llvm_shim`
-  是编译器侧唯一的 FFI 包（llvm-sys 层）。
-  std 的 47 个 OS/C extern 已由 task-37（合并 `765ebc9`）全部收口到
-  `library/std/src/sys/windows.vel`，`std.sys` 是安全、typed 的 PAL 门面，
-  `net`/`mem`/`sync`/`thread`/`fs` 业务模块 0 extern、无 unsafe（详见
-  `docs/FFI_SYS_BOUNDARY.zh-CN.md`）。这不是“FFI 已成熟”：平台仍只有 Windows，
-  能力仍是词法 `unsafe` 加人工契约，`std.sys` 是 std 模块而非独立 `vela.pkg` 包。
+  的调用（1,433 次引用）仍在 unsafe 块里，所以边界规则没有放宽；driver 另有
+  `_exit` 1 个 extern。`llvm_shim` 是编译器侧唯一的 FFI 包（llvm-sys 层）。
+  这不是“FFI 已成熟”：平台仍只有 Windows，能力仍是词法 `unsafe` 加人工契约，
+  `std.sys` 是 std 模块而非独立 `vela.pkg` 包，编译器 `llvm_shim` 的 x64
+  int 指针 ABI 与显式 `sh` 状态句柄仍是 FFI 债。
 - 规则是**静态**的、只有语法上的上下文：写不出 unsafe 上下文，就调用不到外部函数。
 
 ## 1. 表面语法
@@ -112,7 +137,7 @@ golden 不变）。
 
 ## 3. 编译器与标准库的迁移
 
-- `compiler/pkgs/llvm_shim/src/llvm_c.vel`：130 个 LLVM-C 声明都是 `unsafe extern c def`，每个配一个 `llvm_c_*` 薄包装；`llvm_shim.vel` + `shim_helpers.vel` 是 142 个 `unsafe def vshim_*`（87 个导出）。
+- `compiler/pkgs/llvm_shim/src/llvm_c.vel`：130 个声明（123 个 LLVM-C + 7 个 `vela_*` 原始内存 helper）都是 `unsafe extern c def`，每个配一个 `llvm_c_*` 薄包装；`llvm_shim.vel` + `shim_helpers.vel` 是 92 个 `unsafe def vshim_*`（87 个 `pub`）；driver 另有 `_exit` 1 个 extern。
 - `llvm_backend` 包（拆分后 10 个模块）：调用 `vshim_*` 的函数都在 `unsafe { ... }` 块里（原先是 130 个顶层函数整体包进 `unsafe`；合并 main 的 async、字符串等之后）。
 - `library/std/src/mem/mod.vel`（15 个声明）、`thread`（3）、
   `sync`（9）、`net`（18）、`fs`（2），共 47 个：迁移为 `unsafe extern c def`
@@ -208,3 +233,13 @@ C 种子（old-emitter + `compiler/bootstrap/vela.c`）下做的；合并 main �
   返回，没有结构体按值、变参或回调。
 - 没有 `unsafe` 与 async/`?`/defer 组合的专门测试（defer 的 `return` 在块里被测了；
   `?` 在 unsafe 块里应当按类型规则工作，未单独测）。
+- **Task 指向（当前状态）**：typed `llvm-sys`/编译器侧 x64 int 指针 ABI 与完整
+  FFI/OS 边界由后续切片（task-36 剩余，下一步 llvm-sys typed ABI）承担；完整内存/
+  指针模型（安全 `&T`/`&mut T`、生命周期/NLL、`Drop`/部分移动、typed raw
+  pointers 的 provenance/边界检查、数组/`str`/`bytes` 切片视图、`std.mem` 裸
+  地址收口）由 task-25 承担（暂停未完成）；`std.sync` 的 Copy typed handle +
+  公开 `to_word`/`from_word`、channel `int` token、`std.thread` 单字入口由
+  task-38 重做；宏/注解/元编程/条件编译/`import *`/re-export/`pub(crate)`/模块
+  接口/泛型 trait 完整形态/切片等完整语言设计基线由 task-40 产出；`base64`
+  O(n²) 与 concat malloc 不释放等内存行为由 task-39 审计。task-25/38 完成前不得
+  声称比 Rust 安全或生产成熟。

@@ -15,7 +15,7 @@ closures、Result/错误传播、模式完备性、所有权/生命周期等**�
 - match 现在支持嵌套 enum payload 模式、顶层 or 模式、guard 与递归的穷尽/
   可达性检查（见 PATTERN_MATCHING.zh-CN.md）；仍没有同名词的 enum 类型
   消歧、struct 模式或字面量模式；
-- 内存仍由编译器/C runtime 管理；所有权/可变性的**第一切片**已经实现（见
+- 内存由编译器/生成的 LLVM helper 管理（P0 后无 C runtime）；所有权/可变性的**第一切片**已经实现（见
   [OWNERSHIP.zh-CN.md](OWNERSHIP.zh-CN.md)）：结构性 Copy 分类、`Array` 的
   move 与 use-after-move 拒绝、调用参数的共享/可变借用与别名限制、根绑定的
   可变性。引用类型、显式生命周期与析构尚未实现。
@@ -98,10 +98,20 @@ closures、Result/错误传播、模式完备性、所有权/生命周期等**�
 - 自研 C runtime 删除到只剩 OS/链接 ABI 适配，并独立审计每个导出符号。
 
 当前切片只落地显式同步原语：`std.sync` 的互斥锁、条件变量和有界 word 通道
-有真实等待/通知语义，但句柄仍是可复制的 `int`，`mem` 仍能绕过锁访问地址，
-编译器也尚未实现 `Send`/`Sync`、显式 `unsafe` 能力或通用函数回调检查。因此
-上述并发/FFI 条款仍没有完成；实现说明见
-[CONCURRENCY_MODEL.zh-CN.md](CONCURRENCY_MODEL.zh-CN.md)。
+有真实等待/通知语义，但 `Mutex`/`Condvar` 是 Copy typed handle 且公开
+`to_word`/`from_word`（不安全的手工跨线程契约），channel 仍是 `int` token，
+`std.thread` 仅 `(int) -> None` 单字入口、typed handle 无法跨线程；`mem` 仍能
+绕过锁访问地址。编译器尚未实现 `Send`/`Sync`、RAII/所有权/生命周期；
+task-13 的显式 `unsafe` 能力已落地，但仍是词法 `unsafe` 上下文 + 人工契约，
+不是 capability/句柄生命周期系统，也没有通用函数回调检查。因此上述并发/FFI
+条款仍没有完成：`std.sync`/`std.thread` 由 **task-38** 重做，完整内存/借用
+模型由 **task-25** 承担（暂停未完成；安全 `&T`/`&mut T`、NLL/生命周期、
+`Drop`/部分移动缺失；typed raw pointers 仅标量 pointee、无 provenance，
+越界/悬垂/双重释放仍 UB 未检测；安全 `std.mem` 仍暴露裸 `int` 地址；
+数组/`str`/`bytes` 切片视图缺失，只有 `str` 的 `s[a:b]`/`s[a:]`）。task-25/38
+完成前不得声称比 Rust 安全或生产成熟；实现说明见
+[CONCURRENCY_MODEL.zh-CN.md](CONCURRENCY_MODEL.zh-CN.md)、
+[MEMORY_MODEL.zh-CN.md](MEMORY_MODEL.zh-CN.md)。
 
 ## 3. 实施顺序
 

@@ -5,6 +5,17 @@
 的指针都在第 7 节逐条列出。本次有意先交付一个可编译、可测试、能自举的纵向切片，
 而不是把 `std.mem` 的整数地址换个名字。
 
+**当前状态（main `2d84e00`，2026-12-29）**：本文的 typed raw pointers 切片仍是
+当前实现边界；完整内存/指针模型由 **task-25** 承担（暂停未完成，排在 llvm-sys
+typed ABI 之后）：无安全 `&T`/`&mut T`、生命周期/NLL、`Drop`/部分移动、真
+non-null 引用；typed raw pointers 仅标量 pointee、无 provenance，越界/悬垂/双重
+释放仍是 UB 且未检测；安全 `std.mem` 仍暴露裸 `int` 地址；数组/`str`/`bytes`
+切片视图缺失（只有 `str` 的 `s[a:b]`/`s[a:]`）。C 运行时已在 P0 完全自举收口
+删除：`std.mem` 的 typed 分配包装经安全 `std.sys`（`sys/windows.vel` 的
+`vela_ptr_alloc_*`/`vela_ptr_null_*` 声明）调用 LLVM 生成的 `vl$ptr_*` helper，
+不再有 `runtime/vela_llvm_runtime.c`；`std.mem` 模块自身 0 extern、无 unsafe。
+task-25 完成前不得声称比 Rust 安全或生产成熟。
+
 ## 1. 为什么不是 `int` 包装
 
 `std.mem` 现有的 `block/load_i64/store_i64` 把地址当 `int`：任何整数都能进入
@@ -122,17 +133,18 @@ unsafe def touch(p: *mut int) -> None {
 
 ## 5. 分配、空指针与 FFI typed ABI
 
-`library/std/src/mem/mod.vel` 新增（全部是普通 `pub def`，内部用 `unsafe { ... }`
-块调用 `unsafe extern c def`，不解引用）：
-`alloc_int/alloc_u8/alloc_i32/alloc_float` 返回 `*mut T`，
-`null_int/null_u8/null_i32/null_float` 返回 `*const T`。实现是 C 运行时
-`vela_ptr_alloc_*`/`vela_ptr_null_*`（`runtime/vela_llvm_runtime.c`，用
-`malloc`/`free` 的 UCRT 入口；main 的 selfhost 迁移已删除旧的整数 raw-memory C
-包装，这些 typed 分配器不依赖它们），Vela 侧 `unsafe extern c def` 的参数/返回
-类型就是 `*mut T`/`*const T`——LLVM 生成真正的 `ptr` 类型签名，C 侧收到/返回
-同样的机器指针，这就是 **FFI typed pointer ABI** 的实现与测试面（`ptr_basic`
-中的 `unsafe extern c def vela_ptr_sum_i64(p: *mut int, n: int)`，在
-`unsafe def main` 内调用）。
+`library/std/src/mem/mod.vel` 提供（普通 `pub def`，内部调用安全 `std.sys`，不
+解引用）：`alloc_int/alloc_u8/alloc_i32/alloc_float` 返回 `*mut T`，
+`null_int/null_u8/null_i32/null_float` 返回 `*const T`。当前链路由 `std.sys`
+（`ptr_alloc_*`/`ptr_null_*`）转交 `sys/windows.vel` 的
+`unsafe extern c def vela_ptr_alloc_*`/`vela_ptr_null_*`（签名就是 `*mut T`/
+`*const T`），LLVM 后端再把这些符号降为每模块生成的 `vl$ptr_*` helper（UCRT
+`malloc` 入口）——**C 运行时已在 P0 删除，`runtime/vela_llvm_runtime.c` 不存在**；
+`std.mem` 业务模块 0 extern、无 unsafe。Vela 侧 `unsafe extern c` 的参数/返回类型
+仍是 `*mut T`/`*const T`，LLVM 生成真正的 `ptr` 类型签名，C 侧收到/返回同样的
+机器指针，这就是 **FFI typed pointer ABI** 的实现与测试面（`ptr_basic` 中的
+`unsafe extern c def vela_ptr_sum_i64(p: *mut int, n: int)`，在 `unsafe def main`
+内调用）。
 
 分配失败/`n <= 0` 返回空指针；释放用 `mem.release(ptr_to_int(p))`（`ptr_to_int`
 是 unsafe 原语）。`ptr_alloc` 不初始化内存，`ptr_load` 未写入的块是未定义值——
@@ -169,14 +181,18 @@ unsafe def touch(p: *mut int) -> None {
    仍是作者责任。
 5. **缺少的 API**：typed `realloc`、`memcpy`/`memmove`/`slice`/`bytes view`/typed
    `free`（用 `ptr_to_int`+`mem.release` 代替）、`ptr_cast`/类型间转换、
-   `null_mut`、`ptr_is_aligned`、对数组/切片视图的 typed pointer。
+   `null_mut`、`ptr_is_aligned`、对数组/切片视图的 typed pointer；数组/`str`/
+   `bytes` 切片视图整体缺失（只有 `str` 的 `s[a:b]`/`s[a:]`，见 §7.8 与
+   FEATURE_GAP_MATRIX）。
 6. **generic 交互**：`*const T` 不能出现在泛型类型参数替换/单态化中（`gen_ty_key`/
    `gen_subst_type` 未处理指针记录；compile-time 可能报未知键/误配）；没有 trait
    的 unsafe 方法（main 的 parser 拒绝所有 `unsafe def` 方法）。
 7. **`addr_of` 只接受变量名**（局部/参数槽），不接受字段、数组元素或临时值；
    `ptr_addr_of` 的借用生命周期检查不存在。
 8. **std.mem 旧整数 API 仍在**：`block/load_i64/...` 保留给旧代码，没有迁移到
-   typed API；新代码应使用 `alloc_*`/原语。
+   typed API；新代码应使用 `alloc_*`/原语。安全 `std.mem` 仍暴露裸 `int` 地址
+   （task-25 需把底层 API 收进安全边界）；数组/`str`/`bytes` 切片视图缺失，
+   只有 `str` 的 `s[a:b]`/`s[a:]`。
 9. **窄化/别名细节**：`ptr_store` 对 `int -> i32/u8` 低位截断，不做范围检查；
    `ptr_addr_of_mut` 不检查变量是否 `mut`；没有运行期别名检查。
 
@@ -192,8 +208,17 @@ unsafe def touch(p: *mut int) -> None {
 - `.../ptr_arith_refuse.vel`：`p + 1` 被拒绝。
 - `.../ptr_compare_refuse.vel`：`p == q` 被拒绝，要求 `ptr_eq`。
 
-实现位置：`compiler/src/{parser,resolver,checker,state,interpreter,llvm_backend}.vel`、
-`runtime/vela_llvm_runtime.c`、`library/std/src/mem/mod.vel`、`tests/manifest.txt`。
+实现位置（当前树）：`compiler/pkgs/syntax/src/parse_grammar.vel`、
+`compiler/pkgs/sema/src/{resolver,checker,generics}.vel`、
+`compiler/pkgs/core/src/state.vel`、`compiler/pkgs/interp/src/interpreter.vel`、
+`compiler/pkgs/llvm_backend/src/*.vel`、`library/std/src/mem/mod.vel`、
+`library/std/src/sys/{mod,windows}.vel`、`tests/manifest.txt`；无 C runtime 文件。
+
+**任务指向**：上述缺口与完整内存/指针模型由 **task-25** 承担（暂停未完成，排在
+llvm-sys typed ABI 之后）；`std.sync`/`std.thread` 的伪安全句柄由 task-38 重做；
+`base64` O(n²)/concat malloc 不释放等内存行为由 task-39 审计；宏/注解/元编程/
+条件编译/`import *`/re-export/`pub(crate)`/模块接口/泛型 trait 完整形态/切片等
+语言设计基线由 task-40 产出。task-25 完成前不得声称比 Rust 安全或生产成熟。
 
 ## 9. 合并 main a8005f8 与自举/容量记录
 

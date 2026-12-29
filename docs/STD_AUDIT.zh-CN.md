@@ -16,6 +16,37 @@ BOM 自动识别解码；`bytes` 有仅编译路径可用的拥有型可增长 `
 时间有 UTC 公历转换与严格 YYYY-MM-DDTHH:MM:SSZ 子集；同步已有真实互斥锁、条件变量和有界
 word 通道；但线程安全类型、超时/取消、原子、其余时区、哈希、压缩、进程和通用容器仍缺失。
 
+### 状态更新（main `2d84e00`，2026-12-29）
+
+本文件是 task-21 时期的标准库成熟度审计；以下更新当前基线，历史段落与数字保留：
+
+- **P0 完全自举收口已完成**：C/C++ 跟踪源 0、`runtime/` 删除、C 运行时导出 0、
+  构建/测试/检查逻辑在 Vela、唯一预编译 seed 2,564,457 字节（SHA-256
+  `397823F3...`）；完整测试 462 passed / 0 failed（870 captures）、fixpoint
+  51,378,068 bytes、checkrepo ok（1,056 tracked files）。**“运行时仍依赖自研 C”
+  已不成立**；仍有 FFI/OS 边界、PowerShell stage0、MSVC/UCRT 库目录、预编译
+  seed、Windows-only ABI 等残余（见 SELFHOST_CLOSURE）。
+- **std 模块（18 个）**：bytes、collections、encoding、fmt、fs、io、iter、math、
+  mem、net、path、str、sync、sys、test、text、thread、time。
+- **FFI/std 边界（task-37，合并 `765ebc9`）**：47 个 `unsafe extern c def`
+  全部集中在 `sys/windows.vel`；`std.sys` 是安全 typed PAL 门面，`net`/`mem`/
+  `sync`/`thread`/`fs` 业务模块 0 extern、无 unsafe。但 `std.sys` 仍是 std 模块、
+  Windows-only、不是独立 `vela.pkg` 包；`std.mem` 仍是 raw-address 底层；
+  `std.sync` 的 channel 仍是 `int` 堆 token，`Mutex`/`Condvar` 是 Copy typed
+  handle 且公开 `to_word`/`from_word`（不安全）；`std.thread` 仅 `(int) -> None`
+  单字入口、typed handle 无法跨线程 → **task-38** 重做。
+- **当前开放缺口/任务**：task-38 `std.sync`/`std.thread`（RAII/Send-Sync/泛型
+  通道/typed thread spawn）；task-39 内存行为（`std.encoding.base64_encode` 的
+  f-string 拼接 O(n²)、Vela concat malloc 不释放 100KB→~9GB、stdlib 线性构建
+  审计）；task-40 完整语言设计基线（宏/注解/元编程/条件编译/`import *`/
+  re-export/`pub(crate)`/模块接口/泛型 trait 完整形态/切片等）；task-25 完整
+  内存/指针模型（安全 `&T`/`&mut T`、生命周期/NLL、`Drop`/部分移动；typed raw
+  pointers 仅标量 pointee、无 provenance，越界/悬垂/双重释放仍 UB 未检测；安全
+  `std.mem` 暴露裸 `int` 地址；数组/`str`/`bytes` 切片视图缺失，只有 `str` 的
+  `s[a:b]`/`s[a:]`；暂停未完成）。task-25 完成前不得声称比 Rust 安全或生产成熟。
+  本文件“当前真实清单”中仍写“C runtime / extern c 直接声明”的行已按当前事实
+  修正；更全面的缺口见 FEATURE_GAP_MATRIX 与 ROADMAP。
+
 ## 当前真实清单
 
 `library/std/src/` 现有模块（按域归类）：
@@ -30,15 +61,15 @@ word 通道；但线程安全类型、超时/取消、原子、其余时区、�
 | 数学/数值 | `math`、int/float 基本运算、部分 `sqrt/pow` 等 | 没有随机数（更无 CSPRNG）、统计、矩阵、复数、大整数、常量集合；浮点转换和格式化语义不统一 |
 | 时间 | `time` 的秒/毫秒、hms/mss；UTC 时间戳与 proleptic Gregorian 日历互转（days_from_civil/civil_from_days、weekday_from_days、闰年/月长）；严格 format_utc/parse_utc（YYYY-MM-DDTHH:MM:SSZ，0000–9999）返回域专用 UtcResult；内部补零/解析辅助 `two_digits`/`four_digits`/`parse_digits` 已私有 | 仅 UTC 与公历，无本地时区/DST、时区数据库、Instant/Duration 分离、单调时钟保证、亚秒/闰秒、宽松解析、本地化格式；`now_seconds` 仍过 float，精度/范围未成熟 |
 | 路径 | 纯 Vela 的 `path`：basename/dirname/extension/stem/combine/is_absolute/is_relative/normalize/separator，均为词法操作；内部 `is_separator`/`without_trailing` 已私有；`normalize` 接受 `/` 与 `\\`、折叠空段/`.`，相对路径保留无法抵消的 `..`，drive、Unix root 与 UNC `\\\\server\\share` 根不越界 | 仍无 glob、大小写/长路径规则、链接解析；`combine` 暂不能叫 `join`，因为模块限定调用与 `str.join` 冲突时当前解析器不能区分 |
-| 文件系统 | `io` 旧整文件读写（保留缺失=空限制）；`fs` 删除/重命名/通过 shell + 临时文件列举；**task-21 新增** 类型化真实文件句柄：`open_reader`/`create_writer`/`append_writer`、`read_entire_file`/`try_read_file`/`write_entire_file`、缓冲 8 KiB 的 `FileReader`/`FileWriter`，缺失→`Err(NotFound)`、空文件→`Ok("")`，权限错误→`PermissionDenied`，目录 open 失败；`FileWriter` 自动/显式 flush 错误可检测 | 仍无元数据/大小/权限查询、目录遍历、seek、删除 via handle、原子替换、符号链接；列举仍依赖 shell+scratch；buf 成功不等于落盘，需要 flush/close 的 Result；无文件锁/异步 IO；编码路径对非 ASCII 路径仍依赖 C `fopen` ANSI 约定 |
+| 文件系统 | `io` 旧整文件读写（保留缺失=空限制）；`fs` 删除/重命名/通过 shell + 临时文件列举；**task-21 新增** 类型化真实文件句柄：`open_reader`/`create_writer`/`append_writer`、`read_entire_file`/`try_read_file`/`write_entire_file`、缓冲 8 KiB 的 `FileReader`/`FileWriter`，缺失→`Err(NotFound)`、空文件→`Ok("")`，权限错误→`PermissionDenied`，目录 open 失败；`FileWriter` 自动/显式 flush 错误可检测 | 仍无元数据/大小/权限查询、目录遍历、seek、删除 via handle、原子替换、符号链接；列举仍依赖 shell+scratch；buf 成功不等于落盘，需要 flush/close 的 Result；无文件锁/异步 IO；编码路径对非 ASCII 路径仍依赖 Windows ANSI 代码页 Win32 API（经 `std.sys`；无 C runtime） |
 | 进程/环境 | `io` 的 getenv/env_or/shell、内置 arg | 没有 argv 结构化封装、stdin/stdout/stderr 分离、捕获与管道、退出码/信号语义、超时、子进程生命周期 |
 | I/O 与序列化 | `io`：旧整文件 bool/空串 API（兼容保留）；`try_write_file`、`lines`/`count_lines`、`write_joined`；类型化 `Reader`/`Writer` trait、零拷贝 `StrReader`、`StdoutWriter`/`StderrWriter`/`CountingWriter`、泛型 `read_all`/`copy`/`write_all_to`（`ReadOutcome`/`Result[int, IoError]`，short write 检测，`?` 传播）；**task-21** 缓冲 `FileReader`/`FileWriter` 实现同一 Reader/Writer，`try_read_file` 真正区分缺失/空；已删固定槽 `read_lines`/`write_lines`；固定 64 槽旧 JSON 玩具模块保持删除 | 无可增长内存 Writer 接 `String`（`FileWriter` 可用但内存 Writer 未接）、无缓冲带位置/随机访问文件流；无 async IO；无 JSON/CSV/TOML/YAML 序列化模块；旧 `read_file`/`lines(path)` 仍缺失=空（文档注明）；`IoError` 无 OS 错误码/路径上下文变体（只有 reason/path 文本） |
-| 网络 | 新增纯 Vela `library/std/src/net/mod.vel`：IPv4 的阻塞 TCP 与 UDP（`startup`/`shutdown`；TCP listen/connect/accept/send_text/recv_text；UDP udp_bind/udp_send_to/udp_recv_from 带来源 IPv4/端口、支持零长度数据报；`resolve_ipv4` 经 OS getaddrinfo 取第一个 IPv4 结果，`tcp_connect_host` 解析后连接；临时端口读取、close；`set_recv_timeout`/`set_send_timeout` 设 socket SO_RCVTIMEO/SO_SNDTIMEO；`Ipv4ParseResult` 的 `parse_ipv4` 严格解析 dotted-quad 为 32-bit 值（拒绝非数字、空段、越界、前导零、段数错误并带字节位置），`format_ipv4` 反向格式化；多个 Result 枚举携带 Winsock 错误码） | 仍只有 Windows `ws2_32` ABI 上的 IPv4 TCP/UDP 起步；没有地址列表/多个结果、IPv6、非阻塞/连接超时/取消、地址抽象、TLS、HTTP；`resolve_ipv4` 只保留 OS 解析的首个 IPv4，不是完整 DNS 客户端。socket 收发超时已测 recv 定时返回 WSAETIMEDOUT，不代表连接超时或取消能力。没有新增 C runtime wrapper 或 `vela_llvm_*` 导出，网络逻辑在 Vela 源码里，OS socket ABI 由 `extern c` 直接声明；仍不把它叫作成熟网络库 |
-| 并发/同步 | `std.thread` 提供真实 OS 线程、等待/释放句柄的 `join`（入口 `(int) -> None`、无返回值）和 CPU 数；`std.sync` 提供真实互斥锁、可在互斥量上等待的条件变量，以及纯 Vela 有界多生产者/多消费者 word 通道（`channel_new/send/recv/try_send/try_recv/close`、可区分关闭/空/满的枚举结果，close 后先排空再 `RecvClosed`）。条件变量要求谓词循环，通道队列和等待策略在 Vela 中，C 只适配 Win32 OS 原语。`examples/thread.vel` 用 3 个 OS 线程共享一个有界通道完成 6 个任务并汇总结果。`std.async` 试验库已删除；`async`/`await` 核心（`Future`/`Promise`、`then`/`map`/`flat_map`/`recover`、`block_on`）与协作 `cancel`/`TaskGroup` 已内建并有 compiled+interpreted parity 测试。 | 没有泛型/强类型通道（消息只是一个 64 位词）、`Send`/`Sync` 静态隔离、所有权/生命周期或线性句柄；无超时等待、select、读写锁、原子、poisoning；锁/条件变量/通道 API 是 Windows-only 阻塞原语且要求调用者遵守释放契约；async 执行器是单线程 FIFO、无 M:N 并行，无 async 方法/async lambda；不再用标准库模块冒充 async 运行时 |
+| 网络 | 新增纯 Vela `library/std/src/net/mod.vel`：IPv4 的阻塞 TCP 与 UDP（`startup`/`shutdown`；TCP listen/connect/accept/send_text/recv_text；UDP udp_bind/udp_send_to/udp_recv_from 带来源 IPv4/端口、支持零长度数据报；`resolve_ipv4` 经 OS getaddrinfo 取第一个 IPv4 结果，`tcp_connect_host` 解析后连接；临时端口读取、close；`set_recv_timeout`/`set_send_timeout` 设 socket SO_RCVTIMEO/SO_SNDTIMEO；`Ipv4ParseResult` 的 `parse_ipv4` 严格解析 dotted-quad 为 32-bit 值（拒绝非数字、空段、越界、前导零、段数错误并带字节位置），`format_ipv4` 反向格式化；多个 Result 枚举携带 Winsock 错误码） | 仍只有 Windows `ws2_32` ABI 上的 IPv4 TCP/UDP 起步；没有地址列表/多个结果、IPv6、非阻塞/连接超时/取消、地址抽象、TLS、HTTP；`resolve_ipv4` 只保留 OS 解析的首个 IPv4，不是完整 DNS 客户端。socket 收发超时已测 recv 定时返回 WSAETIMEDOUT，不代表连接超时或取消能力。没有 C runtime wrapper 或 `vela_llvm_*` 导出，网络逻辑在 Vela 源码里；**task-37 后 `net` 业务模块 0 extern、无 unsafe**，OS socket ABI 集中在 `std.sys`/`sys/windows.vel`（`std.sys` 是安全 typed 门面，仍是 std 模块、Windows-only）；仍不把它叫作成熟网络库 |
+| 并发/同步 | `std.thread` 提供真实 OS 线程、等待/释放句柄的 `join`（入口 `(int) -> None`、无返回值）和 CPU 数；`std.sync` 提供真实互斥锁、可在互斥量上等待的条件变量，以及纯 Vela 有界多生产者/多消费者 word 通道（`channel_new/send/recv/try_send/try_recv/close`、可区分关闭/空/满的枚举结果，close 后先排空再 `RecvClosed`）。条件变量要求谓词循环，通道队列和等待策略在 Vela 中，OS 原语经 `std.sys`/生成的 `vl$os_*` helper。`examples/thread.vel` 用 3 个 OS 线程共享一个有界通道完成 6 个任务并汇总结果。`std.async` 试验库已删除；`async`/`await` 核心（`Future`/`Promise`、`then`/`map`/`flat_map`/`recover`、`block_on`）与协作 `cancel`/`TaskGroup` 已内建并有 compiled+interpreted parity 测试。 | 没有泛型/强类型通道（消息只是一个 64 位词）、`Send`/`Sync` 静态隔离、所有权/生命周期或线性句柄；无超时等待、select、读写锁、原子、poisoning；锁/条件变量/通道 API 是 Windows-only 阻塞原语且要求调用者遵守释放契约。当前 typed handle 仍不足：`Mutex`/`Condvar` 是 Copy typed handle 且公开 `to_word`/`from_word`（不安全的手工跨线程契约），channel 仍是 `int` 堆 token，`std.thread` 仅 `(int) -> None` 单字入口、typed handle 无法跨线程 → **task-38** 重做（RAII/Send-Sync/泛型通道/typed thread spawn）；async 执行器是单线程 FIFO、无 M:N 并行，无 async 方法/async lambda；不再用标准库模块冒充 async 运行时 |
 | 随机/哈希/加密 | 无 | 无 PRNG/密码学随机、哈希、HMAC、摘要、密码学原语；不是“以后加几个函数”，需要成熟安全边界 |
 | 压缩/归档 | 无 | 无 zlib/deflate、gzip、zip/tar 等 |
 | 测试/日志/诊断 | `test` 的少量断言、`print`/`panic` | 无结构化断言失败信息、参数化/过滤/benchmark harness、日志级别/结构/目的地、可观测性 |
-| 平台/FFI | `extern c`、`mem` 以及若干运行时包装 | FFI 仅支持标量参数和 `str` 输入，不能返回 `str`/结构；`mem` 的包装目前仍在 C runtime；平台差异没有类型抽象 |
+| 平台/FFI | `std.sys`（安全 typed PAL 门面）+ `std.sys.windows`（47 个 `unsafe extern c def` 的唯一原始 ABI 文件）；`std.mem`（raw-address 底层 + typed 分配包装）；编译器 `llvm_shim` 包（LLVM-C） | FFI 仅支持标量参数、typed raw pointer（`*const T`/`*mut T`）和 `str` 输入，不能返回 `str`/结构；`mem` 的公开包装是 raw-address 底层（`std.mem` 仍暴露裸 `int` 地址），typed raw pointers 仅标量 pointee、无 provenance，越界/悬垂/双重释放仍 UB 未检测；平台差异没有类型抽象（Windows-only）；能力边界仍是词法 `unsafe` + 人工契约，无 capability/句柄生命周期/模块级策略；完整内存/指针模型与切片视图 → **task-25**（暂停未完成） |
 
 ## 本轮落地（字节/文本层增量与可见性收紧）
 
@@ -124,7 +155,7 @@ word 通道；但线程安全类型、超时/取消、原子、其余时区、�
 
 详表、API 语义、资源契约与测试见 [OWNED_TEXT_COLLECTIONS_FILEIO.zh-CN.md](OWNED_TEXT_COLLECTIONS_FILEIO.zh-CN.md)。摘要：
 
-- **语言/runtime 基元**：新增 move-only 原始 kind `token`（`token_new()`，无运行时数据，仅作静态所有权守卫；结构体含它即非 Copy）与三个双引擎 builtin `rt_new`/`rt_int`/`rt_text`（runtime 句柄分派）。`runtime/vela_llvm_runtime.c` 新增带 SRW 锁、generation tag、slot reuse 的句柄表；字节缓冲用 `malloc/realloc/free`；文件用 `fopen/fread/fwrite/fflush/fclose` 并把 errno 映射为 missing/permission/other/invalid/oom。所有 raw 操作对 stale/double-released/0/-1 句柄返回失败哨兵，不解引用已释放内存。与 main `ccd86b8` 及后续 `bb4c471`（selfhost typed-pointer 生成 helper、BSS 默认 arena）合并时保留 unsafe/FFI 门禁、raw pointer 类型、LLVM 生成 `vl$ptr_*` helper 与 AST 139264 上限；token kind=24、builtin 67–70 避开 main 的 group/pointer 编号。
+- **语言/runtime 基元**（task-21 历史记录；其中 `runtime/vela_llvm_runtime.c` 的 C 实现已在 P0 完全自举收口中删除，当前对应语义由 LLVM 生成的 `vl$rt_*` helper 承担）：新增 move-only 原始 kind `token`（`token_new()`，无运行时数据，仅作静态所有权守卫；结构体含它即非 Copy）与三个双引擎 builtin `rt_new`/`rt_int`/`rt_text`（runtime 句柄分派）。`runtime/vela_llvm_runtime.c` 新增带 SRW 锁、generation tag、slot reuse 的句柄表；字节缓冲用 `malloc/realloc/free`；文件用 `fopen/fread/fwrite/fflush/fclose` 并把 errno 映射为 missing/permission/other/invalid/oom。所有 raw 操作对 stale/double-released/0/-1 句柄返回失败哨兵，不解引用已释放内存。与 main `ccd86b8` 及后续 `bb4c471`（selfhost typed-pointer 生成 helper、BSS 默认 arena）合并时保留 unsafe/FFI 门禁、raw pointer 类型、LLVM 生成 `vl$ptr_*` helper 与 AST 139264 上限；token kind=24、builtin 67–70 避开 main 的 group/pointer 编号。
 - **`std.text` 拥有型文本**：`String`（验证 UTF-8 不变量；`string_new`/`string_with_capacity`/`string_from`、`len` 标量数、`byte_len`、`capacity`、`is_empty`、`to_str`/`to_str_copy`、`push_str`/`push_scalar`/`push_ascii_byte`、`clear`/`reserve`/`truncate_bytes`、`clone`、`finish`、`release`）与 `TextBuilder`（raw 字节 sink；`append_byte`/`append_str`/`append_text`/`append_scalar`、`bytes_copy`、`truncate`/`clear`/`reserve`、`clone`、`finish` 验证全串并释放）。`TextError.AllocationFailed`。私有 runtime handles + token 字段；无公共字段可窃取 handle；clone 显式。
 - **`std.collections`**：`Codec` trait + `List[T: Codec]`/`Map[K: Codec, V: Codec]`，runtime 字节缓冲 + 20 位十进制长度/偏移记录，无固定元素上限；`collections_grow` 覆盖 300 元素增长、变长 str（空/多字节/长串）、bool、用户 `Id` Codec、Map 更新、100+ 键增长、clone 独立、clear/pop、释放后失败、200 次句柄 churn。`Map` 明确为 O(n) 线性关联表，无哈希/remove。
 - **`std.io` 缓冲文件**：`FileReader`（8 KiB 预取）与 `FileWriter`（pending 缓冲，8 KiB 自动 flush，超大队列直写），实现 `Reader`/`Writer` trait；`open_reader`/`create_writer`/`append_writer`/`read_entire_file`/`try_read_file`/`write_entire_file`；`IoError` 新增 `NotFound`/`PermissionDenied`；缺失 vs 空文件可区分；short write、磁盘/目录/权限错误、关闭后复用、双 close 安全。
@@ -154,9 +185,29 @@ word 通道；但线程安全类型、超时/取消、原子、其余时区、�
 
 ## 下一阶段顺序
 
-1. **先拆 C 运行时**：不先解决 runtime 归属，就把网络、文件系统或容器继续写进 C
-   只是在扩大假自举。需要先把语言运行时语义迁到 Vela/其生成的代码，保留极薄平台
-   ABI；否则“标准库是 Vela 写的”仍然在吃 C 的字符串、内存和 I/O 内建。
+**历史清单（task-21 时期）仍保留在下方 2–5 项；第 1 项已完成、第 2–5 项大部分
+仍开放。** 当前（main `2d84e00`，2026-12-29）的优先顺序：
+
+1. **已完成（P0 完全自举收口 + task-37）**：C/C++ 跟踪源 0、`runtime/` 删除、C
+   运行时导出 0；运行时语义由 Vela 源码或 LLVM 生成 `vl$*` helper 承担；std 的
+   47 个 OS/C extern 集中在 `std.sys.windows`（业务模块 0 extern、无 unsafe），
+   `std.sys` 是安全 typed 门面但仍是 std 模块、Windows-only。
+2. **下一步（按序）**：llvm-sys typed ABI → task-25 完整内存/指针模型（安全
+   `&T`/`&mut T`、生命周期/NLL、`Drop`/部分移动；typed raw pointers 完整化；
+   数组/`str`/`bytes` 切片视图；`std.mem` 裸地址收口）→ task-38
+   `std.sync`/`std.thread` 重做（RAII/Send-Sync/泛型通道/typed thread spawn）→
+   task-39 内存行为（`base64_encode` O(n²)、concat malloc 不释放、stdlib 线性
+   构建审计）→ task-40 完整语言设计基线（宏/注解/元编程/条件编译/`import *`/
+   re-export/`pub(crate)`/模块接口/泛型 trait 完整形态/切片等）→ task-19
+   构建/测试提速（`-Dev` 单代开发快路径已加：163s vs 全量 ~5.5min，非验收门禁；
+   全量测试仍慢、并行测试/缓存待做；100× 未测未达）→ task-15 backlog。
+3. **标准库后续**：通用哈希 Map/Set/Deque/Heap、JSON/HTTP/TLS/时区/日志/测试
+   框架/随机/压缩、文件元数据/异步 IO、统一错误模型；见 FEATURE_GAP_MATRIX。
+
+**原 task-21 时期清单（保留为历史）：**
+
+1. **先拆 C 运行时**（已完成：P0 完全自举收口）：不先解决 runtime 归属，就把网络、
+   文件系统或容器继续写进 C 只是在扩大假自举。
 2. **语言支撑**：泛型/关联类型或单态机制、trait/格式化协议、统一的
    `Result<T,E>`/`?`、模块限定名消歧（例如两个 `join`）、导入与可见性、稳定 ABI
    给运行时模块导出符号。

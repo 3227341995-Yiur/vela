@@ -3,7 +3,7 @@
 本文描述这次落地的迭代器/生成器切片：一个由结构体方法组成的**迭代器协议**，
 以及由它驱动的 Python 风格 `for x in expr`。同一套规则在解释器与 LLVM 后端
 （以及 checker 的类型判断）里由同一组查询函数给出，见
-`compiler/src/type_info.vel` 的 `iter_*`。
+`compiler/pkgs/core/src/type_info.vel` 的 `iter_*`。
 
 ## 1. 之前是什么样
 
@@ -120,7 +120,7 @@ def main() -> None {
   变体或没有单 payload 变体）同样在 resolver 处拒绝。
 - `for` 循环变量与块内其它声明一样受“同一作用域不可重名、跨块可遮蔽”的规则
   约束；`break`/`continue` 只能在循环内（沿用现有规则）。
-- 共享的查询在 `compiler/src/type_info.vel`：`iter_next_of`、`iter_iter_of`、
+- 共享的查询在 `compiler/pkgs/core/src/type_info.vel`：`iter_next_of`、`iter_iter_of`、
   `iter_sid_of`、`iter_step_row`、`iter_done_tag`、`iter_value_tag`、
   `iter_step_value_packed`、`iter_step_ok`、`iter_elem_packed`。resolver、
   checker（scope 类型）、解释器与 LLVM 后端共用它们，避免四个阶段各有各的

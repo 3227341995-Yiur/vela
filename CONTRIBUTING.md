@@ -29,6 +29,12 @@ generation as the seed, and `build\build.exe -TestOnly` runs the suite without
 rebuilding. `tests\run.ps1 -Fast` skips the self-build fixpoint,
 `tests\run.ps1 -Filter <text>` runs matching case names, and
 `tests\run.ps1 -UpdateDigests` refreshes only the lexer/parser digest locks.
+`build\build.exe -Dev` is a single-generation dev fast path (seed inflate → build
+package tool → check compiler workspace → one self-compile → promote
+`build/vela.exe`; skips stage2 IR, fixpoint, seed repack and package-build smoke;
+measured 163s vs ~5.5min full, byte-identical to the verified `2d84e00` stage2).
+It is **not an acceptance gate**: full build, fixpoint, seed repack and the full
+suite remain required for acceptance.
 
 ## Source changes
 
@@ -49,12 +55,14 @@ rebuilding. `tests\run.ps1 -Fast` skips the self-build fixpoint,
   `compiler/bootstrap/README.md` must be updated in the same commit. The
   generated C bootstrap (`bootstrap/vela.c`) and the old-emitter C path are
   retired -- do not add a C compiler seed or a C code generator back.
-  `compiler/pkgs/llvm_shim/src/llvm_shim.vel` is the hand-written Vela LLVM-C
-  bridge (its own package, the compiler's `llvm-sys` layer): its 130
-  `unsafe extern c def` declarations are the whole foreign surface (opaque
-  handles and C strings cross as `int`), and the 142 `unsafe def vshim_*`
-  functions with the handle table, validation and error messages are Vela.
-  Do not reintroduce a C shim or a header-driven declaration generator.
+  The `compiler/pkgs/llvm_shim` package is the hand-written Vela LLVM-C bridge
+  (its own package, the compiler's `llvm-sys` layer): `src/llvm_c.vel` holds the
+  130 `unsafe extern c def` declarations (123 LLVM-C + 7 `vela_*` raw-memory
+  helpers) plus one thin `llvm_c_*` wrapper each (opaque handles and C strings
+  cross as `int`); the 92 `unsafe def vshim_*` functions (87 `pub`) with the
+  handle table, validation and error messages are Vela; the driver has one more
+  `_exit` extern. Do not reintroduce a C shim or a header-driven declaration
+  generator.
 - Library code lives in `library/std/src/`; examples live only at top-level `examples/`.
 - Directory conventions follow Rust where Vela has no reason to differ: the
   repository benchmark programs and harness live in `benches/`, and `vela new`
