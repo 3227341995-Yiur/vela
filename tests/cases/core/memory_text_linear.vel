@@ -1,0 +1,120 @@
+# memory_text_linear.vel -- regression gate for the task-39 stdlib linear-build
+# fixes (std.encoding, std.str, std.path.normalize).
+#
+# A 64 KB binary input and a 20 KB multi-byte UTF-8 text are fed through every
+# encoder/decoder that used to accumulate its result with `out = f"{out}..."`:
+# the old base64_encode alone allocated ~8*(n/3)^2 bytes (about 3.6 GB at 64 KB
+# and ~8.9 GB at 100 KB), so this case used to exhaust memory; the linear
+# builders finish in milliseconds.  The test prints only lengths, checksums
+# and the first/last bytes, never the whole payload.  `str` helpers and
+# `path.normalize` get the same large-input round-trip checks.
+#
+# Deterministic: the pattern is (i * 37 + 11) mod 256 for i in 0..255, repeated.
+import std.encoding as encoding
+import std.path as path
+import std.str as str
+
+def checksum(s: str) -> int {
+    mut acc: int = 0
+    mut i: int = 0
+    while i < len(s) {
+        acc = (acc * 131 + bytes_at(s, i)) & 1073741823
+        i += 1
+    }
+    return acc
+}
+
+def decoded(r: encoding.DecodeResult) -> str {
+    mut out: str = ""
+    match r {
+        encoding.Decoded(v) {
+            out = v
+        }
+        encoding.Invalid(why) {
+            out = f"ERR:{why}"
+        }
+    }
+    return out
+}
+
+def edges(s: str) -> str {
+    if len(s) <= 8 {
+        return encoding.hex_encode(s)
+    }
+    return f"{encoding.hex_encode(substr(s, 0, 4))}/{encoding.hex_encode(substr(s, len(s) - 4, len(s)))}"
+}
+
+def pattern_bytes() -> str {
+    mut p: str = ""
+    mut i: int = 0
+    while i < 256 {
+        p = f"{p}{str.byte_of((i * 37 + 11) % 256)}"
+        i += 1
+    }
+    return p
+}
+
+def roundtrip(name: str, enc: str, back: str, original: str) -> None {
+    print(f"{name} enc_len={len(enc)} enc_sum={checksum(enc)} enc_edges={edges(enc)} dec_len={len(back)} dec_sum={checksum(back)} dec_edges={edges(back)} rt={back == original}")
+}
+
+def main() -> None {
+    binary: str = str.repeat(pattern_bytes(), 250)
+    print(f"binary len={len(binary)} sum={checksum(binary)} edges={edges(binary)}")
+
+    b64: str = encoding.base64_encode(binary)
+    roundtrip("base64", b64, decoded(encoding.base64_decode(b64)), binary)
+
+    hx: str = encoding.hex_encode(binary)
+    roundtrip("hex", hx, decoded(encoding.hex_decode(hx)), binary)
+
+    pc: str = encoding.percent_encode(binary)
+    roundtrip("percent", pc, decoded(encoding.percent_decode(pc)), binary)
+
+    u64: str = encoding.base64url_encode(binary)
+    roundtrip("base64url", u64, decoded(encoding.base64url_decode(u64)), binary)
+
+    # One scalar of each UTF-8 width: A (1), U+00E9 (2), U+20AC (3), U+1D11E (4).
+    text: str = str.repeat("Aé€𝄞", 2000)
+    print(f"text len={len(text)} sum={checksum(text)} edges={edges(text)}")
+
+    t16: str = decoded(encoding.utf16le_encode(text))
+    roundtrip("utf16le", t16, decoded(encoding.utf16le_decode(t16)), text)
+    t16b: str = decoded(encoding.utf16be_encode(text))
+    roundtrip("utf16be", t16b, decoded(encoding.utf16be_decode(t16b)), text)
+
+    t32: str = decoded(encoding.utf32le_encode(text))
+    roundtrip("utf32le", t32, decoded(encoding.utf32le_decode(t32)), text)
+    t32b: str = decoded(encoding.utf32be_encode(text))
+    roundtrip("utf32be", t32b, decoded(encoding.utf32be_decode(t32b)), text)
+
+    # str helpers used to re-copy a growing prefix on every byte/match.
+    letters: str = str.repeat("ab", 32000)
+    print(f"letters len={len(letters)} sum={checksum(letters)} edges={edges(letters)}")
+    up: str = str.upper(letters)
+    print(f"upper len={len(up)} sum={checksum(up)} edges={edges(up)} lower_back={str.lower(up) == letters}")
+    low: str = str.lower(up)
+    print(f"lower len={len(low)} sum={checksum(low)} edges={edges(low)} rt={low == letters}")
+    hit: str = str.replace(letters, "ab", "X")
+    print(f"replace len={len(hit)} sum={checksum(hit)} edges={edges(hit)} rt={str.replace(hit, "X", "ab") == letters}")
+    miss: str = str.replace(letters, "zzz", "Q")
+    print(f"replace_miss len={len(miss)} sum={checksum(miss)} same={miss == letters}")
+    padded: str = str.pad_left("end", 64000, "0")
+    print(f"pad_left len={len(padded)} sum={checksum(padded)} edges={edges(padded)} tail=[{substr(padded, 63997, 64000)}]")
+    print(f"pad_noop {str.pad_left(letters, 64000, "0") == letters}")
+    trip: str = str.repeat("xyz", 21334)
+    print(f"repeat len={len(trip)} sum={checksum(trip)} edges={edges(trip)}")
+
+    # path.normalize: a deep path and a deep path with cancellable `..` segments.
+    deep: str = f"{str.repeat("a/", 8000)}b"
+    norm: str = path.normalize(deep)
+    print(f"path_deep len={len(norm)} sum={checksum(norm)} edges={edges(norm)} last=[{substr(norm, len(norm) - 1, len(norm))}]")
+    updown: str = path.normalize(f"{str.repeat("a/../", 2000)}z")
+    print(f"path_updown len={len(updown)} value=[{updown}]")
+    drive: str = path.normalize(f"C:/{str.repeat("a/../", 1000)}z")
+    print(f"path_drive len={len(drive)} sum={checksum(drive)} edges={edges(drive)}")
+
+    # Error paths release their buffers and keep the exact old messages.
+    print(f"errors [{encoding.error_of(encoding.hex_decode("0g"))}] [{encoding.error_of(encoding.base64_decode("Zm9v!w=="))}] [{encoding.error_of(encoding.percent_decode("%zz"))}] [{encoding.error_of(encoding.base64url_decode("a="))}]")
+    print(f"empty [{encoding.base64_encode("")}] [{encoding.hex_encode("")}] [{encoding.percent_encode("")}] [{encoding.base64url_encode("")}] [{decoded(encoding.base64_decode(""))}]")
+}

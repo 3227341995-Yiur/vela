@@ -10,6 +10,41 @@
 # quadratic in the number of parts.  `slice` is a checked byte slice returning
 # Option[str]; the UTF-8-aware slicing/splitting layer is `std.text`.
 
+# ---------------------------------------------------------------- linear builders
+#
+# Functions that assemble a string from many pieces used to grow it with
+# `out = f"{out}{piece}"`: every concatenation allocates a new string holding
+# the whole prefix and the runtime never frees the old one, so n pieces copied
+# O(n^2) bytes.  These private helpers use the runtime byte-buffer handle
+# (`rt_new`/`rt_int`/`rt_text`), which doubles its capacity on growth and is
+# available on both engines; the module cannot import `std.text`'s builder
+# without inverting the `text -> encoding -> str` dependency graph, and
+# `std.bytes.Buffer` is native-only.  The helpers are private to this file.
+# The public signatures have no allocation-error channel, so a failed
+# allocation panics instead of returning a truncated result.
+#
+# The per-byte/per-piece loops call `rt_int` directly rather than a private
+# append helper: the interpreter does not reclaim a user-defined call's stack
+# cells in a loop (measured: 100,000 calls of a tiny append wrapper exhaust its
+# 200,000-cell table), so a helper call per byte cannot survive a large input.
+def out_fail() -> None {
+    panic("str: allocation failed")
+}
+
+def out_new(capacity: int) -> int {
+    h: int = rt_new(1, capacity, 0, "")
+    if h <= 0 {
+        out_fail()
+    }
+    return h
+}
+
+def out_finish(h: int) -> str {
+    text: str = rt_text(1, h, 0, 0, "")
+    rt_int(11, h, 0, 0, "")
+    return text
+}
+
 pub def int_text(n: int) -> str {
     if n == 0 {
         return "0"
@@ -76,9 +111,7 @@ pub def to_str_f(x: float, decimals: int) -> str {
     }
     mut fs: str = int_text(frac)
     # left-pad to `decimals` with zeros: 0.05 must not print as 0.5
-    while len(fs) < decimals {
-        fs = f"0{fs}"
-    }
+    fs = pad_left(fs, decimals, "0")
     mut s: str = f"{int_text(whole)}."
     s = f"{s}{fs}"
     if neg {
@@ -129,19 +162,40 @@ pub def replace(s: str, needle: str, repl: str) -> str {
     if len(needle) == 0 {
         return s
     }
-    mut out: str = ""
+    n: int = len(s)
+    m: int = len(needle)
+    h: int = out_new(n)
     mut from: int = 0
-    while from <= len(s) - len(needle) {
-        rest: str = substr(s, from, len(s))
-        at: int = index_of(rest, needle)
-        if at < 0 {
-            break
+    mut more: bool = True
+    while more {
+        # Inline forward search (same first-match-from-`from` result as
+        # index_of_from) so a replace with many matches makes no user calls.
+        mut at: int = 0 - 1
+        mut probe: int = from
+        while probe + m <= n {
+            if substr(s, probe, probe + m) == needle {
+                at = probe
+                probe = n
+            } else {
+                probe += 1
+            }
         }
-        out = f"{out}{substr(s, from, from + at)}"
-        out = f"{out}{repl}"
-        from = from + at + len(needle)
+        if at < 0 {
+            more = False
+        } else {
+            if rt_int(4, h, 0, 0, substr(s, from, at)) != 1 {
+                out_fail()
+            }
+            if rt_int(4, h, 0, 0, repl) != 1 {
+                out_fail()
+            }
+            from = at + m
+        }
     }
-    return f"{out}{substr(s, from, len(s))}"
+    if rt_int(4, h, 0, 0, substr(s, from, n)) != 1 {
+        out_fail()
+    }
+    return out_finish(h)
 }
 
 def is_space(b: int) -> bool {
@@ -193,41 +247,37 @@ pub def ends_with(s: str, p: str) -> bool {
 }
 
 pub def upper(s: str) -> str {
-    mut out: str = ""
+    n: int = len(s)
+    h: int = out_new(n)
     mut i: int = 0
-    while i < len(s) {
-        b: int = bytes_at(s, i)
-        if b >= 97 {
-            if b <= 122 {
-                out = f"{out}{byte_of(b - 32)}"
-            } else {
-                out = f"{out}{substr(s, i, i + 1)}"
-            }
-        } else {
-            out = f"{out}{substr(s, i, i + 1)}"
+    while i < n {
+        mut b: int = bytes_at(s, i)
+        if b >= 97 and b <= 122 {
+            b = b - 32
+        }
+        if rt_int(3, h, b, 0, "") != 1 {
+            out_fail()
         }
         i += 1
     }
-    return out
+    return out_finish(h)
 }
 
 pub def lower(s: str) -> str {
-    mut out: str = ""
+    n: int = len(s)
+    h: int = out_new(n)
     mut i: int = 0
-    while i < len(s) {
-        b: int = bytes_at(s, i)
-        if b >= 65 {
-            if b <= 90 {
-                out = f"{out}{byte_of(b + 32)}"
-            } else {
-                out = f"{out}{substr(s, i, i + 1)}"
-            }
-        } else {
-            out = f"{out}{substr(s, i, i + 1)}"
+    while i < n {
+        mut b: int = bytes_at(s, i)
+        if b >= 65 and b <= 90 {
+            b = b + 32
+        }
+        if rt_int(3, h, b, 0, "") != 1 {
+            out_fail()
         }
         i += 1
     }
-    return out
+    return out_finish(h)
 }
 
 # One byte as a one-character string.  ASCII only: a multi-byte character is two or more
@@ -290,21 +340,43 @@ pub def parse_int(s: str) -> int {
 }
 
 pub def repeat(s: str, n: int) -> str {
-    mut out: str = ""
+    if n <= 0 or len(s) == 0 {
+        return ""
+    }
+    h: int = out_new(len(s) * n)
     mut i: int = 0
     while i < n {
-        out = f"{out}{s}"
+        if rt_int(4, h, 0, 0, s) != 1 {
+            out_fail()
+        }
         i += 1
     }
-    return out
+    return out_finish(h)
 }
 
 pub def pad_left(s: str, width: int, ch: str) -> str {
-    mut out: str = s
-    while len(out) < width {
-        out = f"{ch}{out}"
+    if len(s) >= width {
+        return s
     }
-    return out
+    # An empty fill could never make `len(out)` reach `width`; the old loop
+    # spun forever, so return the input unchanged instead.
+    if len(ch) == 0 {
+        return s
+    }
+    missing: int = width - len(s)
+    count: int = (missing + len(ch) - 1) // len(ch)
+    h: int = out_new(count * len(ch) + len(s))
+    mut i: int = 0
+    while i < count {
+        if rt_int(4, h, 0, 0, ch) != 1 {
+            out_fail()
+        }
+        i += 1
+    }
+    if rt_int(4, h, 0, 0, s) != 1 {
+        out_fail()
+    }
+    return out_finish(h)
 }
 
 pub def hex_of(n: int) -> str {
