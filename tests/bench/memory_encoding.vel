@@ -1,0 +1,173 @@
+# tests/bench/memory_encoding.vel -- native benchmark for the task-39 slice-1
+# linear builders in std.encoding / std.str / std.encoding's UTF-16/32 layer.
+#
+# Not part of the conformance manifest: it prints timings (not deterministic
+# output) and is meant to be built and run by hand:
+#
+#   build\vela.exe build tests\bench\memory_encoding.vel
+#   tests\bench\memory_encoding.exe encoding 8192
+#   tests\bench\memory_encoding.exe str 8192
+#   tests\bench\memory_encoding.exe utf 8192
+#
+# Every stage is timed in-process with the `now()` builtin (milliseconds) and
+# ends with a length + checksum line so a changed implementation cannot pass by
+# doing less work.  The old encoding implementations grow the result with one
+# f-string concatenation per chunk; 8 KiB of base64 input allocates tens of MB
+# and takes well over a second, so only safe sizes are used for the old build.
+import std.encoding as encoding
+import std.str as str
+
+def int_of(s: str) -> int {
+    return str.parse_int(s)
+}
+
+def ms_since(start: float) -> int {
+    return to_int((now() - start) * 1000.0)
+}
+
+def pattern_bytes() -> str {
+    mut p: str = ""
+    mut i: int = 0
+    while i < 256 {
+        p = f"{p}{str.byte_of((i * 37 + 11) % 256)}"
+        i += 1
+    }
+    return p
+}
+
+def checksum(s: str) -> int {
+    mut acc: int = 0
+    mut i: int = 0
+    while i < len(s) {
+        acc = (acc * 131 + bytes_at(s, i)) % 1000000007
+        i += 1
+    }
+    return acc
+}
+
+def decoded(r: encoding.DecodeResult) -> str {
+    mut out: str = ""
+    match r {
+        encoding.Decoded(v) {
+            out = v
+        }
+        encoding.Invalid(why) {
+            out = f"ERR:{why}"
+        }
+    }
+    return out
+}
+
+def report(name: str, ms: int, value: str, same: bool) -> None {
+    print(f"{name} ms={ms} len={len(value)} sum={checksum(value)} same={same}")
+}
+
+def run_encoding(size: int) -> None {
+    mut t: float = now()
+    base: str = pattern_bytes()
+    bin: str = str.repeat(base, size // 256)
+    print(f"input len={len(bin)} sum={checksum(bin)} build_ms={ms_since(t)}")
+
+    t = now()
+    b64: str = encoding.base64_encode(bin)
+    b64ms: int = ms_since(t)
+    t = now()
+    b64back: str = decoded(encoding.base64_decode(b64))
+    report("base64_encode", b64ms, b64, True)
+    report("base64_decode", ms_since(t), b64back, b64back == bin)
+
+    t = now()
+    hx: str = encoding.hex_encode(bin)
+    hxms: int = ms_since(t)
+    t = now()
+    hxback: str = decoded(encoding.hex_decode(hx))
+    report("hex_encode", hxms, hx, True)
+    report("hex_decode", ms_since(t), hxback, hxback == bin)
+
+    t = now()
+    pc: str = encoding.percent_encode(bin)
+    pcms: int = ms_since(t)
+    t = now()
+    pcback: str = decoded(encoding.percent_decode(pc))
+    report("percent_encode", pcms, pc, True)
+    report("percent_decode", ms_since(t), pcback, pcback == bin)
+
+    t = now()
+    u64: str = encoding.base64url_encode(bin)
+    u64ms: int = ms_since(t)
+    t = now()
+    u64back: str = decoded(encoding.base64url_decode(u64))
+    report("base64url_encode", u64ms, u64, True)
+    report("base64url_decode", ms_since(t), u64back, u64back == bin)
+}
+
+def run_utf(size: int) -> None {
+    mut t: float = now()
+    txt: str = str.repeat("Aé€𝄞", size // 10)
+    print(f"input len={len(txt)} sum={checksum(txt)} build_ms={ms_since(t)}")
+
+    t = now()
+    u16: str = decoded(encoding.utf16le_encode(txt))
+    u16ms: int = ms_since(t)
+    t = now()
+    u16back: str = decoded(encoding.utf16le_decode(u16))
+    report("utf16le_encode", u16ms, u16, True)
+    report("utf16le_decode", ms_since(t), u16back, u16back == txt)
+
+    t = now()
+    u32: str = decoded(encoding.utf32le_encode(txt))
+    u32ms: int = ms_since(t)
+    t = now()
+    u32back: str = decoded(encoding.utf32le_decode(u32))
+    report("utf32le_encode", u32ms, u32, True)
+    report("utf32le_decode", ms_since(t), u32back, u32back == txt)
+}
+
+def run_str(size: int) -> None {
+    mut t: float = now()
+    letters: str = str.repeat("abcdefghijklmnopqrstuvwxyz0123456789", size // 36)
+    print(f"input len={len(letters)} sum={checksum(letters)} build_ms={ms_since(t)}")
+
+    t = now()
+    up: str = str.upper(letters)
+    upms: int = ms_since(t)
+    t = now()
+    back: str = str.lower(up)
+    report("upper", upms, up, len(back) == len(letters))
+    report("lower", ms_since(t), back, back == letters)
+
+    t = now()
+    rep: str = str.replace(letters, "abc", "XY")
+    repms: int = ms_since(t)
+    report("replace", repms, rep, len(rep) == len(letters) - len(letters) // 36)
+
+    t = now()
+    pad: str = str.pad_left("end", size, "0")
+    padms: int = ms_since(t)
+    report("pad_left", padms, pad, len(pad) == size)
+
+    t = now()
+    flat: str = str.repeat("xyz", size // 3)
+    report("repeat", ms_since(t), flat, len(flat) == (size // 3) * 3)
+}
+
+def main() -> None {
+    mut mode: str = "encoding"
+    mut size: int = 8192
+    if argc() > 1 {
+        mode = arg(1)
+    }
+    if argc() > 2 {
+        size = int_of(arg(2))
+    }
+    if size < 256 {
+        size = 256
+    }
+    if mode == "str" {
+        run_str(size)
+    } elif mode == "utf" {
+        run_utf(size)
+    } else {
+        run_encoding(size)
+    }
+}

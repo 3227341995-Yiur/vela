@@ -6,116 +6,177 @@
 # character-set decoding are separate layers and are not guessed at here.
 import std.str as str
 
+# ---------------------------------------------------------------- linear output buffers
+#
+# Every encoder/decoder below appends bytes to its result.  The old
+# implementations grew a string with `out = f"{out}{chunk}"` per chunk: each
+# concatenation allocates a fresh string holding the whole prefix, and the
+# runtime never frees the previous one, so an n-byte input copied and allocated
+# O(n^2) bytes.  The runtime byte-buffer handle (`rt_new`/`rt_int`/`rt_text`,
+# the same growable buffer `std.text.TextBuilder` uses) doubles its capacity,
+# so an append is amortised O(1) per byte and the text is materialised once at
+# the end.  It works on both engines, unlike the native-only `std.bytes.Buffer`,
+# and `std.encoding` cannot import `std.text` because `std.text` imports this
+# module.  These helpers are private to this file.
+#
+# The per-byte/per-group loops call `rt_int` and the other builtins directly
+# instead of going through a private wrapper: the interpreter exhausts its
+# fixed 200,000-cell table after about 100,000 calls of a tiny wrapper in a loop
+# (measured), so a helper call per byte cannot survive a large input.  Direct
+# builtin calls in a loop do not consume cells that way.
+#
+# The public signatures have no allocation-error channel and the previous
+# concatenating code had none either; a failed allocation therefore panics
+# instead of returning a truncated result.
+def out_fail() -> None {
+    panic("encoding: allocation failed")
+}
+
+def out_new(capacity: int) -> int {
+    h: int = rt_new(1, capacity, 0, "")
+    if h <= 0 {
+        out_fail()
+    }
+    return h
+}
+
+def out_finish(h: int) -> str {
+    text: str = rt_text(1, h, 0, 0, "")
+    rt_int(11, h, 0, 0, "")
+    return text
+}
+
+def out_discard(h: int) -> None {
+    rt_int(11, h, 0, 0, "")
+}
+
 pub enum DecodeResult {
     Decoded(value: str)
     Invalid(reason: str)
 }
 
-def hex_digit(n: int) -> str {
-    return substr("0123456789abcdef", n, n + 1)
-}
-
-def hex_value(ch: str) -> int {
-    if len(ch) != 1 {
-        return -1
-    }
-    b: int = bytes_at(ch, 0)
-    if b >= 48 and b <= 57 {
-        return b - 48
-    }
-    if b >= 65 and b <= 70 {
-        return b - 55
-    }
-    if b >= 97 and b <= 102 {
-        return b - 87
-    }
-    return -1
-}
-
 pub def hex_encode(text: str) -> str {
-    mut out: str = ""
+    n: int = len(text)
+    h: int = out_new(n * 2)
     mut i: int = 0
-    while i < len(text) {
+    while i < n {
         b: int = bytes_at(text, i)
-        out = f"{out}{hex_digit((b >> 4) & 15)}{hex_digit(b & 15)}"
+        mut hi: int = (b >> 4) & 15
+        mut lo: int = b & 15
+        if hi >= 10 {
+            hi = 87 + hi
+        } else {
+            hi = 48 + hi
+        }
+        if lo >= 10 {
+            lo = 87 + lo
+        } else {
+            lo = 48 + lo
+        }
+        if rt_int(3, h, hi, 0, "") != 1 {
+            out_fail()
+        }
+        if rt_int(3, h, lo, 0, "") != 1 {
+            out_fail()
+        }
         i += 1
     }
-    return out
+    return out_finish(h)
 }
 
 pub def hex_decode(text: str) -> DecodeResult {
-    if len(text) % 2 != 0 {
+    n: int = len(text)
+    if n % 2 != 0 {
         return Invalid("hex input must have an even number of digits")
     }
-    mut out: str = ""
+    h: int = out_new(n // 2)
     mut i: int = 0
-    while i < len(text) {
-        hi: int = hex_value(substr(text, i, i + 1))
-        lo: int = hex_value(substr(text, i + 1, i + 2))
+    while i < n {
+        hb: int = bytes_at(text, i)
+        lb: int = bytes_at(text, i + 1)
+        mut hi: int = -1
+        mut lo: int = -1
+        if hb >= 48 and hb <= 57 {
+            hi = hb - 48
+        } elif hb >= 65 and hb <= 70 {
+            hi = hb - 55
+        } elif hb >= 97 and hb <= 102 {
+            hi = hb - 87
+        }
+        if lb >= 48 and lb <= 57 {
+            lo = lb - 48
+        } elif lb >= 65 and lb <= 70 {
+            lo = lb - 55
+        } elif lb >= 97 and lb <= 102 {
+            lo = lb - 87
+        }
         if hi < 0 or lo < 0 {
+            out_discard(h)
             return Invalid(f"not a hex digit at byte {i}")
         }
-        out = f"{out}{str.byte_of(hi * 16 + lo)}"
+        if rt_int(3, h, hi * 16 + lo, 0, "") != 1 {
+            out_fail()
+        }
         i += 2
     }
-    return Decoded(out)
+    return Decoded(out_finish(h))
 }
 
-def b64_value(ch: str) -> int {
-    if len(ch) != 1 {
-        return -1
-    }
-    b: int = bytes_at(ch, 0)
-    if b >= 65 and b <= 90 {
-        return b - 65
-    }
-    if b >= 97 and b <= 122 {
-        return b - 71
-    }
-    if b >= 48 and b <= 57 {
-        return b + 4
-    }
-    if b == 43 {
-        return 62
-    }
-    if b == 47 {
-        return 63
-    }
-    return -1
-}
-
-pub def base64_encode(text: str) -> str {
-    alphabet: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-    mut out: str = ""
+def base64_encode_into(text: str, alphabet: str, pad: bool) -> str {
+    n: int = len(text)
+    h: int = out_new(((n + 2) // 3) * 4)
     mut i: int = 0
-    while i < len(text) {
+    while i < n {
         a: int = bytes_at(text, i)
         mut b: int = 0
         mut c: int = 0
         mut have: int = 1
-        if i + 1 < len(text) {
+        if i + 1 < n {
             b = bytes_at(text, i + 1)
             have = 2
         }
-        if i + 2 < len(text) {
+        if i + 2 < n {
             c = bytes_at(text, i + 2)
             have = 3
         }
-        out = f"{out}{substr(alphabet, a >> 2, (a >> 2) + 1)}"
-        out = f"{out}{substr(alphabet, ((a & 3) << 4) | (b >> 4), (((a & 3) << 4) | (b >> 4)) + 1)}"
+        # The output bytes of this group, written with direct rt_int calls: a
+        # helper call per byte exhausts the interpreter's fixed stack-cell
+        # budget on a large input, so the hot loops only call builtins.
+        mut outb: Array[int, 4]
+        outb[0] = bytes_at(alphabet, a >> 2)
+        outb[1] = bytes_at(alphabet, ((a & 3) << 4) | (b >> 4))
         if have > 1 {
-            out = f"{out}{substr(alphabet, ((b & 15) << 2) | (c >> 6), (((b & 15) << 2) | (c >> 6)) + 1)}"
+            outb[2] = bytes_at(alphabet, ((b & 15) << 2) | (c >> 6))
         } else {
-            out = f"{out}="
+            outb[2] = 61
         }
         if have > 2 {
-            out = f"{out}{substr(alphabet, c & 63, (c & 63) + 1)}"
+            outb[3] = bytes_at(alphabet, c & 63)
         } else {
-            out = f"{out}="
+            outb[3] = 61
+        }
+        mut nout: int = 4
+        if not pad {
+            if have == 1 {
+                nout = 2
+            } elif have == 2 {
+                nout = 3
+            }
+        }
+        mut k: int = 0
+        while k < nout {
+            if rt_int(3, h, outb[k], 0, "") != 1 {
+                out_fail()
+            }
+            k += 1
         }
         i += 3
     }
-    return out
+    return out_finish(h)
+}
+
+pub def base64_encode(text: str) -> str {
+    return base64_encode_into(text, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", True)
 }
 
 pub def base64_decode(text: str) -> DecodeResult {
@@ -123,47 +184,77 @@ pub def base64_decode(text: str) -> DecodeResult {
     if n % 4 != 0 {
         return Invalid("base64 input must have a multiple of four characters")
     }
-    mut out: str = ""
+    h: int = out_new((n // 4) * 3)
     mut i: int = 0
     while i < n {
-        c0: str = substr(text, i, i + 1)
-        c1: str = substr(text, i + 1, i + 2)
-        c2: str = substr(text, i + 2, i + 3)
-        c3: str = substr(text, i + 3, i + 4)
-        v0: int = b64_value(c0)
-        v1: int = b64_value(c1)
+        b2: int = bytes_at(text, i + 2)
+        b3: int = bytes_at(text, i + 3)
+        mut vals: Array[int, 4]
+        mut k: int = 0
+        while k < 4 {
+            bb: int = bytes_at(text, i + k)
+            mut val: int = -1
+            if bb >= 65 and bb <= 90 {
+                val = bb - 65
+            } elif bb >= 97 and bb <= 122 {
+                val = bb - 71
+            } elif bb >= 48 and bb <= 57 {
+                val = bb + 4
+            } elif bb == 43 {
+                val = 62
+            } elif bb == 47 {
+                val = 63
+            }
+            vals[k] = val
+            k += 1
+        }
+        v0: int = vals[0]
+        v1: int = vals[1]
+        v2: int = vals[2]
+        v3: int = vals[3]
         if v0 < 0 or v1 < 0 {
+            out_discard(h)
             return Invalid(f"invalid base64 digit at byte {i}")
         }
-        pad2: bool = c2 == "="
-        pad3: bool = c3 == "="
+        pad2: bool = b2 == 61
+        pad3: bool = b3 == 61
         if pad2 {
             if not pad3 or i + 4 != n {
+                out_discard(h)
                 return Invalid("base64 padding must close the final group")
             }
-            out = f"{out}{str.byte_of((v0 << 2) | (v1 >> 4))}"
+            if rt_int(3, h, (v0 << 2) | (v1 >> 4), 0, "") != 1 {
+                out_fail()
+            }
         } else {
-            v2: int = b64_value(c2)
             if v2 < 0 {
+                out_discard(h)
                 return Invalid(f"invalid base64 digit at byte {i + 2}")
             }
-            out = f"{out}{str.byte_of((v0 << 2) | (v1 >> 4))}"
-            out = f"{out}{str.byte_of(((v1 & 15) << 4) | (v2 >> 2))}"
+            if rt_int(3, h, (v0 << 2) | (v1 >> 4), 0, "") != 1 {
+                out_fail()
+            }
+            if rt_int(3, h, ((v1 & 15) << 4) | (v2 >> 2), 0, "") != 1 {
+                out_fail()
+            }
             if pad3 {
                 if i + 4 != n {
+                    out_discard(h)
                     return Invalid("base64 padding must close the final group")
                 }
             } else {
-                v3: int = b64_value(c3)
                 if v3 < 0 {
+                    out_discard(h)
                     return Invalid(f"invalid base64 digit at byte {i + 3}")
                 }
-                out = f"{out}{str.byte_of(((v2 & 3) << 6) | v3)}"
+                if rt_int(3, h, ((v2 & 3) << 6) | v3, 0, "") != 1 {
+                    out_fail()
+                }
             }
         }
         i += 4
     }
-    return Decoded(out)
+    return Decoded(out_finish(h))
 }
 
 pub def is_ok(r: DecodeResult) -> bool {
@@ -321,23 +412,77 @@ pub def utf8_decoder(text: str) -> Utf8Decoder {
     return Utf8Decoder(text, 0)
 }
 
-# Validation reads through the same `scan_scalar` as `Utf8Decoder`, so the
-# strict rules and error sentences have one implementation.
+# Validation carries the same strict rules and error sentences as
+# `scan_scalar`, inlined into one byte loop: `Utf8Decoder.next` and
+# `scan_scalar` are user-defined calls, and a large input makes one such call
+# per scalar, which (a) is pure overhead and (b) hits a known interpreter
+# long-loop cell-reuse limit well before 20 KB.  The strict rules stay in one
+# place per entry point; `encoding_utf8` / `encoding_utf8_decoder` lock the two
+# paths to identical diagnostics.
 pub def utf8_validate(text: str) -> DecodeResult {
     n: int = len(text)
     mut i: int = 0
     while i < n {
-        r: ScalarResult = scan_scalar(text, i)
-        match r {
-            Scalar(value, start, next) {
-                i = next
+        b: int = bytes_at(text, i)
+        if b <= 127 {
+            i += 1
+        } elif b >= 194 and b <= 223 {
+            if i + 1 >= n {
+                return Invalid(f"truncated UTF-8 sequence at byte {i}")
             }
-            ScalarEnd {
-                return Decoded(text)
+            c1: int = bytes_at(text, i + 1)
+            if c1 < 128 or c1 > 191 {
+                return Invalid(f"invalid UTF-8 continuation byte at byte {i + 1}")
             }
-            ScalarInvalid(reason) {
-                return Invalid(reason)
+            i += 2
+        } elif b >= 224 and b <= 239 {
+            if i + 2 >= n {
+                return Invalid(f"truncated UTF-8 sequence at byte {i}")
             }
+            c1b: int = bytes_at(text, i + 1)
+            if b == 224 {
+                if c1b < 160 or c1b > 191 {
+                    return Invalid(f"invalid UTF-8 continuation byte at byte {i + 1}")
+                }
+            } elif b == 237 {
+                if c1b < 128 or c1b > 159 {
+                    return Invalid(f"invalid UTF-8 continuation byte at byte {i + 1}")
+                }
+            } elif c1b < 128 or c1b > 191 {
+                return Invalid(f"invalid UTF-8 continuation byte at byte {i + 1}")
+            }
+            c2b: int = bytes_at(text, i + 2)
+            if c2b < 128 or c2b > 191 {
+                return Invalid(f"invalid UTF-8 continuation byte at byte {i + 2}")
+            }
+            i += 3
+        } elif b >= 240 and b <= 244 {
+            if i + 3 >= n {
+                return Invalid(f"truncated UTF-8 sequence at byte {i}")
+            }
+            c1c: int = bytes_at(text, i + 1)
+            if b == 240 {
+                if c1c < 144 or c1c > 191 {
+                    return Invalid(f"invalid UTF-8 continuation byte at byte {i + 1}")
+                }
+            } elif b == 244 {
+                if c1c < 128 or c1c > 143 {
+                    return Invalid(f"invalid UTF-8 continuation byte at byte {i + 1}")
+                }
+            } elif c1c < 128 or c1c > 191 {
+                return Invalid(f"invalid UTF-8 continuation byte at byte {i + 1}")
+            }
+            c2c: int = bytes_at(text, i + 2)
+            if c2c < 128 or c2c > 191 {
+                return Invalid(f"invalid UTF-8 continuation byte at byte {i + 2}")
+            }
+            c3c: int = bytes_at(text, i + 3)
+            if c3c < 128 or c3c > 191 {
+                return Invalid(f"invalid UTF-8 continuation byte at byte {i + 3}")
+            }
+            i += 4
+        } else {
+            return Invalid(f"invalid UTF-8 lead byte at byte {i}")
         }
     }
     return Decoded(text)
@@ -392,86 +537,69 @@ pub def utf8_encode_codepoint(cp: int) -> DecodeResult {
 # counts, truncated pairs, unpaired low surrogates and bad pairs with the byte
 # offset of the problem.  These functions work on byte strings, so `len` is a
 # byte count, not a code-unit or scalar count.
-def utf8_width(first: int) -> int {
-    if first < 128 {
-        return 1
-    }
-    if first < 224 {
-        return 2
-    }
-    if first < 240 {
-        return 3
-    }
-    return 4
-}
-
-# Only called after `utf8_validate`; the inputs here are well-formed sequences.
-def utf8_decode_at(text: str, i: int) -> int {
-    b: int = bytes_at(text, i)
-    if b < 128 {
-        return b
-    }
-    if b < 224 {
-        return ((b & 31) << 6) | (bytes_at(text, i + 1) & 63)
-    }
-    if b < 240 {
-        tail: int = ((bytes_at(text, i + 1) & 63) << 6) | (bytes_at(text, i + 2) & 63)
-        return ((b & 15) << 12) | tail
-    }
-    tail2: int = ((bytes_at(text, i + 1) & 63) << 12) | (((bytes_at(text, i + 2) & 63) << 6) | (bytes_at(text, i + 3) & 63))
-    return ((b & 7) << 18) | tail2
-}
-
-def utf16_read_unit(data: str, i: int, big: bool) -> int {
-    a: int = bytes_at(data, i)
-    b: int = bytes_at(data, i + 1)
-    if big {
-        return (a << 8) | b
-    }
-    return (b << 8) | a
-}
-
-def utf16_unit(unit: int, big: bool) -> str {
-    if big {
-        return f"{str.byte_of((unit >> 8) & 255)}{str.byte_of(unit & 255)}"
-    }
-    return f"{str.byte_of(unit & 255)}{str.byte_of((unit >> 8) & 255)}"
-}
-
-def utf16_scalar_utf8(cp: int) -> str {
-    if cp <= 127 {
-        return str.byte_of(cp)
-    }
-    if cp <= 2047 {
-        return f"{str.byte_of(192 | (cp >> 6))}{str.byte_of(128 | (cp & 63))}"
-    }
-    if cp <= 65535 {
-        return f"{str.byte_of(224 | (cp >> 12))}{str.byte_of(128 | ((cp >> 6) & 63))}{str.byte_of(128 | (cp & 63))}"
-    }
-    return f"{str.byte_of(240 | (cp >> 18))}{str.byte_of(128 | ((cp >> 12) & 63))}{str.byte_of(128 | ((cp >> 6) & 63))}{str.byte_of(128 | (cp & 63))}"
-}
-
 pub def utf16_encode(text: str, big: bool) -> DecodeResult {
     checked: DecodeResult = utf8_validate(text)
     mut answer: DecodeResult = Invalid("")
     match checked {
         Decoded(value) {
-            mut out: str = ""
+            h: int = out_new(len(value) * 2)
             mut i: int = 0
             while i < len(value) {
                 b: int = bytes_at(value, i)
-                cp: int = utf8_decode_at(value, i)
+                # Inline UTF-8 scalar decode and UTF-16 unit emission: helper
+                # calls per scalar would exhaust the interpreter's stack cells.
+                mut cp: int = b
+                mut width: int = 1
+                if b < 128 {
+                    cp = b
+                } elif b < 224 {
+                    cp = ((b & 31) << 6) | (bytes_at(value, i + 1) & 63)
+                    width = 2
+                } elif b < 240 {
+                    cp = ((b & 15) << 12) | (((bytes_at(value, i + 1) & 63) << 6) | (bytes_at(value, i + 2) & 63))
+                    width = 3
+                } else {
+                    cp = ((b & 7) << 18) | (((bytes_at(value, i + 1) & 63) << 12) | (((bytes_at(value, i + 2) & 63) << 6) | (bytes_at(value, i + 3) & 63)))
+                    width = 4
+                }
+                mut outb: Array[int, 4]
+                mut nout: int = 0
                 if cp < 65536 {
-                    out = f"{out}{utf16_unit(cp, big)}"
+                    if big {
+                        outb[0] = (cp >> 8) & 255
+                        outb[1] = cp & 255
+                    } else {
+                        outb[0] = cp & 255
+                        outb[1] = (cp >> 8) & 255
+                    }
+                    nout = 2
                 } else {
                     x: int = cp - 65536
                     hi: int = 55296 + (x >> 10)
                     lo: int = 56320 + (x & 1023)
-                    out = f"{out}{utf16_unit(hi, big)}{utf16_unit(lo, big)}"
+                    if big {
+                        outb[0] = (hi >> 8) & 255
+                        outb[1] = hi & 255
+                        outb[2] = (lo >> 8) & 255
+                        outb[3] = lo & 255
+                    } else {
+                        outb[0] = hi & 255
+                        outb[1] = (hi >> 8) & 255
+                        outb[2] = lo & 255
+                        outb[3] = (lo >> 8) & 255
+                    }
+                    nout = 4
                 }
-                i += utf8_width(b)
+                mut k: int = 0
+                while k < nout {
+                    if rt_int(3, h, outb[k], 0, "") != 1 {
+                        out_fail()
+                    }
+                    k += 1
+                }
+                i += width
             }
-            answer = Decoded(out)
+            answer = Decoded(out_finish(h))
         }
         Invalid(reason) {
             answer = Invalid(f"invalid UTF-8 source: {reason}")
@@ -493,29 +621,72 @@ pub def utf16_decode(data: str, big: bool) -> DecodeResult {
     if n % 2 != 0 {
         return Invalid("UTF-16 input must have an even number of bytes")
     }
-    mut out: str = ""
+    # UTF-16 has two input bytes per unit; one BMP unit can expand to three
+    # UTF-8 bytes, so 3/2 of the input is the worst case (surrogate pairs stay
+    # four bytes in and four bytes out).
+    h: int = out_new(n + n // 2 + 4)
     mut i: int = 0
     while i < n {
-        u1: int = utf16_read_unit(data, i, big)
+        a1: int = bytes_at(data, i)
+        b1: int = bytes_at(data, i + 1)
+        mut u1: int = (b1 << 8) | a1
+        if big {
+            u1 = (a1 << 8) | b1
+        }
+        mut cp: int = u1
+        mut step: int = 2
         if u1 >= 55296 and u1 <= 56319 {
             if i + 4 > n {
+                out_discard(h)
                 return Invalid(f"truncated UTF-16 surrogate pair at byte {i}")
             }
-            u2: int = utf16_read_unit(data, i + 2, big)
+            a2: int = bytes_at(data, i + 2)
+            b2: int = bytes_at(data, i + 3)
+            mut u2: int = (b2 << 8) | a2
+            if big {
+                u2 = (a2 << 8) | b2
+            }
             if u2 < 56320 or u2 > 57343 {
+                out_discard(h)
                 return Invalid(f"invalid UTF-16 surrogate pair at byte {i}")
             }
-            cp: int = 65536 + ((u1 - 55296) << 10) + (u2 - 56320)
-            out = f"{out}{utf16_scalar_utf8(cp)}"
-            i += 4
+            cp = 65536 + ((u1 - 55296) << 10) + (u2 - 56320)
+            step = 4
         } else if u1 >= 56320 and u1 <= 57343 {
+            out_discard(h)
             return Invalid(f"unpaired UTF-16 low surrogate at byte {i}")
-        } else {
-            out = f"{out}{utf16_scalar_utf8(u1)}"
-            i += 2
         }
+        mut outb: Array[int, 4]
+        mut nout: int = 0
+        if cp <= 127 {
+            outb[0] = cp
+            nout = 1
+        } elif cp <= 2047 {
+            outb[0] = 192 | (cp >> 6)
+            outb[1] = 128 | (cp & 63)
+            nout = 2
+        } elif cp <= 65535 {
+            outb[0] = 224 | (cp >> 12)
+            outb[1] = 128 | ((cp >> 6) & 63)
+            outb[2] = 128 | (cp & 63)
+            nout = 3
+        } else {
+            outb[0] = 240 | (cp >> 18)
+            outb[1] = 128 | ((cp >> 12) & 63)
+            outb[2] = 128 | ((cp >> 6) & 63)
+            outb[3] = 128 | (cp & 63)
+            nout = 4
+        }
+        mut k: int = 0
+        while k < nout {
+            if rt_int(3, h, outb[k], 0, "") != 1 {
+                out_fail()
+            }
+            k += 1
+        }
+        i += step
     }
-    return Decoded(out)
+    return Decoded(out_finish(h))
 }
 
 pub def utf16le_decode(data: str) -> DecodeResult {
@@ -532,38 +703,51 @@ pub def utf16be_decode(data: str) -> DecodeResult {
 # UTF-8 source first; decoding rejects a byte length that is not a multiple of
 # four, code points above U+10FFFF and UTF-16 surrogate code points, naming the
 # byte offset of the bad unit.
-def utf32_read_unit(data: str, i: int, big: bool) -> int {
-    a: int = bytes_at(data, i)
-    b: int = bytes_at(data, i + 1)
-    c: int = bytes_at(data, i + 2)
-    d: int = bytes_at(data, i + 3)
-    if big {
-        return (a << 24) | (b << 16) | (c << 8) | d
-    }
-    return (d << 24) | (c << 16) | (b << 8) | a
-}
-
-def utf32_unit(cp: int, big: bool) -> str {
-    if big {
-        return f"{str.byte_of((cp >> 24) & 255)}{str.byte_of((cp >> 16) & 255)}{str.byte_of((cp >> 8) & 255)}{str.byte_of(cp & 255)}"
-    }
-    return f"{str.byte_of(cp & 255)}{str.byte_of((cp >> 8) & 255)}{str.byte_of((cp >> 16) & 255)}{str.byte_of((cp >> 24) & 255)}"
-}
-
 pub def utf32_encode(text: str, big: bool) -> DecodeResult {
     checked: DecodeResult = utf8_validate(text)
     mut answer: DecodeResult = Invalid("")
     match checked {
         Decoded(value) {
-            mut out: str = ""
+            h: int = out_new(len(value) * 4)
             mut i: int = 0
             while i < len(value) {
                 b: int = bytes_at(value, i)
-                cp: int = utf8_decode_at(value, i)
-                out = f"{out}{utf32_unit(cp, big)}"
-                i += utf8_width(b)
+                mut cp: int = b
+                mut width: int = 1
+                if b < 128 {
+                    cp = b
+                } elif b < 224 {
+                    cp = ((b & 31) << 6) | (bytes_at(value, i + 1) & 63)
+                    width = 2
+                } elif b < 240 {
+                    cp = ((b & 15) << 12) | (((bytes_at(value, i + 1) & 63) << 6) | (bytes_at(value, i + 2) & 63))
+                    width = 3
+                } else {
+                    cp = ((b & 7) << 18) | (((bytes_at(value, i + 1) & 63) << 12) | (((bytes_at(value, i + 2) & 63) << 6) | (bytes_at(value, i + 3) & 63)))
+                    width = 4
+                }
+                mut outb: Array[int, 4]
+                if big {
+                    outb[0] = (cp >> 24) & 255
+                    outb[1] = (cp >> 16) & 255
+                    outb[2] = (cp >> 8) & 255
+                    outb[3] = cp & 255
+                } else {
+                    outb[0] = cp & 255
+                    outb[1] = (cp >> 8) & 255
+                    outb[2] = (cp >> 16) & 255
+                    outb[3] = (cp >> 24) & 255
+                }
+                mut k: int = 0
+                while k < 4 {
+                    if rt_int(3, h, outb[k], 0, "") != 1 {
+                        out_fail()
+                    }
+                    k += 1
+                }
+                i += width
             }
-            answer = Decoded(out)
+            answer = Decoded(out_finish(h))
         }
         Invalid(reason) {
             answer = Invalid(f"invalid UTF-8 source: {reason}")
@@ -585,20 +769,56 @@ pub def utf32_decode(data: str, big: bool) -> DecodeResult {
     if n % 4 != 0 {
         return Invalid("UTF-32 input length must be a multiple of 4 bytes")
     }
-    mut out: str = ""
+    h: int = out_new(n)
     mut i: int = 0
     while i < n {
-        cp: int = utf32_read_unit(data, i, big)
+        b0: int = bytes_at(data, i)
+        b1: int = bytes_at(data, i + 1)
+        b2: int = bytes_at(data, i + 2)
+        b3: int = bytes_at(data, i + 3)
+        mut cp: int = (b3 << 24) | (b2 << 16) | (b1 << 8) | b0
+        if big {
+            cp = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+        }
         if cp > 1114111 {
+            out_discard(h)
             return Invalid(f"UTF-32 code point out of range at byte {i}")
         }
         if cp >= 55296 and cp <= 57343 {
+            out_discard(h)
             return Invalid(f"UTF-32 surrogate code point at byte {i}")
         }
-        out = f"{out}{utf16_scalar_utf8(cp)}"
+        mut outb: Array[int, 4]
+        mut nout: int = 0
+        if cp <= 127 {
+            outb[0] = cp
+            nout = 1
+        } elif cp <= 2047 {
+            outb[0] = 192 | (cp >> 6)
+            outb[1] = 128 | (cp & 63)
+            nout = 2
+        } elif cp <= 65535 {
+            outb[0] = 224 | (cp >> 12)
+            outb[1] = 128 | ((cp >> 6) & 63)
+            outb[2] = 128 | (cp & 63)
+            nout = 3
+        } else {
+            outb[0] = 240 | (cp >> 18)
+            outb[1] = 128 | ((cp >> 12) & 63)
+            outb[2] = 128 | ((cp >> 6) & 63)
+            outb[3] = 128 | (cp & 63)
+            nout = 4
+        }
+        mut k: int = 0
+        while k < nout {
+            if rt_int(3, h, outb[k], 0, "") != 1 {
+                out_fail()
+            }
+            k += 1
+        }
         i += 4
     }
-    return Decoded(out)
+    return Decoded(out_finish(h))
 }
 
 pub def utf32le_decode(data: str) -> DecodeResult {
@@ -615,60 +835,99 @@ pub def utf32be_decode(data: str) -> DecodeResult {
 # uppercase hex.  '+' is not space here: that is form encoding, a different
 # layer.  Decoding accepts literal bytes and %HH only; malformed escapes name
 # the byte offset where the escape started.
-def percent_hex(n: int) -> str {
-    return substr("0123456789ABCDEF", n, n + 1)
-}
-
-def percent_unreserved(b: int) -> bool {
-    if b >= 48 and b <= 57 {
-        return True
-    }
-    if b >= 65 and b <= 90 {
-        return True
-    }
-    if b >= 97 and b <= 122 {
-        return True
-    }
-    return b == 45 or b == 46 or b == 95 or b == 126
-}
-
 pub def percent_encode(text: str) -> str {
-    mut out: str = ""
+    n: int = len(text)
+    h: int = out_new(n * 3)
     mut i: int = 0
-    while i < len(text) {
+    while i < n {
         b: int = bytes_at(text, i)
-        if percent_unreserved(b) {
-            out = f"{out}{substr(text, i, i + 1)}"
+        mut keep: bool = False
+        if b >= 48 and b <= 57 {
+            keep = True
+        } elif b >= 65 and b <= 90 {
+            keep = True
+        } elif b >= 97 and b <= 122 {
+            keep = True
+        } elif b == 45 or b == 46 or b == 95 or b == 126 {
+            keep = True
+        }
+        if keep {
+            if rt_int(3, h, b, 0, "") != 1 {
+                out_fail()
+            }
         } else {
-            out = f"{out}%{percent_hex((b >> 4) & 15)}{percent_hex(b & 15)}"
+            mut hi: int = (b >> 4) & 15
+            mut lo: int = b & 15
+            if hi >= 10 {
+                hi = 55 + hi
+            } else {
+                hi = 48 + hi
+            }
+            if lo >= 10 {
+                lo = 55 + lo
+            } else {
+                lo = 48 + lo
+            }
+            if rt_int(3, h, 37, 0, "") != 1 {
+                out_fail()
+            }
+            if rt_int(3, h, hi, 0, "") != 1 {
+                out_fail()
+            }
+            if rt_int(3, h, lo, 0, "") != 1 {
+                out_fail()
+            }
         }
         i += 1
     }
-    return out
+    return out_finish(h)
 }
 
 pub def percent_decode(text: str) -> DecodeResult {
-    mut out: str = ""
+    n: int = len(text)
+    h: int = out_new(n)
     mut i: int = 0
-    while i < len(text) {
-        ch: str = substr(text, i, i + 1)
-        if ch != "%" {
-            out = f"{out}{ch}"
+    while i < n {
+        b: int = bytes_at(text, i)
+        if b != 37 {
+            if rt_int(3, h, b, 0, "") != 1 {
+                out_fail()
+            }
             i += 1
         } else {
-            if i + 2 >= len(text) {
+            if i + 2 >= n {
+                out_discard(h)
                 return Invalid(f"truncated percent escape at byte {i}")
             }
-            hi: int = hex_value(substr(text, i + 1, i + 2))
-            lo: int = hex_value(substr(text, i + 2, i + 3))
+            hb: int = bytes_at(text, i + 1)
+            lb: int = bytes_at(text, i + 2)
+            mut hi: int = -1
+            mut lo: int = -1
+            if hb >= 48 and hb <= 57 {
+                hi = hb - 48
+            } elif hb >= 65 and hb <= 70 {
+                hi = hb - 55
+            } elif hb >= 97 and hb <= 102 {
+                hi = hb - 87
+            }
+            if lb >= 48 and lb <= 57 {
+                lo = lb - 48
+            } elif lb >= 65 and lb <= 70 {
+                lo = lb - 55
+            } elif lb >= 97 and lb <= 102 {
+                lo = lb - 87
+            }
             if hi < 0 or lo < 0 {
+                out_discard(h)
                 return Invalid(f"invalid percent escape at byte {i}")
             }
-            out = f"{out}{str.byte_of(hi * 16 + lo)}"
+            if rt_int(3, h, hi * 16 + lo, 0, "") != 1 {
+                out_fail()
+            }
             i += 3
         }
     }
-    return Decoded(out)
+    return Decoded(out_finish(h))
 }
 
 # URL-safe Base64 is RFC 4648 base64url without padding: '-' '_' replace '+'
@@ -677,14 +936,7 @@ pub def percent_decode(text: str) -> DecodeResult {
 # digit validation; every other length gets the ordinary base64 decoder with
 # padding restored, so error byte offsets keep their meaning.
 pub def base64url_encode(text: str) -> str {
-    mut out: str = base64_encode(text)
-    out = str.replace(out, "+", "-")
-    out = str.replace(out, "/", "_")
-    mut n: int = len(out)
-    while n > 0 and substr(out, n - 1, n) == "=" {
-        n -= 1
-    }
-    return substr(out, 0, n)
+    return base64_encode_into(text, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", False)
 }
 
 pub def base64url_decode(text: str) -> DecodeResult {
@@ -692,30 +944,39 @@ pub def base64url_decode(text: str) -> DecodeResult {
     if n % 4 == 1 {
         return Invalid("base64url input has an invalid length remainder")
     }
-    mut normal: str = ""
+    h: int = out_new(n + 2)
     mut i: int = 0
     while i < n {
-        ch: str = substr(text, i, i + 1)
-        if ch == "=" {
+        b: int = bytes_at(text, i)
+        if b == 61 {
+            out_discard(h)
             return Invalid("base64url input must be unpadded")
         }
-        if ch == "+" or ch == "/" {
+        if b == 43 or b == 47 {
+            out_discard(h)
             return Invalid(f"invalid base64url digit at byte {i}")
         }
-        if ch == "-" {
-            normal = f"{normal}+"
-        } else if ch == "_" {
-            normal = f"{normal}/"
-        } else {
-            normal = f"{normal}{ch}"
+        mut mapped: int = b
+        if b == 45 {
+            mapped = 43
+        } else if b == 95 {
+            mapped = 47
+        }
+        if rt_int(3, h, mapped, 0, "") != 1 {
+            out_fail()
         }
         i += 1
     }
     if n % 4 == 2 {
-        normal = f"{normal}=="
+        if rt_int(4, h, 0, 0, "==") != 1 {
+            out_fail()
+        }
     } else if n % 4 == 3 {
-        normal = f"{normal}="
+        if rt_int(4, h, 0, 0, "=") != 1 {
+            out_fail()
+        }
     }
+    normal: str = out_finish(h)
     return base64_decode(normal)
 }
 
