@@ -7,11 +7,12 @@
 #
 
 from core import B_ABS, B_ADDR, B_ARG, B_ARGC, B_BYTES_AT, B_EMIT_FLT, B_EMIT_INT, B_EMIT_NL, B_EMIT_STR, B_ENV, B_FABS, B_FLOOR, B_INTERN, B_INTERNED, B_LEN, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_PANIC, B_POW, B_PRINT, B_READ_TEXT, B_SQRT, B_SUBSTR, B_TO_FLOAT, B_TO_INT, B_UNESCAPE, B_WARN_INT, B_WARN_NL, B_WARN_STR, B_WRITE_TEXT, CAP_NEXT, CAP_SRC, CAP_SRCP, FT_CAP, FT_DEF, FT_PARAM, FT_RETTY, K_BOOL, K_ENUM, K_ERROR, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_ST, K_STR, K_TOKEN, K_U8, NT_LIT, NT_SYM, NT_VAL, SYM_FUNC, SYM_LOCAL, VM, cap_get, ft_get, is_array, is_ptr_binding, lam_sigty, nd_kind, nd_line, nd_nx, nt_get, ty_fret, unpack_kind, unpack_len
-from core.support import join, trap
+from core.support import trap
 from core.type_info import expr_packed, param_packed, type_packed
 from ir_builder import const_i32, const_i64, ll_a_eq64, ll_a_gload, ll_a_gstore, ll_a_gt0, ll_a_i32, ll_a_i32gt0, ll_a_i32ne0, ll_a_izero, ll_a_lt0, ll_a_ne0, ll_a_null, ll_a_put, ll_a_put32, ll_a_sload, ll_a_sput, ll_a_tmp, ll_a_word, ll_at, ll_br, ll_buf, ll_call0, ll_call1, ll_call2, ll_call3, ll_call4, ll_cbr, ll_ck, ll_ckst, ll_const_cstr, ll_const_slot, ll_eq0, ll_fail, ll_imp, ll_int_text_value, ll_new, ll_null_ptr, ll_ok, ll_panic_const, ll_ptr_bits, ll_ret, ll_ret_void, ll_set_str_slice, ll_str_temp, ll_type_of, ll_word_addr
 from lg import LG
-from llvm_shim import vshim_build_add, vshim_build_and, vshim_build_ashr, vshim_build_bitcast, vshim_build_gep, vshim_build_icmp, vshim_build_or, vshim_build_select, vshim_build_shl, vshim_build_store, vshim_build_sub, vshim_build_trunc, vshim_build_zext, vshim_const_bool, vshim_const_i64, vshim_fn_define_buf, vshim_fn_param, vshim_fn_sret_param, vshim_sig_begin, vshim_sig_finish, vshim_sig_param, vshim_type_size
+from llvm_shim import vshim_build_gep, vshim_build_icmp, vshim_build_select, vshim_build_store, vshim_const_bool, vshim_const_i64, vshim_fn_param, vshim_fn_sret_param, vshim_sig_param, vshim_type_size
+from llvm_shim.shim_helpers import vshim_build_add, vshim_build_and, vshim_build_ashr, vshim_build_bitcast, vshim_build_or, vshim_build_shl, vshim_build_sub, vshim_build_trunc, vshim_build_zext, vshim_fn_define_buf, vshim_sig_begin, vshim_sig_finish
 from rt_helpers import ll_a_block
 from rt_io_os import ll_a_call5, ll_a_err_const, ll_a_err_strlen, ll_a_i32is, ll_a_zero, ll_closure_make, ll_enum_ty, ll_obegin, ll_sty_of
 from rt_support import ll_binding_read, ll_sret_of, ll_wide

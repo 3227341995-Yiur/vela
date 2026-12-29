@@ -350,6 +350,8 @@ vela test [<dir|vela.pkg>] [--package <name>] [--target <name>] [--filter <subst
   每个包 `src/`、真实 import/pub、无拼接），测试用的包上下文由构建写到
   `build/compiler-pkg-context.txt`；`run`/`debug` 尚未接 `--pkg-context`。
   stdlib 仍是工具链根（`library/std/src`，未成为带清单的包）；`tests/manifest.txt`
-  仍是语料清单；`tools/` 尚未包化。把整个仓库迁移到包图（std、工具链、
-  47 个 std `unsafe extern c` 收口到 `sys` 包、增量/并行构建）是后续阶段，
+  仍是语料清单；`tools/` 尚未包化。std 的 47 个 `unsafe extern c` 已由 task-37
+  （合并 `765ebc9`）收口到 `library/std/src/sys/windows.vel` 与安全门面
+  `std.sys`（`sys/mod.vel`），但 `std.sys` 仍是 std 模块而非独立 `vela.pkg`
+  包；把整个仓库迁移到包图（std、工具链、增量/并行构建）是后续阶段，
   见 COMPILER_ARCHITECTURE §3.4，未在本切片中伪装完成。

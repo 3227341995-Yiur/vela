@@ -1,0 +1,1117 @@
+# compiler/pkgs/interp/src/interp_tables.vel - interpreter submodule (module 3 of 4).
+#
+# Split out of interpreter.vel by the compiler module slice.  The partition
+# is the SCC condensation of the call graph in topological order (callers first),
+# then greedy line-budget chunks, so imports here go one way only.  No semantic
+# change; this file groups the definitions listed in it.
+#
+
+from core import CELL_STACK_MAX, FT_BODY, FT_DEF, FT_PARAM, K_BOOL, K_ERROR, K_FLT, K_FN, K_FUTURE, K_GROUP, K_INT, K_NONE, K_ST, K_STR, K_TOKEN, NT_SLOT, NT_SYM, SYM_VARIANT, VM, ft_get, is_array, nd_kind, nd_nx, nt_get
+from core.support import trap
+
+pub def selflimit(msg: str) -> None {
+    warn_str("vela: interpreter: ")
+    warn_str(msg)
+    warn_nl()
+    panic("the interpreter cannot run this program yet")
+}
+
+# The same, for a node kind this interpreter has no case for: naming the kind is
+# the difference between a bug report and a starting point.
+pub def selflimit_kind(msg: str, k: int) -> None {
+    warn_str("vela: interpreter: ")
+    warn_str(msg)
+    warn_str(" ")
+    warn_int(k)
+    warn_nl()
+    panic("the interpreter cannot run this program yet")
+}
+
+# ------------------------------------------------------------------- cells
+
+pub def cell_alloc(mut vm: VM) -> int {
+    if vm.sp >= CELL_STACK_MAX() {
+        selflimit("the interpreter ran out of stack cells")
+    }
+    c: int = vm.sp
+    vm.sp += 1
+    return c
+}
+
+pub def set_int(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+            c: int, v: int) -> None {
+    mem[c * 4 + 0] = K_INT()
+    mem[c * 4 + 1] = v
+    mem[c * 4 + 2] = 0
+    mem[c * 4 + 3] = 0
+    fmem[c] = 0.0
+}
+
+pub def set_flt(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+            c: int, v: float) -> None {
+    mem[c * 4 + 0] = K_FLT()
+    mem[c * 4 + 1] = 0
+    mem[c * 4 + 2] = 0
+    mem[c * 4 + 3] = 0
+    fmem[c] = v
+}
+
+pub def set_bool(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+             c: int, v: bool) -> None {
+    mem[c * 4 + 0] = K_BOOL()
+    if v {
+        mem[c * 4 + 1] = 1
+    } else {
+        mem[c * 4 + 1] = 0
+    }
+    mem[c * 4 + 2] = 0
+    mem[c * 4 + 3] = 0
+    fmem[c] = 0.0
+}
+
+pub def set_str(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+            c: int, handle: int) -> None {
+    mem[c * 4 + 0] = K_STR()
+    mem[c * 4 + 1] = handle
+    mem[c * 4 + 2] = 0
+    mem[c * 4 + 3] = 0
+    fmem[c] = 0.0
+}
+
+pub def set_token(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+              c: int) -> None {
+    mem[c * 4 + 0] = K_TOKEN()
+    mem[c * 4 + 1] = 0
+    mem[c * 4 + 2] = 0
+    mem[c * 4 + 3] = 0
+    fmem[c] = 0.0
+}
+
+# A function value.  Cell A is the function's index in the function table, which is
+# this interpreter's whole notion of "which function": a call through a value is
+# `call_user` with the index the cell holds, the same entry a direct call by name
+# uses, so a parameter, a binding and a `def` name are one thing here.
+pub def set_fn(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+           c: int, fn: int) -> None {
+    mem[c * 4 + 0] = K_FN()
+    mem[c * 4 + 1] = fn
+    mem[c * 4 + 2] = 0
+    mem[c * 4 + 3] = 0
+    fmem[c] = 0.0
+}
+
+# A closure cell: `A` is the function-table index, `B` is the heap cell that
+# starts its environment and `C` how many cells the environment has.  An
+# ordinary `def` value has an empty environment (`B == C == 0`).  The
+# environment is a snapshot: `eval_lambda` copies the captured values into
+# their own heap cells when the closure is made, so a later mutation of the
+# original binding is not visible through the closure.
+pub def set_closure(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                c: int, fn: int, envbase: int, ncap: int) -> None {
+    mem[c * 4 + 0] = K_FN()
+    mem[c * 4 + 1] = fn
+    mem[c * 4 + 2] = envbase
+    mem[c * 4 + 3] = ncap
+    fmem[c] = 0.0
+}
+
+pub def set_none(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+             c: int) -> None {    mem[c * 4 + 0] = K_NONE()
+    mem[c * 4 + 1] = 0
+    mem[c * 4 + 2] = 0
+    mem[c * 4 + 3] = 0
+    fmem[c] = 0.0
+}
+
+# A plain copy.  Scalars copy their value, arrays copy the reference (a Vela
+# array is a pointer and a length), strings copy the intern handle, structs copy
+# the reference to their field cells.  Struct *assignment* is where value
+# semantics live, and that is assign_cell, not this.
+pub def copy_cell(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+              dst: int, src: int) -> None {
+    mem[dst * 4 + 0] = mem[src * 4 + 0]
+    mem[dst * 4 + 1] = mem[src * 4 + 1]
+    mem[dst * 4 + 2] = mem[src * 4 + 2]
+    mem[dst * 4 + 3] = mem[src * 4 + 3]
+    fmem[dst] = fmem[src]
+}
+
+pub def sub_int(path: str, mut vm: VM, a: int, b: int) -> int {
+    r: int = a - b
+    if b > 0 {
+        if r > a {
+            trap(path, vm.line, "integer overflow (subtraction)")
+        }
+    } else if b < 0 {
+        if r < a {
+            trap(path, vm.line, "integer overflow (subtraction)")
+        }
+    }
+    return r
+}
+
+# The multiply-and-divide-back idiom, with Vela's `//` (floor) rather than C's
+# truncating `/`.  Both roundings are exact here: when the product fits,
+# `(a * b) // a` is `b` either way, and when it wrapped, the wrapped value
+# differs from the true product by at least 2^64 while passing this test can
+# only happen when it differs by less than |a| <= 2^63.
+pub def mul_int(path: str, mut vm: VM, a: int, b: int) -> int {
+    r: int = a * b
+    if a != 0 {
+        if r // a != b {
+            trap(path, vm.line, "integer overflow (multiply)")
+        }
+    }
+    return r
+}
+
+pub def floor_mod(path: str, mut vm: VM, a: int, b: int) -> int {
+    if b == 0 {
+        trap(path, vm.line, "remainder by zero")
+    }
+    if a == (-9223372036854775807 - 1) {
+        if b == -1 {
+            trap(path, vm.line, "integer overflow (remainder)")
+        }
+    }
+    return a % b
+}
+
+pub def neg_int(path: str, mut vm: VM, a: int) -> int {
+    if a == (-9223372036854775807 - 1) {
+        trap(path, vm.line, "integer overflow (negation)")
+    }
+    return -a
+}
+
+pub def shift_int(path: str, mut vm: VM, a: int, b: int, left: bool) -> int {
+    if b < 0 {
+        trap(path, vm.line, "shift count out of range 0..63")
+    }
+    if b > 63 {
+        trap(path, vm.line, "shift count out of range 0..63")
+    }
+    # vela_shl_int shifts through uint64_t, so a left shift is defined and
+    # wraps; it is not an overflow and must not be reported as one
+    if left {
+        return (a << b)
+    }
+    return a >> b
+}
+
+# ------------------------------------------------------------- truth and text
+
+pub def as_bool(path: str, mut vm: VM, mut mem: Array[int, 4429824], c: int) -> bool {
+    if mem[c * 4 + 0] != K_BOOL() {
+        trap(path, vm.line, "a condition must be a bool")
+    }
+    return mem[c * 4 + 1] == 1
+}
+
+pub def cell_text_kind(mut mem: Array[int, 4429824], c: int) -> int {
+    return mem[c * 4 + 0]
+}
+
+pub def elem_bounds(path: str, mut vm: VM, n: int, idx: int) -> None {
+    if idx < 0 {
+        trap(path, vm.line, "index out of range for this array")
+    }
+    if idx >= n {
+        trap(path, vm.line, "index out of range for this array")
+    }
+}
+
+pub def check_kinds(path: str, mut vm: VM, mut mem: Array[int, 4429824], c: int,
+                want: int, what: str) -> None {
+    if mem[c * 4 + 0] != want {
+        trap(path, vm.line, what)
+    }
+}
+
+# --------------------------------------------------------------- builtins
+
+pub def arg_cell(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+             path: str, mut vm: VM, c: int, want: int) -> None {
+    if mem[c * 4 + 0] != want {
+        trap(path, vm.line, "this builtin was given a value of the wrong type")
+    }
+}
+pub def D_NEXT() -> int { return 2 }   # stopped by `next`
+pub def D_OUT() -> int  { return 3 }   # stopped by `out`
+pub def D_STEP() -> int { return 4 }   # stopped by `step`
+
+# The debug trace, three words per frame, laid over the tail of the interpreter's
+# own cell arena.  This is *not* the resolver's scope scratch (SCOPE_BASE): the
+# two look like neighbours and are nothing of the kind.  Scope entries are
+# written and left behind by `resolve_module` during resolution, and the cell
+# arena that `main` hands to `run_main` is a separate allocation, so the region
+# below HEAP0 is untouched for the whole life of a run.  501 frames x 3 words
+# fits under HEAP0 with room to spare, and reserving it costs no new field on a
+# struct every function of this interpreter carries by value.
+#
+#   +0  the function *number* entered at this depth (for `stack`)
+#   +1  the eval function number of that frame (for `vars`)
+#   +2  the line the call was made on (the caller's line, for `stack`)
+def D_STATE_BASE() -> int { return 250000 }
+def D_STATE_MAX() -> int  { return 4096 }
+
+# The breakpoint list: 64 lines, in insertion order, in the same reserved arena.
+# It is not an array field on `VM` because a struct field may not be an array in
+# Vela 0.1 (SPEC §4), and it is not shared with the trace because a driver may
+# set breakpoints on the same lines in a hundred sessions in a row.
+def D_BP_BASE() -> int { return 254000 }
+def D_BP_MAX() -> int  { return 64 }
+
+pub def dbg_bp_get(mut mem: Array[int, 4429824], i: int) -> int {
+    return mem[D_BP_BASE() + i]
+}
+
+def dbg_bp_put(mut mem: Array[int, 4429824], i: int, v: int) -> None {
+    if i < 0 {
+        return
+    }
+    if i >= D_BP_MAX() {
+        return
+    }
+    mem[D_BP_BASE() + i] = v
+}
+
+def dbg_tr_fn(mut mem: Array[int, 4429824], d: int) -> int {
+    return mem[D_STATE_BASE() + d * 3 + 0]
+}
+
+def dbg_tr_line(mut mem: Array[int, 4429824], d: int) -> int {
+    return mem[D_STATE_BASE() + d * 3 + 2]
+}
+
+# The eval-side function number of the frame at depth `d`, which is what `vars`
+# needs: the *display* number is the node that named the def, and the two differ
+# for a method (the display number is the def inside the struct, the eval number
+# is the record `add_function` filed).
+pub def dbg_tr_eval(mut mem: Array[int, 4429824], d: int) -> int {
+    return mem[D_STATE_BASE() + d * 3 + 1]
+}
+
+pub def dbg_tr_set(mut mem: Array[int, 4429824], d: int, fn: int, ev: int,
+               line: int) -> None {
+    if d < 0 {
+        return
+    }
+    if d * 3 + 2 >= D_STATE_MAX() {
+        return
+    }
+    mem[D_STATE_BASE() + d * 3 + 0] = fn
+    mem[D_STATE_BASE() + d * 3 + 1] = ev
+    mem[D_STATE_BASE() + d * 3 + 2] = line
+}
+
+# One record per variable, stride 4, in a scratch array declared by `dbg_vars`.
+def D_REC() -> int { return 4 }
+
+def dbg_word(s: str) -> str {
+    mut i: int = 0
+    while i < len(s) {
+        if bytes_at(s, i) == 32 {
+            return substr(s, 0, i)
+        }
+        i += 1
+    }
+    return s
+}
+
+# `12` -> 12, taking the leading digits and no sign: line numbers are positive,
+# and a command with no digits at all is the "needs an argument" case.
+def dbg_digits(s: str, from: int) -> int {
+    mut v: int = 0
+    mut i: int = from
+    while i < len(s) {
+        c: int = bytes_at(s, i)
+        if c < 48 {
+            return v
+        }
+        if c > 57 {
+            return v
+        }
+        v = v * 10 + (c - 48)
+        i += 1
+    }
+    return v
+}
+
+# ------------------------------------------------------------------ events
+#
+# Every event goes to *stderr*, not stdout, and the reason is mechanical rather
+# than aesthetic: when stdout is a pipe or a file — which is the only way a
+# driver ever sees it — the runtime's `emit_*` calls land in the C library's
+# fully buffered stream, and Vela has no `flush`.  The first version of this
+# debugger wrote `ready` to stdout and the driver saw nothing until the process
+# exited: a protocol whose first event is invisible until the program is over is
+# a protocol nobody can drive, and a driver that then blocked on a read would
+# deadlock against a program blocked on a command file.
+#
+# `warn_*` is the one writer the runtime flushes (`warn_str` flushes stdout and
+# then writes, and `warn_nl` flushes stderr), so events ride it.  This also
+# splits the two streams cleanly, which is what the debugger wants anyway:
+# stdout carries the debugged program's own output and nothing else, stderr
+# carries events and nothing else.  No `output` event is needed for the same
+# reason — the program's output reaches the console directly, in order, exactly
+# as it does under `vm.exe run` (DESIGN.md §10.3).
+pub def dbg_say(s: str) -> None {
+    warn_str(s)
+    warn_nl()
+}
+
+def dbg_say_ln(kind: str, line: int) -> None {
+    warn_str(kind)
+    warn_str(" ")
+    warn_int(line)
+    warn_nl()
+}
+
+# ----------------------------------------------------------------- the channel
+#
+# Command files are numbered from 1 and read in order, so a session directory is
+# a transcript as well as a channel: what the driver said, in order, is on disk
+# afterwards.  The driver creates file N only once it knows what it wants to say,
+# because "not written yet" and "empty" are the same answer here — `read_text`
+# cannot tell a missing file from an empty one (DESIGN.md §10.3).
+#
+# Three digits is the whole numbering: a session has hundreds of commands, not
+# thousands, and fixed width is what keeps arithmetic off the hot path.
+#
+# A digit is turned into text by `dbg_digit` and not by `interned(48 + d)`, and
+# that is deliberate.  An intern handle is only valid if the *program being
+# debugged* has interned that string, and this debugger's program is a compiler:
+# it may have interned a handful of names and no digit at all.  The first version
+# of this function did it the other way and panicked the moment it ran —
+# `index 48 out of range for array of length 13` — with nothing but fixed text
+# and a table that had never been asked for `'0'`.  Ten literals cost ten lines
+# and depend on nothing.
+def dbg_component(n: int) -> str {
+    mut rest: int = n
+    if rest < 0 {
+        rest = 0
+    }
+    if rest >= 1000 {
+        rest = rest % 1000
+    }
+    mut d: int = rest // 100
+    mut s: str = dbg_digit(d)
+    rest = rest - d * 100
+    d = rest // 10
+    s = f"{s}{dbg_digit(d)}"
+    d = rest - d * 10
+    return f"{s}{dbg_digit(d)}"
+}
+
+def dbg_digit(d: int) -> str {
+    if d == 0 { return "0" }
+    if d == 1 { return "1" }
+    if d == 2 { return "2" }
+    if d == 3 { return "3" }
+    if d == 4 { return "4" }
+    if d == 5 { return "5" }
+    if d == 6 { return "6" }
+    if d == 7 { return "7" }
+    if d == 8 { return "8" }
+    return "9"
+}
+
+def dbg_cmd_path(vm: VM, dir: str) -> str {
+    return f"{dir}{"/cmd."}{dbg_component(vm.dbg_cur + 1)}"
+}
+
+# Blocks until the driver has written the next command file.  There is no sleep
+# in the language and no blocking read either, so the wait is a bounded spin:
+# `read_text` on a file that is not there is answered from the file system's
+# cache, which is what makes this cheap enough to do millions of times, and the
+# bound is what turns a mis-specified directory into a diagnostic instead of a
+# hang.
+#
+# This function is also what advances the command counter, and it does so in the
+# order the driver's clock needs: ask for file N, and only once it has answered
+# does N+1 become the next question.  Advancing anywhere else would either ask
+# for the same file twice or skip one.
+#
+# The failure path is careful on purpose.  A driver that has gone away gets one
+# `error` event and then `clearall` and `quit`, *not* a trap: a debugged program
+# may be half way through a recursion, and killing it with a panic would change
+# what it prints — the one thing a debugger must never do.  Those two commands
+# run the program on with the breakpoints dropped, which is what `quit` does for
+# a driver that is still there.
+pub def dbg_next_file(mut vm: VM, dir: str) -> str {
+    path: str = dbg_cmd_path(vm, dir)
+    mut t: str = read_text(path)
+    mut n: int = 0
+    while len(t) == 0 {
+        if n >= 6000000 {
+            dbg_say("error no command file from the driver; running to the end")
+            vm.dbg_cur += 1
+            return "clearall\nquit\n"
+        }
+        n += 1
+        t = read_text(path)
+    }
+    vm.dbg_cur += 1
+    return t
+}
+
+# ----------------------------------------------------------------- breakpoints
+#
+# A flat list of line numbers, not a set and not a map: Vela 0.1 has neither,
+# and a linear scan over at most 64 entries costs less than the branch that
+# would guard it.  A breakpoint is a *source line* of the program being debugged
+# and it matches the line the interpreter is about to execute.
+def dbg_bp_set(mut vm: VM, mut mem: Array[int, 4429824], line: int) -> bool {
+    mut i: int = 0
+    while i < vm.dbg_nbp {
+        if dbg_bp_get(mem, i) == line {
+            return False
+        }
+        i += 1
+    }
+    if vm.dbg_nbp >= D_BP_MAX() {
+        return False
+    }
+    dbg_bp_put(mem, vm.dbg_nbp, line)
+    vm.dbg_nbp += 1
+    return True
+}
+
+def dbg_bp_clear(mut vm: VM, mut mem: Array[int, 4429824], line: int) -> bool {
+    mut i: int = 0
+    while i < vm.dbg_nbp {
+        if dbg_bp_get(mem, i) == line {
+            mut j: int = i
+            while j + 1 < vm.dbg_nbp {
+                dbg_bp_put(mem, j, dbg_bp_get(mem, j + 1))
+                j += 1
+            }
+            vm.dbg_nbp -= 1
+            return True
+        }
+        i += 1
+    }
+    return False
+}
+
+def dbg_arm_run(mut vm: VM, mode: int) -> None {
+    vm.dbg_step = mode
+    vm.dbg_depth = vm.vdepth
+    vm.dbg_line = vm.line
+    vm.dbg_arm = 1
+}
+
+# --------------------------------------------------------------- rendering
+
+# One value the way the program itself would print it: `print_cell` is the
+# interpreter's own formatter, so the debugger cannot drift from the language
+# about what `True` or `1.5` look like.  The two cases it refuses are the two a
+# debugger should not refuse at — an array and a struct are named instead — and
+# a string is quoted, so that the string `12` and the int 12 stay different.
+def dbg_cell(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+             c: int, path: str, line: int) -> None {
+    t: int = mem[c * 4 + 0]
+    if t == K_STR() {
+        warn_str("\"")
+        warn_str(interned(mem[c * 4 + 1]))
+        warn_str("\"")
+        return
+    }
+    if is_array(t) {
+        warn_str("<array of ")
+        warn_int(mem[c * 4 + 2])
+        warn_str(">")
+        return
+    }
+    if t == K_ST() {
+        warn_str("<struct ")
+        warn_int(mem[c * 4 + 2])
+        warn_str(" with ")
+        warn_int(mem[c * 4 + 3])
+        warn_str(" fields>")
+        return
+    }
+    dbg_cell_scalar(mem, fmem, c, path, line)
+}
+
+# `print_cell` is the interpreter's own formatter, and it writes to *stdout* —
+# which is where an event must not go.  The scalar cases are spelled out here
+# instead, so that the value in a `vars` line is formatted by the same rules the
+# program's `print` uses (a bool is `True`, a float is the language's float) and
+# the two still cannot drift.  Anything that is not a scalar is named above and
+# never reaches this.
+def dbg_cell_scalar(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                    c: int, path: str, line: int) -> None {
+    t: int = mem[c * 4 + 0]
+    if t == K_INT() {
+        warn_int(mem[c * 4 + 1])
+        return
+    }
+    if t == K_FLT() {
+        # `emit_float` is the one formatter with no `warn_` twin, so a float is
+        # shown as its integer part and named as a float.  Printing it properly
+        # needs a writer on the event stream; showing a wrong number silently
+        # would be worse than showing a partial one out loud (DESIGN.md §10.5).
+        warn_str("<float ")
+        warn_int(to_int(fmem[c]))
+        warn_str(">")
+        return
+    }
+    if t == K_BOOL() {
+        if mem[c * 4 + 1] == 1 {
+            warn_str("True")
+            return
+        }
+        warn_str("False")
+        return
+    }
+    if t == K_NONE() {
+        warn_str("None")
+        return
+    }
+    trap(path, line, "this value cannot be shown")
+}
+
+# ------------------------------------------------- walking a function's names
+#
+# The resolver has already filed, for every declaration and every `for`
+# variable, the frame slot it occupies (NT_SLOT).  What is missing is the *name*
+# and when it becomes live, and both are in the tree: this walker walks the body
+# the interpreter is running, stops at the statement the program is paused on,
+# and collects the bindings that line has reached.  Nothing is cached between
+# pauses and no new table is built at run time — the walk happens only when a
+# driver asks for `vars`, and it is over one function's statements.
+#
+# A name is carried as two intern handles and joined once, because a run-time
+# `str` is a handle into a fixed table; that is what lets the debugger show a
+# name without asking the table for anything new.
+def dbg_mark(mut recs: Array[int, 8192], mut n: int, decl: int, slot: int,
+             mem: Array[int, 4429824], nd: Array[int, 2621440]) -> None {
+    if slot < 0 {
+        return
+    }
+    if n * D_REC() + 3 >= 8192 {
+        return
+    }
+    tgt: int = nd[decl * 10 + 1]
+    if nd_kind(nd, tgt) != 25 {
+        return
+    }
+    h: int = nd[tgt * 10 + 1]
+    s: str = interned(h)
+    # slot + 1, so that 0 can mean "not a binding here": a declaration is never
+    # at slot -1, and a parameter at slot 0 is still a real variable
+    recs[n * D_REC() + 0] = slot + 1
+    recs[n * D_REC() + 1] = intern(substr(s, 0, 1))
+    recs[n * D_REC() + 2] = intern(substr(s, 1, len(s)))
+    recs[n * D_REC() + 3] = nd[decl * 10 + 5]
+    n += 1
+}
+
+# A match arm's binding names are locals of its block; the debugger's `vars`
+# needs to see them.  Walk the pattern tree and mark every binding node (a
+# kind-49 node that is not a variant) the way a declaration is marked.
+def dbg_walk_pat(mut recs: Array[int, 8192], mut n: int,
+                 mem: Array[int, 4429824], nd: Array[int, 2621440],
+                 p: int) -> None {
+    k: int = nd_kind(nd, p)
+    if k == 50 {
+        mut a: int = nd[p * 10 + 1]
+        while a > 0 {
+            dbg_walk_pat(recs, n, mem, nd, a)
+            a = nd_nx(nd, a)
+        }
+        return
+    }
+    if k == 49 {
+        if nt_get(mem, p, NT_SYM()) == SYM_VARIANT() {
+            mut ch: int = nd[p * 10 + 2]
+            while ch > 0 {
+                dbg_walk_pat(recs, n, mem, nd, ch)
+                ch = nd_nx(nd, ch)
+            }
+        } else {
+            dbg_mark(recs, n, p, nt_get(mem, p, NT_SLOT()), mem, nd)
+        }
+    }
+}
+
+def dbg_walk_body(mut recs: Array[int, 8192], mut n: int,
+                  mem: Array[int, 4429824], nd: Array[int, 2621440], head: int,
+                  upto: int) -> None {
+    mut s: int = head
+    while s > 0 {
+        if nd[s * 10 + 5] >= upto {
+            return
+        }
+        k: int = nd_kind(nd, s)
+        if k == 6 {
+            if (nd[s * 10 + 6] & 2) == 2 {
+                dbg_mark(recs, n, s, nt_get(mem, s, NT_SLOT()), mem, nd)
+            }
+        }
+        if k == 12 {
+            dbg_mark(recs, n, s, nt_get(mem, s, NT_SLOT()), mem, nd)
+            dbg_walk_body(recs, n, mem, nd, nd[s * 10 + 8], upto)
+        }
+            if k == 56 {
+                dbg_mark(recs, n, s, nt_get(mem, s, NT_SLOT()), mem, nd)
+                dbg_walk_body(recs, n, mem, nd, nd[s * 10 + 3], upto)
+        }
+        if k == 10 {
+            dbg_walk_body(recs, n, mem, nd, nd[s * 10 + 2], upto)
+            if nd[s * 10 + 4] > 0 {
+                dbg_walk_body(recs, n, mem, nd, nd[s * 10 + 4], upto)
+            }
+        }
+        if k == 11 {
+            dbg_walk_body(recs, n, mem, nd, nd[s * 10 + 2], upto)
+        }
+        if k == 62 {
+            # an `unsafe { ... }` block: its locals are ordinary frame slots the
+            # resolver gave their declarations, so the debugger walk visits them
+            dbg_walk_body(recs, n, mem, nd, nd[s * 10 + 1], upto)
+        }
+        if k == 37 {
+            # A match's binding names are locals of their arm's block, and a walk
+            # that stopped at the `match` node would leave them out of `vars`
+            # silently: the debugger would report a frame missing the only names
+            # that arm can see.  Each arm's block is walked, and the binding nodes
+            # are marked the way a declaration is, because the resolver gave them a
+            # frame slot exactly as it gives a declaration one.
+            mut a: int = nd[s * 10 + 2]
+            while a > 0 {
+                dbg_walk_pat(recs, n, mem, nd, nd[a * 10 + 1])
+                dbg_walk_body(recs, n, mem, nd, nd[a * 10 + 4], upto)
+                a = nd_nx(nd, a)
+            }
+        }
+        s = nd_nx(nd, s)
+    }
+}
+
+def dbg_walk_decls(mut recs: Array[int, 8192], mut n: int,
+                   mem: Array[int, 4429824], nd: Array[int, 2621440], f: int,
+                   upto: int) -> None {
+    mut p: int = ft_get(mem, f, FT_PARAM())
+    while p > 0 {
+        if n * D_REC() + 3 < 8192 {
+            h: int = nd[p * 10 + 1]
+            s: str = interned(h)
+            recs[n * D_REC() + 0] = -1   # a parameter is live for the whole body
+            recs[n * D_REC() + 1] = intern(substr(s, 0, 1))
+            recs[n * D_REC() + 2] = intern(substr(s, 1, len(s)))
+            recs[n * D_REC() + 3] = 0
+            n += 1
+        }
+        p = nd_nx(nd, p)
+    }
+    dbg_walk_body(recs, n, mem, nd, ft_get(mem, f, FT_BODY()), upto)
+}
+
+# A parameter's record carries -1, which means "its slot is its index in the
+# parameter list": the resolver lays parameters down from 0 in the order the
+# source declares them, so the p-th parameter is slot p and needs no lookup.
+def dbg_dump_vars(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                  nd: Array[int, 2621440], path: str, mut vm: VM) -> None {
+    if vm.vdepth > vm.dbg_depth {
+        # an inner frame's storage is real, but its binding names belong to a
+        # body this debugger is not walking; inventing them would be the one lie
+        # a debugger must not tell
+        dbg_say("variables only available in the stopped frame")
+        return
+    }
+    f: int = vm.dbg_fn
+    if f < 0 {
+        dbg_say("locals 0")
+        return
+    }
+    mut recs: Array[int, 8192]
+    mut n: int = 0
+    dbg_walk_decls(recs, n, mem, nd, f, vm.line)
+    mut shown: int = 0
+    mut i: int = 0
+    while i < n {
+        if recs[i * D_REC() + 0] != 0 {
+            shown += 1
+        }
+        i += 1
+    }
+    warn_str("locals ")
+    warn_int(shown)
+    warn_nl()
+    mut i2: int = 0
+    while i2 < n {
+        s1: int = recs[i2 * D_REC() + 0]
+        if s1 != 0 {
+            warn_str("local ")
+            warn_str(interned(recs[i2 * D_REC() + 1]))
+            warn_str(interned(recs[i2 * D_REC() + 2]))
+            warn_str(" = ")
+            dbg_cell(mem, fmem, vm.fp + s1 - 1, path, vm.line)
+            warn_nl()
+        }
+        i2 += 1
+    }
+}
+
+# Frame 0 is `main`: `run_main` calls it directly, so there is no call site to
+# record a line for and no function number in the trace to look up.
+def dbg_fn_name(mem: Array[int, 4429824], nd: Array[int, 2621440], f: int) -> str {
+    if f < 0 {
+        return "<main>"
+    }
+    if f >= 8000 {
+        return "<main>"
+    }
+    d: int = ft_get(mem, f, FT_DEF())
+    if d <= 0 {
+        return "<main>"
+    }
+    return interned(nd[d * 10 + 1])
+}
+
+def dbg_dump_stack(mem: Array[int, 4429824], nd: Array[int, 2621440],
+                   vm: VM) -> None {
+    warn_str("stack ")
+    warn_int(vm.vdepth - vm.dbg_depth + 1)
+    warn_nl()
+    mut d: int = vm.vdepth
+    while d >= vm.dbg_depth {
+        warn_int(d)
+        warn_str(" ")
+        if d == 0 {
+            # the frame `main` itself: no call site, so no caller's line
+            warn_int(1)
+        } else {
+            warn_int(dbg_tr_line(mem, d))
+        }
+        warn_str(" ")
+        mut f: int = -1
+        if d > 0 {
+            f = dbg_tr_fn(mem, d)
+        }
+        warn_str(dbg_fn_name(mem, nd, f))
+        warn_nl()
+        d -= 1
+    }
+}
+
+# ------------------------------------------------------------------ commands
+#
+# Every command returns 1 for "give me the next command" and 0 for "start
+# running again", which is the whole of the state machine: `pause` loops while
+# commands keep saying 1, and returns to the interpreter the moment one says 0.
+def dbg_cmd(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+            nd: Array[int, 2621440], path: str, mut vm: VM, line: str) -> int {
+    w: str = dbg_word(line)
+    if w == "break" {
+        if len(line) > 5 {
+            n: int = dbg_digits(line, 6)
+            if n > 0 {
+                dbg_bp_set(vm, mem, n)
+                warn_str("breakpoint ")
+                warn_int(n)
+                warn_nl()
+                return 1
+            }
+        }
+        dbg_say("error break needs a line number")
+        return 1
+    }
+    if w == "clear" {
+        if len(line) > 5 {
+            n2: int = dbg_digits(line, 6)
+            if n2 > 0 {
+                dbg_bp_clear(vm, mem, n2)
+                warn_str("cleared ")
+                warn_int(n2)
+                warn_nl()
+                return 1
+            }
+        }
+        dbg_say("error clear needs a line number")
+        return 1
+    }
+    if w == "clearall" {
+        mut i: int = 0
+        while i < vm.dbg_nbp {
+            warn_str("cleared ")
+            warn_int(dbg_bp_get(mem, i))
+            warn_nl()
+            i += 1
+        }
+        vm.dbg_nbp = 0
+        return 1
+    }
+    if w == "stack" {
+        dbg_dump_stack(mem, nd, vm)
+        return 1
+    }
+    if w == "vars" {
+        dbg_dump_vars(mem, fmem, nd, path, vm)
+        return 1
+    }
+    if w == "step" {
+        dbg_arm_run(vm, D_STEP())
+        return 0
+    }
+    if w == "next" {
+        dbg_arm_run(vm, D_NEXT())
+        return 0
+    }
+    if w == "out" {
+        dbg_arm_run(vm, D_OUT())
+        return 0
+    }
+    if w == "run" {
+        dbg_arm_run(vm, 0)
+        return 0
+    }
+    if w == "continue" {
+        dbg_arm_run(vm, 0)
+        return 0
+    }
+    if w == "quit" {
+        vm.dbg_arm = 0
+        vm.dbg_step = 0
+        return 0
+    }
+    if w == "help" {
+        dbg_say("commands: break <line> | clear <line> | clearall | run | continue | step | next | out | stack | vars | quit")
+        return 1
+    }
+    dbg_say("error unknown command")
+    return 1
+}
+
+pub def dbg_lines(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+              nd: Array[int, 2621440], path: str, mut vm: VM, text: str) -> int {
+    mut pos: int = 0
+    mut i: int = 0
+    while i < len(text) {
+        if bytes_at(text, i) == 10 {
+            ln: str = dbg_rstrip(substr(text, pos, i))
+            if len(ln) > 0 {
+                if dbg_cmd(mem, fmem, nd, path, vm, ln) == 0 {
+                    return 0
+                }
+            }
+            pos = i + 1
+        }
+        i += 1
+    }
+    ln2: str = dbg_rstrip(substr(text, pos, len(text)))
+    if len(ln2) > 0 {
+        if dbg_cmd(mem, fmem, nd, path, vm, ln2) == 0 {
+            return 0
+        }
+    }
+    # the command counter moved when this file was read, in `dbg_next_file`
+    return 1
+}
+
+def dbg_rstrip(s: str) -> str {
+    mut e: int = len(s)
+    while e > 0 {
+        c: int = bytes_at(s, e - 1)
+        if c == 32 {
+            e -= 1
+        } else if c == 9 {
+            e -= 1
+        } else if c == 13 {
+            e -= 1
+        } else {
+            return substr(s, 0, e)
+        }
+    }
+    return substr(s, 0, 0)
+}
+
+# One command from the driver before the program has run at all, so that a
+# breakpoint can be set before line 1 instead of only at the first stop.
+pub def dbg_start(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+              nd: Array[int, 2621440], path: str, mut vm: VM) -> None {
+    mut go: int = 1
+    while go == 1 {
+        dbg_say("ready")
+        t: str = dbg_next_file(vm, vm.dbg_dir)
+        go = dbg_lines(mem, fmem, nd, path, vm, t)
+    }
+}
+
+pub def MEM_PROM() -> int { return 2800000 }
+pub def PROM_MAX() -> int { return 4096 }
+pub def PROM_STRIDE() -> int { return 12 }
+pub def MEM_OBS() -> int { return 2850000 }
+pub def OBS_MAX() -> int { return 8192 }
+pub def OBS_STRIDE() -> int { return 16 }
+pub def MEM_ERRT() -> int { return 2990000 }
+def ERR_MAX() -> int { return 4095 }
+pub def ERR_STRIDE() -> int { return 4 }
+pub def MEM_JOBQ() -> int { return 3010000 }
+pub def JOBQ_CAP() -> int { return 8192 }
+pub def JOBQ_STRIDE() -> int { return 6 }
+pub def MEM_TASK() -> int { return 3065000 }
+def TASK_MAX() -> int { return 4096 }
+pub def TASK_STRIDE() -> int { return 12 }
+pub def MEM_GROUP() -> int { return 3115000 }
+pub def GROUP_MAX() -> int { return 1024 }
+pub def GROUP_STRIDE() -> int { return 10 }
+
+# Task records are indexed by the Promise id of an `async def` call.  A task is
+# created before its START job can run, so queued cancellation can settle the
+# Promise immediately while the job later observes the settled state and skips
+# the body.  Running cancellation only sets the flag (and the shared cancelled
+# Error); `await`, `group_wait` and the task's structured completion observe it.
+pub def TASK_PARENT() -> int { return 0 }
+pub def TASK_FIRST_CHILD() -> int { return 1 }
+pub def TASK_NEXT_SIB() -> int { return 2 }
+pub def TASK_STATE() -> int { return 3 }
+pub def TASK_CANCEL() -> int { return 4 }
+pub def TASK_CERR() -> int { return 5 }
+pub def TASK_FIRST_GROUP() -> int { return 6 }
+pub def TASK_FIRST_GERR() -> int { return 7 }
+pub def TASK_PID() -> int { return 8 }
+
+pub def GROUP_OWNER() -> int { return 0 }
+pub def GROUP_PENDING() -> int { return 1 }
+pub def GROUP_FIRST_ERR() -> int { return 2 }
+pub def GROUP_CANCEL() -> int { return 3 }
+pub def GROUP_CANCEL_LINE() -> int { return 4 }
+pub def GROUP_HEAD_OBS() -> int { return 5 }
+pub def GROUP_NEXT_OWNED() -> int { return 6 }
+
+pub def OB_GROUP_NEXT() -> int { return 10 }
+pub def OB_GROUP() -> int { return 11 }
+
+pub def af_set_group(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                 c: int, gid: int) -> None {
+    mem[c * 4 + 0] = K_GROUP()
+    mem[c * 4 + 1] = gid
+    mem[c * 4 + 2] = 0
+    mem[c * 4 + 3] = 0
+    fmem[c] = 0.0
+}
+
+pub def af_task_cancel_error(mut mem: Array[int, 4429824], mut vm: VM,
+                         path: str, tid: int, line: int) -> int {
+    tb: int = MEM_TASK() + tid * TASK_STRIDE()
+    mut e: int = mem[tb + TASK_CERR()]
+    if e == 0 {
+        e = af_new_error(mem, vm, path, 1, line, intern("cancelled"))
+        mem[tb + TASK_CERR()] = e
+    }
+    return e
+}
+
+pub def af_cur_cancel(mut mem: Array[int, 4429824], mut vm: VM,
+                  path: str) -> int {
+    if vm.cur_task <= 0 {
+        return 0
+    }
+    tid: int = vm.cur_task - 1
+    tb: int = MEM_TASK() + tid * TASK_STRIDE()
+    if mem[tb + TASK_CANCEL()] == 0 {
+        return 0
+    }
+    return af_task_cancel_error(mem, vm, path, tid, vm.line)
+}
+
+pub def af_task_groups_pending(mem: Array[int, 4429824], tid: int) -> bool {
+    tb: int = MEM_TASK() + tid * TASK_STRIDE()
+    mut gid: int = mem[tb + TASK_FIRST_GROUP()]
+    while gid >= 0 {
+        gb: int = MEM_GROUP() + gid * GROUP_STRIDE()
+        if mem[gb + GROUP_PENDING()] > 0 {
+            return True
+        }
+        gid = mem[gb + GROUP_NEXT_OWNED()]
+    }
+    return False
+}
+
+pub def af_set_future(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                  c: int, pid: int) -> None {
+    mem[c * 4 + 0] = K_FUTURE()
+    mem[c * 4 + 1] = pid
+    mem[c * 4 + 2] = 0
+    mem[c * 4 + 3] = 0
+    fmem[c] = 0.0
+}
+
+pub def af_set_error(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                 c: int, eid: int) -> None {
+    mem[c * 4 + 0] = K_ERROR()
+    mem[c * 4 + 1] = eid
+    mem[c * 4 + 2] = 0
+    mem[c * 4 + 3] = 0
+    fmem[c] = 0.0
+}
+
+pub def af_new_error(mut mem: Array[int, 4429824], mut vm: VM, path: str,
+                 kind: int, line: int, msg_h: int) -> int {
+    eid: int = vm.nerr + 1
+    if eid > ERR_MAX() {
+        trap(path, line, "too many async errors")
+    }
+    vm.nerr = eid
+    b: int = MEM_ERRT() + eid * ERR_STRIDE()
+    mem[b + 0] = kind
+    mem[b + 1] = line
+    mem[b + 2] = msg_h
+    mem[b + 3] = 0
+    return eid
+}
+
+pub def af_enqueue(mut mem: Array[int, 4429824], mut vm: VM, path: str,
+               kind: int, a: int, b: int, c: int, d: int) -> None {
+    if vm.qcount >= JOBQ_CAP() {
+        trap(path, vm.line, "async job queue overflow")
+    }
+    mut slot: int = vm.qtail
+    base: int = MEM_JOBQ() + slot * JOBQ_STRIDE()
+    mem[base + 0] = kind
+    mem[base + 1] = a
+    mem[base + 2] = b
+    mem[base + 3] = c
+    mem[base + 4] = d
+    mem[base + 5] = 0
+    slot += 1
+    if slot >= JOBQ_CAP() {
+        slot = 0
+    }
+    vm.qtail = slot
+    vm.qcount += 1
+}
+
+pub def af_notify(mut mem: Array[int, 4429824], mut vm: VM, path: str,
+              pid: int) -> None {
+    pb: int = MEM_PROM() + pid * PROM_STRIDE()
+    mut oid: int = mem[pb + 3]
+    while oid > 0 {
+        af_enqueue(mem, vm, path, 1, oid, 0, 0, 0)
+        oid = mem[MEM_OBS() + oid * OBS_STRIDE() + 0]
+    }
+}
+
+pub def af_reject(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+              path: str, mut vm: VM, pid: int, eid: int) -> None {
+    pb: int = MEM_PROM() + pid * PROM_STRIDE()
+    if mem[pb + 0] != 0 {
+        trap(path, vm.line, "a Promise was settled twice")
+    }
+    mem[pb + 0] = 2
+    mem[pb + 1] = 0
+    mem[pb + 2] = eid
+    af_notify(mem, vm, path, pid)
+}
+
+pub def af_root_failure(mut mem: Array[int, 4429824], path: str, mut vm: VM,
+                    eid: int) -> None {
+    eb: int = MEM_ERRT() + eid * ERR_STRIDE()
+    eline: int = mem[eb + 1]
+    emsg: str = interned(mem[eb + 2])
+    trap(path, eline, f"{"unhandled async rejection: "}{emsg}")
+}

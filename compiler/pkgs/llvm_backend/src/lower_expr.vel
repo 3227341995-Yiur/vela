@@ -22,7 +22,8 @@ from core.type_info import enum_of_row, expr_kind, expr_packed, is_async_fn, loc
 from emit_async import ll_a_emit_tramp, ll_a_value_word, ll_cmp_vals, ll_enum_put, ll_enum_take, ll_floor_int, ll_pow_int, ll_unescape_into
 from ir_builder import const_i32, const_i64, ll_at, ll_bounds, ll_br, ll_call0, ll_call1, ll_call2, ll_call3, ll_call4, ll_call_n, ll_cbr, ll_ck, ll_ckst, ll_closure_param_ir, ll_concat_into, ll_const_slot, ll_cstr_copy, ll_enum_of_var, ll_enum_sid, ll_fail, ll_int_text_value, ll_new, ll_null_ptr, ll_pfile, ll_ptr_bits, ll_substr_into, ll_type_of, ll_word_addr
 from lg import LG
-from llvm_shim import vshim_arglist_abandon, vshim_arglist_add, vshim_arglist_begin, vshim_build_and, vshim_build_entry_alloca, vshim_build_fadd, vshim_build_fcmp, vshim_build_fdiv, vshim_build_fmul, vshim_build_fpext, vshim_build_fptosi, vshim_build_fsub, vshim_build_gep, vshim_build_gep_field, vshim_build_icmp, vshim_build_inttoptr, vshim_build_load, vshim_build_or, vshim_build_ptrtoint, vshim_build_select, vshim_build_sitofp, vshim_build_store, vshim_build_xor, vshim_call_indirect, vshim_const_bool, vshim_const_f64, vshim_const_i64, vshim_sig_begin, vshim_sig_finish, vshim_sig_param
+from llvm_shim import vshim_arglist_abandon, vshim_arglist_add, vshim_arglist_begin, vshim_build_entry_alloca, vshim_build_fcmp, vshim_build_gep, vshim_build_gep_field, vshim_build_icmp, vshim_build_load, vshim_build_select, vshim_build_store, vshim_call_indirect, vshim_const_bool, vshim_const_i64, vshim_sig_param
+from llvm_shim.shim_helpers import vshim_build_and, vshim_build_fadd, vshim_build_fdiv, vshim_build_fmul, vshim_build_fpext, vshim_build_fptosi, vshim_build_fsub, vshim_build_inttoptr, vshim_build_or, vshim_build_ptrtoint, vshim_build_sitofp, vshim_build_xor, vshim_const_f64, vshim_sig_begin, vshim_sig_finish
 from rt_async import ll_a_cb_ret_index, ll_builtin_name, ll_lambda_make, ll_shift_int
 from rt_helpers import ll_a_buf_for, ll_addr, ll_bool_text_into, ll_esize, ll_narrow, ll_payload_cell_of, ll_range_add, ll_range_sub
 from rt_io_os import ll_cell_addr, ll_closure_make, ll_const_text_value, ll_enum_cells, ll_enum_ty, ll_field_kind, ll_field_kind_at, ll_find_field, ll_fn_as_ptr, ll_iso_wide, ll_load_st, ll_open, ll_slot_for, ll_sty_of, ll_type_of_st, ll_variant_cells, ll_variant_lit, ll_variant_slot
@@ -95,7 +96,7 @@ pub def ll_field_addr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 104857
         # `NT_VAL` and not `NT_SLOT`: the base here is a *reference* to a binding, and
         # a reference carries its frame slot in `NT_VAL` -- `NT_SLOT` is the
         # *declaration*'s own slot, filled in only for a declaration or a `for`
-        # variable (resolve.vel:503, :602), and it is zero on a name node.  Reading
+        # variable (resolver.vel:503, :602), and it is zero on a name node.  Reading
         # zero there is not a refusal: slot 0 is a real slot whenever the function has
         # any local at all, so the field would be addressed off the *first* local's
         # storage and the program would print a wrong answer instead of stopping.

@@ -11,7 +11,8 @@ from core.support import trap
 from core.type_info import expr_kind, param_packed, type_packed
 from ir_builder import const_i64, ll_br, ll_buf, ll_call1, ll_call3, ll_call_n, ll_ck, ll_ckst, ll_fail, ll_int_text_value, ll_new, ll_null_ptr, ll_ret_void, ll_type_of, ll_word_addr
 from lg import LG
-from llvm_shim import vshim_build_bitcast, vshim_build_entry_alloca, vshim_build_gep, vshim_build_gep_field, vshim_build_icmp, vshim_build_inttoptr, vshim_build_load, vshim_build_ptrtoint, vshim_build_store, vshim_build_trunc, vshim_const_i64, vshim_fn_declare_buf, vshim_fn_define_buf, vshim_fn_param, vshim_fn_sret_param, vshim_global_zero_buf, vshim_sig_begin, vshim_sig_finish, vshim_sig_param, vshim_struct_set_body, vshim_struct_type_opaque_buf
+from llvm_shim import vshim_build_entry_alloca, vshim_build_gep, vshim_build_gep_field, vshim_build_icmp, vshim_build_load, vshim_build_store, vshim_const_i64, vshim_fn_param, vshim_fn_sret_param, vshim_sig_param, vshim_struct_set_body, vshim_struct_type_opaque_buf
+from llvm_shim.shim_helpers import vshim_build_bitcast, vshim_build_inttoptr, vshim_build_ptrtoint, vshim_build_trunc, vshim_fn_declare_buf, vshim_fn_define_buf, vshim_global_zero_buf, vshim_sig_begin, vshim_sig_finish
 from lower_expr import ll_expr, ll_store_into
 from rt_async import ll_fn_ret_type, ll_param_type
 from rt_helpers import ll_a_load_packed, ll_bool_text_into

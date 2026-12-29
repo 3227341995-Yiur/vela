@@ -20,7 +20,8 @@ from emit_async import ll_enum_take, ll_floor_int, ll_streq
 from emit_misc import ll_array_decl, ll_print, ll_unpack
 from ir_builder import const_i64, ll_at, ll_br, ll_call1, ll_call3, ll_call_n, ll_cbr, ll_ck, ll_ckst, ll_concat_into, ll_enum_of_var, ll_enum_sid, ll_new, ll_panic_const, ll_path_global, ll_ret, ll_set_str_slice, ll_str_len, ll_str_ptr, ll_type_of
 from lg import LG
-from llvm_shim import vshim_build_add, vshim_build_alloca, vshim_build_entry_alloca, vshim_build_fadd, vshim_build_fdiv, vshim_build_fmul, vshim_build_fpext, vshim_build_fsub, vshim_build_gep, vshim_build_gep_field, vshim_build_icmp, vshim_build_load, vshim_build_store, vshim_const_i64, vshim_fn_param, vshim_fn_set_internal
+from llvm_shim import vshim_build_alloca, vshim_build_entry_alloca, vshim_build_gep, vshim_build_gep_field, vshim_build_icmp, vshim_build_load, vshim_build_store, vshim_const_i64, vshim_fn_param
+from llvm_shim.shim_helpers import vshim_build_add, vshim_build_fadd, vshim_build_fdiv, vshim_build_fmul, vshim_build_fpext, vshim_build_fsub, vshim_fn_set_internal
 from lower_expr import ll_expr, ll_field_addr, ll_index_addr, ll_store_into
 from rt_helpers import ll_payload_cell_of, ll_range_add, ll_range_sub
 from rt_io_os import ll_alloca, ll_cell_addr, ll_enum_ty, ll_field_kind, ll_iso_wide, ll_load_enum, ll_load_st, ll_note, ll_open, ll_slot_for, ll_sty_of, ll_type_of_st
@@ -420,7 +421,7 @@ def ll_reserve_stmt(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576]
             }
             # the induction variable is a local of the loop and is assigned every
             # iteration, so it needs a slot of its own.  The resolver put it in
-            # exactly the same frame-slot space as a declaration (resolve.vel:600).
+            # exactly the same frame-slot space as a declaration (resolver.vel:600).
             slot: int = nt_get(mem, s, NT_SLOT())
             ll_note(lg, slots, slotkind, slot, K_INT(),
                     ll_alloca(lg, K_INT(), path, nd_line(nd, s)), path,

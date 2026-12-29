@@ -1,0 +1,2 @@
+vela: type error: this argument has type int, but the parameter expects Socket
+  at tests/cases/core/check_cases/call_arg_int_for_handle.vel:13

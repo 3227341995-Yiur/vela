@@ -1,5 +1,5 @@
 # ---------------------------------------------------------------------------
-# compiler/src/state.vel — the interpreter's state, and its layout.
+# compiler/pkgs/core/src/state.vel — the interpreter's state, and its layout.
 #
 # Vela has no globals and a struct may not hold an array, so every pool the
 # interpreter needs is threaded through the call graph as a `mut` parameter and

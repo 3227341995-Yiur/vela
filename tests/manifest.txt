@@ -158,6 +158,8 @@ refuse        async_cancel_not_future                  tests/cases/core/check_ca
 refuse        bind_builtin_float_to_int                tests/cases/core/bind_builtin_float_to_int.vel
 refuse        bind_float_to_int                        tests/cases/core/bind_float_to_int.vel
 refuse        bind_str_to_int                          tests/cases/core/bind_str_to_int.vel
+refuse        call_arg_int_for_handle                  tests/cases/core/check_cases/call_arg_int_for_handle.vel
+refuse        handle_value_to_int                      tests/cases/core/check_cases/handle_value_to_int.vel
 run           chained_compare                         tests/cases/core/chained_compare.vel
 run           collide_qualified                        tests/cases/core/modules/collide_qualified.vel
 refuse        compound_float_to_int                    tests/cases/core/compound_float_to_int.vel

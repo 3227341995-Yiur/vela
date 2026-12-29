@@ -1,4 +1,4 @@
-# compiler/src/driver.vel - the command-line driver of the self-hosted compiler.
+# compiler/pkgs/driver/src/driver.vel - the command-line driver of the self-hosted compiler.
 #
 # Commands:
 #   lex <file>        token stream
@@ -17,7 +17,7 @@
 from sema.checker import ck_module
 from dump import dump_module
 from sema.generics import gen_expand
-from interp import dbg_exit, run_main
+from interp import run_main
 from lexer import Ctx, lex, tk_ival, tk_kind, tk_len, tk_line, tk_off
 from llvm_backend import ll_emit_ir, ll_emit_object
 from core.modreg import decl_owner, decl_record, loaded_before
@@ -159,9 +159,8 @@ def exists(path: str) -> bool {
 # The header has to be found from something that does not move with the caller's
 # working directory, and the one thing that never moves is the compiler itself:
 # `arg(0)` is the executable that is running.  These are the four text
-# operations that needs, and there is no `rfind` in the language (link_selfhost.vel
-# says so in the same words), so a path is scanned from its far end by shrinking
-# the candidate from the right.
+# operations that needs, and there is no `rfind` in the language, so a path is
+# scanned from its far end by shrinking the candidate from the right.
 
 def last_sep(s: str) -> int {
     mut n: int = len(s)
@@ -284,6 +283,7 @@ def shell(c: str) -> str {
 def find_function(nd: Array[int, 2621440], mem: Array[int, 4429824], vm: VM,
                   name: str) -> int {
     h: int = intern(name)
+    mut fallback: int = -1
     mut f: int = 0
     while f < vm.nfn {
         d: int = ft_get(mem, f, FT_DEF())
@@ -291,10 +291,22 @@ def find_function(nd: Array[int, 2621440], mem: Array[int, 4429824], vm: VM,
             if ft_get(mem, f, FT_OWNER()) < 0 {
                 return f
             }
+        } elif fallback < 0 {
+            # Every top-level def except `main` is renamed to `<name>$<file>`
+            # in a multi-module program.  The debugger's after-main hook is
+            # found by the plain spelling, so accept the mangled form too.
+            nm: str = interned(nd[d * 10 + 1])
+            if len(nm) > len(name) {
+                if substr(nm, 0, len(name) + 1) == concat(name, "$") {
+                    if ft_get(mem, f, FT_OWNER()) < 0 {
+                        fallback = f
+                    }
+                }
+            }
         }
         f += 1
     }
-    return -1
+    return fallback
 }
 
 # ------------------------------------------------- the LLVM back end's driver
@@ -549,18 +561,19 @@ def do_build_llvm(self: str, path: str, rt: str, nd: Array[int, 2621440],
 
 # ------------------------------------------------------------------ the loader
 #
-# MODULES_PLAN.md step 2: a program is a root file plus every `import "path"` it
-# reaches, and the loader is the only part of this compiler that already does I/O.
+# A program is a root file plus every module its `import` / `from ... import`
+# statements reach (file = module, see docs/MODULE_SEMANTICS.zh-CN.md), and the
+# loader is the only part of this compiler that already does I/O.
 # The rules are the plan's decisions in its own numbering:
 #
 #   D4  imported declarations come first, outermost import first, then the root's
-#       own -- the order `tools/link-compiler.vel` produces today, which is what
-#       makes the fixpoint evidence about the merge rather than about a guess.
+#       own -- the order of the post-order walk below; the compiler package
+#       workspace relies on the same merge and rename rule.
 #   D5  `main` belongs to the root file.  A second one is refused by name, from
 #       both sides: the file it is in and the file that owns it.
 #   D6  a path is loaded once, and `a -> b -> a` is refused with the chain printed.
 #   D7  every file gets a line base, and the (first line, path) pairs live in
-#       `mem` (see the tables in vm_state.vel) so every later stage can answer
+#       `mem` (see the tables in core/src/state.vel) so every later stage can answer
 #       "which file is this line in" from `mem` and nothing else.
 #
 # The pass is post-order: a file is read and parsed as soon as it is reached, its
@@ -1111,7 +1124,7 @@ def refuse_multifile(mem: Array[int, 4429824], path: str, mode: str) -> None {
 
 # The stages' `path` when a program is more than one file: `<first line>` TAB
 # `<path>` per line, root first and ascending by first line, which is what
-# `path_for_line` (vm_state.vel) reads.  A one-file program never calls this --
+# `path_for_line` (core/src/state.vel) reads.  A one-file program never calls this --
 # `main` keeps handing the plain path, because a plain path is what every golden
 # and every emitted C byte already contains.
 def encode_sources(mem: Array[int, 4429824]) -> str {
@@ -1634,7 +1647,7 @@ pub def vela_main() -> None {
     mut flt: Array[float, 524288]
     mut cx: Ctx = Ctx(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0)
     # the arena is allocated here rather than inside each mode, because the
-    # loader's tables live in it (vm_state.vel MEM_SRCS/MEM_LDECL/MEM_LSTK) and
+    # loader's tables live in it (core/src/state.vel MEM_SRCS/MEM_LDECL/MEM_LSTK) and
     # the stages that print locations read them from there
     mut mem: Array[int, 4429824]
     mut ld: Load = Load(-1, -1, 0, 1, "")

@@ -1,0 +1,864 @@
+# compiler/pkgs/sema/src/check_helpers.vel - checker submodule (module 3 of 4).
+#
+# Split out of checker.vel by the compiler module slice.  The partition
+# is the SCC condensation of the call graph in topological order (callers first),
+# then greedy line-budget chunks, so imports here go one way only.  No semantic
+# change; this file groups the definitions listed in it.
+#
+
+from core import B_ABS, B_ARGC, B_BLOCK_ON, B_BYTES_AT, B_CANCEL, B_CONCAT, B_ENV, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FABS, B_FAIL, B_FLAT_MAP, B_FLOOR, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_INTERN, B_INTERNED, B_LEN, B_MAP, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_POW, B_PTR_ADDR_OF_MUT, B_PTR_LOAD, B_READ_TEXT, B_RECOVER, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_SQRT, B_SUBSTR, B_THEN, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WRITE_TEXT, FT_DEF, K_A32, K_AA, K_AB, K_AF, K_AF32, K_AI, K_AS, K_AX, K_BAD, K_BOOL, K_ENUM, K_ERROR, K_F32, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, K_U8, NT_LIT, NT_SYM, NT_TY, NT_VAL, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_FOFF, elem_kind_of, ft_get, line_for_file, nd_kind, nd_line, nt_get, pack_kind, path_for_line, unpack_kind, unpack_len, vfl_get, vrb_get
+from core.modreg import loaded_before
+from core.support import ck_int_text, ck_kind_name, ck_quoted
+from core.type_info import is_async_fn
+from sema import sc_ckind, sc_find, sc_kind
+
+pub def ck_type(path: str, line: int, msg: str) -> None {
+    warn_str("vela: type error: ")
+    warn_str(msg)
+    warn_str("\n  at ")
+    warn_str(path_for_line(path, line))
+    warn_str(":")
+    warn_int(line_for_file(path, line))
+    warn_nl()
+    panic("the program was refused")
+}
+
+pub def ck_safety(path: str, line: int, msg: str) -> None {
+    warn_str("vela: safety error: ")
+    warn_str(msg)
+    warn_str("\n  at ")
+    warn_str(path_for_line(path, line))
+    warn_str(":")
+    warn_int(line_for_file(path, line))
+    warn_nl()
+    panic("the program was refused")
+}
+
+# The spelling stage 0 puts in its messages: `Array[int, 4]`, `Array[float, 8]`.
+# The length and the element kind both ride in the packed word a binding carries,
+# which is why a message can be built without going back to the type pool.
+def ck_elem_name(ek: int) -> str {
+    if ek == K_INT() { return "int" }
+    if ek == K_FLT() { return "float" }
+    if ek == K_BOOL() { return "bool" }
+    if ek == K_STR() { return "str" }
+    if ek == K_U8() { return "u8" }
+    if ek == K_I32() { return "i32" }
+    if ek == K_NONE() { return "None" }
+    return "struct"
+}
+
+pub def ck_spell_array(ck: int) -> str {
+    mut s: str = f"{"Array["}{ck_elem_name(elem_kind_of(unpack_kind(ck)))}"
+    s = f"{s}{", "}"
+    s = f"{s}{ck_int_text(unpack_len(ck))}"
+    return f"{s}{"]"}"
+}
+
+pub def ck_spell_ck(ck: int) -> str {
+    k: int = unpack_kind(ck)
+    if ck_is_array_ck(ck) {
+        return ck_spell_array(ck)
+    }
+    return ck_kind_name(k)
+}
+
+pub def ck_is_array_ck(ck: int) -> bool {
+    k: int = unpack_kind(ck)
+    if k == K_AI() { return True }
+    if k == K_AF() { return True }
+    if k == K_AB() { return True }
+    if k == K_AS() { return True }
+    if k == K_AA() { return True }
+    if k == K_AX() { return True }
+    if k == K_A32() { return True }
+    if k == K_AF32() { return True }
+    return False
+}
+
+pub def ck_bound(mut mem: Array[int, 4429824], vm: VM, name: int) -> int {
+    i: int = sc_find(mem, vm, name)
+    if i < 0 {
+        return -1
+    }
+    if sc_kind(mem, i) != SYM_LOCAL() {
+        return -1
+    }
+    return i
+}
+pub def ck_op_mod() -> int { return 5 }
+pub def ck_op_floordiv() -> int { return 20 }
+pub def ck_op_shl() -> int { return 35 }
+pub def ck_op_shr() -> int { return 36 }
+
+pub def ck_no_const() -> int { return 9223372036854775807 }
+
+# ------------------------------------------------------------- static types
+#
+# Just enough of a type for the operator table to be *checked*: what kind of
+# value an expression has, or K_BAD when this front end cannot say.  K_BAD is the
+# important half.  Every rule below is written so that an unknown operand makes
+# the rule silent rather than wrong �?refusing a program stage 0 accepts is a
+# bug, while not catching one it refuses is a gap, and a gap is visible in
+# `tests/diff_check.py` instead of in a user's build.
+#
+# What is left unknown, and why: the result of a call (the return type lives in
+# the type pool, which this pass is not given), a field read, an array literal,
+# and a struct operand (stage 0 spells those with their *name* in the message,
+# and "struct" is not that name).  Each of them makes a rule stay quiet.
+
+pub def ck_is_scalar_kind(k: int) -> bool {
+    if k == K_INT() {
+        return True
+    }
+    if k == K_I32() {
+        return True
+    }
+    if k == K_U8() {
+        return True
+    }
+    if k == K_FLT() {
+        return True
+    }
+    if k == K_BOOL() {
+        return True
+    }
+    if k == K_STR() {
+        return True
+    }
+    return False
+}
+
+pub def ck_is_num_kind(k: int) -> bool {
+    if k == K_INT() {
+        return True
+    }
+    if k == K_I32() {
+        return True
+    }
+    if k == K_U8() {
+        return True
+    }
+    if k == K_FLT() {
+        return True
+    }
+    return False
+}
+
+pub def ck_is_int_kind(k: int) -> bool {
+    if k == K_INT() {
+        return True
+    }
+    if k == K_I32() {
+        return True
+    }
+    if k == K_U8() {
+        return True
+    }
+    return False
+}
+
+# The packed kind a binding carries, with the checker's own bits taken off
+# (`MUT_BIT`, `PARAM_BIT`): what is left is the kind and, for an array or a
+# struct, the length or the struct id �?the same word `type_packed` produces.
+pub def ck_kind_of_ck(ck: int) -> int {
+    return pack_kind(unpack_kind(ck), unpack_len(ck))
+}
+
+# Does an int literal with this value fit the given integer kind?  The only
+# implicit conversion Vela has, and it is safe for the same reason stage 0 says
+# it is (checker.py:1277): the value is a compile-time fact, so the conversion
+# cannot lose anything.
+pub def ck_fits_kind(v: int, k: int) -> bool {
+    if k == K_I32() {
+        if v < -2147483648 {
+            return False
+        }
+        if v > 2147483647 {
+            return False
+        }
+        return True
+    }
+    if k == K_U8() {
+        if v < 0 {
+            return False
+        }
+        if v > 255 {
+            return False
+        }
+        return True
+    }
+    return True
+}
+
+# The literal-fit rule for a pair of expression nodes whose kinds are lt and rt.
+# It is the same question for a binary operator (`ck_adapt_pair` below) and for
+# one link of a comparison chain, where the left operand is the previous link's
+# rhs and may be any node shape -- which is why the nodes, not a binary node,
+# are the parameters.
+def ck_adapt_expr_pair(nd: Array[int, 2621440], l: int, r: int, lt: int,
+                       rt: int) -> bool {
+    if lt == rt {
+        return True
+    }
+    if ck_is_int_kind(lt) and ck_is_int_kind(rt) {
+        if nd_kind(nd, l) == 20 {
+            if ck_fits_kind(nd[l * 10 + 1], rt) {
+                return True
+            }
+        }
+        if nd_kind(nd, r) == 20 {
+            if ck_fits_kind(nd[r * 10 + 1], lt) {
+                return True
+            }
+        }
+    }
+    return False
+}
+
+pub def ck_adapt_pair(nd: Array[int, 2621440], e: int, lt: int, rt: int) -> bool {
+    return ck_adapt_expr_pair(nd, nd[e * 10 + 2], nd[e * 10 + 3], lt, rt)
+}
+
+def ck_op_text(op: int) -> str {
+    if op == 1 {
+        return "+"
+    }
+    if op == 2 {
+        return "-"
+    }
+    if op == 3 {
+        return "*"
+    }
+    if op == 4 {
+        return "/"
+    }
+    if op == 5 {
+        return "%"
+    }
+    if op == 17 {
+        return "&"
+    }
+    if op == 18 {
+        return "|"
+    }
+    if op == 19 {
+        return "^"
+    }
+    if op == 20 {
+        return "//"
+    }
+    if op == 21 {
+        return "**"
+    }
+    if op == 35 {
+        return "<<"
+    }
+    if op == 36 {
+        return ">>"
+    }
+    # Comparisons, then the two unary spellings, which is what makes the six
+    # comparison codes and `~` able to reach a message at all: this table used to
+    # end at the shifts and answer ">>" for everything else, and only binary
+    # arithmetic ever asked it.  `not` needs its own line for a reason that has
+    # nothing to do with messages: `not` is keyword 15 in the parser
+    # (`parser.vel:907`) and 15 in the *operator* table is `]`, which is
+    # punctuation the parser consumes and never puts in a node.  So the only node
+    # that carries code 15 as an operator is a `not`, and the only node that
+    # carries 32 is a `~` (`parser.vel:979`, `AST.md` §2.2).
+    if op == 6 {
+        return "<"
+    }
+    if op == 7 {
+        return ">"
+    }
+    if op == 22 {
+        return "=="
+    }
+    if op == 23 {
+        return "!="
+    }
+    if op == 24 {
+        return "<="
+    }
+    if op == 25 {
+        return ">="
+    }
+    if op == 15 {
+        return "not"
+    }
+    if op == 32 {
+        return "~"
+    }
+    return "?"
+}
+
+# "operator '+' mixes float and int", and the twelve other shapes of it.  The
+# operator's own spelling is composed by the caller, because stage 0 puts it in
+# two places: sometimes as `operator '+'` and sometimes as `'/' is ...`.
+pub def ck_op_msg(pre: str, mid: str, lt: int, rt: int) -> str {
+    mut m: str = f"{pre}{mid}"
+    m = f"{m}{ck_spell_ck(lt)}"
+    m = f"{m}{" and "}"
+    return f"{m}{ck_spell_ck(rt)}"
+}
+
+pub def ck_op_pre(op: int) -> str {
+    return f"{"operator '"}{ck_op_text(op)}{"'"}"
+}
+
+pub def ck_op_quoted(op: int) -> str {
+    return f"{"'"}{ck_op_text(op)}{"'"}"
+}
+
+pub def ck_etype(nd: Array[int, 2621440], mut mem: Array[int, 4429824], vm: VM,
+             e: int) -> int {
+    if e <= 0 {
+        return K_BAD()
+    }
+    k: int = nd_kind(nd, e)
+    if k == 20 {
+        return K_INT()
+    }
+    if k == 21 {
+        return K_FLT()
+    }
+    if k == 22 {
+        return K_STR()
+    }
+    if k == 23 {
+        return K_BOOL()
+    }
+    if k == 24 {
+        return K_NONE()
+    }
+    if k == 25 {
+        i: int = ck_bound(mem, vm, nd[e * 10 + 1])
+        if i < 0 {
+            return K_BAD()
+        }
+        ck: int = ck_kind_of_ck(sc_ckind(mem, i))
+        if unpack_kind(ck) == K_ST() {
+            # a struct's spelling is its *name* in stage 0's messages, and this
+            # front end does not carry it here
+            return K_BAD()
+        }
+        return ck
+    }
+    if k == 27 {
+        op: int = nd[e * 10 + 1]
+        lt: int = ck_etype(nd, mem, vm, nd[e * 10 + 2])
+        rt: int = ck_etype(nd, mem, vm, nd[e * 10 + 3])
+        if lt == K_BAD() or rt == K_BAD() {
+            return K_BAD()
+        }
+        if op == 1 or op == 2 or op == 3 {
+            if lt == rt {
+                if ck_is_num_kind(lt) {
+                    return lt
+                }
+                if op == 1 and lt == K_STR() {
+                    # `+` on two strings is the concatenation `ck_arith` admits
+                    return K_STR()
+                }
+                return K_BAD()
+            }
+            if ck_adapt_pair(nd, e, lt, rt) {
+                if ck_is_int_kind(lt) {
+                    return lt
+                }
+                return rt
+            }
+            return K_BAD()
+        }
+        if op == 4 {
+            if lt == K_FLT() and rt == K_FLT() {
+                return K_FLT()
+            }
+            return K_BAD()
+        }
+        if op == 20 or op == 5 or op == 35 or op == 36 {
+            if ck_is_int_kind(lt) and ck_is_int_kind(rt) {
+                return lt
+            }
+            return K_BAD()
+        }
+        if op == 17 or op == 18 or op == 19 {
+            if ck_is_int_kind(lt) and ck_is_int_kind(rt) {
+                return lt
+            }
+            return K_BAD()
+        }
+        if op == 21 {
+            if lt == rt and ck_is_num_kind(lt) {
+                return lt
+            }
+        }
+        return K_BAD()
+    }
+    if k == 28 {
+        op: int = nd[e * 10 + 1]
+        if op == 15 {
+            return K_BOOL()
+        }
+        if op == 1 or op == 2 or op == 32 {
+            inner: int = ck_etype(nd, mem, vm, nd[e * 10 + 2])
+            if ck_is_num_kind(inner) {
+                return inner
+            }
+        }
+        return K_BAD()
+    }
+    if k == 29 {
+        return K_BOOL()
+    }
+    if k == 30 {
+        return K_BOOL()
+    }
+    if k == 53 {
+        return K_BOOL()
+    }
+    if k == 52 {
+        # the arms are required to have the same type, so the then-arm's answer
+        # is the conditional expression's answer; a struct/enum name answers
+        # K_BAD here exactly as it does elsewhere (this function names bare
+        # kinds only), and the binding rule then has no opinion rather than a
+        # wrong one.
+        return ck_etype(nd, mem, vm, nd[e * 10 + 1])
+    }
+    if k == 31 {
+        base: int = ck_etype(nd, mem, vm, nd[e * 10 + 1])
+        if base == K_STR() {
+            # `s[i]` is one character.  Vela has no `char` type, so a character is
+            # a one-byte `str` -- the same value `substr(s, i, i + 1)` returns, and
+            # the same thing `char_at` has always returned.
+            return K_STR()
+        }
+        if ck_is_array_ck(base) {
+            return elem_kind_of(unpack_kind(base))
+        }
+        return K_BAD()
+    }
+    if k == 34 {
+        # a slice of a str is a str: vela_substr hands back a view into the same
+        # bytes, so nothing about the type has to change
+        if ck_etype(nd, mem, vm, nd[e * 10 + 1]) == K_STR() {
+            return K_STR()
+        }
+        return K_BAD()
+    }
+    # everything else -- a struct, an array, a call the parser wrote -- has no
+    # static type this function can name, and `K_BAD` is how it says "no opinion"
+    return K_BAD()
+}
+
+# Kind 30.  `==`/`!=` (22/23) need two values of one type and are defined wherever
+# the language has an equality at all -- two bools and two strings included.  The
+# four orderings (6 `<`, 7 `>`, 24 `<=`, 25 `>=`) additionally need that type to
+# be a number.  A `str` is compared with nothing but another `str`, and then only
+# for equality: that is what the interpreter enforces ("a string can only be
+# compared with == and !=") and the emitter relies on (a `str` comparison is a
+# call to `vela_str_eq`).
+#
+# `ck_adapt_pair` is consulted first for a mismatch, so the one implicit
+# conversion Vela has still works here: `b == 3` for a `u8 b` is a comparison
+# against a literal that fits, not a mixture of kinds.
+# One comparison's rule, given its two operand nodes and its operator.  A
+# binary comparison node and every link of a `a < b < c` chain go through this
+# one function, so the chain cannot accept a pair the single operator refuses:
+# the middle operand of the chain is the *same node* as both the rhs of link 1
+# and the lhs of link 2.
+pub def ck_compare_pair(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                    path: str, vm: VM, op: int, lhs: int, rhs: int,
+                    line: int) -> None {
+    lt: int = ck_etype(nd, mem, vm, lhs)
+    rt: int = ck_etype(nd, mem, vm, rhs)
+    if unpack_kind(lt) == K_PTR() or unpack_kind(rt) == K_PTR() {
+        ck_type(path, line,
+                "raw pointers cannot be compared with operators: use `ptr_eq(a, b)` or `ptr_is_null(p)`")
+        return
+    }
+    if not ck_is_scalar_kind(lt) or not ck_is_scalar_kind(rt) {
+        return
+    }
+    eq: bool = op == 22 or op == 23
+    if lt == K_STR() or rt == K_STR() {
+        if lt == K_STR() and rt == K_STR() and eq {
+            return
+        }
+        ck_type(path, line,
+                ck_op_msg(ck_op_pre(op), " cannot be applied to ", lt, rt))
+        return
+    }
+    if lt != rt {
+        if ck_adapt_expr_pair(nd, lhs, rhs, lt, rt) {
+            return
+        }
+        ck_type(path, line, ck_op_msg(ck_op_pre(op), " mixes ", lt, rt))
+        return
+    }
+    if ck_is_num_kind(lt) {
+        return
+    }
+    if lt == K_BOOL() and eq {
+        return
+    }
+    ck_type(path, line,
+            ck_op_msg(ck_op_pre(op), " cannot be applied to ", lt, rt))
+}
+
+pub def ck_compare(nd: Array[int, 2621440], mem: Array[int, 4429824], path: str,
+               vm: VM, e: int) -> None {
+    ck_compare_pair(nd, mem, path, vm, nd[e * 10 + 1], nd[e * 10 + 2],
+                    nd[e * 10 + 3], nd_line(nd, e))
+}
+
+pub def ck_payload_field(mem: Array[int, 4429824], vi: int) -> int {
+    # a payload field record is two words -- name, then the packed type -- and
+    # VRB_FOFF points at the first of them
+    return vfl_get(mem, vrb_get(mem, vi, VRB_FOFF()) + 1)
+}
+
+pub def ck_node_module(mem: Array[int, 4429824], path: str,
+                   nd: Array[int, 2621440], node: int) -> int {
+    return loaded_before(mem, intern(path_for_line(path, nd_line(nd, node))))
+}
+
+pub def ck_private_field(path: str, nd: Array[int, 2621440], node: int,
+                     name: int) -> None {
+    ck_type(path, nd_line(nd, node),
+            f"private field '{interned(name)}' is not accessible outside its declaring module")
+}
+
+pub def ck_private_method(path: str, nd: Array[int, 2621440], node: int,
+                      name: int) -> None {
+    ck_type(path, nd_line(nd, node),
+            f"private method '{interned(name)}' is not accessible outside its declaring module")
+}
+pub def OWN_WORDS() -> int { return 32 }
+pub def OWN_NP() -> int { return 1 }      # FT_NPARAM of the function being walked
+pub def OWN_STATE() -> int { return 2 }   # OWN_WORDS state words: 2..33
+pub def OWN_SNAP() -> int { return 34 }
+pub def OWN_SNAP_MAX() -> int { return 32768 }
+
+pub def MEM_OWN() -> int { return 1360000 }
+
+pub def own_get(mem: Array[int, 4429824], slot: int) -> int {
+    return (mem[MEM_OWN() + OWN_STATE() + slot // 64] >> (slot % 64)) & 1
+}
+
+pub def own_nw(nlocal: int) -> int {
+    return (nlocal + 63) // 64
+}
+
+pub def own_drop(mut mem: Array[int, 4429824], nlocal: int) -> None {
+    mem[MEM_OWN()] = mem[MEM_OWN()] - own_nw(nlocal)
+}
+
+pub def ck_moved_use(path: str, line: int, name: int) -> None {
+    ck_safety(path, line,
+              ck_quoted("use of moved value '", name,
+                        "': its value was moved earlier; give a `mut` binding a new value with an assignment before using it again"))
+}
+
+pub def ck_own_alias_err(path: str, line: int, name: int) -> None {
+    ck_safety(path, line,
+              ck_quoted("cannot borrow '", name,
+                        "' as mutable because it is also borrowed by another argument of this call"))
+}
+
+def ck_bind_scalar(k: int) -> bool {
+    # the kinds a binding may be declared and initialised with, when this rule is allowed to
+    # compare them: the integer widths, the two float widths, bool and str
+    if ck_is_int_kind(k) {
+        return True
+    }
+    if ck_flt_kind(k) {
+        return True
+    }
+    if k == K_BOOL() {
+        return True
+    }
+    if k == K_STR() {
+        return True
+    }
+    return False
+}
+
+
+pub def ck_flt_kind(k: int) -> bool {
+    # `f32` and `float` are the two float widths, and a binding may move between them the
+    # same way it may move between the integer widths (SPEC 3.1).
+    if k == K_FLT() {
+        return True
+    }
+    if k == K_F32() {
+        return True
+    }
+    return False
+}
+
+pub def ck_builtin_kind(b: int) -> int {
+    # The builtins whose result kind a binding rule has to know.  Anything absent answers
+    # `K_BAD`, which the rule reads as "cannot tell" and leaves alone -- the safe direction,
+    # and the reason this table can grow without changing anything it does not mention.
+    if b == B_NOW() { return K_FLT() }
+    if b == B_SQRT() { return K_FLT() }
+    if b == B_FLOOR() { return K_FLT() }
+    if b == B_FABS() { return K_FLT() }
+    if b == B_POW() { return K_FLT() }
+    if b == B_TO_FLOAT() { return K_FLT() }
+    if b == B_MIN_FLT() { return K_FLT() }
+    if b == B_MAX_FLT() { return K_FLT() }
+    if b == B_LEN() { return K_INT() }
+    if b == B_BYTES_AT() { return K_INT() }
+    if b == B_TO_INT() { return K_INT() }
+    if b == B_ABS() { return K_INT() }
+    if b == B_MIN_INT() { return K_INT() }
+    if b == B_MAX_INT() { return K_INT() }
+    if b == B_INTERN() { return K_INT() }
+    if b == B_ARGC() { return K_INT() }
+    if b == B_SUBSTR() { return K_STR() }
+    if b == B_CONCAT() { return K_STR() }
+    if b == B_INTERNED() { return K_STR() }
+    if b == B_UNESCAPE() { return K_STR() }
+    if b == B_TO_STR() { return K_STR() }
+    if b == B_ENV() { return K_STR() }
+    if b == B_THEN() { return K_FUTURE() }
+    if b == B_MAP() { return K_FUTURE() }
+    if b == B_FLAT_MAP() { return K_FUTURE() }
+    if b == B_RECOVER() { return K_FUTURE() }
+    if b == B_BLOCK_ON() { return K_BAD() }
+    if b == B_FAIL() { return K_NONE() }
+    if b == B_ERROR_KIND() { return K_INT() }
+    if b == B_ERROR_LINE() { return K_INT() }
+    if b == B_ERROR_MESSAGE() { return K_STR() }
+    if b == B_CANCEL() { return K_BOOL() }
+    if b == B_GROUP_NEW() { return K_GROUP() }
+    if b == B_GROUP_ADOPT() { return K_NONE() }
+    if b == B_GROUP_CANCEL() { return K_BOOL() }
+    if b == B_GROUP_WAIT() { return K_NONE() }
+    if b == B_READ_TEXT() { return K_STR() }
+    if b == B_WRITE_TEXT() { return K_BOOL() }
+    if b == B_TOKEN_NEW() { return K_TOKEN() }
+    if b == B_RT_NEW() { return K_INT() }
+    if b == B_RT_INT() { return K_INT() }
+    if b == B_RT_TEXT() { return K_STR() }
+    return K_BAD()
+}
+
+pub def ck_value_kind(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                    vm: VM, v: int) -> int {
+    # The kind an initialiser or a right-hand side has, including the calls that
+    # `ck_arg_kind` cannot name.  `K_BAD` means "cannot tell" and the caller treats it
+    # that way rather than guessing.  The answer is the bare kind: `ck_etype` hands back
+    # a packed kind for a name (an array's length or a struct id rides above the low
+    # byte), and the binding rule compares kinds, not layouts.
+    mut a: int = ck_arg_kind(nd, mem, vm, v)
+    if a == K_BAD() {
+        if nd_kind(nd, v) == 26 {
+            callee: int = nd[v * 10 + 1]
+            if nd_kind(nd, callee) == 25 {
+                sk: int = nt_get(mem, callee, NT_SYM())
+                if sk == SYM_BUILTIN() {
+                    a = ck_builtin_kind(nt_get(mem, callee, NT_VAL()))
+                } elif sk == SYM_STRUCT() {
+                    # `S(args)` builds an S value: a struct, never a scalar.
+                    a = K_ST()
+                } elif sk == SYM_VARIANT() {
+                    # `Variant(args)` builds the enum that owns the variant.
+                    a = K_ENUM()
+                }
+            }
+        }
+    }
+    return unpack_kind(a)
+}
+
+pub def ck_kind_pair(path: str, line: int, d: int, a: int) -> None {
+    # A storage location and the value going into it have to belong to the same family.
+    # SPEC 3.1 lets the integer widths meet in a binding or an assignment -- `mut x: u8 = 200`,
+    # and a narrowing whose value is only known at run time is checked there -- and `f32`
+    # meets `float` for the same reason.  Everything else with a known kind is refused.
+    # Non-scalar kinds are compared too: an earlier version returned as soon as either
+    # side was not a scalar, so `sock = handle` (a struct payload bound by a match arm
+    # into an `int` binding) and `x = array` passed the checker and then failed in the
+    # LLVM back end ("the callee takes ptr but the list has i64"), or worse, built and
+    # printed a pointer.  Only `K_BAD` -- "cannot tell" -- stays quiet.
+    if a == K_BAD() or d == K_BAD() {
+        return
+    }
+    if a == d {
+        return
+    }
+    if ck_is_int_kind(a) and ck_is_int_kind(d) {
+        return
+    }
+    if ck_flt_kind(a) and ck_flt_kind(d) {
+        return
+    }
+    if ck_bind_scalar(a) and ck_bind_scalar(d) {
+        ck_type(path, line,
+                f"{"this binding is declared "}{ck_kind_name(d)}{" but the value given to it is "}{ck_kind_name(a)}{"; Vela converts nothing implicitly -- write to_int(...) or to_float(...)"}")
+        return
+    }
+    ck_type(path, line,
+            f"{"this binding is declared "}{ck_kind_name(d)}{" but the value given to it is "}{ck_kind_name(a)}{"; these are different types and Vela converts nothing implicitly"}")
+}
+
+# May a value of packed kind `v` be passed where packed kind `exp` is expected?
+# The same family rule as a binding or an assignment: the integer widths meet and
+# the two float widths meet, and every other kind must match.  Structs and enums
+# must be the same declaration (the payload is the struct id / enum layout row);
+# pointers must agree on pointee kind and mutability; arrays on the packed kind
+# and length.  Function, Future, Error and TaskGroup payloads are type indices
+# this pass cannot compare reliably, so they compare by kind only.  A function
+# value and an `int` meet too (`ll_adapt` turns the one into the other for the
+# runtime thread entry point).  `0` means "cannot tell" and is allowed.
+pub def ck_arg_kind_ok(exp: int, v: int) -> bool {
+    if exp <= 0 or v <= 0 {
+        return True
+    }
+    ek: int = unpack_kind(exp)
+    vk: int = unpack_kind(v)
+    if ek == vk {
+        if ek == K_ST() {
+            return unpack_len(exp) == unpack_len(v)
+        }
+        if ek == K_ENUM() {
+            return unpack_len(exp) == unpack_len(v)
+        }
+        if ek == K_PTR() {
+            # Payload layout: pointee packed kind * 2 + mutability bit.  The
+            # pointee must agree; a `*mut T` may be passed where `*const T`
+            # is expected, but not the other way round.
+            em: int = unpack_len(exp) % 2
+            vm2: int = unpack_len(v) % 2
+            # actual *const (0) cannot satisfy an expected *mut (1);
+            # actual *mut (1) may be passed to an expected *const (0).
+            if em > vm2 {
+                return False
+            }
+            return unpack_len(exp) // 2 == unpack_len(v) // 2
+        }
+        if ck_is_array_ck(exp) {
+            return unpack_len(exp) == unpack_len(v)
+        }
+        return True
+    }
+    if ck_is_int_kind(ek) and ck_is_int_kind(vk) {
+        return True
+    }
+    if ck_flt_kind(ek) and ck_flt_kind(vk) {
+        return True
+    }
+    # A function value and an `int` adapt to each other in the back end
+    # (`ll_adapt`: the closure record's direct entry, for the runtime thread
+    # entry point and any C API that wants a callback as an address).
+    if ek == K_INT() and vk == K_FN() {
+        return True
+    }
+    if ek == K_FN() and vk == K_INT() {
+        return True
+    }
+    return False
+}
+
+pub def ck_bind_kind(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                 path: str, vm: VM, s: int, v: int) -> None {
+    ck_kind_pair(path, nd_line(nd, s), unpack_kind(nt_get(mem, s, NT_LIT())),
+                 ck_value_kind(nd, mem, vm, v))
+}
+
+# ------------------------------------------------------------------- foreign
+#
+# `extern c def sqrt(x: float) -> float` declares a C function.  The rule the
+# boundary needs is one sentence: **the types are scalars**.  A `str` is a length
+# and a pointer into Vela's own string region, not a `char *`, and an array is
+# storage whose length Vela owns �?handing either across would be inventing an
+# ABI, and inventing an ABI is how a safe language stops being one.  `i32` and
+# `u8` exist so that a C `int` and a C `unsigned char` can be declared *exactly*;
+# whether a declaration matches the C prototype is the user's to get right, and
+# the compiler spells out what they wrote and nothing more.
+pub def ck_is_extern_scalar(pk: int) -> bool {
+    k: int = unpack_kind(pk)
+    if k == K_INT() { return True }
+    if k == K_I32() { return True }
+    if k == K_U8() { return True }
+    if k == K_FLT() { return True }
+    if k == K_BOOL() { return True }
+    return False
+}
+
+# --------------------------------------------------- the same rule, call site
+#
+# A declaration above says what a C function takes.  Handing it something else is
+# the mistake a foreign call actually makes, and it is the one C will not catch:
+# a C compiler converts an `int` to a `float`, a `float` to an `int` and a pointer
+# to an `int` without a word, so `abs(1.5)` prints 1 and `abs(some_array)`
+# truncates an address.  Vela already refuses exactly these conversions between
+# two Vela values �?"operator '+' mixes float and int" �?so the boundary refuses
+# them too, in the same voice and with the line of the call.
+#
+# The rule is one sentence: **an argument crosses only as the type the parameter
+# declares**, with the one implicit conversion the language has anywhere �?an int
+# *constant* whose value fits, the same test `ck_adapt_pair` applies to `i32 + 1`
+# and the reason `abs(-7)` can be written.
+
+# What kind is this argument?  `ck_etype` answers for everything the checker can
+# see without the type pool: a literal, a bound name, an operator, an index.  Two
+# shapes are worth one more step, and for both the answer is already written
+# down:
+#
+#   * a *call* �?`ck_record_decls` files every function's packed return kind in
+#     the `NT_TY` slot of its `def` node, so `abs(g(x))` is as knowable as
+#     `abs(x)`, and a function returning a `float` is not taken for an `i32`;
+#   * a struct *value*, which `ck_etype` deliberately leaves unknown because it
+#     cannot spell a struct's name �?"struct" is the spelling this rule needs,
+#     and it is the reason no C prototype can carry one.
+#
+# What stays unknown �?a field read, an array literal, a method call �?is
+# `K_BAD`, and a rule that reads this stays quiet about it, which is the same
+# honesty as everywhere else in this pass.
+pub def ck_arg_kind(nd: Array[int, 2621440], mut mem: Array[int, 4429824], vm: VM,
+                e: int) -> int {
+    k: int = ck_etype(nd, mem, vm, e)
+    if k != K_BAD() {
+        return k
+    }
+    if nd_kind(nd, e) == 25 {
+        i: int = ck_bound(mem, vm, nd[e * 10 + 1])
+        if i >= 0 {
+            if unpack_kind(ck_kind_of_ck(sc_ckind(mem, i))) == K_ST() {
+                return K_ST()
+            }
+        }
+        return K_BAD()
+    }
+    if nd_kind(nd, e) != 26 {
+        return K_BAD()
+    }
+    callee: int = nd[e * 10 + 1]
+    if nd_kind(nd, callee) != 25 {
+        return K_BAD()
+    }
+    if nt_get(mem, callee, NT_SYM()) != SYM_FUNC() {
+        return K_BAD()
+    }
+    f: int = nt_get(mem, callee, NT_VAL())
+    if is_async_fn(nd, mem, f) {
+        # A call to an `async def` answers a Future[T], not its declared T.
+        # The binding must compare Future with Future, not Future with int.
+        return K_FUTURE()
+    }
+    return unpack_kind(nt_get(mem, ft_get(mem, f, FT_DEF()), NT_TY()))
+}
+
+pub def ck_ptr_builtin(b: int) -> bool {
+    return b >= B_PTR_LOAD() and b <= B_PTR_ADDR_OF_MUT()
+}
+
+pub def ck_ptr_elem_ok(pk: int) -> bool {
+    k: int = unpack_kind(pk)
+    return k == K_INT() or k == K_I32() or k == K_U8() or k == K_FLT()
+}

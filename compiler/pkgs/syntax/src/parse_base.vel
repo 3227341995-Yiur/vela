@@ -1,0 +1,1411 @@
+# compiler/pkgs/syntax/src/parse_base.vel - parser submodule (module 2 of 3).
+#
+# Split out of parser.vel by the compiler module slice.  The partition
+# is the SCC condensation of the call graph in topological order (callers first),
+# then greedy line-budget chunks, so imports here go one way only.  No semantic
+# change; this file groups the definitions listed in it.
+#
+
+from core import FLAG_GENERIC, NK_BOUND, NK_TARG, NK_TPARAM, NODE_MAX, nd_kind, nd_nx
+from lexer import Ctx, name_eq, tk_ival, tk_kind, tk_len, tk_line, tk_off
+
+def perr_kind(mut cx: Ctx, kind: str, msg: str, line: int) -> None {
+    if cx.err == 0 {
+        cx.err = 1
+        warn_str("vela: ")
+        warn_str(kind)
+        warn_str(": ")
+        warn_str(msg)
+        warn_str("\n  at line ")
+        warn_int(line)
+        warn_nl()
+    }
+}
+
+pub def perr(mut cx: Ctx, msg: str, line: int) -> None {
+    perr_kind(cx, "syntax error", msg, line)
+}
+
+# A keyword standing where a NAME was expected, and it is `import` that needs saying out loud.
+#
+# `import` was an ordinary identifier in 0.1 -- `SPEC.md` 1.3 gave `mut import: int = 1` as the
+# example of a legal declaration and promised that "a program that uses them as names will need
+# renaming the day one arrives".  That day is MODULES_PLAN.md step 1, and the program it happens
+# to is a case in this tree (`tests/accept/modules/module_import_reserved_name.vel`), so the
+# refusal is a *reported* cost rather than a discovery: "expected a variable name after 'mut'"
+# would be true, unhelpful, and would leave the reader to guess which of the two things changed.
+#
+# Returns True when it reported, so each call site reads as one `if` above its generic message.
+pub def kw_as_name(tk: Array[int, 3145728], mut cx: Ctx, line: int) -> bool {
+    if at_kw(tk, cx, 26) {
+        mut msg: str = f"{"`import` is a keyword since MODULES_PLAN.md step 1 (SPEC.md 1.3"}{" reserves it for the module system), so it is not a name here"}"
+        msg = f"{msg}{" -- rename this binding"}"
+        perr_kind(cx, "syntax error", msg, line)
+        return True
+    }
+    return False
+}
+
+# Is the token `k` ahead of the cursor a NAME spelled `word`?  `from` and `as`
+# stay ordinary identifiers until MODULES_PLAN.md step 6 claims them, so the
+# spelling has to be recognised *by looking ahead* rather than by a keyword id:
+# `from = 1` is a legal assignment today and must stay one.
+def name_ahead(src: str, tk: Array[int, 3145728], cx: Ctx, k: int, word: str) -> bool {
+    if tk_kind(tk, cx.ti + k) != 1 {
+        return False
+    }
+    if tk_ival(tk, cx.ti + k) != 0 {
+        return False
+    }
+    return name_eq(src, tk_off(tk, cx.ti + k), tk_len(tk, cx.ti + k), word)
+}
+
+# The token under the cursor, spelled the way the reader wrote it.  Stage 0
+# quotes it (`found 'mut'`), and an offset plus a length is all that takes: the
+# parser owns `src` and the lexer already recorded both.
+pub def tok_text(src: str, tk: Array[int, 3145728], cx: Ctx) -> str {
+    o: int = tk_off(tk, cx.ti)
+    mut e: int = o + tk_len(tk, cx.ti)
+    # the end-of-file token sits at the end of the text with no length, and a
+    # span that ran past it would index the string, not quote it
+    if e > len(src) {
+        e = len(src)
+    }
+    if o > e {
+        return ""
+    }
+    return substr(src, o, e)
+}
+
+pub def new_node(mut nd: Array[int, 2621440], mut cx: Ctx, kind: int, line: int) -> int {
+    n: int = cx.ni
+    # The node pool is the compiler's own ceiling and this is where it is reached:
+    # it grew from 65536 to 131072 when the front end outgrew the old one (the
+    # linked compiler needs ~66 600 nodes for its own source, measured when
+    # `parse build/compiler.vel` first refused at line 18 663 of 18 966).  The
+    # *node table*, which is indexed by this same number, moved into the arena's
+    # unallocated middle at the same time -- see `MEM_NT` in core/src/state.vel.
+    #
+    # The refusal then *stops*: `panic`, not a bare `return -1`.  Returning -1 is
+    # what the callers cannot survive -- `nd[n4 * 10 + 1] = nm` with n4 == -1 is
+    # `nd[-9]`, and the measured behaviour of that is not a crash and not an exit:
+    # the compiler prints this diagnostic and then blocks forever with no exit
+    # code (a small generated file that trips the ceiling reproduces it in
+    # seconds).  A refusal that hangs is worse than a refusal that stops, because
+    # nothing reading the exit code can tell it from work still in progress.
+    if n >= NODE_MAX() {
+        perr(cx, "this file has too many syntax nodes", line)
+        panic("this file has too many syntax nodes")
+    }
+    i: int = n * 10
+    nd[i] = kind
+    nd[i + 1] = 0
+    nd[i + 2] = 0
+    nd[i + 3] = 0
+    nd[i + 4] = 0
+    nd[i + 5] = line
+    nd[i + 6] = 0
+    nd[i + 7] = -1
+    nd[i + 8] = 0
+    nd[i + 9] = 0
+    cx.ni += 1
+    return n
+}
+
+# ---------------------------------------------------------------------------
+# token cursor
+
+pub def ti_kind(tk: Array[int, 3145728], cx: Ctx) -> int {
+    return tk_kind(tk, cx.ti)
+}
+
+pub def ti_val(tk: Array[int, 3145728], cx: Ctx) -> int {
+    return tk_ival(tk, cx.ti)
+}
+
+pub def ti_line(tk: Array[int, 3145728], cx: Ctx) -> int {
+    return tk_line(tk, cx.ti)
+}
+
+pub def at_op(tk: Array[int, 3145728], cx: Ctx, op: int) -> bool {
+    return tk_kind(tk, cx.ti) == 5 and tk_ival(tk, cx.ti) == op
+}
+
+pub def at_op2(tk: Array[int, 3145728], cx: Ctx, k: int, op: int) -> bool {
+    return tk_kind(tk, cx.ti + k) == 5 and tk_ival(tk, cx.ti + k) == op
+}
+
+pub def at_kw(tk: Array[int, 3145728], cx: Ctx, kw: int) -> bool {
+    return tk_kind(tk, cx.ti) == 1 and tk_ival(tk, cx.ti) == kw
+}
+
+pub def at_name(tk: Array[int, 3145728], cx: Ctx) -> bool {
+    return tk_kind(tk, cx.ti) == 1 and tk_ival(tk, cx.ti) == 0
+}
+
+pub def at_eof(tk: Array[int, 3145728], cx: Ctx) -> bool {
+    return tk_kind(tk, cx.ti) == 9
+}
+
+pub def at_nl(tk: Array[int, 3145728], cx: Ctx) -> bool {
+    return tk_kind(tk, cx.ti) == 6
+}
+
+# the end of a block, or the end of the file
+pub def at_close(tk: Array[int, 3145728], cx: Ctx) -> bool {
+    return at_op(tk, cx, 34) or at_eof(tk, cx)
+}
+
+pub def name_id(src: str, tk: Array[int, 3145728], cx: Ctx) -> int {
+    return intern(substr(src, tk_off(tk, cx.ti),
+                         tk_off(tk, cx.ti) + tk_len(tk, cx.ti)))
+}
+
+# ---------------------------------------------------------------------------
+# operator tables.  The codes are the lexer's: one numbering for the whole front
+# end, so an operator never has to be spelled as a string at run time.
+
+pub def is_aug(tk: Array[int, 3145728], cx: Ctx) -> bool {
+    if tk_kind(tk, cx.ti) != 5 {
+        return False
+    }
+    v: int = tk_ival(tk, cx.ti)
+    if v == 27 or v == 28 or v == 29 or v == 30 or v == 31 {
+        return True
+    }
+    if v == 37 or v == 38 or v == 39 or v == 40 or v == 41 {
+        return True
+    }
+    return v == 42 or v == 43
+}
+
+# `+=` is parsed into the `+` it stands for, so the interpreter has one node
+# kind to run instead of twelve
+pub def aug_base(op: int) -> int {
+    if op == 27 {
+        return 1
+    }
+    if op == 28 {
+        return 2
+    }
+    if op == 29 {
+        return 3
+    }
+    if op == 30 {
+        return 4
+    }
+    if op == 31 {
+        return 5
+    }
+    if op == 37 {
+        return 35
+    }
+    if op == 38 {
+        return 36
+    }
+    if op == 39 {
+        return 17
+    }
+    if op == 40 {
+        return 18
+    }
+    if op == 41 {
+        return 19
+    }
+    if op == 42 {
+        return 21
+    }
+    return 20
+}
+
+pub def is_cmp_op(tk: Array[int, 3145728], cx: Ctx) -> bool {
+    if tk_kind(tk, cx.ti) != 5 {
+        return False
+    }
+    v: int = tk_ival(tk, cx.ti)
+    return v == 6 or v == 7 or v == 22 or v == 23 or v == 24 or v == 25
+}
+
+# ---------------------------------------------------------------------------
+# pools
+
+pub def flt_add(mut flt: Array[float, 524288], mut cx: Ctx, v: float, line: int) -> int {
+    i: int = cx.fp
+    if i >= 65536 {
+        perr(cx, "this file has too many float literals", line)
+        return 0
+    }
+    flt[i] = v
+    cx.fp += 1
+    return i
+}
+
+pub def ty_add(mut ty: Array[int, 1048576], mut cx: Ctx, name: int, elem: int,
+           size: int, line: int) -> int {
+    i: int = cx.sp
+    if i >= 131072 {
+        perr(cx, "this file has too many type annotations", line)
+        return -1
+    }
+    ty[i * 8] = 1
+    ty[i * 8 + 1] = name
+    ty[i * 8 + 2] = elem
+    ty[i * 8 + 3] = size
+    ty[i * 8 + 4] = 0
+    ty[i * 8 + 5] = -1
+    ty[i * 8 + 6] = -1
+    ty[i * 8 + 7] = -1
+    cx.sp += 1
+    return i
+}
+
+# A generic application record: `Box[int]`.  Its argument records are added by
+# `ty_add_arg` immediately after it, so `ty_garg` can read them like a function
+# signature's parameter types.
+def ty_add_app(mut ty: Array[int, 1048576], mut cx: Ctx, name: int,
+               nargs: int, line: int) -> int {
+    i: int = cx.sp
+    if i >= 131072 {
+        perr(cx, "this file has too many type annotations", line)
+        return -1
+    }
+    ty[i * 8] = 2
+    ty[i * 8 + 1] = name
+    ty[i * 8 + 2] = -1
+    ty[i * 8 + 3] = -1
+    ty[i * 8 + 4] = nargs
+    ty[i * 8 + 5] = -1
+    ty[i * 8 + 6] = -1
+    ty[i * 8 + 7] = -1
+    cx.sp += 1
+    return i
+}
+
+# One argument record of a generic application.  Kind 0 marks it as not itself a
+# type; word 1 holds the argument's type index.
+def ty_add_arg(mut ty: Array[int, 1048576], mut cx: Ctx, arg: int,
+               line: int) -> int {
+    i: int = cx.sp
+    if i >= 131072 {
+        perr(cx, "this file has too many type annotations", line)
+        return -1
+    }
+    ty[i * 8] = 0
+    ty[i * 8 + 1] = arg
+    ty[i * 8 + 2] = -1
+    ty[i * 8 + 3] = -1
+    ty[i * 8 + 4] = 0
+    ty[i * 8 + 5] = -1
+    ty[i * 8 + 6] = -1
+    ty[i * 8 + 7] = -1
+    cx.sp += 1
+    return i
+}
+
+# ---------------------------------------------------------------------------
+# types
+
+pub def parse_type(src: str, tk: Array[int, 3145728], mut ty: Array[int, 1048576],
+               mut cx: Ctx) -> int {
+    if cx.err != 0 {
+        return -1
+    }
+    line: int = ti_line(tk, cx)
+    if at_kw(tk, cx, 18) {
+        cx.ti += 1
+        return ty_add(ty, cx, intern("None"), -1, -1, line)
+    }
+    if at_op(tk, cx, 3) {
+        # `*const T` / `*mut T`: typed raw pointer.  The pointee is in word 5
+        # (not the array element slot), so every existing array check still sees
+        # a non-array record.
+        cx.ti += 1
+        mut ismut: int = 0
+        if at_kw(tk, cx, 19) {
+            cx.ti += 1
+            ismut = 1
+        } else if at_name(tk, cx) and tok_text(src, tk, cx) == "const" {
+            cx.ti += 1
+        } else {
+            perr(cx, "expected 'const' or 'mut' after '*' in a pointer type", ti_line(tk, cx))
+            return -1
+        }
+        elem: int = parse_type(src, tk, ty, cx)
+        if cx.err != 0 {
+            return -1
+        }
+        mut t: int = -1
+        if ismut == 1 {
+            t = ty_add(ty, cx, intern("*mut"), -1, -1, line)
+        } else {
+            t = ty_add(ty, cx, intern("*const"), -1, -1, line)
+        }
+        ty[t * 8 + 5] = elem
+        return t
+    }
+    if at_op(tk, cx, 9) {
+        # `(int, str) -> bool`: a *function type*, which is the type of a value that
+        # names a function -- a parameter (`def apply(g: (int) -> int, x: int)`), a
+        # binding, or a result.  There is no other production that starts with `(`
+        # in type position, so this arm is unambiguous.
+        #
+        # The layout is fixed here and read by `ty_fret`/`ty_farity`/`ty_fparam`
+        # (core/src/state.vel): the signature record is allocated first, and then one
+        # record per parameter *immediately after it*, which is what makes the
+        # parameter types reachable as `t + 1 + j` with no second table and no new
+        # region in `mem`.  Sixteen parameters is this spelling's limit, and a
+        # refusal naming it is better than a type that quietly drops the
+        # seventeenth.
+        cx.ti += 1
+        mut ptys: Array[int, 16]
+        mut np: int = 0
+        if not at_op(tk, cx, 10) {
+            while cx.err == 0 {
+                if np >= 16 {
+                    perr(cx, "a function type takes at most sixteen parameter types", ti_line(tk, cx))
+                    return -1
+                }
+                ptys[np] = parse_type(src, tk, ty, cx)
+                if cx.err != 0 {
+                    return -1
+                }
+                np += 1
+                if at_op(tk, cx, 11) {
+                    cx.ti += 1
+                    continue
+                }
+                break
+            }
+        }
+        if not at_op(tk, cx, 10) {
+            perr(cx, "expected ')' after the parameter types of a function type", ti_line(tk, cx))
+            return -1
+        }
+        cx.ti += 1
+        if not at_op(tk, cx, 26) {
+            perr(cx, "expected '->' and a result type after a function type's parameter list", ti_line(tk, cx))
+            return -1
+        }
+        cx.ti += 1
+        ret: int = parse_type(src, tk, ty, cx)
+        if cx.err != 0 {
+            return -1
+        }
+        t: int = ty_add(ty, cx, intern("fn"), ret, np, line)
+        mut i: int = 0
+        while i < np {
+            ty_add(ty, cx, ptys[i], -1, -1, line)
+            i += 1
+        }
+        return t
+    }
+    if not at_name(tk, cx) {
+        perr(cx, "expected a type name", line)
+        return -1
+    }
+    base: int = name_id(src, tk, cx)
+    cx.ti += 1
+    # `result.Result` -- a module-qualified *type* name.  After the modules are merged a
+    # program has one type namespace, so the qualifier is decoration and the last
+    # component is the name: the same rule `import vela.io` follows when it binds `io`.
+    # Per-module type namespaces would be a bigger feature than this spelling, and are
+    # not claimed here.
+    mut last: int = base
+    mut qname: str = interned(base)
+    while at_op(tk, cx, 13) {
+        cx.ti += 1
+        if not at_name(tk, cx) {
+            perr(cx, "expected a type name after '.'", ti_line(tk, cx))
+            return -1
+        }
+        last = name_id(src, tk, cx)
+        cx.ti += 1
+        qname = f"{qname}{"."}{interned(last)}"
+    }
+    if qname == "Option" or qname == "Result" {
+        # The two built-in generic types.  Their argument list is parsed here
+        # rather than in the array arm below, because `Result` has two type
+        # arguments and the array grammar's second slot is an integer length.
+        if not at_op(tk, cx, 14) {
+            perr(cx, f"{"'"}{qname}{"' needs a type argument list: write Option[T] or Result[T, E]"}", line)
+            return -1
+        }
+        cx.ti += 1
+        a0: int = parse_type(src, tk, ty, cx)
+        if cx.err != 0 {
+            return -1
+        }
+        if qname == "Result" {
+            if not at_op(tk, cx, 11) {
+                perr(cx, "Result needs two type arguments: write Result[T, E]", ti_line(tk, cx))
+                return -1
+            }
+            cx.ti += 1
+            a1: int = parse_type(src, tk, ty, cx)
+            if cx.err != 0 {
+                return -1
+            }
+            if at_op(tk, cx, 11) {
+                perr(cx, "Result takes exactly two type arguments: Result[T, E]", ti_line(tk, cx))
+                return -1
+            }
+            if not at_op(tk, cx, 15) {
+                perr(cx, "expected ']' to close Result[T, E]", ti_line(tk, cx))
+                return -1
+            }
+            cx.ti += 1
+            return ty_add(ty, cx, intern("Result"), a0, a1, line)
+        }
+        if at_op(tk, cx, 11) {
+            perr(cx, "Option takes exactly one type argument: Option[T]", ti_line(tk, cx))
+            return -1
+        }
+        if not at_op(tk, cx, 15) {
+            perr(cx, "expected ']' to close Option[T]", ti_line(tk, cx))
+            return -1
+        }
+        cx.ti += 1
+        return ty_add(ty, cx, intern("Option"), a0, -1, line)
+    }
+    if qname == "Future" or qname == "Promise" {
+        # `Future[T]` and its source-level synonym `Promise[T]` are one built-in
+        # single-parameter type: the value an `async def` or a combinator answers.
+        # The canonical record is named Future, whose element slot holds T; the
+        # packed value kind carries T's type index so `await` gives back T.
+        if not at_op(tk, cx, 14) {
+            perr(cx, "Future[T] needs a type argument list: write Future[T] or Promise[T]", line)
+            return -1
+        }
+        cx.ti += 1
+        a0: int = parse_type(src, tk, ty, cx)
+        if cx.err != 0 {
+            return -1
+        }
+        if at_op(tk, cx, 11) {
+            perr(cx, "Future takes exactly one type argument: Future[T]", ti_line(tk, cx))
+            return -1
+        }
+        if not at_op(tk, cx, 15) {
+            perr(cx, "expected ']' to close Future[T]", ti_line(tk, cx))
+            return -1
+        }
+        cx.ti += 1
+        return ty_add(ty, cx, intern("Future"), a0, -1, line)
+    }
+    if qname == "Error" {
+        # The opaque rejected/cancelled value passed to `on_err` and `recover`.
+        # Its payload is read only through error_kind/error_line/error_message.
+        if at_op(tk, cx, 14) {
+            perr(cx, "Error takes no type arguments", ti_line(tk, cx))
+            return -1
+        }
+        return ty_add(ty, cx, intern("Error"), -1, -1, line)
+    }
+    if qname == "TaskGroup" {
+        # The opaque structured-scope handle.  Its adopted Futures and error
+        # state are owned by the executor and reached through the group_* builtins.
+        if at_op(tk, cx, 14) {
+            perr(cx, "TaskGroup takes no type arguments", ti_line(tk, cx))
+            return -1
+        }
+        return ty_add(ty, cx, intern("TaskGroup"), -1, -1, line)
+    }
+    mut elem: int = -1
+    mut size: int = -1
+    if at_op(tk, cx, 14) {
+        cx.ti += 1
+        if qname == "Array" {
+            elem = parse_type(src, tk, ty, cx)
+            if cx.err != 0 {
+                return -1
+            }
+            if at_op(tk, cx, 11) {
+                cx.ti += 1
+                if tk_kind(tk, cx.ti) != 2 {
+                    perr(cx, "expected a compile-time array length", ti_line(tk, cx))
+                    return -1
+                }
+                size = ti_val(tk, cx)
+                cx.ti += 1
+            }
+            if not at_op(tk, cx, 15) {
+                perr(cx, "expected ']' to close the type", ti_line(tk, cx))
+                return -1
+            }
+            cx.ti += 1
+            return ty_add(ty, cx, intern(qname), elem, size, line)
+        }
+        # `Box[int]`, `Pair[int, str]`: a generic type applied to type arguments.
+        # Only `Array` has the element/length spelling above; every other type
+        # name followed by `[` is an application, and the bracketed items are
+        # types rather than an array length.
+        mut argtys: Array[int, 16]
+        mut na: int = 0
+        while cx.err == 0 {
+            if na >= 16 {
+                perr(cx, "a generic type application takes at most sixteen type arguments", ti_line(tk, cx))
+                return -1
+            }
+            at: int = parse_type(src, tk, ty, cx)
+            if cx.err != 0 {
+                return -1
+            }
+            argtys[na] = at
+            na += 1
+            if at_op(tk, cx, 11) {
+                cx.ti += 1
+                continue
+            }
+            break
+        }
+        if not at_op(tk, cx, 15) {
+            perr(cx, "expected ']' to close the type arguments", ti_line(tk, cx))
+            return -1
+        }
+        cx.ti += 1
+        app: int = ty_add_app(ty, cx, intern(qname), na, line)
+        mut j: int = 0
+        while j < na {
+            ty_add_arg(ty, cx, argtys[j], line)
+            j += 1
+        }
+        return app
+    }
+    return ty_add(ty, cx, intern(qname), elem, size, line)
+}
+
+# `[T]`, `[T: Ord]`, `[T: Ord + Show, U]` -- the type parameter list of a
+# generic def/struct.  Returns the head of a kind-47 chain; a kind-47 node's `b`
+# is the head of its kind-48 bound chain and `c` is how many bounds it has.
+# Trait names are ordinary names here; the generics pass is what checks that
+# each one names a declared trait.
+# A trait reference is a simple name (`Ord`) or a module-qualified one
+# (`geometry.Ord`).  The dotted spelling stays one interned string; the module
+# loader turns it into the trait's module-qualified internal name, exactly as
+# it does for a qualified type annotation.
+pub def parse_trait_ref(src: str, tk: Array[int, 3145728], mut cx: Ctx) -> int {
+    if not at_name(tk, cx) {
+        perr(cx, "expected a trait name", ti_line(tk, cx))
+        return -1
+    }
+    mut s: str = interned(name_id(src, tk, cx))
+    cx.ti += 1
+    while at_op(tk, cx, 13) {
+        cx.ti += 1
+        if not at_name(tk, cx) {
+            perr(cx, "expected a trait name after '.'", ti_line(tk, cx))
+            return -1
+        }
+        s = f"{s}{"."}{interned(name_id(src, tk, cx))}"
+        cx.ti += 1
+    }
+    return intern(s)
+}
+
+pub def parse_tparams(src: str, tk: Array[int, 3145728],
+                  mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                  mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    cx.ti += 1
+    mut head: int = -1
+    mut tail: int = -1
+    while cx.err == 0 {
+        if not at_name(tk, cx) {
+            perr(cx, "expected a type parameter name", ti_line(tk, cx))
+            return -1
+        }
+        line: int = ti_line(tk, cx)
+        nm: int = name_id(src, tk, cx)
+        cx.ti += 1
+        tp: int = new_node(nd, cx, NK_TPARAM(), line)
+        nd[tp * 10 + 1] = nm
+        nd[tp * 10 + 2] = -1
+        nd[tp * 10 + 3] = 0
+        if at_op(tk, cx, 12) {
+            cx.ti += 1
+            mut bh: int = -1
+            mut bt: int = -1
+            mut bc: int = 0
+            while cx.err == 0 {
+                if not at_name(tk, cx) {
+                    perr(cx, "expected a trait name after ':' in the type parameter list", ti_line(tk, cx))
+                    return -1
+                }
+                bl: int = ti_line(tk, cx)
+                bn: int = parse_trait_ref(src, tk, cx)
+                if cx.err != 0 {
+                    return -1
+                }
+                b: int = new_node(nd, cx, NK_BOUND(), bl)
+                nd[b * 10 + 1] = bn
+                if bh < 0 {
+                    bh = b
+                } else {
+                    nd[bt * 10 + 7] = b
+                }
+                bt = b
+                bc += 1
+                if bc >= 8 {
+                    perr(cx, "a type parameter takes at most eight trait bounds", bl)
+                    return -1
+                }
+                if at_op(tk, cx, 1) {
+                    # `+`: another bound for the same parameter
+                    cx.ti += 1
+                    continue
+                }
+                break
+            }
+            nd[tp * 10 + 2] = bh
+            nd[tp * 10 + 3] = bc
+        }
+        if head < 0 {
+            head = tp
+        } else {
+            nd[tail * 10 + 7] = tp
+        }
+        tail = tp
+        if at_op(tk, cx, 11) {
+            cx.ti += 1
+            continue
+        }
+        break
+    }
+    if not at_op(tk, cx, 15) {
+        perr(cx, "expected ']' to close the type parameter list", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    return head
+}
+
+# ---------------------------------------------------------------------------
+# statement lists
+
+pub def end_of_stmt(src: str, tk: Array[int, 3145728], mut cx: Ctx) -> None {
+    if cx.err != 0 {
+        return
+    }
+    if at_nl(tk, cx) {
+        cx.ti += 1
+        return
+    }
+    if at_op(tk, cx, 34) {
+        return
+    }
+    if at_eof(tk, cx) {
+        return
+    }
+    perr(cx, f"{"expected a newline between statements, found '"}{tok_text(src, tk, cx)}{"'"}", ti_line(tk, cx))
+}
+
+pub def is_name_at(tk: Array[int, 3145728], cx: Ctx, k: int) -> bool {
+    return tk_kind(tk, cx.ti + k) == 1 and tk_ival(tk, cx.ti + k) == 0
+}
+
+def is_kw_at(tk: Array[int, 3145728], cx: Ctx, k: int, id: int) -> bool {
+    return tk_kind(tk, cx.ti + k) == 1 and tk_ival(tk, cx.ti + k) == id
+}
+
+# `tok_text` for a token `k` ahead of the cursor, so a refusal can quote the token
+# it is about without moving `cx.ti` first.
+def tok_text_at(src: str, tk: Array[int, 3145728], cx: Ctx, k: int) -> str {
+    o: int = tk_off(tk, cx.ti + k)
+    mut e: int = o + tk_len(tk, cx.ti + k)
+    if e > len(src) {
+        e = len(src)
+    }
+    if o > e {
+        return ""
+    }
+    return substr(src, o, e)
+}
+
+# `from M import x` is a NAME followed by a NAME followed by the `import` keyword.
+# It is recognised by that *shape* rather than by a keyword, because `from` and
+# `as` are ordinary identifiers until MODULES_PLAN.md step 6 claims them: `from = 1`
+# is a legal assignment today, and a lookahead of three tokens is the only thing
+# that tells the two apart.  Top level only, because that is where the corpus
+# writes it (`tests/accept/modules/module_import_from.vel`).
+pub def at_from_import_shape(src: str, tk: Array[int, 3145728], cx: Ctx, top: int) -> bool {
+    if top != 1 {
+        return False
+    }
+    if not at_name(tk, cx) {
+        return False
+    }
+    if not name_ahead(src, tk, cx, 0, "from") {
+        return False
+    }
+    if not is_name_at(tk, cx, 1) {
+        return False
+    }
+    mut j: int = 2
+    while tk_kind(tk, cx.ti + j) == 5 and tk_ival(tk, cx.ti + j) == 13 {
+        j += 1
+        if not is_name_at(tk, cx, j) {
+            return False
+        }
+        j += 1
+    }
+    return is_kw_at(tk, cx, j, 26)
+}
+
+# `impl Trait for Type` / `impl alias.Trait for Type`: the head is a trait
+# reference (one name or a dotted module-qualified name) followed by `for`.
+# The contextual `impl` dispatch needs the whole shape, not just token 2, so a
+# qualified trait name still opens an impl block.
+pub def impl_head_ahead(tk: Array[int, 3145728], cx: Ctx) -> bool {
+    mut j: int = 1
+    if not is_name_at(tk, cx, j) {
+        return False
+    }
+    j += 1
+    while tk_kind(tk, cx.ti + j) == 5 and tk_ival(tk, cx.ti + j) == 13 {
+        j += 1
+        if not is_name_at(tk, cx, j) {
+            return False
+        }
+        j += 1
+    }
+    return is_kw_at(tk, cx, j, 7)
+}
+
+# "The `import` line ends here" as one boolean, rather than `at_eof(...) or
+# at_nl(...)` written inline.
+#
+# It is one function for a measured reason: with the two-call `or` inline in
+# `parse_import`, the LLVM back end refuses to build the compiler itself ("vela:
+# llvm: adding an argument:" then "the LLVM back end could not build this
+# program"), while the same program through the C back end and through the
+# interpreter is fine.  The identical shape in a small standalone program builds,
+# so what decides it is the size of the program, not the shape; the defect is
+# recorded in MODULES_STEP1.md rather than hidden here.  Splitting the `or` into a
+# function the emitter calls once keeps step 1 landing on a green build.
+def at_import_end(tk: Array[int, 3145728], cx: Ctx) -> bool {
+    if at_eof(tk, cx) {
+        return True
+    }
+    return at_nl(tk, cx)
+}
+
+# `import` in statement position.  The spelling is `import "path/file.vel"` (D1),
+# and this function's whole job is to turn that line into one node (kind 40) that
+# carries the path's span: *reading* the file it names is the driver's job
+# (`load_file` in `driver/src/driver.vel`), because a parser that opens files cannot be run
+# on a file it was not given.
+#
+# Three shapes, three sentences, and only the first one is code:
+#
+#   * `import "b.vel"` — the node, and the loader does the rest;
+#   * `import mathlib` — a bare name needs a search rule, which is step 6, so it is
+#     refused with the spelling that works today;
+#   * an `import` inside a block — a declaration of the file in the wrong place.
+pub def parse_import(src: str, tk: Array[int, 3145728], mut nd: Array[int, 2621440],
+                 mut cx: Ctx, line: int, top: int) -> int {
+    if top != 1 {
+        perr(cx,
+             "`import` declares what the file uses, so it belongs at the top level, outside every block",
+             line)
+        return -1
+    }
+    cx.ti += 1
+    if at_import_end(tk, cx) {
+        perr(cx, "expected a module name after `import`: write `import geometry` or `import vela.io`", line)
+        return -1
+    }
+    if tk_kind(tk, cx.ti) == 4 {
+        # `import "path.vel"` was the first spelling (MODULES_PLAN.md D1) and is gone:
+        # a module is named by a name, and the search rule that name implies is the
+        # whole point of having modules.  The refusal quotes the path so a reader
+        # migrating an old file sees exactly which token to replace.
+        perr_kind(cx, "syntax error",
+                  f"{"`import \""}{substr(src, tk_off(tk, cx.ti), tk_off(tk, cx.ti) + tk_len(tk, cx.ti))}{"\"`: a path is not a module name -- write `import geometry` (and `import vela.io` for a package)"}",
+                  line)
+        return -1
+    }
+    if not at_name(tk, cx) {
+        perr(cx, "expected a module name after `import`: write `import geometry` or `import vela.io`", line)
+        return -1
+    }
+    # A dotted name, the way Python spells a package path: `geometry`, `vela.io`,
+    # `vela.io.files`.  The span is the whole thing, dots included, so the dump prints
+    # what the reader wrote and the loader is the only place that knows a dot is also a
+    # directory separator.
+    off: int = tk_off(tk, cx.ti)
+    mut end: int = off + tk_len(tk, cx.ti)
+    cx.ti += 1
+    while at_op(tk, cx, 13) {
+        cx.ti += 1
+        if not at_name(tk, cx) {
+            perr(cx, "expected a module name after '.' in this `import`", line)
+            return -1
+        }
+        end = tk_off(tk, cx.ti) + tk_len(tk, cx.ti)
+        cx.ti += 1
+    }
+    # `as` is an identifier, not a keyword (SPEC.md 1.3 says so on purpose: it keeps the
+    # word usable as a name), so the alias is recognised by its text.
+    mut aoff: int = 0
+    mut alen: int = 0
+    if at_name(tk, cx) {
+        if tok_text(src, tk, cx) == "as" {
+            cx.ti += 1
+            if not at_name(tk, cx) {
+                perr(cx, "expected a name after `as`", line)
+                return -1
+            }
+            aoff = tk_off(tk, cx.ti)
+            alen = tk_len(tk, cx.ti)
+            cx.ti += 1
+        }
+    }
+    n: int = new_node(nd, cx, 40, line)
+    nd[n * 10 + 1] = off
+    nd[n * 10 + 2] = end - off
+    nd[n * 10 + 3] = aoff
+    nd[n * 10 + 4] = alen
+    nd[n * 10 + 6] = 0
+    nd[n * 10 + 8] = 0
+    return n
+}
+
+# The defer blocks as one statement list, most recent first.  Each block is an
+# independent chain, so this links the last statement of one to the first of the
+# next; done once, after the body is parsed, because the links are the same for
+# every exit.
+pub def defers_chain(mut nd: Array[int, 2621440], head: int) -> int {
+    mut first: int = -1
+    mut tail: int = -1
+    mut r: int = head
+    while r > 0 {
+        st: int = nd[r * 10 + 1]
+        if st > 0 {
+            if first < 0 {
+                first = st
+            } else {
+                nd[tail * 10 + 7] = st
+            }
+            mut t: int = st
+            while nd_nx(nd, t) > 0 {
+                t = nd_nx(nd, t)
+            }
+            tail = t
+        }
+        r = nd_nx(nd, r)
+    }
+    return first
+}
+
+pub def defers_count(nd: Array[int, 2621440], head: int) -> int {
+    mut n0: int = 0
+    mut r: int = head
+    while r > 0 {
+        n0 += nd[r * 10 + 2]
+        r = nd_nx(nd, r)
+    }
+    return n0
+}
+
+# Hang the cleanup list off every `return` in this body -- including the ones a
+# reader forgets, inside `if`, `while`, `for` and a `match` arm.  Slot 8 of a
+# `return` is read by all three paths and by nothing else.
+pub def defers_stamp(mut nd: Array[int, 2621440], first: int, dchain: int,
+                 echain: int) -> None {
+    mut s: int = first
+    while s > 0 {
+        k: int = nd_kind(nd, s)
+        if k == 9 {
+            nd[s * 10 + 8] = dchain
+            nd[s * 10 + 9] = echain
+        } else if k == 10 {
+            defers_stamp(nd, nd[s * 10 + 2], dchain, echain)
+            defers_stamp(nd, nd[s * 10 + 4], dchain, echain)
+        } else if k == 11 {
+            defers_stamp(nd, nd[s * 10 + 2], dchain, echain)
+        } else if k == 12 {
+            # a `for` node keeps its body in word 8; word 5 is the line number,
+            # and recursing into that stamped return nodes of unrelated statements
+            defers_stamp(nd, nd[s * 10 + 8], dchain, echain)
+        } else if k == 56 {
+            defers_stamp(nd, nd[s * 10 + 3], dchain, echain)
+        } else if k == 62 {
+            # an `unsafe { ... }` block (task-13): word 1 is its first statement,
+            # so a `return` written in it runs the function's cleanups like any
+            # other return
+            defers_stamp(nd, nd[s * 10 + 1], dchain, echain)
+        } else if k == 37 {
+            mut a: int = nd[s * 10 + 2]
+            while a > 0 {
+                defers_stamp(nd, nd[a * 10 + 4], dchain, echain)
+                a = nd_nx(nd, a)
+            }
+        }
+        s = nd_nx(nd, s)
+    }
+}
+
+# `a, b = f()` -- several names out of one struct value.  The statement is
+# recognised by its *shape*, not by a keyword: a NAME, and then a `,` before the
+# first `=` of the statement, both at bracket depth 0.  No other Vela statement
+# has a top-level comma before its top-level `=`, which is what makes the shape
+# unambiguous even though the comma is what the expression grammar cannot read.
+#
+# The scan is deliberately wider than "name, name, =": `p.x, b = f()` and
+# `a[0], b = f()` are unpackings whose *targets* are wrong, and the refusal for a
+# wrong target is a better answer than "expected a newline between statements,
+# found ','".  `parse_unpack` is where a target that is not a plain name or `_`
+# is named.  A newline at depth 0, or the end of the file, ends the scan: a
+# statement does not continue past one.
+#
+# It was a refusal before it was a feature: the arm that produced "unpacks
+# several names from one value, which is not implemented yet" is replaced by
+# this one, and `tests/build/check_cases/unpack_not_yet.vel` became
+# `tests/build/unpack_assign.vel` instead of pinning the sentence.
+pub def at_unpack_shape(tk: Array[int, 3145728], cx: Ctx) -> bool {
+    if not at_name(tk, cx) {
+        return False
+    }
+    mut k: int = 1
+    mut depth: int = 0
+    mut commas: int = 0
+    mut scanning: int = 1
+    while scanning == 1 {
+        kk: int = tk_kind(tk, cx.ti + k)
+        if kk == 9 {
+            return False
+        }
+        if kk == 6 and depth == 0 {
+            return False
+        }
+        if kk == 5 {
+            opv: int = tk_ival(tk, cx.ti + k)
+            if opv == 9 or opv == 14 or opv == 33 {
+                depth += 1
+            } else if opv == 10 or opv == 15 or opv == 34 {
+                if depth == 0 {
+                    return False
+                }
+                depth -= 1
+            } else if depth == 0 {
+                if opv == 11 {
+                    commas += 1
+                } else if opv == 8 {
+                    return commas > 0
+                }
+            }
+        }
+        k += 1
+    }
+    return False
+}
+
+# `enum Shape { Circle(radius: float) Rect(w: float, h: float) Empty }`
+#
+# One variant per statement, which is why this is a loop of its own instead of
+# `parse_body`: a struct's body is ordinary statements (a field is a declaration
+# and a method is a `def`), but an enum's body has exactly one statement shape,
+# and letting `parse_stmt` see `Circle(radius: float)` would parse it as a *call*
+# and then fail on the `:`.
+#
+# A payload field reuses the parameter node (kind 3: name and type), so the two
+# places a "name: type" pair is parsed stay the same shape.
+pub def parse_enumdef(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                  mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                  mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    line: int = ti_line(tk, cx)
+    cx.ti += 1
+    if not at_name(tk, cx) {
+        perr(cx, "expected an enum name", line)
+        return -1
+    }
+    nm: int = name_id(src, tk, cx)
+    cx.ti += 1
+    mut tph: int = -1
+    if at_op(tk, cx, 14) {
+        tph = parse_tparams(src, tk, nd, ty, flt, cx)
+        if cx.err != 0 {
+            return -1
+        }
+    }
+    if not at_op(tk, cx, 33) {
+        perr(cx, f"{"expected '{' to open the enum body, found '"}{tok_text(src, tk, cx)}{"'"}", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    mut head: int = -1
+    mut tail: int = -1
+    mut count: int = 0
+    while cx.err == 0 and not at_close(tk, cx) {
+        if at_nl(tk, cx) {
+            cx.ti += 1
+            continue
+        }
+        v: int = parse_variant(src, tk, tkf, nd, ty, flt, cx)
+        if v >= 0 {
+            if head < 0 {
+                head = v
+            } else {
+                nd[tail * 10 + 7] = v
+            }
+            tail = v
+            count += 1
+        }
+        if cx.err != 0 {
+            break
+        }
+        end_of_stmt(src, tk, cx)
+    }
+    if cx.err != 0 {
+        return -1
+    }
+    if at_eof(tk, cx) {
+        perr(cx, "missing '}': an enum body is never closed", ti_line(tk, cx))
+        return -1
+    }
+    if count == 0 {
+        perr(cx, "an enum needs at least one variant", line)
+        return -1
+    }
+    cx.ti += 1
+    n: int = new_node(nd, cx, 35, line)
+    nd[n * 10 + 1] = nm
+    nd[n * 10 + 2] = head
+    nd[n * 10 + 3] = count
+    nd[n * 10 + 4] = tph
+    if tph >= 0 {
+        nd[n * 10 + 6] = FLAG_GENERIC()
+    }
+    return n
+}
+
+def parse_variant(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                  mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                  mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    line: int = ti_line(tk, cx)
+    if not at_name(tk, cx) {
+        if kw_as_name(tk, cx, line) {
+            return -1
+        }
+        perr(cx, f"{"expected a variant name, found '"}{tok_text(src, tk, cx)}{"'"}", line)
+        return -1
+    }
+    nm: int = name_id(src, tk, cx)
+    cx.ti += 1
+    mut head: int = -1
+    mut tail: int = -1
+    mut count: int = 0
+    if at_op(tk, cx, 9) {
+        cx.ti += 1
+        if not at_op(tk, cx, 10) {
+            while cx.err == 0 {
+                fl: int = ti_line(tk, cx)
+                if not at_name(tk, cx) {
+                    perr(cx, f"{"expected a payload field name, found '"}{tok_text(src, tk, cx)}{"'"}", fl)
+                    return -1
+                }
+                fn: int = name_id(src, tk, cx)
+                cx.ti += 1
+                if not at_op(tk, cx, 12) {
+                    perr(cx, f"{"payload field '"}{interned(fn)}{"'"}{" has no type annotation"}", fl)
+                    return -1
+                }
+                cx.ti += 1
+                ft: int = parse_type(src, tk, ty, cx)
+                if cx.err != 0 {
+                    return -1
+                }
+                fnd: int = new_node(nd, cx, 3, fl)
+                nd[fnd * 10 + 1] = fn
+                nd[fnd * 10 + 2] = ft
+                if head < 0 {
+                    head = fnd
+                } else {
+                    nd[tail * 10 + 7] = fnd
+                }
+                tail = fnd
+                count += 1
+                if at_op(tk, cx, 11) {
+                    cx.ti += 1
+                    continue
+                }
+                break
+            }
+        }
+        if not at_op(tk, cx, 10) {
+            perr(cx, "expected ')' to close the payload", ti_line(tk, cx))
+            return -1
+        }
+        cx.ti += 1
+    }
+    n: int = new_node(nd, cx, 36, line)
+    nd[n * 10 + 1] = nm
+    nd[n * 10 + 2] = head
+    nd[n * 10 + 3] = count
+    return n
+}
+
+# One arm: `Circle(r) { ... }`, `Wrap(Small(n)) { ... }`, `Red | Blue { ... }`,
+# `Some(x) if x > 0 { ... }` or `else { ... }`.
+#
+# A pattern is parsed into its own small tree (kinds 47, 49, 50) instead of a flat
+# name + binding list, so nesting, alternatives and guards all reach the later
+# passes in one shape.  `|` binds at the pattern level only: the alternatives of
+# an arm are a kind-50 chain, and an alternative inside `(...)` is a single
+# pattern (a nested or-pattern is not in this slice).  The parser judges shape,
+# not meaning: which name is a variant and which a binding, whether the binding
+# sets of `A(x) | B(x)` agree, and whether a guard is bool are all the resolver's
+# and checker's questions.
+def parse_pattern_primary(src: str, tk: Array[int, 3145728],
+                           tkf: Array[float, 524288],
+                           mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                           mut flt: Array[float, 524288], mut cx: Ctx,
+                           nested: int) -> int {
+    line: int = ti_line(tk, cx)
+    if at_kw(tk, cx, 5) {
+        if nested == 1 {
+            perr(cx, "'else' is only allowed as a whole match arm: write '_' for a wildcard pattern here", line)
+            return -1
+        }
+        cx.ti += 1
+        w: int = new_node(nd, cx, 47, line)
+        nd[w * 10 + 6] = 1
+        return w
+    }
+    if not at_name(tk, cx) {
+        perr(cx, f"{"expected a pattern, found '"}{tok_text(src, tk, cx)}{"'"}", line)
+        return -1
+    }
+    if tok_text(src, tk, cx) == "_" {
+        cx.ti += 1
+        return new_node(nd, cx, 47, line)
+    }
+    mut pat: int = name_id(src, tk, cx)
+    cx.ti += 1
+    if at_op(tk, cx, 13) {
+        cx.ti += 1
+        if at_name(tk, cx) {
+            member: int = name_id(src, tk, cx)
+            cx.ti += 1
+            pat = intern(f"{interned(pat)}.{interned(member)}")
+        } else if at_kw(tk, cx, 18) {
+            # `Option.None`: the absent variant's name is the unit keyword in
+            # every other position, and qualification is what makes it
+            # unambiguous here.
+            cx.ti += 1
+            pat = intern(f"{interned(pat)}.None")
+        } else {
+            perr(cx, "expected a variant name after '.'", line)
+            return -1
+        }
+    }
+    mut head: int = -1
+    mut tail: int = -1
+    mut count: int = 0
+    mut parens: int = 0
+    if at_op(tk, cx, 9) {
+        parens = 1
+        cx.ti += 1
+        if not at_op(tk, cx, 10) {
+            while cx.err == 0 {
+                ch: int = parse_pattern_primary(src, tk, tkf, nd, ty, flt, cx, 1)
+                if ch < 0 {
+                    return -1
+                }
+                if head < 0 {
+                    head = ch
+                } else {
+                    nd[tail * 10 + 7] = ch
+                }
+                tail = ch
+                count += 1
+                if at_op(tk, cx, 11) {
+                    cx.ti += 1
+                    continue
+                }
+                break
+            }
+        }
+        if not at_op(tk, cx, 10) {
+            perr(cx, f"{"expected ')' to close this pattern, found '"}{tok_text(src, tk, cx)}{"'"}", ti_line(tk, cx))
+            return -1
+        }
+        cx.ti += 1
+    }
+    n: int = new_node(nd, cx, 49, line)
+    nd[n * 10 + 1] = pat
+    nd[n * 10 + 2] = head
+    nd[n * 10 + 3] = count
+    if nested == 1 and parens == 0 {
+        # `Wrap(Zero)` may name a variant of the payload's enum, or it may be a
+        # binding that shadows nothing.  The resolver decides with the expected
+        # enum in hand and records the answer in NT_SYM; top-level names are
+        # variants and `Variant(...)` is a constructor in either position.
+        nd[n * 10 + 6] = 1
+    }
+    return n
+}
+
+# `A | B | C` at the top of an arm, or one primary pattern.
+pub def parse_pattern_arm(src: str, tk: Array[int, 3145728],
+                      tkf: Array[float, 524288],
+                      mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                      mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    line: int = ti_line(tk, cx)
+    first: int = parse_pattern_primary(src, tk, tkf, nd, ty, flt, cx, 0)
+    if first < 0 {
+        return -1
+    }
+    if not at_op(tk, cx, 18) {
+        return first
+    }
+    mut tail: int = first
+    mut count: int = 1
+    while at_op(tk, cx, 18) {
+        cx.ti += 1
+        p: int = parse_pattern_primary(src, tk, tkf, nd, ty, flt, cx, 0)
+        if p < 0 {
+            return -1
+        }
+        nd[tail * 10 + 7] = p
+        tail = p
+        count += 1
+    }
+    n: int = new_node(nd, cx, 50, line)
+    nd[n * 10 + 1] = first
+    nd[n * 10 + 2] = count
+    return n
+}
+
+def mk_call2(mut nd: Array[int, 2621440], mut cx: Ctx, name: str, a: int,
+              b: int, line: int) -> int {
+    # `future_start(f, x)` and `future_wait(h)` are the whole of what `async` and
+    # `await` mean, so the sugar builds exactly those two calls and every stage after
+    # the parser sees an ordinary call to an ordinary builtin.
+    nm: int = new_node(nd, cx, 25, line)
+    nd[nm * 10 + 1] = intern(name)
+    n: int = new_node(nd, cx, 26, line)
+    nd[n * 10 + 1] = nm
+    nd[n * 10 + 4] = -1
+    if a > 0 {
+        nd[n * 10 + 2] = a
+        if b > 0 {
+            nd[a * 10 + 7] = b
+        }
+    }
+    return n
+}
+
+# `f[int](x)` / `Box[int](v)`: is the `[` at the cursor a closed type argument
+# list that is immediately followed by `(`?  A `[...]` index followed directly
+# by a call is already refused by every stage (the callee would be an
+# expression, not a name), so this shape has exactly one legal reading and the
+# bracket can be claimed for type arguments without knowing any types.
+pub def typeargs_ahead(tk: Array[int, 3145728], cx: Ctx) -> bool {
+    if not at_op(tk, cx, 14) {
+        return False
+    }
+    mut j: int = cx.ti + 1
+    mut depth: int = 1
+    while depth > 0 {
+        if tk_kind(tk, j) == 9 {
+            return False
+        }
+        if tk_kind(tk, j) == 5 {
+            v: int = tk_ival(tk, j)
+            if v == 14 {
+                depth += 1
+            }
+            if v == 15 {
+                depth -= 1
+            }
+        }
+        j += 1
+    }
+    if tk_kind(tk, j) != 5 {
+        return False
+    }
+    return tk_ival(tk, j) == 9
+}
+
+# Parse one closed type argument list, the cursor on `[`.  The result is a
+# kind-49 chain of type indices; the call node keeps it in word 4 until the
+# generics pass rewrites the call to the instantiated function.
+pub def parse_targs(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
+                mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
+                mut flt: Array[float, 524288], mut cx: Ctx) -> int {
+    cx.ti += 1
+    mut head: int = -1
+    mut tail: int = -1
+    while cx.err == 0 {
+        line: int = ti_line(tk, cx)
+        at: int = parse_type(src, tk, ty, cx)
+        if cx.err != 0 {
+            return -1
+        }
+        n: int = new_node(nd, cx, NK_TARG(), line)
+        nd[n * 10 + 1] = at
+        if head < 0 {
+            head = n
+        } else {
+            nd[tail * 10 + 7] = n
+        }
+        tail = n
+        if at_op(tk, cx, 11) {
+            cx.ti += 1
+            continue
+        }
+        break
+    }
+    if not at_op(tk, cx, 15) {
+        perr(cx, "expected ']' to close the type arguments", ti_line(tk, cx))
+        return -1
+    }
+    cx.ti += 1
+    return head
+}
+
+# `f"a{x}b"`: the token sequence the lexer left (44 begin, then 4 literal chunks and
+# 45 <expr> 46, then 47) becomes the tree a reader would have written by hand --
+#
+#     concat(concat(lit("a"), to_str(x)), lit("b"))
+#
+# with an empty chunk skipped and the whole thing reduced to a single literal when
+# there is no `{...}` at all.  `+` on two `str`s is the same runtime call as
+# `concat` (SPEC 1.5), so either spelling would have done; `concat` is written out
+# because it is the one that says what it means, and because the checker already
+# treats it as the one operation.
+#
+# The conversion is a *call to the `to_str` builtin*, so no new node kind, no new
+# checker rule and no new back-end case exist for interpolation: the lowering is
+# exactly what a user could have typed.
+pub def fstr_join(mut nd: Array[int, 2621440], mut cx: Ctx, left: int, right: int,
+              line: int) -> int {
+    if left < 0 {
+        return right
+    }
+    callee: int = new_node(nd, cx, 25, line)
+    nd[callee * 10 + 1] = intern("concat")
+    n: int = new_node(nd, cx, 26, line)
+    nd[n * 10 + 1] = callee
+    nd[n * 10 + 2] = left
+    nd[n * 10 + 3] = 2
+    nd[n * 10 + 4] = -1
+    # the argument chain of *this* call: `left` is its first argument, so `right`
+    # hangs off `left`'s sibling slot.  That slot is free -- a call keeps its own
+    # arguments in +2..+7 of the *first* argument, never in its own +7 -- which is
+    # what makes a left-nested chain legal.
+    nd[left * 10 + 7] = right
+    return n
+}
+
+pub def fstr_to_str(mut nd: Array[int, 2621440], mut cx: Ctx, e: int,
+                line: int) -> int {
+    callee: int = new_node(nd, cx, 25, line)
+    nd[callee * 10 + 1] = intern("to_str")
+    n: int = new_node(nd, cx, 26, line)
+    nd[n * 10 + 1] = callee
+    nd[n * 10 + 2] = e
+    nd[n * 10 + 3] = 1
+    nd[n * 10 + 4] = -1
+    return n
+}

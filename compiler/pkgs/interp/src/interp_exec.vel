@@ -1,0 +1,2202 @@
+# compiler/pkgs/interp/src/interp_exec.vel - interpreter submodule (module 1 of 4).
+#
+# Split out of interpreter.vel by the compiler module slice.  The partition
+# is the SCC condensation of the call graph in topological order (callers first),
+# then greedy line-budget chunks, so imports here go one way only.  No semantic
+# change; this file groups the definitions listed in it.
+#
+
+# The literal that initialises a declaration: element i is stored into element i,
+# and anything the literal does not mention stays zero-filled, exactly as an
+# `Array[float, 4] = [0.0]` literal is zero-padded by the compiler.
+
+from core import B_BLOCK_ON, B_CANCEL, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FAIL, B_FLAT_MAP, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_MAP, B_PRINT, B_RECOVER, B_THEN, CAP_DST, CAP_NEXT, CELL_HEAP_MAX, CELL_STACK_MAX, C_BREAK, C_CONT, C_NEXT, C_RET, C_STOP, FT_BODY, FT_CAP, FT_DEF, FT_NLOCAL, FT_NPARAM, FT_PARAM, K_AB, K_BOOL, K_ENUM, K_ERROR, K_FLT, K_FN, K_FUTURE, K_GROUP, K_INT, K_ST, K_STR, MET_FN, MET_MUTSELF, NT_LIT, NT_ROW, NT_SLOT, NT_SYM, NT_VAL, STB_SIZE, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_NFIELD, cap_get, ft_get, is_array, lam_is_expr, met_get, nd_kind, nd_nx, nt_get, stb_get, ty_len, unpack_kind, vrb_get
+from core.support import count_chain, trap
+from core.tables import find_method
+from core.type_info import find_variant, is_async_fn, iter_done_tag, iter_step_row, iter_value_tag
+from interp_tables import ERR_STRIDE, GROUP_FIRST_ERR, GROUP_PENDING, GROUP_STRIDE, JOBQ_CAP, JOBQ_STRIDE, MEM_ERRT, MEM_GROUP, MEM_JOBQ, MEM_OBS, MEM_PROM, MEM_TASK, OBS_STRIDE, PROM_STRIDE, TASK_CANCEL, TASK_FIRST_GERR, TASK_STATE, TASK_STRIDE, af_cur_cancel, af_enqueue, af_new_error, af_reject, af_root_failure, af_set_error, af_set_future, af_set_group, af_task_cancel_error, af_task_groups_pending, as_bool, cell_alloc, check_kinds, copy_cell, dbg_tr_set, neg_int, selflimit, selflimit_kind, set_bool, set_flt, set_int, set_none, set_str
+from interp_values import add_int, af_cancel_owned_groups, af_cancel_pid, af_group_adopt, af_group_cancel, af_group_child_done, af_new_group, af_new_obs, af_new_promise, af_new_task, af_register_obs, af_settle_ok, alloc_array, assign_value, cmp_op_ok, cmp_sign, combine, copy_value, dbg_gate, do_builtin, dst_packed_of, elem_load, elem_store, eval_lambda, eval_name, eval_str_lit, field_cell, narrow_check, pat_bind, pat_test, place_cell, print_cell, rel_ok, reserve_args, set_variant, store_name, unwinding
+
+def fill_literal(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                 mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                 flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+                 mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+                 src: str, path: str, mut vm: VM, lit: int, ac: int) -> None {
+    if nd_kind(nd, lit) != 33 {
+        selflimit("an array declaration needs an array literal or no initialiser")
+    }
+    mark: int = vm.sp
+    tmp: int = cell_alloc(vm)
+    mut i: int = 0
+    mut a: int = nd[lit * 10 + 1]
+    while a > 0 {
+        keep: int = vm.dst
+        vm.dst = tmp
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, a)
+        vm.dst = keep
+        if unwinding(vm) {
+            vm.sp = mark
+            return
+        }
+        elem_store(mem, fmem, ipool, fpool, bpool, path, vm, ac, i, tmp)
+        i += 1
+        a = nd_nx(nd, a)
+    }
+    vm.sp = mark
+}
+
+def exec_array_decl(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                    mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                    flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+                    mut fpool: Array[float, 1048576],
+                    mut bpool: Array[u8, 33554432], src: str, path: str,
+                    mut vm: VM, s: int, dstc: int, kind: int) -> None {
+    n: int = ty_len(ty, nd[s * 10 + 3])
+    if n < 0 {
+        trap(path, vm.line, "this array declaration has no length")
+    }
+    if kind == K_AB() {
+        # Vela has no `to_int(u8)`, so an interpreter written in Vela cannot
+        # read a byte out of an Array[u8] and use it as a number.  The compiled
+        # program can, because C widens implicitly where Vela does not — this is
+        # a gap in the language, named here rather than hidden.
+        # `Array[u8]` is stored in the int pool, so a declaration needs no conversion.
+    }
+    v: int = nd[s * 10 + 2]
+    if v > 0 {
+        if nd_kind(nd, v) != 33 {
+            # A move: the initialiser is another array value (a name).  An array
+            # is a handle -- its cell holds the pointer and the length -- so the
+            # move copies that cell into this binding's own cell and allocates
+            # nothing.  The checker has already marked the source moved.
+            keep: int = vm.dst
+            vm.dst = dstc
+            eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, v)
+            vm.dst = keep
+            return
+        }
+    }
+    sid: int = nt_get(mem, s, NT_VAL())
+    alloc_array(mem, fmem, ipool, fpool, bpool, path, vm, kind, n, sid, dstc)
+    if v > 0 {
+        fill_literal(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                     v, dstc)
+    }
+}
+
+def eval_expr(nd: Array[int, 2621440], ty: Array[int, 1048576],
+              mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+              flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+              mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+              src: str, path: str, mut vm: VM, e: int) -> None {
+    vm.line = nd[e * 10 + 5]
+    k: int = nd_kind(nd, e)
+    # A `?` that early-returned set `unwind`: nothing in this function may
+    # evaluate another operand or have a side effect until the call boundary.
+    if unwinding(vm) {
+        return
+    }
+    if k == 51 {
+        # `expr?`: evaluate the operand once; on the failure variant build the
+        # enclosing function's result enum (from the return variant the checker
+        # filed in NT_ROW) and flag the early return.  On the success variant
+        # copy the payload into this expression's destination.
+        markQ: int = vm.sp
+        tmpQ: int = cell_alloc(vm)
+        keepQ: int = vm.dst
+        vm.dst = tmpQ
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[e * 10 + 1])
+        vm.dst = keepQ
+        if unwinding(vm) {
+            vm.sp = markQ
+            return
+        }
+        if mem[tmpQ * 4 + 0] != K_ST() {
+            trap(path, vm.line, "`?` needs an Option or Result value")
+        }
+        baseQ: int = mem[tmpQ * 4 + 1]
+        tagQ: int = mem[baseQ * 4 + 1]
+        badvi: int = nt_get(mem, e, NT_VAL())
+        if tagQ == badvi + 1 {
+            retvi: int = nt_get(mem, e, NT_ROW())
+            baseR: int = set_variant(mem, fmem, path, vm, retvi, vm.rdst)
+            # The failure payloads of the operand's instantiation and the
+            # function's result instantiation are the same type (the checker
+            # required it), so the payload fields copy one for one.
+            nfQ: int = vrb_get(mem, retvi, VRB_NFIELD())
+            mut jQ: int = 0
+            while jQ < nfQ {
+                copy_value(mem, fmem, path, vm, baseR + 1 + jQ, baseQ + 1 + jQ)
+                jQ += 1
+            }
+            vm.unwind = 1
+            vm.sp = markQ
+            return
+        }
+        okvi: int = nt_get(mem, e, NT_LIT())
+        if vrb_get(mem, okvi, VRB_NFIELD()) != 1 {
+            trap(path, vm.line, "`?` on a variant without a payload")
+        }
+        copy_value(mem, fmem, path, vm, keepQ, baseQ + 1)
+        vm.sp = markQ
+        return
+    }
+    if k == 44 {
+        # `await p`: if p is already settled, answer directly; otherwise drive the
+        # single shared FIFO job queue until p settles.  A rejection raises the
+        # sticky async failure consumed by this task's runner; a fulfilled value
+        # is copied into the await expression's own destination.
+        inner: int = nd[e * 10 + 1]
+        mark: int = vm.sp
+        tmp: int = cell_alloc(vm)
+        keep: int = vm.dst
+        vm.dst = tmp
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  inner)
+        vm.dst = keep
+        if unwinding(vm) {
+            vm.sp = mark
+            return
+        }
+        if mem[tmp * 4 + 0] != K_FUTURE() {
+            vm.sp = mark
+            trap(path, vm.line, "`await` needs a Future value")
+            return
+        }
+        ce0: int = af_cur_cancel(mem, vm, path)
+        if ce0 != 0 {
+            vm.sp = mark
+            vm.afail = ce0
+            return
+        }
+        pid: int = mem[tmp * 4 + 1]
+        pb: int = MEM_PROM() + pid * PROM_STRIDE()
+        while mem[pb + 0] == 0 {
+            if vm.qcount <= 0 {
+                vm.sp = mark
+                trap(path, vm.line,
+                     "`await` cannot return: the future is pending and the job queue is empty")
+                return
+            }
+            af_run_one(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                       vm)
+            ce1: int = af_cur_cancel(mem, vm, path)
+            if ce1 != 0 {
+                vm.sp = mark
+                vm.afail = ce1
+                return
+            }
+        }
+        vm.sp = mark
+        if mem[pb + 0] == 1 {
+            copy_value(mem, fmem, path, vm, keep, mem[pb + 1])
+        } else {
+            vm.afail = mem[pb + 2]
+        }
+        return
+    }
+    if k == 20 {
+        set_int(mem, fmem, vm.dst, nd[e * 10 + 1])
+        return
+    }
+    if k == 21 {
+        set_flt(mem, fmem, vm.dst, flt[nd[e * 10 + 1]])
+        return
+    }
+    if k == 22 {
+        eval_str_lit(mem, fmem, src, nd, e, vm.dst)
+        return
+    }
+    if k == 23 {
+        set_bool(mem, fmem, vm.dst, nd[e * 10 + 1] == 1)
+        return
+    }
+    if k == 24 {
+        set_none(mem, fmem, vm.dst)
+        return
+    }
+    if k == 25 {
+        eval_name(mem, fmem, path, vm, e)
+        return
+    }
+    if k == 48 {
+        # A lambda expression builds a closure from the capture records the
+        # resolver filed for its function: each captured binding is copied by
+        # value into a heap cell of the environment.
+        eval_lambda(mem, fmem, path, vm, e)
+        return
+    }
+    if k == 26 {
+        eval_call(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, e)
+        return
+    }
+    if k == 27 {
+        mark: int = vm.sp
+        lc: int = cell_alloc(vm)
+        rc: int = cell_alloc(vm)
+        keep: int = vm.dst
+        vm.dst = lc
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[e * 10 + 2])
+        if unwinding(vm) {
+            return
+        }
+        vm.dst = rc
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[e * 10 + 3])
+        if unwinding(vm) {
+            return
+        }
+        vm.dst = keep
+        combine(mem, fmem, path, vm, nd[e * 10 + 1], lc, rc, keep)
+        vm.sp = mark
+        return
+    }
+    if k == 28 {
+        mark2: int = vm.sp
+        oc: int = cell_alloc(vm)
+        keep2: int = vm.dst
+        vm.dst = oc
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[e * 10 + 2])
+        if unwinding(vm) {
+            return
+        }
+        vm.dst = keep2
+        op: int = nd[e * 10 + 1]
+        t: int = mem[oc * 4 + 0]
+        if op == 2 {
+            if t == K_INT() {
+                set_int(mem, fmem, keep2, neg_int(path, vm, mem[oc * 4 + 1]))
+                vm.sp = mark2
+                return
+            }
+            if t == K_FLT() {
+                set_flt(mem, fmem, keep2, -fmem[oc])
+                vm.sp = mark2
+                return
+            }
+            trap(path, vm.line, "unary - needs a number")
+        }
+        if op == 1 {
+            if t == K_INT() {
+                copy_cell(mem, fmem, keep2, oc)
+                vm.sp = mark2
+                return
+            }
+            if t == K_FLT() {
+                copy_cell(mem, fmem, keep2, oc)
+                vm.sp = mark2
+                return
+            }
+            trap(path, vm.line, "unary + needs a number")
+        }
+        if op == 32 {
+            if t == K_INT() {
+                set_int(mem, fmem, keep2, ~mem[oc * 4 + 1])
+                vm.sp = mark2
+                return
+            }
+            trap(path, vm.line, "unary ~ needs an int")
+        }
+        if op == 15 {
+            # `not x` is a unary node with op code 15 (parser.vel:835)
+            if t != K_BOOL() {
+                trap(path, vm.line, "not needs a bool")
+            }
+            if mem[oc * 4 + 1] == 1 {
+                set_bool(mem, fmem, keep2, False)
+            } else {
+                set_bool(mem, fmem, keep2, True)
+            }
+            vm.sp = mark2
+            return
+        }
+        trap(path, vm.line, "unknown unary operator")
+    }
+    if k == 29 {
+        # and/or short-circuit and yield bool, never a value (SPEC 5)
+        mark3: int = vm.sp
+        lc2: int = cell_alloc(vm)
+        keep3: int = vm.dst
+        vm.dst = lc2
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[e * 10 + 2])
+        if unwinding(vm) {
+            return
+        }
+        vm.dst = keep3
+        b: bool = as_bool(path, vm, mem, lc2)
+        op2: int = nd[e * 10 + 1]
+        if op2 == 13 {
+            if not b {
+                set_bool(mem, fmem, keep3, False)
+                vm.sp = mark3
+                return
+            }
+            eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                      vm, nd[e * 10 + 3])
+            vm.sp = mark3
+            return
+        }
+        if b {
+            set_bool(mem, fmem, keep3, True)
+            vm.sp = mark3
+            return
+        }
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[e * 10 + 3])
+        vm.sp = mark3
+        return
+    }
+    if k == 30 {
+        mark4: int = vm.sp
+        lc3: int = cell_alloc(vm)
+        rc3: int = cell_alloc(vm)
+        keep4: int = vm.dst
+        vm.dst = lc3
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[e * 10 + 2])
+        if unwinding(vm) {
+            return
+        }
+        vm.dst = rc3
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[e * 10 + 3])
+        if unwinding(vm) {
+            return
+        }
+        vm.dst = keep4
+        cmp_op_ok(path, vm, mem, lc3, nd[e * 10 + 1])
+        sign: int = cmp_sign(path, vm, mem, fmem, lc3, rc3)
+        set_bool(mem, fmem, keep4, rel_ok(nd[e * 10 + 1], sign))
+        vm.sp = mark4
+        return
+    }
+    if k == 52 {
+        # `a if cond else b`: evaluate the condition, then exactly one arm, into
+        # the caller's destination.  The not-taken arm is never evaluated.
+        markI: int = vm.sp
+        cc: int = cell_alloc(vm)
+        keepI: int = vm.dst
+        vm.dst = cc
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[e * 10 + 2])
+        vm.dst = keepI
+        takeI: bool = as_bool(path, vm, mem, cc)
+        if takeI {
+            eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                      vm, nd[e * 10 + 1])
+        } else {
+            eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                      vm, nd[e * 10 + 3])
+        }
+        vm.sp = markI
+        return
+    }
+    if k == 53 {
+        # `a < b < c`: the first operand is evaluated once, every rhs is
+        # evaluated only after the previous comparison held, and the value that
+        # was the rhs becomes the next comparison's lhs without being
+        # recomputed.  The first false link short-circuits the rest.
+        markC: int = vm.sp
+        keepC: int = vm.dst
+        mut prevC: int = cell_alloc(vm)
+        vm.dst = prevC
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[e * 10 + 1])
+        mut okC: bool = True
+        mut linkC: int = nd[e * 10 + 2]
+        while linkC > 0 {
+            curC: int = cell_alloc(vm)
+            vm.dst = curC
+            eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                      vm, nd[linkC * 10 + 2])
+            cmp_op_ok(path, vm, mem, prevC, nd[linkC * 10 + 1])
+            signC: int = cmp_sign(path, vm, mem, fmem, prevC, curC)
+            if not rel_ok(nd[linkC * 10 + 1], signC) {
+                okC = False
+                break
+            }
+            prevC = curC
+            linkC = nd_nx(nd, linkC)
+        }
+        vm.dst = keepC
+        set_bool(mem, fmem, keepC, okC)
+        vm.sp = markC
+        return
+    }
+    if k == 31 {
+        markA: int = vm.sp
+        ac: int = cell_alloc(vm)
+        ic: int = cell_alloc(vm)
+        keepA: int = vm.dst
+        vm.dst = ac
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[e * 10 + 1])
+        if unwinding(vm) {
+            return
+        }
+        vm.dst = ic
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[e * 10 + 2])
+        if unwinding(vm) {
+            return
+        }
+        vm.dst = keepA
+        if mem[ic * 4 + 0] != K_INT() {
+            trap(path, vm.line, "an index must be an int")
+        }
+        if mem[ac * 4 + 0] == K_STR() {
+            # `s[i]` is a str, because Vela has no char type: one character is a
+            # one-byte str, exactly what substr hands back and what `char_at`
+            # returns.  Out of range is a panic and not "" -- an index that the
+            # program got wrong should stop the program, the same way `a[i]` does.
+            idx: int = mem[ic * 4 + 1]
+            s2: str = interned(mem[ac * 4 + 1])
+            if idx < 0 {
+                trap(path, vm.line, "index out of range for this string")
+            }
+            if idx >= len(s2) {
+                trap(path, vm.line, "index out of range for this string")
+            }
+            set_str(mem, fmem, keepA, intern(substr(s2, idx, idx + 1)))
+            vm.sp = markA
+            return
+        }
+        elem_load(mem, fmem, ipool, fpool, bpool, path, vm, ac, mem[ic * 4 + 1],
+                  keepA)
+        vm.sp = markA
+        return
+    }
+    if k == 32 {
+        markG: int = vm.sp
+        rc: int = cell_alloc(vm)
+        keepG: int = vm.dst
+        vm.dst = rc
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[e * 10 + 1])
+        if unwinding(vm) {
+            return
+        }
+        vm.dst = keepG
+        copy_value(mem, fmem, path, vm, keepG,
+                   field_cell(mem, path, vm, rc, nd[e * 10 + 2]))
+        vm.sp = markG
+        return
+    }
+    if k == 33 {
+        selflimit("an array literal is only implemented as a declaration initialiser")
+    }
+    if k == 34 {
+        # `s[a:b]`, a view into the same bytes: vela_substr clamps both ends, so a
+        # slice can never be out of range and a missing bound is not a special
+        # case at run time -- it is filled in here from the string itself.
+        markS: int = vm.sp
+        bc: int = cell_alloc(vm)
+        keepS: int = vm.dst
+        vm.dst = bc
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[e * 10 + 1])
+        if unwinding(vm) {
+            return
+        }
+        vm.dst = keepS
+        if mem[bc * 4 + 0] != K_STR() {
+            trap(path, vm.line, "only a str can be sliced")
+        }
+        s2: str = interned(mem[bc * 4 + 1])
+        mut lo: int = 0
+        mut hi: int = len(s2)
+        if nd[e * 10 + 2] > 0 {
+            lc: int = cell_alloc(vm)
+            vm.dst = lc
+            eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                      nd[e * 10 + 2])
+            if unwinding(vm) {
+                return
+            }
+            vm.dst = keepS
+            if mem[lc * 4 + 0] != K_INT() {
+                trap(path, vm.line, "a slice bound must be an int")
+            }
+            lo = mem[lc * 4 + 1]
+        }
+        if nd[e * 10 + 3] > 0 {
+            hc: int = cell_alloc(vm)
+            vm.dst = hc
+            eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                      nd[e * 10 + 3])
+            if unwinding(vm) {
+                return
+            }
+            vm.dst = keepS
+            if mem[hc * 4 + 0] != K_INT() {
+                trap(path, vm.line, "a slice bound must be an int")
+            }
+            hi = mem[hc * 4 + 1]
+        }
+        set_str(mem, fmem, keepS, intern(substr(s2, lo, hi)))
+        vm.sp = markS
+        return
+    }
+    selflimit_kind("no case for expression kind", k)
+}
+
+def exec_construct(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                   mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                   flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+                   mut fpool: Array[float, 1048576],
+                   mut bpool: Array[u8, 33554432], src: str, path: str,
+                   mut vm: VM, sid: int, args: int, dst: int) -> None {
+    nfield: int = stb_get(mem, sid, STB_SIZE())
+    mark: int = vm.sp
+    argbase: int = vm.sp
+    reserve_args(nd, vm, args)
+    mut a: int = args
+    mut i: int = 0
+    while a > 0 {
+        keep: int = vm.dst
+        vm.dst = argbase + i
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, a)
+        vm.dst = keep
+        if unwinding(vm) {
+            vm.sp = mark
+            return
+        }
+        a = nd_nx(nd, a)
+        i += 1
+    }
+    if i != nfield {
+        trap(path, vm.line, "this struct needs one value for each of its fields")
+    }
+    if vm.hp + nfield >= CELL_HEAP_MAX() {
+        selflimit("the interpreter ran out of heap cells")
+    }
+    base: int = vm.hp
+    vm.hp += nfield
+    mut f: int = 0
+    while f < nfield {
+        copy_value(mem, fmem, path, vm, base + f, argbase + f)
+        f += 1
+    }
+    mem[dst * 4 + 0] = K_ST()
+    mem[dst * 4 + 1] = base
+    mem[dst * 4 + 2] = sid
+    mem[dst * 4 + 3] = nfield
+    fmem[dst] = 0.0
+    vm.sp = mark
+}
+
+def exec_make_variant(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                      mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                      flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+                      mut fpool: Array[float, 1048576],
+                      mut bpool: Array[u8, 33554432], src: str, path: str,
+                      mut vm: VM, vi: int, args: int, dst: int) -> None {
+    nf: int = vrb_get(mem, vi, VRB_NFIELD())
+    n: int = count_chain(nd, args)
+    if n != nf {
+        # the resolver refuses a construction with the wrong number of values, so
+        # this is the backstop for a path that reached the interpreter without it
+        trap(path, vm.line, "this variant takes a different number of values")
+    }
+    mark: int = vm.sp
+    argbase: int = vm.sp
+    reserve_args(nd, vm, args)
+    mut a: int = args
+    mut i: int = 0
+    while a > 0 {
+        keep: int = vm.dst
+        vm.dst = argbase + i
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, a)
+        vm.dst = keep
+        if unwinding(vm) {
+            vm.sp = mark
+            return
+        }
+        a = nd_nx(nd, a)
+        i += 1
+    }
+    base: int = set_variant(mem, fmem, path, vm, vi, dst)
+    mut f: int = 0
+    while f < nf {
+        copy_value(mem, fmem, path, vm, base + 1 + f, argbase + f)
+        f += 1
+    }
+    vm.sp = mark
+}
+
+# `match v { ... }` as a statement.  The subject is evaluated **once** into a temp
+# cell, because an arm body may call something that would change what the subject
+# expression reads the second time; then the tag picks the arm, one arm runs, and
+# its control code is this statement's control code (so `return` inside an arm
+# returns from the function, exactly as it would from anywhere else in the block).
+def exec_match(nd: Array[int, 2621440], ty: Array[int, 1048576],
+               mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+               flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+               mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+               src: str, path: str, mut vm: VM, s: int) -> int {
+    mark: int = vm.sp
+    subj: int = cell_alloc(vm)
+    keep: int = vm.dst
+    vm.dst = subj
+    eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+              nd[s * 10 + 1])
+    vm.dst = keep
+    if unwinding(vm) {
+        vm.sp = mark
+        return C_RET()
+    }
+    if mem[subj * 4 + 0] != K_ST() {
+        trap(path, vm.line, "the subject of a match must be an enum value")
+    }
+    tag: int = mem[mem[subj * 4 + 1] * 4 + 1]
+    if tag == 0 {
+        vm.sp = mark
+        trap(path, vm.line, "this enum value was never given a variant (an array element nobody wrote, or a zero-filled struct field)")
+    }
+    mut a: int = nd[s * 10 + 2]
+    while a > 0 {
+        root: int = nd[a * 10 + 1]
+        if pat_test(nd, mem, root, subj) == 1 {
+            pat_bind(nd, mem, fmem, path, vm, root, subj)
+            mut hit: int = 1
+            g: int = nd[a * 10 + 2]
+            if g > 0 {
+                gc: int = cell_alloc(vm)
+                keep2: int = vm.dst
+                vm.dst = gc
+                eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
+                          path, vm, g)
+                vm.dst = keep2
+                if unwinding(vm) {
+                    vm.sp = mark
+                    return C_RET()
+                }
+                if mem[gc * 4 + 0] != K_BOOL() {
+                    vm.sp = mark
+                    trap(path, vm.line, "a match guard must be a bool")
+                }
+                if mem[gc * 4 + 1] == 0 {
+                    hit = 0
+                }
+            }
+            if hit == 1 {
+                c: int = run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool,
+                                  src, path, vm, nd[a * 10 + 4])
+                vm.sp = mark
+                return c
+            }
+            # a failed guard tries the following arms; give back the guard's
+            # own temporary cell and keep the subject cell at mark.
+            vm.sp = mark + 1
+        }
+        a = nd_nx(nd, a)
+    }
+    vm.sp = mark
+    trap(path, vm.line, "this value holds a variant that no arm of this match handles")
+    return C_STOP()
+}
+
+def call_method(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+                mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+                src: str, path: str, mut vm: VM, e: int) -> None {
+    callee: int = nd[e * 10 + 1]
+    args: int = nd[e * 10 + 2]
+    if vm.depth >= 500 {
+        trap(path, vm.line, "call depth exceeded (500 frames)")
+    }
+    mark: int = vm.sp
+    recv: int = cell_alloc(vm)
+    keep: int = vm.dst
+    vm.dst = recv
+    eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+              nd[callee * 10 + 1])
+    vm.dst = keep
+    if unwinding(vm) {
+        vm.sp = mark
+        return
+    }
+    if mem[recv * 4 + 0] != K_ST() {
+        trap(path, vm.line, "only a struct has methods")
+    }
+    sid: int = mem[recv * 4 + 2]
+    mi: int = find_method(mem, sid, nd[callee * 10 + 2])
+    if mi < 0 {
+        trap(path, vm.line, "this struct has no method of that name")
+    }
+    fn: int = met_get(mem, mi, MET_FN())
+    nargs: int = count_chain(nd, args)
+    if ft_get(mem, fn, FT_NPARAM()) != nargs + 1 {
+        trap(path, vm.line, "wrong number of arguments for this method")
+    }
+    # A `mut self` method writes through its receiver, so the receiver has to be
+    # the caller's *place*, not a copy of it: `o.inner.bump()` used to evaluate
+    # `o.inner` into a fresh struct and write there, while the compiled program
+    # wrote through the field.  `place_cell` walks the chain to the cell that
+    # already holds the value (the same helper a field store uses); a receiver
+    # that is not a place keeps the evaluated copy.
+    mut rcell: int = recv
+    if met_get(mem, mi, MET_MUTSELF()) == 1 {
+        pc: int = place_cell(nd, mem, path, vm, nd[callee * 10 + 1])
+        if pc >= 0 {
+            rcell = pc
+        }
+    }
+    argbase: int = vm.sp
+    mut r: int = 0
+    while r < nargs + 1 {
+        c: int = cell_alloc(vm)
+        r += 1
+    }
+    # The receiver is argument 0 and it is the *same storage* the caller has,
+    # because `mut self` is a pointer in the compiled program: that is why
+    # `p.scale(2.0)` changes p and `q = p` does not share anything.
+    copy_cell(mem, fmem, argbase, rcell)
+    mut a: int = args
+    mut i: int = 0
+    while a > 0 {
+        keep2: int = vm.dst
+        vm.dst = argbase + 1 + i
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, a)
+        vm.dst = keep2
+        if unwinding(vm) {
+            vm.sp = mark
+            return
+        }
+        a = nd_nx(nd, a)
+        i += 1
+    }
+    enter_call(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, fn,
+               argbase, 0, keep)
+    vm.sp = mark
+}
+
+def call_builtin(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                 mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                 flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+                 mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+                 src: str, path: str, mut vm: VM, b: int, args: int,
+                 dst: int) -> None {
+    call_line: int = vm.line
+    mark: int = vm.sp
+    argbase: int = vm.sp
+    nargs: int = reserve_args(nd, vm, args)
+    mut a: int = args
+    mut i: int = 0
+    while a > 0 {
+        keep: int = vm.dst
+        vm.dst = argbase + i
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, a)
+        vm.dst = keep
+        if unwinding(vm) {
+            vm.sp = mark
+            return
+        }
+        a = nd_nx(nd, a)
+        i += 1
+    }
+    vm.dst = dst
+    if b == B_THEN() or b == B_MAP() or b == B_FLAT_MAP() or b == B_RECOVER() or b == B_BLOCK_ON() or b == B_FAIL() or b == B_ERROR_KIND() or b == B_ERROR_LINE() or b == B_ERROR_MESSAGE() or b == B_CANCEL() or b == B_GROUP_NEW() or b == B_GROUP_ADOPT() or b == B_GROUP_CANCEL() or b == B_GROUP_WAIT() {
+        af_do_builtin(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                      vm, b, argbase, nargs, dst, call_line)
+        vm.sp = mark
+        return
+    }
+    do_builtin(nd, mem, fmem, ipool, fpool, bpool, path, vm, b, argbase, nargs,
+               dst)
+    vm.sp = mark
+}
+
+def eval_call(nd: Array[int, 2621440], ty: Array[int, 1048576],
+              mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+              flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+              mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+              src: str, path: str, mut vm: VM, e: int) -> None {
+    callee: int = nd[e * 10 + 1]
+    args: int = nd[e * 10 + 2]
+    if nd_kind(nd, callee) == 32 {
+        # `recv.name(...)`: which struct it is only the receiver's value knows
+        call_method(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, e)
+        return
+    }
+    sk: int = nt_get(mem, callee, NT_SYM())
+    sv: int = nt_get(mem, callee, NT_VAL())
+    if sk == SYM_LOCAL() {
+        # a call *through a value*: `g(2)`.  The binding's cell holds the function's
+        # table index (set_fn), and from here it is the same call a direct one makes
+        # -- which is the reason the interpreter needed no second call path for this
+        # feature at all.
+        c: int = vm.fp + sv
+        if mem[c * 4 + 0] != K_FN() {
+            trap(path, vm.line, "this value is not a function")
+        }
+        keepf: int = vm.dst
+        call_user(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  mem[c * 4 + 1], mem[c * 4 + 2], args, keepf)
+        return
+    }
+    if sk == SYM_FUNC() {
+        if is_async_fn(nd, mem, sv) {
+            af_eval_async_call(nd, ty, mem, fmem, flt, ipool, fpool, bpool,
+                               src, path, vm, sv, args)
+            return
+        }
+        call_user(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, sv,
+                  0, args, vm.dst)
+        return
+    }
+    if sk == SYM_BUILTIN() {
+        call_builtin(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                     sv, args, vm.dst)
+        return
+    }
+    if sk == SYM_STRUCT() {
+        exec_construct(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                       sv, args, vm.dst)
+        return
+    }
+    if sk == SYM_VARIANT() {
+        exec_make_variant(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                          vm, sv, args, vm.dst)
+        return
+    }
+    trap(path, vm.line, "this is not something that can be called")
+}
+
+# ---------------------------------------------------------------- calls
+
+pub def call_user(nd: Array[int, 2621440], ty: Array[int, 1048576],
+              mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+              flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+              mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+              src: str, path: str, mut vm: VM, fn: int, envbase: int, args: int,
+              dst: int) -> None {
+    if vm.depth >= 500 {
+        trap(path, vm.line, "call depth exceeded (500 frames)")
+    }
+    saved_dst: int = vm.dst
+    # Arguments are evaluated in the caller's frame, into temporaries above the
+    # current stack cursor, and only then copied into the callee's cells.  Doing
+    # it in that order is what makes `f(x, g(x))` and a call that recurses
+    # through its own argument list both correct: the arguments are values
+    # before the frame that owns them is left behind.
+    argbase: int = vm.sp
+    reserve_args(nd, vm, args)
+    mut a: int = args
+    mut i: int = 0
+    while a > 0 {
+        keep0: int = vm.dst
+        vm.dst = argbase + i
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, a)
+        vm.dst = keep0
+        if unwinding(vm) {
+            vm.sp = argbase
+            vm.dst = saved_dst
+            return
+        }
+        a = nd_nx(nd, a)
+        i += 1
+    }
+    vm.dst = saved_dst
+    enter_call(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, fn,
+               argbase, envbase, dst)
+}
+
+# The frame itself: bind the arguments that are already sitting in argbase, run
+# the body, and give the frame's storage back.  A free function call and a method
+# call differ only in how they filled argbase — which is how `self` costs nothing
+# special.
+def enter_call(nd: Array[int, 2621440], ty: Array[int, 1048576],
+               mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+               flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+               mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+               src: str, path: str, mut vm: VM, fn: int, argbase: int,
+               envbase: int, dst: int) -> None {
+    nparam: int = ft_get(mem, fn, FT_NPARAM())
+    nlocal: int = ft_get(mem, fn, FT_NLOCAL())
+    fp: int = vm.sp
+    if fp + nlocal >= CELL_STACK_MAX() {
+        selflimit("the interpreter ran out of stack cells")
+    }
+    saved_dst: int = vm.dst
+    saved_rdst: int = vm.rdst
+    saved_unwind: int = vm.unwind
+    vm.rdst = dst
+    vm.unwind = 0
+    saved_fp: int = vm.fp
+    saved_hmark: int = vm.hmark
+    saved_ipm: int = vm.ipm
+    saved_fpm: int = vm.fpm
+    saved_bpm: int = vm.bpm
+    vm.fp = fp
+    vm.sp = fp + nlocal
+    vm.hmark = vm.hp
+    vm.ipm = vm.ipc
+    vm.fpm = vm.fpc
+    vm.bpm = vm.bpc
+    vm.depth += 1
+
+    # The frame is filed here, where a call is created, and *before* the body
+    # runs, so a stop inside the callee can name the frame it is in.  `vdepth` is
+    # the debugger's own counter (core/src/state.vel): it has this one writer and this
+    # one place that moves it back, so a `pause` that recurses through `exec_stmt`
+    # cannot move it out from under the frame that is filing its record.
+    if vm.dbg_on == 1 {
+        vm.vdepth += 1
+        dbg_tr_set(mem, vm.vdepth, fn, fn, vm.line)
+    }
+
+    # A struct argument that is *not* a `mut` parameter is bound by value: the compiled
+    # back ends pass such a struct by value, so a write to a field inside the callee
+    # must not be visible to the caller.  `copy_cell` copies the reference to the
+    # field cells, which made `run` answer 99 where both compiled back ends answer 1.
+    mut pk: int = ft_get(mem, fn, FT_PARAM())
+    mut k: int = 0
+    while k < nparam {
+        if pk > 0 {
+            if mem[(argbase + k) * 4 + 0] == K_ST() and (nd[pk * 10 + 6] & 1) == 0 {
+                copy_value(mem, fmem, path, vm, fp + k, argbase + k)
+            } else {
+                copy_cell(mem, fmem, fp + k, argbase + k)
+            }
+            pk = nd_nx(nd, pk)
+        } else {
+            copy_cell(mem, fmem, fp + k, argbase + k)
+        }
+        k += 1
+    }
+    # A lambda's hidden capture slots are ordinary frame locals; fill them from
+    # the closure's environment before the body runs.
+    if envbase > 0 {
+        mut cap: int = ft_get(mem, fn, FT_CAP())
+        mut ci: int = 0
+        while cap > 0 {
+            copy_value(mem, fmem, path, vm, fp + cap_get(mem, cap, CAP_DST()),
+                       envbase + ci)
+            ci += 1
+            cap = cap_get(mem, cap, CAP_NEXT())
+        }
+    }
+    bodyfn: int = ft_get(mem, fn, FT_DEF())
+    if nd_kind(nd, bodyfn) == 48 and lam_is_expr(nd, bodyfn) {
+        # expression-bodied lambda: its body is a value, not a statement chain
+        vm.dst = dst
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  ft_get(mem, fn, FT_BODY()))
+    } else {
+        run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                 ft_get(mem, fn, FT_BODY()))
+    }
+
+    # A struct this call returned lives in cells this frame allocated, and those
+    # cells are about to be given back.  The compiled program copies the struct
+    # into the caller's own storage; the honest equivalent here is to keep the
+    # allocation, which is exactly what Vela's arena does for a value that
+    # outlives the frame that made it.
+    mut escaped: bool = False
+    if mem[dst * 4 + 0] == K_ST() {
+        if mem[dst * 4 + 1] >= vm.hmark {
+            escaped = True
+        }
+    }
+
+    vm.depth -= 1
+    # Symmetric with the filing above: the caller's `probe` (or the absence of a
+    # session) is what `vdepth` was before this call, and putting it back here is
+    # what makes a stop after a return report the caller's frame.
+    if vm.dbg_on == 1 {
+        if vm.vdepth > 0 {
+            vm.vdepth -= 1
+        }
+    }
+    vm.sp = fp
+    mut lowhp: int = vm.hmark
+    if vm.hkeep > lowhp {
+        lowhp = vm.hkeep
+    }
+    if not escaped {
+        # Closure environments are heap cells that outlive the frame that made
+        # them, so the heap cursor never drops below the persistent floor.
+        vm.hp = lowhp
+    }
+    vm.ipc = vm.ipm
+    vm.fpc = vm.fpm
+    vm.bpc = vm.bpm
+    vm.fp = saved_fp
+    vm.hmark = saved_hmark
+    vm.ipm = saved_ipm
+    vm.fpm = saved_fpm
+    vm.bpm = saved_bpm
+    vm.dst = saved_dst
+    vm.rdst = saved_rdst
+    vm.unwind = saved_unwind
+}
+
+def store_place(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+                mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+                src: str, path: str, mut vm: VM, tgt: int, value: int) -> None {
+    if nd_kind(nd, tgt) == 25 {
+        store_name(mem, fmem, path, vm, nd, tgt, value)
+        return
+    }
+    if nd_kind(nd, tgt) == 31 {
+        mark: int = vm.sp
+        ac: int = cell_alloc(vm)
+        ic: int = cell_alloc(vm)
+        keep: int = vm.dst
+        vm.dst = ac
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[tgt * 10 + 1])
+        if unwinding(vm) {
+            return
+        }
+        vm.dst = ic
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[tgt * 10 + 2])
+        if unwinding(vm) {
+            return
+        }
+        vm.dst = keep
+        if mem[ic * 4 + 0] != K_INT() {
+            trap(path, vm.line, "an index must be an int")
+        }
+        # an element of a narrow array is a narrow slot like any other: the wide
+        # value the interpreter used to keep there was one of the two answers this
+        # rule exists to remove (`xs[0] = big` with `big: int`)
+        narrow_check(mem, path, vm, dst_packed_of(nd, mem, vm, tgt), value)
+        elem_store(mem, fmem, ipool, fpool, bpool, path, vm, ac,
+                   mem[ic * 4 + 1], value)
+        vm.sp = mark
+        return
+    }
+    if nd_kind(nd, tgt) == 32 {
+        # A place is written *in place*: `o.m.i.x` walks down to the cell that already
+        # holds the value, instead of evaluating `o.m.i` into a copy and writing there.
+        pc: int = place_cell(nd, mem, path, vm, tgt)
+        if pc >= 0 {
+            narrow_check(mem, path, vm, dst_packed_of(nd, mem, vm, tgt), value)
+            assign_value(mem, fmem, path, vm, pc, value)
+            return
+        }
+        mark: int = vm.sp
+        rc: int = cell_alloc(vm)
+        keep: int = vm.dst
+        vm.dst = rc
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[tgt * 10 + 1])
+        vm.dst = keep
+        if unwinding(vm) {
+            return
+        }
+        # ... and so is a field (`p.x = big` with `x: i32`), whose width is the
+        # struct table's, not the value's
+        narrow_check(mem, path, vm, dst_packed_of(nd, mem, vm, tgt), value)
+        assign_value(mem, fmem, path, vm,
+                     field_cell(mem, path, vm, rc, nd[tgt * 10 + 2]), value)
+        vm.sp = mark
+        return
+    }
+    selflimit("this assignment target is not supported yet")
+}
+
+def run_body(nd: Array[int, 2621440], ty: Array[int, 1048576],
+             mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+             flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+             mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+             src: str, path: str, mut vm: VM, head: int) -> int {
+    # vm.dst is the destination of a `return` in this frame, so a statement is
+    # never allowed to leave it changed: guarding it here means no statement
+    # has to remember, and a return after any statement still writes the value
+    # where the caller asked for it
+    mut s: int = head
+    while s > 0 {
+        keep: int = vm.dst
+        c: int = exec_stmt(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
+                           path, vm, s)
+        vm.dst = keep
+        if unwinding(vm) {
+            return C_RET()
+        }
+        if c != C_NEXT() {
+            return c
+        }
+        s = nd_nx(nd, s)
+    }
+    return C_NEXT()
+}
+
+def exec_for(nd: Array[int, 2621440], ty: Array[int, 1048576],
+             mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+             flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+             mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+             src: str, path: str, mut vm: VM, s: int) -> int {
+    mark: int = vm.sp
+    lo: int = cell_alloc(vm)
+    hi: int = cell_alloc(vm)
+    st: int = cell_alloc(vm)
+    keep: int = vm.dst
+    vm.dst = lo
+    eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+              nd[s * 10 + 2])
+    if unwinding(vm) {
+        return C_RET()
+    }
+    vm.dst = hi
+    eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+              nd[s * 10 + 3])
+    if unwinding(vm) {
+        return C_RET()
+    }
+    stepnode: int = nd[s * 10 + 4]
+    if stepnode > 0 {
+        vm.dst = st
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  stepnode)
+        if unwinding(vm) {
+            return C_RET()
+        }
+    } else {
+        set_int(mem, fmem, st, 1)
+    }
+    vm.dst = keep
+    check_kinds(path, vm, mem, lo, K_INT(), "a range needs int bounds")
+    check_kinds(path, vm, mem, hi, K_INT(), "a range needs int bounds")
+    check_kinds(path, vm, mem, st, K_INT(), "a range needs an int step")
+    start: int = mem[lo * 4 + 1]
+    stop: int = mem[hi * 4 + 1]
+    step: int = mem[st * 4 + 1]
+    if step == 0 {
+        trap(path, vm.line, "a range step of zero never ends")
+    }
+    slot: int = nt_get(mem, s, NT_SLOT())
+    var: int = vm.fp + slot
+    mut i: int = start
+    mut go: bool = True
+    if step > 0 {
+        if i >= stop {
+            go = False
+        }
+    } else {
+        if i <= stop {
+            go = False
+        }
+    }
+    while go {
+        set_int(mem, fmem, var, i)
+        c: int = run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
+                          path, vm, nd[s * 10 + 8])
+        if c == C_RET() {
+            vm.sp = mark
+            return C_RET()
+        }
+        if c == C_BREAK() {
+            vm.sp = mark
+            return C_NEXT()
+        }
+        i = add_int(path, vm, i, step)
+        if step > 0 {
+            if i >= stop {
+                go = False
+            }
+        } else {
+            if i <= stop {
+                go = False
+            }
+        }
+    }
+    vm.sp = mark
+    return C_NEXT()
+}
+
+# Call a method on a receiver cell that is already a value.  `call_method` reads
+# its receiver off a call node; the `for x in expr` loop has no call node to read,
+# so this is the same call with the receiver handed in directly.
+def call_method_cell(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                     mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                     flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+                     mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+                     src: str, path: str, mut vm: VM, recv: int, mi: int,
+                     dst: int) -> None {
+    if vm.depth >= 500 {
+        trap(path, vm.line, "call depth exceeded (500 frames)")
+    }
+    fn: int = met_get(mem, mi, MET_FN())
+    nargs: int = ft_get(mem, fn, FT_NPARAM()) - 1
+    mark: int = vm.sp
+    argbase: int = vm.sp
+    mut r: int = 0
+    while r < nargs + 1 {
+        c: int = cell_alloc(vm)
+        r += 1
+    }
+    # The receiver is argument 0 and it is the same storage the caller has: a
+    # `mut self` method advances the iterator the loop is holding.
+    copy_cell(mem, fmem, argbase, recv)
+    # `enter_call` writes the callee's `return` into `vm.dst`, so the caller's
+    # destination has to be the cell this call was asked to fill.
+    saved: int = vm.dst
+    vm.dst = dst
+    enter_call(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, fn,
+               argbase, 0, dst)
+    vm.dst = saved
+    vm.sp = mark
+}
+
+# `for x in expr`: one protocol, four kinds of iterable.
+#
+#   * an array: the elements in index order, each copied into the loop variable;
+#   * a `str`: one one-byte character at a time, the same value `s[i]` gives;
+#   * a struct with `iter()`: the iterator it returns, then `next()`;
+#   * a struct with `next()`: the value itself, then `next()`.
+#
+# `next()` answers a step enum: the payload-free variant ends the loop, the
+# single-payload variant carries the next value.  The protocol is the same one
+# the resolver used to type the loop variable (`iter_elem_packed`), so the
+# interpreter cannot run a loop the checker typed differently.
+def exec_forin(nd: Array[int, 2621440], ty: Array[int, 1048576],
+               mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+               flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+               mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+               src: str, path: str, mut vm: VM, s: int) -> int {
+    mark: int = vm.sp
+    mut it: int = cell_alloc(vm)
+    keep: int = vm.dst
+    vm.dst = it
+    eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+              nd[s * 10 + 2])
+    vm.dst = keep
+    slot: int = nt_get(mem, s, NT_SLOT())
+    var: int = vm.fp + slot
+    tag: int = mem[it * 4 + 0]
+    if is_array(tag) {
+        n: int = mem[it * 4 + 2]
+        mut i: int = 0
+        while i < n {
+            elem_load(mem, fmem, ipool, fpool, bpool, path, vm, it, i, var)
+            c: int = run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
+                              path, vm, nd[s * 10 + 3])
+            if c == C_RET() {
+                vm.sp = mark
+                return C_RET()
+            }
+            if c == C_BREAK() {
+                vm.sp = mark
+                return C_NEXT()
+            }
+            i += 1
+        }
+        vm.sp = mark
+        return C_NEXT()
+    }
+    if tag == K_STR() {
+        s2: str = interned(mem[it * 4 + 1])
+        n2: int = len(s2)
+        mut j: int = 0
+        while j < n2 {
+            set_str(mem, fmem, var, intern(substr(s2, j, j + 1)))
+            c2: int = run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
+                               path, vm, nd[s * 10 + 3])
+            if c2 == C_RET() {
+                vm.sp = mark
+                return C_RET()
+            }
+            if c2 == C_BREAK() {
+                vm.sp = mark
+                return C_NEXT()
+            }
+            j += 1
+        }
+        vm.sp = mark
+        return C_NEXT()
+    }
+    if tag != K_ST() {
+        vm.sp = mark
+        trap(path, vm.line, "this value is not iterable")
+    }
+    mut isid: int = mem[it * 4 + 2]
+    mut mi: int = find_method(mem, isid, intern("iter"))
+    if mi >= 0 {
+        itc: int = cell_alloc(vm)
+        call_method_cell(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                         vm, it, mi, itc)
+        it = itc
+        if mem[it * 4 + 0] != K_ST() {
+            vm.sp = mark
+            trap(path, vm.line, "`iter()` must return an iterator struct")
+        }
+        isid = mem[it * 4 + 2]
+    } else {
+        # Value semantics: the loop advances its own copy of an iterator value,
+        # so `for x in it` leaves the binding outside the loop alone -- and it
+        # has to, because `it` need not be a `mut` binding while `next` takes
+        # `mut self`.  The compiled back end copies the struct into the loop's
+        # own slot for the same reason.
+        itc2: int = cell_alloc(vm)
+        copy_value(mem, fmem, path, vm, itc2, it)
+        it = itc2
+        isid = mem[it * 4 + 2]
+    }
+    mi = find_method(mem, isid, intern("next"))
+    if mi < 0 {
+        vm.sp = mark
+        trap(path, vm.line,
+             "this struct is not iterable: it has no `next` method")
+    }
+    row: int = iter_step_row(ty, mem, vm, isid)
+    done_tag: int = iter_done_tag(mem, vm, row)
+    value_tag: int = iter_value_tag(mem, vm, row)
+    if done_tag < 0 or value_tag < 0 {
+        vm.sp = mark
+        trap(path, vm.line,
+             "`next()` must return an enum with one payload-free variant and one single-payload variant")
+    }
+    step: int = cell_alloc(vm)
+    while True {
+        call_method_cell(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                         vm, it, mi, step)
+        if mem[step * 4 + 0] != K_ST() {
+            vm.sp = mark
+            trap(path, vm.line, "`next()` must return the step enum")
+        }
+        base: int = mem[step * 4 + 1]
+        tg: int = mem[base * 4 + 1]
+        if tg == done_tag {
+            vm.sp = mark
+            return C_NEXT()
+        }
+        if tg != value_tag {
+            vm.sp = mark
+            trap(path, vm.line,
+                 "`next()` returned a variant that is neither the done nor the value variant")
+        }
+        copy_value(mem, fmem, path, vm, var, base + 1)
+        c3: int = run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
+                           path, vm, nd[s * 10 + 3])
+        if c3 == C_RET() {
+            vm.sp = mark
+            return C_RET()
+        }
+        if c3 == C_BREAK() {
+            vm.sp = mark
+            return C_NEXT()
+        }
+    }
+    vm.sp = mark
+    return C_NEXT()
+}
+
+def exec_stmt(nd: Array[int, 2621440], ty: Array[int, 1048576],
+              mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+              flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+              mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+              src: str, path: str, mut vm: VM, s: int) -> int {
+    vm.line = nd[s * 10 + 5]
+    # The debugger's whole presence in the interpreter, at the top of the one
+    # function every statement passes through — and *before* the statement runs,
+    # so that a stop means "about to execute this line" and the line the driver
+    # sees is the line about to have an effect.  With no session this is one
+    # compare against zero; with a session and nothing armed, two.  See
+    # DESIGN.md §10.
+    if vm.dbg_on == 1 {
+        dbg_gate(mem, fmem, nd, path, vm, s)
+    }
+    vm.steps += 1
+    if vm.steps > 1000000000 {
+        trap(path, vm.line, "the step limit was reached (1000000000 steps)")
+    }
+    k: int = nd_kind(nd, s)
+    if k == 6 {
+        tgt: int = nd[s * 10 + 1]
+        v: int = nd[s * 10 + 2]
+        if (nd[s * 10 + 6] & 2) == 2 {
+            # a declaration: the local's own cell is the destination, so there is
+            # nothing to copy afterwards
+            slot: int = nt_get(mem, s, NT_SLOT())
+            dstc: int = vm.fp + slot
+            kind: int = unpack_kind(nt_get(mem, s, NT_LIT()))
+            if is_array(kind) {
+                exec_array_decl(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
+                                path, vm, s, dstc, kind)
+                return C_NEXT()
+            }
+            if kind == K_ST() or kind == K_ENUM() {
+                # `b: P = a` and `b: E = a` must leave b with its own fields,
+                # so the value is built elsewhere and copied in.  An enum value
+                # is a K_ST cell at run time, but its declared kind is K_ENUM;
+                # without that arm the initialiser wrote its block reference
+                # straight into the new local and `b = other` changed `a` too.
+                if v <= 0 {
+                    selflimit("a struct or enum declaration needs an initialiser")
+                }
+                markS: int = vm.sp
+                tmpS: int = cell_alloc(vm)
+                keepS: int = vm.dst
+                vm.dst = tmpS
+                eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                          vm, v)
+                vm.dst = keepS
+                if unwinding(vm) {
+                    vm.sp = markS
+                    return C_RET()
+                }
+                copy_value(mem, fmem, path, vm, dstc, tmpS)
+                vm.sp = markS
+                return C_NEXT()
+            }
+            if v <= 0 {
+                selflimit("a scalar declaration without an initialiser is not a Vela program")
+            }
+            vm.dst = dstc
+            eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                      v)
+            if unwinding(vm) {
+                return C_RET()
+            }
+            # a declaration writes the local's own cell, so it does not pass
+            # through `store_name` and the narrow-store check has to be made here
+            # as well -- `mut x: i32 = big` is this line, not an assignment
+            narrow_check(mem, path, vm, nt_get(mem, s, NT_LIT()), dstc)
+            return C_NEXT()
+        }
+        if v <= 0 {
+            trap(path, vm.line, "an assignment needs a value")
+        }
+        mark: int = vm.sp
+        tmp: int = cell_alloc(vm)
+        keep: int = vm.dst
+        vm.dst = tmp
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, v)
+        vm.dst = keep
+        if unwinding(vm) {
+            return C_RET()
+        }
+        store_place(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                    tgt, tmp)
+        vm.sp = mark
+        return C_NEXT()
+    }
+    if k == 46 {
+        # `a, b = f()`: the value once, then one field copy per name.  Copying the
+        # *fields* rather than keeping the block is what makes a target an ordinary
+        # local: the block a call returns belongs to the heap cursor of this frame
+        # and is released when the frame exits, and a target outlives that -- it is
+        # a cell in the frame, exactly as a declaration's is.
+        sid46: int = nt_get(mem, s, NT_ROW())
+        if sid46 < 0 {
+            trap(path, vm.line, "this unpacking has no struct row")
+        }
+        mark46: int = vm.sp
+        keep46: int = vm.dst
+        tmp46: int = cell_alloc(vm)
+        vm.dst = tmp46
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[s * 10 + 2])
+        vm.dst = keep46
+        if unwinding(vm) {
+            vm.sp = mark46
+            return C_RET()
+        }
+        if mem[tmp46 * 4 + 0] != K_ST() {
+            trap(path, vm.line, "this value is not a struct")
+        }
+        base46: int = mem[tmp46 * 4 + 1]
+        mut t46: int = nd[s * 10 + 1]
+        mut i46: int = 0
+        while t46 > 0 {
+            if nd[t46 * 10 + 1] != 0 {
+                dst46: int = vm.fp + nt_get(mem, t46, NT_SLOT())
+                copy_value(mem, fmem, path, vm, dst46, base46 + i46)
+                # a target of a narrow field (`i32`, `u8`) passes through the same
+                # check a store does: the declared width is a promise about the
+                # value, and a field read is a place a value arrives from
+                narrow_check(mem, path, vm, nt_get(mem, t46, NT_LIT()), dst46)
+            }
+            t46 = nd_nx(nd, t46)
+            i46 += 1
+        }
+        vm.sp = mark46
+        return C_NEXT()
+    }
+    if k == 7 {
+        tgt2: int = nd[s * 10 + 1]
+        mark2: int = vm.sp
+        cur: int = cell_alloc(vm)
+        add: int = cell_alloc(vm)
+        keep2: int = vm.dst
+        vm.dst = cur
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  tgt2)
+        if unwinding(vm) {
+            return C_RET()
+        }
+        vm.dst = add
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[s * 10 + 2])
+        if unwinding(vm) {
+            return C_RET()
+        }
+        vm.dst = keep2
+        combine(mem, fmem, path, vm, nd[s * 10 + 3], cur, add, cur)
+        store_place(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                    tgt2, cur)
+        vm.sp = mark2
+        return C_NEXT()
+    }
+    if k == 8 {
+        v0: int = nd[s * 10 + 1]
+        # `print(...)` as a statement streams like the compiled path: separator
+        # first, then evaluate that argument, then write it.  Evaluating all
+        # arguments before writing any would reorder side effects (an awaited
+        # task, a callback, a panic) against the prefix already printed.
+        if nd_kind(nd, v0) == 26 {
+            ce: int = nd[v0 * 10 + 1]
+            if nd_kind(nd, ce) == 25 and nt_get(mem, ce, NT_SYM()) == SYM_BUILTIN() and nt_get(mem, ce, NT_VAL()) == B_PRINT() {
+                markp: int = vm.sp
+                mut ap: int = nd[v0 * 10 + 2]
+                mut idx: int = 0
+                while ap > 0 {
+                    if idx > 0 {
+                        emit_str(" ")
+                    }
+                    tmp: int = cell_alloc(vm)
+                    keep3: int = vm.dst
+                    vm.dst = tmp
+                    eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
+                              path, vm, ap)
+                    vm.dst = keep3
+                    if unwinding(vm) {
+                        vm.sp = markp
+                        return C_RET()
+                    }
+                    print_cell(mem, fmem, tmp, path, vm.line)
+                    ap = nd_nx(nd, ap)
+                    idx += 1
+                }
+                emit_nl()
+                vm.sp = markp
+                return C_NEXT()
+            }
+        }
+        keep3: int = vm.dst
+        vm.dst = keep3
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  v0)
+        vm.dst = keep3
+        if unwinding(vm) {
+            return C_RET()
+        }
+        return C_NEXT()
+    }
+    if k == 43 {
+        # The `errdefer` group's marker.  It is dead code in the body -- the group is
+        # run from the `return` that carries it -- so executing it is a no-op, and
+        # the marker exists only so that resolve and the checker walk the block once.
+        return C_NEXT()
+    }
+    if k == 9 {
+        v2: int = nd[s * 10 + 1]
+        cl: int = nd[s * 10 + 8]
+        ec: int = nd[s * 10 + 9]
+        if cl <= 0 and ec <= 0 {
+            if v2 < 0 {
+                set_none(mem, fmem, vm.dst)
+                return C_RET()
+            }
+            eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, v2)
+            if unwinding(vm) {
+                return C_RET()
+            }
+            return C_RET()
+        }
+        # The value is computed **first**, into a cell of its own: a `defer` block is
+        # ordinary code and may change what the returned expression read, and the
+        # rule is that the function returns what it computed before the cleanups ran.
+        # Then the cleanups, in the order the parser chained them (most recent
+        # first), each in a cell of its own so a cleanup cannot overwrite the answer.
+        markR: int = vm.sp
+        keepR: int = vm.dst
+        rc: int = cell_alloc(vm)
+        vm.dst = rc
+        if v2 < 0 {
+            set_none(mem, fmem, rc)
+        } else {
+            eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, v2)
+        }
+        if unwinding(vm) {
+            vm.sp = markR
+            return C_RET()
+        }
+        # The `errdefer` group runs when the value on its way out is the `Err` variant
+        # of the function's result enum, and it runs **before** the plain cleanups --
+        # the specific cleanup first, the general one last.  An enum value here is a
+        # `K_ST` cell whose base cell holds the tag (`set_variant` wrote the variant's
+        # index + 1), so the test is one cell read.
+        if ec > 0 {
+            if mem[rc * 4 + 0] == K_ST() {
+                base43: int = mem[rc * 4 + 1]
+                if mem[base43 * 4 + 0] == K_INT() {
+                    evi: int = find_variant(mem, vm, intern("Err"))
+                    if evi >= 0 {
+                        if mem[base43 * 4 + 1] == evi + 1 {
+                            mut c2: int = ec
+                            while c2 > 0 {
+                                vm.dst = cell_alloc(vm)
+                                exec_stmt(nd, ty, mem, fmem, flt, ipool, fpool,
+                                          bpool, src, path, vm, c2)
+                                c2 = nd_nx(nd, c2)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        mut c: int = cl
+        while c > 0 {
+            vm.dst = cell_alloc(vm)
+            exec_stmt(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, c)
+            c = nd_nx(nd, c)
+        }
+        vm.dst = keepR
+        copy_value(mem, fmem, path, vm, keepR, rc)
+        vm.sp = markR
+        return C_RET()
+    }
+    if k == 10 {
+        mark3: int = vm.sp
+        cond: int = cell_alloc(vm)
+        keep4: int = vm.dst
+        vm.dst = cond
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[s * 10 + 1])
+        vm.dst = keep4
+        if unwinding(vm) {
+            return C_RET()
+        }
+        take: bool = as_bool(path, vm, mem, cond)
+        vm.sp = mark3
+        if take {
+            return run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
+                            path, vm, nd[s * 10 + 2])
+        }
+        e: int = nd[s * 10 + 4]
+        if e > 0 {
+            return run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
+                            path, vm, e)
+        }
+        return C_NEXT()
+    }
+    if k == 11 {
+        mut go: bool = True
+        while go {
+            mark4: int = vm.sp
+            cond2: int = cell_alloc(vm)
+            keep5: int = vm.dst
+            vm.dst = cond2
+            eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                      nd[s * 10 + 1])
+            vm.dst = keep5
+            if unwinding(vm) {
+                return C_RET()
+            }
+            run: bool = as_bool(path, vm, mem, cond2)
+            vm.sp = mark4
+            if not run {
+                return C_NEXT()
+            }
+            c2: int = run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
+                               path, vm, nd[s * 10 + 2])
+            if c2 == C_RET() {
+                return C_RET()
+            }
+            if c2 == C_BREAK() {
+                return C_NEXT()
+            }
+            # C_CONT and C_NEXT both mean: test the condition and go round again
+        }
+        return C_NEXT()
+    }
+    if k == 12 {
+        return exec_for(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                        vm, s)
+    }
+        if k == 56 {
+            return exec_forin(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                              vm, s)
+    }
+    if k == 62 {
+        # `unsafe { ... }` (task-13): the boundary is a checker rule, so at run
+        # time the block is an ordinary statement list.  Its body's control flow
+        # (`return`, `break`, `continue`) is handed back unchanged.
+        return run_body(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                        vm, nd[s * 10 + 1])
+    }
+    if k == 13 {
+        return C_BREAK()
+    }
+    if k == 14 {
+        return C_CONT()
+    }
+    if k == 15 {
+        return C_NEXT()
+    }
+    if k == 37 {
+        return exec_match(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                          vm, s)
+    }
+    warn_str("vela: interpreter: no case for statement kind ")
+    warn_int(k)
+    warn_str(" at node ")
+    warn_int(s)
+    warn_str(" line ")
+    warn_int(vm.line)
+    warn_nl()
+    panic("the interpreter cannot run this program yet")
+    return C_STOP()
+}
+
+def af_call_cb(nd: Array[int, 2621440], ty: Array[int, 1048576],
+               mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+               flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+               mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+               src: str, path: str, mut vm: VM, fn: int, envbase: int,
+               argcell: int, dst: int) -> int {
+    save_dst: int = vm.dst
+    save_afail: int = vm.afail
+    save_unwind: int = vm.unwind
+    vm.dst = dst
+    vm.afail = 0
+    vm.unwind = 0
+    enter_call(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, fn,
+               argcell, envbase, dst)
+    err: int = vm.afail
+    vm.afail = save_afail
+    vm.unwind = save_unwind
+    vm.dst = save_dst
+    return err
+}
+
+def af_run_obs(nd: Array[int, 2621440], ty: Array[int, 1048576],
+               mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+               flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+               mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+               src: str, path: str, mut vm: VM, oid: int) -> None {
+    mark: int = vm.sp
+    ob: int = MEM_OBS() + oid * OBS_STRIDE()
+    srcp: int = mem[ob + 1]
+    dest: int = mem[ob + 2]
+    kind: int = mem[ob + 3]
+    if kind == 5 {
+        af_group_child_done(mem, fmem, path, vm, oid)
+        vm.sp = mark
+        return
+    }
+    if dest >= 0 {
+        db: int = MEM_PROM() + dest * PROM_STRIDE()
+        if mem[db + 0] != 0 {
+            vm.sp = mark
+            return
+        }
+    }
+    sb: int = MEM_PROM() + srcp * PROM_STRIDE()
+    state: int = mem[sb + 0]
+    if kind == 4 {
+        if state == 1 {
+            af_settle_ok(mem, fmem, path, vm, dest, mem[sb + 1])
+        } else if state == 2 {
+            af_reject(mem, fmem, path, vm, dest, mem[sb + 2])
+        }
+        vm.sp = mark
+        return
+    }
+    if state == 1 {
+        if kind == 0 or kind == 1 or kind == 2 {
+            res: int = cell_alloc(vm)
+            err: int = af_call_cb(nd, ty, mem, fmem, flt, ipool, fpool, bpool,
+                                  src, path, vm, mem[ob + 4], mem[ob + 5],
+                                  mem[sb + 1], res)
+            if err != 0 {
+                af_reject(mem, fmem, path, vm, dest, err)
+            } else if kind == 2 {
+                if mem[res * 4 + 0] != K_FUTURE() {
+                    e2: int = af_new_error(mem, vm, path, 0, vm.line,
+                                           intern("flat_map callback did not return a Future"))
+                    af_reject(mem, fmem, path, vm, dest, e2)
+                } else {
+                    fut: int = mem[res * 4 + 1]
+                    aoid: int = af_new_obs(mem, vm, path, fut, dest, 4,
+                                           0, 0, 0, 0, 0, 0)
+                    af_register_obs(mem, vm, path, aoid)
+                }
+            } else {
+                af_settle_ok(mem, fmem, path, vm, dest, res)
+            }
+        } else if kind == 3 {
+            af_settle_ok(mem, fmem, path, vm, dest, mem[sb + 1])
+        }
+    } else if state == 2 {
+        esrc: int = mem[sb + 2]
+        if kind == 0 or kind == 3 {
+            arg: int = cell_alloc(vm)
+            af_set_error(mem, fmem, arg, esrc)
+            res2: int = cell_alloc(vm)
+            err2: int = af_call_cb(nd, ty, mem, fmem, flt, ipool, fpool, bpool,
+                                   src, path, vm, mem[ob + 7], mem[ob + 8],
+                                   arg, res2)
+            if err2 != 0 {
+                af_reject(mem, fmem, path, vm, dest, err2)
+            } else {
+                af_settle_ok(mem, fmem, path, vm, dest, res2)
+            }
+        } else {
+            af_reject(mem, fmem, path, vm, dest, esrc)
+        }
+    }
+    vm.sp = mark
+}
+
+def af_run_one(nd: Array[int, 2621440], ty: Array[int, 1048576],
+               mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+               flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+               mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+               src: str, path: str, mut vm: VM) -> None {
+    if vm.qcount <= 0 {
+        return
+    }
+    mut slot: int = vm.qhead
+    jb: int = MEM_JOBQ() + slot * JOBQ_STRIDE()
+    jk: int = mem[jb + 0]
+    ja: int = mem[jb + 1]
+    jb1: int = mem[jb + 2]
+    jc: int = mem[jb + 3]
+    slot += 1
+    if slot >= JOBQ_CAP() {
+        slot = 0
+    }
+    vm.qhead = slot
+    vm.qcount -= 1
+    if jk == 0 {
+        mark: int = vm.sp
+        pid: int = jc
+        pb: int = MEM_PROM() + pid * PROM_STRIDE()
+        tb: int = MEM_TASK() + pid * TASK_STRIDE()
+        if mem[pb + 0] != 0 {
+            # cancelled while still queued: the START job remains in the ring
+            # but never enters the body.
+            mem[tb + TASK_STATE()] = 2
+            return
+        }
+        res: int = cell_alloc(vm)
+        save_dst: int = vm.dst
+        save_unwind: int = vm.unwind
+        save_afail: int = vm.afail
+        save_cur: int = vm.cur_task
+        vm.dst = res
+        vm.unwind = 0
+        vm.afail = 0
+        vm.cur_task = pid + 1
+        mem[tb + TASK_STATE()] = 1
+        vm.job_depth += 1
+        enter_call(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                   ja, jb1, 0, res)
+        err: int = vm.afail
+        vm.afail = 0
+        mut base: int = err
+        if base == 0 and mem[tb + TASK_CANCEL()] != 0 {
+            base = af_task_cancel_error(mem, vm, path, pid, vm.line)
+        }
+        if base != 0 {
+            mut eb0: int = MEM_ERRT() + base * ERR_STRIDE()
+            af_cancel_owned_groups(mem, fmem, path, vm, pid, mem[eb0 + 1])
+        }
+        while af_task_groups_pending(mem, pid) {
+            if vm.qcount <= 0 {
+                if base == 0 {
+                    base = af_new_error(mem, vm, path, 0, vm.line,
+                                        intern("a task's TaskGroup cannot complete: the job queue is empty"))
+                }
+                eb1: int = MEM_ERRT() + base * ERR_STRIDE()
+                af_cancel_owned_groups(mem, fmem, path, vm, pid, mem[eb1 + 1])
+                break
+            }
+            af_run_one(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                       vm)
+        }
+        if base == 0 {
+            fg: int = mem[tb + TASK_FIRST_GERR()]
+            if fg != 0 {
+                base = fg
+            }
+        }
+        if base == 0 and mem[tb + TASK_CANCEL()] != 0 {
+            base = af_task_cancel_error(mem, vm, path, pid, vm.line)
+        }
+        vm.job_depth -= 1
+        vm.cur_task = save_cur
+        vm.afail = save_afail
+        vm.unwind = save_unwind
+        vm.dst = save_dst
+        mem[tb + TASK_STATE()] = 2
+        if base != 0 {
+            af_reject(mem, fmem, path, vm, pid, base)
+        } else {
+            af_settle_ok(mem, fmem, path, vm, pid, res)
+        }
+        vm.sp = mark
+    } else if jk == 1 {
+        vm.job_depth += 1
+        af_run_obs(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                   ja)
+        vm.job_depth -= 1
+    }
+}
+
+def af_eval_async_call(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                       mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                       flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+                       mut fpool: Array[float, 1048576],
+                       mut bpool: Array[u8, 33554432], src: str, path: str,
+                       mut vm: VM, fn: int, args: int) -> None {
+    mark: int = vm.sp
+    nparam: int = ft_get(mem, fn, FT_NPARAM())
+    argbase: int = vm.hp
+    if argbase + nparam >= CELL_HEAP_MAX() {
+        selflimit("the interpreter ran out of heap cells")
+    }
+    vm.hp += nparam
+    mut a: int = args
+    mut i: int = 0
+    while a > 0 {
+        tmp: int = cell_alloc(vm)
+        keep: int = vm.dst
+        vm.dst = tmp
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm, a)
+        vm.dst = keep
+        if unwinding(vm) {
+            vm.sp = mark
+            return
+        }
+        copy_value(mem, fmem, path, vm, argbase + i, tmp)
+        a = nd_nx(nd, a)
+        i += 1
+    }
+    if vm.hp > vm.hkeep {
+        vm.hkeep = vm.hp
+    }
+    pid: int = af_new_promise(mem, vm, path)
+    parent: int = vm.cur_task - 1
+    af_new_task(mem, vm, path, pid, parent)
+    af_enqueue(mem, vm, path, 0, fn, argbase, pid, 0)
+    if parent >= 0 {
+        ce: int = af_cur_cancel(mem, vm, path)
+        if ce != 0 {
+            eb: int = MEM_ERRT() + ce * ERR_STRIDE()
+            af_cancel_pid(mem, fmem, path, vm, pid, mem[eb + 1])
+        }
+    }
+    af_set_future(mem, fmem, vm.dst, pid)
+    vm.sp = mark
+}
+
+pub def af_drive_to_idle(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                     mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                     flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+                     mut fpool: Array[float, 1048576],
+                     mut bpool: Array[u8, 33554432], src: str, path: str,
+                     mut vm: VM) -> None {
+    while vm.qcount > 0 {
+        af_run_one(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm)
+    }
+}
+
+def af_do_builtin(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                  mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+                  flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+                  mut fpool: Array[float, 1048576],
+                  mut bpool: Array[u8, 33554432], src: str, path: str,
+                  mut vm: VM, b: int, argbase: int, nargs: int, dst: int,
+                  call_line: int) -> None {
+    if b == B_THEN() or b == B_MAP() or b == B_FLAT_MAP() or b == B_RECOVER() {
+        if mem[argbase * 4 + 0] != K_FUTURE() {
+            trap(path, vm.line, "this combinator needs a Future as its first argument")
+        }
+        srcp: int = mem[argbase * 4 + 1]
+        destp: int = af_new_promise(mem, vm, path)
+        if b == B_THEN() {
+            if mem[(argbase + 1) * 4 + 0] != K_FN() or mem[(argbase + 2) * 4 + 0] != K_FN() {
+                trap(path, vm.line, "`then` needs two function values")
+            }
+            oid: int = af_new_obs(mem, vm, path, srcp, destp, 0,
+                                  mem[(argbase + 1) * 4 + 1],
+                                  mem[(argbase + 1) * 4 + 2],
+                                  mem[(argbase + 1) * 4 + 3],
+                                  mem[(argbase + 2) * 4 + 1],
+                                  mem[(argbase + 2) * 4 + 2],
+                                  mem[(argbase + 2) * 4 + 3])
+            af_register_obs(mem, vm, path, oid)
+        } else if b == B_MAP() {
+            if mem[(argbase + 1) * 4 + 0] != K_FN() {
+                trap(path, vm.line, "`map` needs a function value")
+            }
+            oid: int = af_new_obs(mem, vm, path, srcp, destp, 1,
+                                  mem[(argbase + 1) * 4 + 1],
+                                  mem[(argbase + 1) * 4 + 2],
+                                  mem[(argbase + 1) * 4 + 3], 0, 0, 0)
+            af_register_obs(mem, vm, path, oid)
+        } else if b == B_FLAT_MAP() {
+            if mem[(argbase + 1) * 4 + 0] != K_FN() {
+                trap(path, vm.line, "`flat_map` needs a function value")
+            }
+            oid: int = af_new_obs(mem, vm, path, srcp, destp, 2,
+                                  mem[(argbase + 1) * 4 + 1],
+                                  mem[(argbase + 1) * 4 + 2],
+                                  mem[(argbase + 1) * 4 + 3], 0, 0, 0)
+            af_register_obs(mem, vm, path, oid)
+        } else {
+            if mem[(argbase + 1) * 4 + 0] != K_FN() {
+                trap(path, vm.line, "`recover` needs a function value")
+            }
+            oid: int = af_new_obs(mem, vm, path, srcp, destp, 3,
+                                  0, 0, 0,
+                                  mem[(argbase + 1) * 4 + 1],
+                                  mem[(argbase + 1) * 4 + 2],
+                                  mem[(argbase + 1) * 4 + 3])
+            af_register_obs(mem, vm, path, oid)
+        }
+        af_set_future(mem, fmem, dst, destp)
+        return
+    }
+    if b == B_BLOCK_ON() {
+        if vm.job_depth != 0 {
+            trap(path, vm.line, "`block_on` cannot be used inside an async task or callback")
+        }
+        if mem[argbase * 4 + 0] != K_FUTURE() {
+            trap(path, vm.line, "`block_on` needs a Future")
+        }
+        pid: int = mem[argbase * 4 + 1]
+        af_drive_to_idle(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm)
+        pb: int = MEM_PROM() + pid * PROM_STRIDE()
+        if mem[pb + 0] == 0 {
+            trap(path, vm.line, "`block_on` cannot return: the future is pending and the job queue is empty")
+            return
+        }
+        if mem[pb + 0] == 2 {
+            eid: int = mem[pb + 2]
+            af_root_failure(mem, path, vm, eid)
+            return
+        }
+        copy_value(mem, fmem, path, vm, dst, mem[pb + 1])
+        return
+    }
+    if b == B_FAIL() {
+        if vm.job_depth == 0 {
+            trap(path, vm.line, "`fail` can only reject an active async task")
+            return
+        }
+        if mem[argbase * 4 + 0] != K_STR() {
+            trap(path, vm.line, "`fail` takes a str message")
+            return
+        }
+        msg_h: int = mem[argbase * 4 + 1]
+        eid: int = af_new_error(mem, vm, path, 0, call_line, msg_h)
+        vm.afail = eid
+        return
+    }
+    if b == B_ERROR_KIND() or b == B_ERROR_LINE() or b == B_ERROR_MESSAGE() {
+        if mem[argbase * 4 + 0] != K_ERROR() {
+            trap(path, vm.line, "error_* needs an Error value")
+            return
+        }
+        eid: int = mem[argbase * 4 + 1]
+        eb: int = MEM_ERRT() + eid * ERR_STRIDE()
+        if b == B_ERROR_KIND() {
+            set_int(mem, fmem, dst, mem[eb + 0])
+            return
+        }
+        if b == B_ERROR_LINE() {
+            set_int(mem, fmem, dst, mem[eb + 1])
+            return
+        }
+        set_str(mem, fmem, dst, mem[eb + 2])
+        return
+    }
+    if b == B_CANCEL() {
+        if mem[argbase * 4 + 0] != K_FUTURE() {
+            trap(path, vm.line, "`cancel` needs a Future")
+            return
+        }
+        pid2: int = mem[argbase * 4 + 1]
+        ok2: bool = af_cancel_pid(mem, fmem, path, vm, pid2, call_line)
+        set_bool(mem, fmem, dst, ok2)
+        return
+    }
+    if b == B_GROUP_NEW() {
+        gid2: int = af_new_group(mem, vm, path)
+        af_set_group(mem, fmem, dst, gid2)
+        return
+    }
+    if b == B_GROUP_ADOPT() {
+        if mem[argbase * 4 + 0] != K_GROUP() {
+            trap(path, vm.line, "`group_adopt` needs a TaskGroup as its first argument")
+            return
+        }
+        if mem[(argbase + 1) * 4 + 0] != K_FUTURE() {
+            trap(path, vm.line, "`group_adopt` needs a Future as its second argument")
+            return
+        }
+        agid: int = mem[argbase * 4 + 1]
+        apid: int = mem[(argbase + 1) * 4 + 1]
+        af_group_adopt(mem, fmem, path, vm, agid, apid, call_line)
+        set_none(mem, fmem, dst)
+        return
+    }
+    if b == B_GROUP_CANCEL() {
+        if mem[argbase * 4 + 0] != K_GROUP() {
+            trap(path, vm.line, "`group_cancel` needs a TaskGroup")
+            return
+        }
+        cgid: int = mem[argbase * 4 + 1]
+        cok: bool = af_group_cancel(mem, fmem, path, vm, cgid, call_line)
+        set_bool(mem, fmem, dst, cok)
+        return
+    }
+    if b == B_GROUP_WAIT() {
+        if mem[argbase * 4 + 0] != K_GROUP() {
+            trap(path, vm.line, "`group_wait` needs a TaskGroup")
+            return
+        }
+        wgid: int = mem[argbase * 4 + 1]
+        wgb: int = MEM_GROUP() + wgid * GROUP_STRIDE()
+        while mem[wgb + GROUP_PENDING()] > 0 {
+            if vm.qcount <= 0 {
+                trap(path, vm.line,
+                     "`group_wait` cannot return: the group is pending and the job queue is empty")
+                return
+            }
+            af_run_one(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path,
+                       vm)
+        }
+        we: int = mem[wgb + GROUP_FIRST_ERR()]
+        if we != 0 {
+            vm.afail = we
+            return
+        }
+        if vm.cur_task > 0 {
+            wtid: int = vm.cur_task - 1
+            wtb: int = MEM_TASK() + wtid * TASK_STRIDE()
+            if mem[wtb + TASK_CANCEL()] != 0 {
+                wce: int = af_task_cancel_error(mem, vm, path, wtid, vm.line)
+                vm.afail = wce
+                return
+            }
+        }
+        set_none(mem, fmem, dst)
+        return
+    }
+}

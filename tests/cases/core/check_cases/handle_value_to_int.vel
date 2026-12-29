@@ -1,0 +1,24 @@
+# A typed handle is a struct payload of an enum; it is not an int.  Storing it
+# into an int binding must be refused by check -- the LLVM back end would
+# otherwise take the pointer for an i64 (or print its address).
+struct Socket {
+    raw: int
+}
+
+enum SocketResult {
+    Opened(handle: Socket)
+    Failed(code: int)
+}
+
+def main() -> None {
+    mut sock: int = -1
+    r: SocketResult = Opened(Socket(7))
+    match r {
+        Opened(handle) {
+            sock = handle
+        }
+        Failed(code) {
+        }
+    }
+    print(sock)
+}

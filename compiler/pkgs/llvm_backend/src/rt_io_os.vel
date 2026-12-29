@@ -9,11 +9,12 @@
 # The IR type of one struct, built on the first mention of it.
 
 from core import ENB_NVAR, ENB_VOFF, K_BAD, K_BOOL, K_ENUM, K_FLT, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, K_U8, NT_VAL, STB_FOFF, STB_NAME, STB_NFIELD, VM, VRB_FOFF, VRB_NFIELD, enb_get, nd_line, nt_get, pack_kind, sfl_get, stb_get, unpack_kind, unpack_len, vfl_get, vrb_get
-from core.support import join, trap
+from core.support import trap
 from core.type_info import enum_of_row
 from ir_builder import LL_SLOTS, LL_STY_MAX, const_i32, const_i64, ll_a_callv, ll_a_put, ll_at, ll_br, ll_buf, ll_call0, ll_call1, ll_call2, ll_call3, ll_call4, ll_call_n, ll_cbr, ll_ck, ll_ckst, ll_const_cstr, ll_const_slot, ll_const_text_into, ll_cstr_copy, ll_enum_of_var, ll_enum_sid, ll_eq0, ll_fail, ll_imp, ll_new, ll_null_ptr, ll_ok, ll_ptr_bits, ll_ret, ll_ret_void, ll_set_str_slice, ll_str_len, ll_str_ptr, ll_sty_slot, ll_type_of, ll_warn_newline_body, ll_word_addr, rt_cmp, rt_ld32, rt_sel, rt_zx64
 from lg import LG
-from llvm_shim import vshim_arglist_abandon, vshim_arglist_add, vshim_arglist_begin, vshim_build_add, vshim_build_alloca, vshim_build_entry_alloca, vshim_build_fcmp, vshim_build_gep, vshim_build_gep_field, vshim_build_icmp, vshim_build_inttoptr, vshim_build_load, vshim_build_mul, vshim_build_or, vshim_build_ptrtoint, vshim_build_select, vshim_build_sext, vshim_build_store, vshim_build_trunc, vshim_build_zext, vshim_call_indirect, vshim_const_bool, vshim_const_i32, vshim_const_i64, vshim_fn_declare_buf, vshim_fn_param, vshim_fn_set_internal, vshim_optimize_module, vshim_sig_begin, vshim_sig_finish, vshim_sig_param, vshim_sig_vararg, vshim_struct_set_body, vshim_struct_type_opaque_buf
+from llvm_shim import vshim_arglist_abandon, vshim_arglist_add, vshim_arglist_begin, vshim_build_alloca, vshim_build_entry_alloca, vshim_build_fcmp, vshim_build_gep, vshim_build_gep_field, vshim_build_icmp, vshim_build_load, vshim_build_select, vshim_build_store, vshim_call_indirect, vshim_const_bool, vshim_const_i32, vshim_const_i64, vshim_fn_param, vshim_optimize_module, vshim_sig_param, vshim_struct_set_body, vshim_struct_type_opaque_buf
+from llvm_shim.shim_helpers import vshim_build_add, vshim_build_inttoptr, vshim_build_mul, vshim_build_or, vshim_build_ptrtoint, vshim_build_sext, vshim_build_trunc, vshim_build_zext, vshim_fn_declare_buf, vshim_fn_set_internal, vshim_sig_begin, vshim_sig_finish, vshim_sig_vararg
 
 pub def ll_sty_of(mut lg: LG, mem: Array[int, 4429824], vm: VM,
               mut sty: Array[int, 263168], sid: int, path: str, line: int) -> int {

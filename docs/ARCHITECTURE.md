@@ -30,11 +30,15 @@ or present proposed features as implemented. The next language surface is in
 compiler/vela.pkg        workspace manifest: 8 packages, virtual workspace
 compiler/vela.lock       canonical package graph lock (committed)
 compiler/pkgs/           core (state, support, modreg, tables, type_info),
-                         lexer (+ bin vela-lexer), syntax (parser), sema
-                         (resolver, generics, checker), interp (interpreter),
-                         llvm_shim (Vela LLVM-C bridge), llvm_backend (lib root,
-                         lg, lower_expr, lower_stmt, emit_misc, emit_async,
-                         rt_async, rt_support, rt_helpers, rt_io_os, ir_builder),
+                         lexer (+ bin vela-lexer), syntax (parser root,
+                         parse_grammar, parse_base), sema (resolver, generics,
+                         checker root, check_own, check_async, check_helpers),
+                         interp (interpreter root, interp_exec, interp_values,
+                         interp_tables), llvm_shim (llvm_shim root, shim_helpers,
+                         llvm_c: the 130 LLVM-C externs + llvm_c_* wrappers),
+                         llvm_backend (lib root, lg, lower_expr, lower_stmt,
+                         emit_misc, emit_async, rt_async, rt_support, rt_helpers,
+                         rt_io_os, ir_builder),
                          driver (+ bin vela, dump, pkgctx)
 compiler/bootstrap/      native bootstrap seed (gzip Vela compiler executable)
 library/std/src/         standard-library packages, one directory per module:
@@ -89,9 +93,11 @@ stage. Files are modules (default private, explicit `pub`, `from ... import`);
 the previous `tools/link-compiler.vel` splice has been deleted. Modules are
 still compiled as a whole program (all imported modules merged and renamed);
 there is no per-package object file or incremental build. The audit, the target
-DAG, the FFI split (`llvm_shim` is the compiler's `llvm-sys`; the 47 std
-`unsafe extern c` declarations are to converge on a `sys` package) and the
-phases are in [COMPILER_ARCHITECTURE.md](COMPILER_ARCHITECTURE.md).
+DAG, the FFI split (`llvm_shim` is the compiler's `llvm-sys`, with all 130
+LLVM-C externs in `llvm_c.vel` behind thin wrappers; std's 47 OS/C externs were
+converged by task-37 into `library/std/src/sys/windows.vel` behind the safe
+typed `std.sys` facade — see [FFI_SYS_BOUNDARY.zh-CN.md](FFI_SYS_BOUNDARY.zh-CN.md))
+and the phases are in [COMPILER_ARCHITECTURE.md](COMPILER_ARCHITECTURE.md).
 
 ## Node capacity and the arena gap
 
