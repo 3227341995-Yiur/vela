@@ -6,9 +6,10 @@
 # change; this file groups the definitions listed in it.
 #
 
-from core import B_ABS, B_ARGC, B_BLOCK_ON, B_BYTES_AT, B_CANCEL, B_CONCAT, B_ENV, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FABS, B_FAIL, B_FLAT_MAP, B_FLOOR, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_INTERN, B_INTERNED, B_LEN, B_MAP, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_POW, B_PTR_ADDR_OF_MUT, B_PTR_LOAD, B_READ_TEXT, B_RECOVER, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_SQRT, B_SUBSTR, B_THEN, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WRITE_TEXT, FT_DEF, K_A32, K_AA, K_AB, K_AF, K_AF32, K_AI, K_AS, K_AX, K_BAD, K_BOOL, K_F32, K_FLT, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, K_U8, NT_LIT, NT_SYM, NT_TY, NT_VAL, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, VM, VRB_FOFF, elem_kind_of, ft_get, line_for_file, nd_kind, nd_line, nt_get, pack_kind, path_for_line, unpack_kind, unpack_len, vfl_get, vrb_get
+from core import B_ABS, B_ARGC, B_BLOCK_ON, B_BYTES_AT, B_CANCEL, B_CONCAT, B_ENV, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FABS, B_FAIL, B_FLAT_MAP, B_FLOOR, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_INTERN, B_INTERNED, B_LEN, B_MAP, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_POW, B_PTR_ADDR_OF_MUT, B_PTR_LOAD, B_READ_TEXT, B_RECOVER, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_SQRT, B_SUBSTR, B_THEN, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WRITE_TEXT, FT_DEF, K_A32, K_AA, K_AB, K_AF, K_AF32, K_AI, K_AS, K_AX, K_BAD, K_BOOL, K_ENUM, K_ERROR, K_F32, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, K_U8, NT_LIT, NT_SYM, NT_TY, NT_VAL, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_FOFF, elem_kind_of, ft_get, line_for_file, nd_kind, nd_line, nt_get, pack_kind, path_for_line, unpack_kind, unpack_len, vfl_get, vrb_get
 from core.modreg import loaded_before
 from core.support import ck_int_text, ck_kind_name, ck_quoted
+from core.type_info import is_async_fn
 from sema import sc_ckind, sc_find, sc_kind
 
 pub def ck_type(path: str, line: int, msg: str) -> None {
@@ -648,40 +649,46 @@ pub def ck_builtin_kind(b: int) -> int {
 
 pub def ck_value_kind(nd: Array[int, 2621440], mem: Array[int, 4429824],
                     vm: VM, v: int) -> int {
-    # The kind an initialiser or a right-hand side has, including the builtin calls that
-    # `ck_arg_kind` cannot name.  `K_BAD` means "cannot tell" and every caller treats it that
-    # way rather than guessing.
+    # The kind an initialiser or a right-hand side has, including the calls that
+    # `ck_arg_kind` cannot name.  `K_BAD` means "cannot tell" and the caller treats it
+    # that way rather than guessing.  The answer is the bare kind: `ck_etype` hands back
+    # a packed kind for a name (an array's length or a struct id rides above the low
+    # byte), and the binding rule compares kinds, not layouts.
     mut a: int = ck_arg_kind(nd, mem, vm, v)
     if a == K_BAD() {
         if nd_kind(nd, v) == 26 {
             callee: int = nd[v * 10 + 1]
             if nd_kind(nd, callee) == 25 {
-                if nt_get(mem, callee, NT_SYM()) == SYM_BUILTIN() {
+                sk: int = nt_get(mem, callee, NT_SYM())
+                if sk == SYM_BUILTIN() {
                     a = ck_builtin_kind(nt_get(mem, callee, NT_VAL()))
+                } elif sk == SYM_STRUCT() {
+                    # `S(args)` builds an S value: a struct, never a scalar.
+                    a = K_ST()
+                } elif sk == SYM_VARIANT() {
+                    # `Variant(args)` builds the enum that owns the variant.
+                    a = K_ENUM()
                 }
             }
         }
     }
-    return a
+    return unpack_kind(a)
 }
 
 pub def ck_kind_pair(path: str, line: int, d: int, a: int) -> None {
     # A storage location and the value going into it have to belong to the same family.
     # SPEC 3.1 lets the integer widths meet in a binding or an assignment -- `mut x: u8 = 200`,
     # and a narrowing whose value is only known at run time is checked there -- and `f32`
-    # meets `float` for the same reason.  Everything else is refused: before this rule,
-    # `t = 1.5` on an `int` left the interpreter holding a double (`1.500000`) and the LLVM
-    # back end printing that double's *bits* as an int (4609434218613702656).
+    # meets `float` for the same reason.  Everything else with a known kind is refused.
+    # Non-scalar kinds are compared too: an earlier version returned as soon as either
+    # side was not a scalar, so `sock = handle` (a struct payload bound by a match arm
+    # into an `int` binding) and `x = array` passed the checker and then failed in the
+    # LLVM back end ("the callee takes ptr but the list has i64"), or worse, built and
+    # printed a pointer.  Only `K_BAD` -- "cannot tell" -- stays quiet.
     if a == K_BAD() or d == K_BAD() {
         return
     }
     if a == d {
-        return
-    }
-    if not ck_bind_scalar(a) {
-        return
-    }
-    if not ck_bind_scalar(d) {
         return
     }
     if ck_is_int_kind(a) and ck_is_int_kind(d) {
@@ -690,8 +697,71 @@ pub def ck_kind_pair(path: str, line: int, d: int, a: int) -> None {
     if ck_flt_kind(a) and ck_flt_kind(d) {
         return
     }
+    if ck_bind_scalar(a) and ck_bind_scalar(d) {
+        ck_type(path, line,
+                f"{"this binding is declared "}{ck_kind_name(d)}{" but the value given to it is "}{ck_kind_name(a)}{"; Vela converts nothing implicitly -- write to_int(...) or to_float(...)"}")
+        return
+    }
     ck_type(path, line,
-            f"{"this binding is declared "}{ck_kind_name(d)}{" but the value given to it is "}{ck_kind_name(a)}{"; Vela converts nothing implicitly -- write to_int(...) or to_float(...)"}")
+            f"{"this binding is declared "}{ck_kind_name(d)}{" but the value given to it is "}{ck_kind_name(a)}{"; these are different types and Vela converts nothing implicitly"}")
+}
+
+# May a value of packed kind `v` be passed where packed kind `exp` is expected?
+# The same family rule as a binding or an assignment: the integer widths meet and
+# the two float widths meet, and every other kind must match.  Structs and enums
+# must be the same declaration (the payload is the struct id / enum layout row);
+# pointers must agree on pointee kind and mutability; arrays on the packed kind
+# and length.  Function, Future, Error and TaskGroup payloads are type indices
+# this pass cannot compare reliably, so they compare by kind only.  A function
+# value and an `int` meet too (`ll_adapt` turns the one into the other for the
+# runtime thread entry point).  `0` means "cannot tell" and is allowed.
+pub def ck_arg_kind_ok(exp: int, v: int) -> bool {
+    if exp <= 0 or v <= 0 {
+        return True
+    }
+    ek: int = unpack_kind(exp)
+    vk: int = unpack_kind(v)
+    if ek == vk {
+        if ek == K_ST() {
+            return unpack_len(exp) == unpack_len(v)
+        }
+        if ek == K_ENUM() {
+            return unpack_len(exp) == unpack_len(v)
+        }
+        if ek == K_PTR() {
+            # Payload layout: pointee packed kind * 2 + mutability bit.  The
+            # pointee must agree; a `*mut T` may be passed where `*const T`
+            # is expected, but not the other way round.
+            em: int = unpack_len(exp) % 2
+            vm2: int = unpack_len(v) % 2
+            # actual *const (0) cannot satisfy an expected *mut (1);
+            # actual *mut (1) may be passed to an expected *const (0).
+            if em > vm2 {
+                return False
+            }
+            return unpack_len(exp) // 2 == unpack_len(v) // 2
+        }
+        if ck_is_array_ck(exp) {
+            return unpack_len(exp) == unpack_len(v)
+        }
+        return True
+    }
+    if ck_is_int_kind(ek) and ck_is_int_kind(vk) {
+        return True
+    }
+    if ck_flt_kind(ek) and ck_flt_kind(vk) {
+        return True
+    }
+    # A function value and an `int` adapt to each other in the back end
+    # (`ll_adapt`: the closure record's direct entry, for the runtime thread
+    # entry point and any C API that wants a callback as an address).
+    if ek == K_INT() and vk == K_FN() {
+        return True
+    }
+    if ek == K_FN() and vk == K_INT() {
+        return True
+    }
+    return False
 }
 
 pub def ck_bind_kind(nd: Array[int, 2621440], mem: Array[int, 4429824],
@@ -776,6 +846,11 @@ pub def ck_arg_kind(nd: Array[int, 2621440], mut mem: Array[int, 4429824], vm: V
         return K_BAD()
     }
     f: int = nt_get(mem, callee, NT_VAL())
+    if is_async_fn(nd, mem, f) {
+        # A call to an `async def` answers a Future[T], not its declared T.
+        # The binding must compare Future with Future, not Future with int.
+        return K_FUTURE()
+    }
     return unpack_kind(nt_get(mem, ft_get(mem, f, FT_DEF()), NT_TY()))
 }
 

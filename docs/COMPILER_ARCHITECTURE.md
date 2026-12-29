@@ -76,9 +76,15 @@ Package rules: acyclic; only `driver` knows every stage; `llvm_backend` must
 not import `sema`/`interp`/`driver`; within-package modules are part of the
 package (core = 5 modules, sema = 3, driver = 3 + bin entry), not separate
 packages — splitting by responsibility, not by file count. FFI: `llvm_shim` is
-the compiler's only FFI package. Stdlib still has **47** scattered
-`unsafe extern c def` (mem 15, net 18, sync 9, thread 3, fs 2); the target is
-a separate std `sys` package, not moving them into the compiler.
+the compiler's only FFI package (`llvm_c.vel` holds all 130 LLVM-C externs plus
+one thin `llvm_c_*` wrapper each). Stdlib's **47** `unsafe extern c def`
+(mem 15, net 18, sync 9, thread 3, fs 2) were isolated by task-37 (merged
+`765ebc9`): they all live in `library/std/src/sys/windows.vel`, business
+modules (net/mem/sync/thread/fs) call the safe typed `std.sys` facade and have
+no externs/unsafe. `std.sys` is a stdlib module tree, not yet a `vela.pkg`
+package; `std.mem` remains raw-address and the sync channel handle stays an
+`int` heap token (see docs/FFI_SYS_BOUNDARY.zh-CN.md). The open FFI debt is
+the compiler's LLVM-C int-pointer ABI and the full pointer/memory model.
 
 **Phase 3 first slice (delivered):** `llvm_backend` (15,748 lines) is now
 `lg.vel` (332) + 10 modules: `llvm_backend.vel` (lib root, 1,231),
@@ -131,24 +137,26 @@ widened intra-package `pub` surfaces (`ir_builder.vel` 101, `rt_io_os.vel` 51,
   the package `--out` path; tests pass `--pkg-context` for compiler-package
   parse/fixpoint cases; `check-repository` requires `compiler/pkgs` and enforces
   a module line-count ratchet (2,000 lines default; explicit transitional
-  allowances for `llvm_backend.vel` 16,000, `checker.vel` 5,900, `interpreter.vel`
-  5,300, `parser.vel` 3,800, `llvm_shim.vel` 3,700; allowlisted files may not
-  grow).
-- **Phase 3/4 (not done):** split the large modules as above, remove the
-  line-count allowances, tighten `pub`/imports from actual resolved use,
-  migrate std/tools to packages, move the 47 std externs behind a `sys` package,
-  add package-graph checks and incremental/parallel compilation.
-- **Verification on the final tree (after the precision/debug slice):** `vela
-  check compiler --locked` (8 packages, both bins), IR fixpoint **51,317,458
-  bytes identical**, seed **2,561,787 bytes** (SHA-256
-  `3026913A4A2C2F99AADF7D7006C8510A0F8A6740F2C606755BB30CCE43F39833`,
-  inflated 7,928,320 bytes SHA-256
-  `3692BE95D6D6A9AB43381ACFB76EE84DDA9FF3FF3558BC0978CCBD702073382B`),
-  package `--out` build smoke, full suite 460/0 (868 captures), checkrepo ok
-  (1,049 tracked files; `compiler/pkgs` layout + line ratchet). Earlier
-  milestones: Phase 3b 51,290,871 / seed 2,560,859 (`5BC9178F...`); Phase 3a
-  51,229,561 / seed 2,558,972 (`6811AFE5...`); first package workspace
-  51,230,027 / seed 2,553,854 (`31A26121...`).
+  allowances for `lower_expr.vel`/`interp_exec.vel` 2,300, `parse_grammar.vel`/
+  `generics.vel` 2,200 and `resolver.vel` 2,100; allowlisted files may not grow).
+- **Phase 3/4 (not done):** refactor the three strongly connected clusters
+  below 2,000, split `generics`/`resolver`, remove the remaining line-count
+  allowances, tighten `pub`/imports beyond the lexical scan (and add a package-
+  internal visibility), migrate std/tools and the repo root to packages
+  (`std.sys` is already the FFI layer inside std after task-37), add
+  package-graph checks and incremental/parallel compilation.
+- **Verification on the final Phase 3b tree (including the checker consistency fix and vela-pkg array-buffer fix):** `vela
+  check compiler --locked` (8 packages, both bins), IR fixpoint **51,378,068
+  bytes identical**, seed **2,564,457 bytes** (SHA-256
+  `397823F3CD84DCCE877DAA82BAEA6C0D1F34AA5D64D08DB85CBCDF3BD72AE502`,
+  inflated 7,933,440 bytes SHA-256
+  `CF9F1F5C95154726B78658EAEB11BF7018CF95FD8D5F508873B7563A2FEB27ED`),
+  package `--out` build smoke, full suite **462/0 (870 captures)**, checkrepo ok
+  (**1,056 tracked files**; `compiler/pkgs` layout + line ratchet). Earlier
+  milestones: Phase 3c 51,317,458 / seed 2,561,787 (`3026913A...`); Phase 3b
+  51,290,871 / seed 2,560,859 (`5BC9178F...`); Phase 3a 51,229,561 / seed
+  2,558,972 (`6811AFE5...`); first package workspace 51,230,027 / seed
+  2,553,854 (`31A26121...`).
 
 Seed order matters: the old seed cannot build package-qualified imports, so
 Phase 1's module-only tree (built with the old seed, with the driver fixes) is

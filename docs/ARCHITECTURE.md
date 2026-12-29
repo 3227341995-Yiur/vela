@@ -93,9 +93,11 @@ stage. Files are modules (default private, explicit `pub`, `from ... import`);
 the previous `tools/link-compiler.vel` splice has been deleted. Modules are
 still compiled as a whole program (all imported modules merged and renamed);
 there is no per-package object file or incremental build. The audit, the target
-DAG, the FFI split (`llvm_shim` is the compiler's `llvm-sys`; the 47 std
-`unsafe extern c` declarations are to converge on a `sys` package) and the
-phases are in [COMPILER_ARCHITECTURE.md](COMPILER_ARCHITECTURE.md).
+DAG, the FFI split (`llvm_shim` is the compiler's `llvm-sys`, with all 130
+LLVM-C externs in `llvm_c.vel` behind thin wrappers; std's 47 OS/C externs were
+converged by task-37 into `library/std/src/sys/windows.vel` behind the safe
+typed `std.sys` facade — see [FFI_SYS_BOUNDARY.zh-CN.md](FFI_SYS_BOUNDARY.zh-CN.md))
+and the phases are in [COMPILER_ARCHITECTURE.md](COMPILER_ARCHITECTURE.md).
 
 ## Node capacity and the arena gap
 

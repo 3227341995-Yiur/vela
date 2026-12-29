@@ -12,7 +12,7 @@
 # be able to tell them apart.  `tests/diff_check.py` used to be that reader; it
 # was deleted with stage 0, and the recorded goldens are the reader now.
 
-from core import K_BOOL, K_ENUM, K_FLT, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, K_U8, line_for_file, nd_nx, path_for_line
+from core import K_A32, K_AA, K_AB, K_AF, K_AF32, K_AI, K_AS, K_AX, K_BAD, K_BOOL, K_ENUM, K_ERROR, K_F32, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, K_U8, line_for_file, nd_nx, path_for_line
 
 pub def fail_kind(path: str, line: int, kind: str, msg: str) -> None {
     warn_str("vela: ")
@@ -90,6 +90,7 @@ pub def ck_int_text(v: int) -> str {
 pub def ck_kind_name(k: int) -> str {
     if k == K_INT() { return "int" }
     if k == K_FLT() { return "float" }
+    if k == K_F32() { return "f32" }
     if k == K_BOOL() { return "bool" }
     if k == K_STR() { return "str" }
     if k == K_NONE() { return "None" }
@@ -102,6 +103,13 @@ pub def ck_kind_name(k: int) -> str {
     if k == K_ENUM() { return "an enum value" }
     if k == K_TOKEN() { return "token" }
     if k == K_PTR() { return "a raw pointer" }
+    if k == K_FN() { return "a function" }
+    if k == K_FUTURE() { return "a Future" }
+    if k == K_ERROR() { return "an Error" }
+    if k == K_GROUP() { return "a TaskGroup" }
+    if k == K_AI() or k == K_AF() or k == K_AB() or k == K_AA() or k == K_AS() or k == K_AX() or k == K_A32() or k == K_AF32() {
+        return "an array"
+    }
     return "?"
 }
 

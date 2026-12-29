@@ -1845,7 +1845,7 @@ def pkg_collect_targets(mem: Array[int, 3741696], clos: Array[int, 128], nclos: 
 # Look up one named target among the selected packages. `kinds` is a kind bit
 # mask (1=lib, 2=bin, 4=test, 8=example). Results are sorted.
 def pkg_named_targets(mem: Array[int, 3741696], sel: Array[int, 128], nsel: int,
-                      tname: str, kinds: int, mut out: Array[int, 128]) -> int {
+                      tname: str, kinds: int, mut out: Array[int, 512]) -> int {
     mut n: int = 0
     mut t: int = 0
     while t < pkg_hget(mem, PH_NTGT()) {
@@ -2154,7 +2154,7 @@ def pkg_target_dir(mem: Array[int, 3741696]) -> str {
     return pkg_join_fs(wsroot, "build")
 }
 
-def pkg_bad_ambiguous(mem: Array[int, 3741696], arr: Array[int, 128],
+def pkg_bad_ambiguous(mem: Array[int, 3741696], arr: Array[int, 512],
                       n: int, tname: str) -> None {
     mut msg: str = f"target '{tname}' is ambiguous: "
     mut i: int = 0
@@ -2269,7 +2269,7 @@ def pkg_cli_build_check(cmd: int, name: str) -> None {
         if cmd == PC_BUILD() {
             nt = pkg_named_targets(mem, sel, nsel, tname, 2 | 8 | 16, tlist)
             if nt == 0 {
-                mut probe: Array[int, 128]
+                mut probe: Array[int, 512]
                 pn: int = pkg_named_targets(mem, sel, nsel, tname, 31, probe)
                 if pn > 0 {
                     pkg_bad(f"target '{tname}' is not a bin, example or bench target; `vela build --target` builds those (lib and test targets are validated by `vela check`)")
@@ -2322,13 +2322,13 @@ def pkg_cli_run() -> None {
     pkg_prepare(mem, PC_RUN(), "run", 1)
     mut sel: Array[int, 128]
     nsel: int = pkg_members(mem, pkg_opt_s(mem, PO_PACKAGE()), sel)
-    mut tlist: Array[int, 128]
+    mut tlist: Array[int, 512]
     mut nt: int = 0
     if pkg_opt_h(mem, PO_HAVE_TGT()) != 0 {
         tname: str = pkg_opt_s(mem, PO_TARGET())
         nt = pkg_named_targets(mem, sel, nsel, tname, 2 | 8, tlist)
         if nt == 0 {
-            mut probe: Array[int, 128]
+            mut probe: Array[int, 512]
             pn: int = pkg_named_targets(mem, sel, nsel, tname, 31, probe)
             if pn > 0 {
                 pk: int = pkg_tgt_get(mem, probe[0], TR_KIND())
@@ -2346,7 +2346,7 @@ def pkg_cli_run() -> None {
     } else {
         nt = pkg_collect_targets(mem, sel, nsel, sel, nsel, 2, tlist)
         if nt == 0 {
-            mut probe: Array[int, 128]
+            mut probe: Array[int, 512]
             pn: int = pkg_collect_targets(mem, sel, nsel, sel, nsel, 8, probe)
             if pn > 0 {
                 pkg_bad("no bin target in the selected packages; use `vela run --target <example>` to run an example")

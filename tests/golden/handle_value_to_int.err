@@ -1,0 +1,2 @@
+vela: type error: this binding is declared int but the value given to it is struct; these are different types and Vela converts nothing implicitly
+  at tests/cases/core/check_cases/handle_value_to_int.vel:18

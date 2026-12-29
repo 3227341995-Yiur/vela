@@ -15,10 +15,12 @@
 `from ... import ...`，循环 import 在加载期被拒绝）；随后收敛为
 `compiler/` 下的 workspace：8 个包，每包有 `vela.pkg` 和 `src/`，依赖图无环，
 由 Vela 自己的包工具消费 `--pkg-context` 构建。LLVM-C 桥是独立包
-`llvm_shim`（130 个 `unsafe extern c def` + 142 个 Vela `unsafe def`，其中
-87 个导出），是编译器侧唯一的 FFI 边界；std 的 47 个 OS/C extern 仍是
-`library/std/src` 里的待迁债（目标 `sys` 包，见 §2.5）。本轮没有引入任何 C
-源码，也没有恢复任何运行时 C。
+`llvm_shim`（`llvm_c.vel` 里 130 个 `unsafe extern c def` + 130 个 `llvm_c_*`
+包装，另有 142 个 Vela `unsafe def vshim_*`，其中 87 个被 llvm_backend 使用），
+是编译器侧唯一的 FFI 边界；std 的 47 个 OS/C extern 已由 task-37（合并
+`765ebc9`）全部收口到 `library/std/src/sys/windows.vel`，业务模块只调用安全、
+typed 的 `std.sys` API（见 §2.5 与 `docs/FFI_SYS_BOUNDARY.zh-CN.md`）。本轮没有
+引入任何 C 源码，也没有恢复任何运行时 C。
 
 ---
 
@@ -285,24 +287,35 @@ driver       -> core, lexer, syntax, sema, interp, llvm_backend
 
 ### 2.5 FFI 分层：`llvm-sys` 与 `sys`
 
-- **LLVM 绑定（`llvm_shim` 包）**：`llvm_shim.vel` 顶部是 130 个
-  `unsafe extern c def LLVMFoo(...)`，全部在本模块内被 142 个 Vela
-  `unsafe def vshim_*(sh: int, ...)` 包装；`Sh` 状态块地址 `sh` 由
-  `LG.sh` 显式传递，`vshim_*` 是唯一被 `llvm_backend` 调用的面（87 个函数、
-  1,433 次引用）。这相当于 rustc 的 `llvm-sys` 绑定层：C ABI 细节只出现在
-  这个包里，上层不直接写 `LLVM*`。它没有 C 源：`extern c` 声明由 Vela 自己
-  承载，链接时向 `LLVM-C.lib` 解析。
+- **LLVM 绑定（`llvm_shim` 包）**：130 个 `unsafe extern c def LLVMFoo(...)`
+  集中在叶子模块 `llvm_c.vel`，每个配一个同签名的 `pub unsafe def llvm_c_*`
+  薄包装（Vela 的 extern 声明不能跨模块 import，所以 shim 其余模块只调用包装）；
+  142 个 Vela `unsafe def vshim_*(sh: int, ...)` 分布在 `llvm_shim.vel`（46 个）
+  与 `shim_helpers.vel`（42 个被导出 + 内部 helper），状态块地址 `sh` 由
+  `LG.sh` 显式传递。87 个 `vshim_*` 是唯一被 `llvm_backend` 调用的面（1,433 次
+  引用）。这相当于 rustc 的 `llvm-sys` 绑定层：C ABI 细节只出现在这个包里，
+  上层不直接写 `LLVM*`。它没有 C 源：`extern c` 声明由 Vela 自己承载，链接时
+  向 `LLVM-C.lib` 解析。
 - **编译器自己的 host 边界**：`driver.vel` 只有 1 个 `unsafe extern c def
   _exit`；核心编译路径没有其他 C 调用（运行期语义由 LLVM IR 生成）。
-- **stdlib 的 OS/C 边界（待迁）**：`library/std/src` 仍有 **47** 个
-  `unsafe extern c def`，分布为 `mem` 15、`net` 18、`sync` 9、`thread` 3、
-  `fs` 2（Win32/UCRT/Winsock）。目标不是把它们搬进编译器或混进 `llvm_shim`，
-  而是在 std 侧收口为独立的 **`sys` 包/模块**：集中平台 ABI 声明与安全包装，
-  std 模块只依赖 `sys` 的公开 API；`sys` 是唯一允许 `unsafe extern c` 的 std
-  包。当前它们仍散落，列为诚实缺口（§5）。
-- 判定标准：编译器侧 **FFI 包 = `llvm_shim`**（LLVM-C ABI）；std 侧 **FFI 包
-  = 计划中的 `sys`**（OS ABI）。两者都只做参数转交，不实现 Vela 语义；任何
-  语言语义（检查、错误、并发、arena）仍由 Vela 源码或生成的 LLVM IR 承担。
+- **stdlib 的 OS/C 边界（task-37 已收口，合并 `765ebc9`）**：47 个
+  `unsafe extern c def`（net 18、mem 15、sync 9、thread 3、fs 2）全部集中在
+  `library/std/src/sys/windows.vel`（std 里唯一允许 `unsafe extern c` 的文件；
+  声明本身私有，只暴露 `pub unsafe def win_*` bridge）。`library/std/src/sys/mod.vel`
+  是公开、安全、typed 的 PAL 门面；`net`/`mem`/`sync`/`thread`/`fs` 业务模块
+  0 个 extern、无 `unsafe` 块，只调用 `std.sys`。`net`/`sync`/`thread` 的公开
+  句柄改为命名的 typed handle（`net.Socket`、`sync.Mutex`、`sync.Condvar`、
+  `thread.Thread` 等）；`std.mem` 仍按设计是 raw-address 底层，`std.sync` 的
+  channel 句柄仍是 `int`（Vela 堆记录 token）。**不是“FFI 已成熟”**：`std.sys`
+  是标准库模块目录（`library/std/src/sys/`），还不是带 `vela.pkg` 的独立包，
+  std 整体仍未包化；平台 ABI 仍只有 Windows；能力边界仍是词法 `unsafe` 上下文
+  加人工契约；详见 `docs/FFI_SYS_BOUNDARY.zh-CN.md`。
+- 判定标准：编译器侧 **FFI 包 = `llvm_shim`**（LLVM-C ABI）；std 侧 **FFI 层
+  = `std.sys` / `std.sys.windows`**（OS ABI）。两者都只做参数转交，不实现 Vela
+  语义；任何语言语义（检查、错误、并发、arena）仍由 Vela 源码或生成的 LLVM IR
+  承担。剩余 FFI 债：`llvm_shim` 的 x64 `int` 指针/handle 约定、显式 `sh` 状态
+  句柄、130 个 `LLVM*` 声明无 typed 能力封装（`llvm_c_*` 只是转发）；以及完整
+  的指针/内存模型（安全引用、生命周期、所有权限定）仍由 task-25 等后续任务承担。
 
 ### 2.6 `llvm_backend` 的包内拆分（Phase 3 第一刀，已交付）
 
@@ -413,6 +426,69 @@ handle 以 `int` 过 x86-64 C ABI、无句柄模型/平台层、`sh` 状态指�
   的 `link-compiler`/`link_selfhost` 叙述、lexer bin 入口的历史说明一并更新。
   只改注释；编译器二进制仍会因行号变化而改变（panic 行号/行表），所以这次
   重建了 seed 并重跑了 fixpoint 与全量套件。
+
+### 2.9 checker 的 kind-family 健全性修复（typed handle 回归）
+
+**现象**：task-37（ffi，合并 `765ebc9`）把 `std.net` 的句柄改为 typed handle 后，
+一个用 `mut sock: int = -1`、在 `match net.Opened(handle) { sock = handle }`
+里把 `Socket` payload 存进 `int` 变量的客户端能通过 `vela check`，却在
+`vela build` 里被 LLVM 拒绝（`the callee takes ptr but the list has i64`）。最小
+复现：`struct Socket { raw: int }`、`enum SocketResult { Opened(handle: Socket)
+Failed(code: int) }`、`mut sock: int = -1; sock = handle`，或
+`send_to(s: Socket)` 被 `send_to(sock)` 调用，或 `f(x: int)` 被 `f("hello")`
+调用——`check` 都答 `ok`。更糟的是 `mut x: int = 0; s: Socket = S(1); x = s`
+能通过 `check` 且 LLVM 构建成功、打印的是指针值（静默错编译）。
+
+**根因**（两处，都在检查器，不在模块/包系统）：
+
+1. `ck_kind_pair`（`check_helpers.vel`）是"绑定/赋值两侧 kind 家族必须一致"的
+   唯一规则，但它在 `a` 或 `d` 不是 `ck_bind_scalar`（int 宽度、float 宽度、
+   bool、str）时**直接 return**。于是 struct/enum/array 与 int 互赋全部放行；
+   `ck_bind_scalar` 原是 10ce29c 为避免不可靠的 `K_BAD` 误拒而加的护栏，却把
+   "已知但非标量"的 kind 也一起放过了。另外 `ck_value_kind` 对 enum/array 变量
+   返回**未解包的 packed kind**（长度/shape 位在高位），与解包后的 `d` 不可能
+   相等；对 struct/variant 构造调用返回 `K_BAD`。
+2. 调用实参只经过 `ck_expect`，而 `ck_expect` 只处理 prelude `Option`/`Result`
+   枚举期望（解析 `Result.Ok(x)` 的错误类型、报告 Option/Result 不匹配）。普通
+   函数、方法、struct 构造参数声明在 param 节点的 packed 类型从未与实参比较，
+   所以 `send_text(sock, part)`（`s: Socket` vs int）和 `f("hello")`（int 参数
+   vs str）都被放行，直到 LLVM 的 `ll_adapt`/shim verifier 才报错。LLVM 后端的
+   规则是：同 kind 直接过，int 宽度与 f32/float 宽度可 `ll_adapt`，函数值与 int
+   可互转（`ll_adapt`: closure record 的 direct entry，供线程入口/C 回调地址），
+   其余 kind 不匹配就是错误——检查器此前没有这条规则。
+
+**修复**：
+
+- `ck_kind_pair`：`K_BAD`（无法判定）仍然静默；`a == d` 通过；两边都是 int kind
+  或都是 float kind 通过；否则拒绝。非标量对不上的诊断用新句子（"these are
+  different types and Vela converts nothing implicitly"），标量家族不匹配保持
+  原文（既有 golden 不变）。
+- `ck_value_kind`：对名字/成员等表达式返回裸 kind（`unpack_kind`），并认识
+  `S(...)`（struct 构造 → `K_ST`）与 `Variant(...)`（enum 构造 → `K_ENUM`）。
+  struct 构造、字段读取等仍可能返回 `K_BAD`（保持"不知道就不说"）。
+- 新增 `ck_arg_kind_ok(exp, v)`（`check_helpers.vel`）与调用点
+  `ck_arg_check`（`checker.vel`）：对 `ck_packed` 能给出 packed 类型的每个实参
+  比较声明参数类型。规则：int 宽度互相可、f32/float 互相可、`K_FN`↔`K_INT`
+  可（对齐 `ll_adapt`）；struct 必须同 struct id（`unpack_len`）、enum 同 layout
+  row、指针同 pointee kind 与 mut、数组同 array kind 与长度；`Future`/`Error`/
+  `TaskGroup`/函数签名只比 kind（type index 在此 pass 不可靠）；`0`/`K_BAD`
+  表示无法判定，保持静默；prelude `Option`/`Result` 期望仍由 `ck_expect` 报告
+  （避免重复诊断）。方法调用跳过 receiver，与 `ck_call_params` 一致。
+- `ck_kind_name`（`core/support.vel`）补齐数组、`f32`、函数、Future、Error、
+  TaskGroup 的名字，诊断不再出现 `?`。
+- 回归语料：`tests/cases/core/check_cases/handle_value_to_int.vel`
+  （enum payload → int 绑定）与 `call_arg_int_for_handle.vel`（int 实参 →
+  struct 参数）为 `refuse`，golden 在 `tests/golden/`；两者都只依赖纯语言
+  struct/enum，避免诊断里的 `$file` 改名（std.net 的实际参数诊断会显示
+  `Socket$1` 这样的内部名，本轮未改名的展示）。
+- **未覆盖/仍开放**：`ck_kind_pair` 只比较裸 kind，struct↔struct 赋值不比较
+  struct id（`mut b: B = a_value` 仍可能放行，LLVM 也只看 ptr）；结构体字段
+  读取/数组元素/方法返回值等 `ck_packed` 给不出（0）的实参仍静默；泛型
+  单态化后的函数参数按实例化类型检查，但 `Future` 等 payload type index 只比
+  kind；绑定不检查 receiver、`?` 等特殊节点；`std.mem` 的 raw-address API 与
+  裸 `int` 句柄（如 channel）仍是显式设计边界。检查器与 LLVM 的一致性是
+  "kind 家族一致"，不是完整类型系统（无 struct 名义相等、无生命周期/所有权
+  的完整健全性）。
 
 ---
 
@@ -536,8 +612,10 @@ handle 以 `int` 过 x86-64 C ABI、无句柄模型/平台层、`sh` 状态指�
 - **Phase 4 — 仓库级 workspace**：`library/std` 迁移为带 `vela.pkg` 的 std
   包（`stdlib` 覆盖层保留）；`tools/` 的 `vela-pkg`、`build`、
   `check-repository`、`tests/run_tests` 成为包/bin；根 `vela.pkg` 统一整个
-  仓库（workspace + lock）；`vela build` 直接产出 `build/vela.exe`；std 的
-  47 个 extern 收口到 `sys` 包。编译性能：整程序加载的节点/表上限、增量
+  仓库（workspace + lock）；`vela build` 直接产出 `build/vela.exe`。std 的
+  47 个 extern 已由 task-37 收口到 `stdlib` 的 `sys` 模块（`sys/windows.vel`），
+  但它仍是 `library/std/src` 下的模块而非带 `vela.pkg` 的包，std 整体包化仍属
+  本阶段。编译性能：整程序加载的节点/表上限、增量
   编译/缓存、`vela-pkg` 并行目标构建列入后续（当前无增量编译、无并行）。
 - **不追求**：把每个阶段/每个家族都变成包、复制 Cargo 命名、或为包数牺牲
   清晰度。包是独立职责与依赖边界的单位；文件是模块；两者都不允许回到
@@ -627,9 +705,11 @@ git 提交而不是保留拼接生成物。
    46、`interp_tables.vel` 77），因为 Vela 没有 `pub(package)`，`pub` 对整个
    程序可见。`llvm_c.vel` 的 130 个 `LLVM-C` extern + 包装说明"extern 不能跨
    模块"是用包装层绕过的，不是语言设计上的解决；x64 int 指针桥/ABI 仍是债。
-   `stdlib` 47 个 extern 仍未收口到 `sys`（由 ffi-dev 的 task-37 并行处理，
-   本轮未触碰 `library/std/src`）；仓库级 workspace/std 包未迁移；这些都在
-   §3.4 的 Phase 3/4。
+   std 的 47 个 extern 已由 task-37（合并 `765ebc9`）收口到
+   `library/std/src/sys/windows.vel`，业务模块 0 extern / 无 unsafe，经 `std.sys`
+   安全门面调用；但 `std.sys` 仍是模块（不是 `vela.pkg` 包），平台仍只有
+   Windows，能力/所有权仍是词法 `unsafe` 加人工契约。仓库级 workspace/std 包
+   未迁移；这些都在 §3.4 的 Phase 3/4。
 10. **回滚**：见 §3.5。另：本轮删除了 `tools/link-compiler.vel`；需要旧拼接
     路径时只能从 `63df312` 之前的提交恢复，不能靠保留 `build/compiler.vel`。
 
@@ -711,13 +791,13 @@ powershell -ExecutionPolicy Bypass -File tools\check-repository.ps1
     包构建冒烟 `vela-pkg build compiler --out` 通过；
   - **完整套件 460 passed / 0 failed（460 checks，868 captures，含
     `selfhost_fixpoint`）**；digest 62 条重录后 62/62；`checkrepo` ok，
-    **1,049 tracked files**（`checker`/`interpreter`/`parser`/`llvm_shim` 旧额度
+    **1,052 tracked files**（`checker`/`interpreter`/`parser`/`llvm_shim` 旧额度
     已删除；`lower_expr.vel`/`interp_exec.vel` 2,300、`parse_grammar.vel`/
     `generics.vel` 2,200、`resolver.vel` 2,100）；
   - 行数表（before → after）：checker 5,811 → 1,742+1,562+1,764+789；
     interpreter 5,169 → 142+2,202+1,752+1,115；parser 3,678 →
     219+2,072+1,411；llvm_shim 3,562 → 1,793+1,654+661；编译器共 38 个 `.vel`
-    模块（~45,233 全行 / ~43,627 非空行）；
+    模块（~45,248 全行 / ~43,642 非空行）；
   - 外部消费者 import 更新：`interpreter → sema.check_helpers.ck_fits_kind`、
     `generics → syntax.parse_base.new_node/ty_add`、`llvm_backend → llvm_shim`
     根（46 个 `vshim_*`）+ `llvm_shim.shim_helpers`（42 个）。
@@ -733,8 +813,21 @@ powershell -ExecutionPolicy Bypass -File tools\check-repository.ps1
     `3692BE95D6D6A9AB43381ACFB76EE84DDA9FF3FF3558BC0978CCBD702073382B`；
     包构建冒烟通过；
   - 完整套件 **460 passed / 0 failed**（460 checks，868 captures）；digest 62 条
-    重录 62/62；`checkrepo` ok，**1,049 tracked files**；`library/std/src` 未触碰；
+    重录 62/62；`checkrepo` ok，**1,052 tracked files**；`library/std/src` 未触碰；
   - 未做端到端 debug 会话测试（语料无 debug 模式）；精度仍是词法级近似（见 §5）。
+- **Phase 3b 收尾（检查器类型一致性 + vela-pkg 数组参数，最终树）**：
+  - 检查器修复：`ck_arg_kind` 对 async 调用返回 `K_FUTURE`；`ck_arg_kind_ok` 比较
+    指针 pointee 并允许 `*mut T` → `*const T`、拒绝反向；新增 `ck_arg_check` 补齐
+    调用参数 kind 一致性（`int` 不能冒充 typed handle），同时 `extern c` 调用保留
+    `ck_extern_call` 自己的诊断；`ck_kind_pair` 比较非标量 kind；附两个负向回归
+    （`call_arg_int_for_handle`、`handle_value_to_int`）；
+  - `tools/vela-pkg.vel`：`pkg_named_targets` / `pkg_bad_ambiguous` 的 `out/arr`
+    参数与调用方缓冲统一为 `Array[int, 512]`（新检查器抓到的真实类型不一致）；
+  - 最终验证：fixpoint **51,378,068 bytes identical**；全量 **462 passed / 0 failed**
+    （462 checks，870 captures，含 `selfhost_fixpoint`）；checkrepo ok（**1,056
+    tracked files**）；seed 2,564,457 字节（SHA-256 `397823F3CD84DCCE877DAA82BAEA6C0D1F34AA5D64D08DB85CBCDF3BD72AE502`），
+    由已验证 stage2 用 `tools/seed.ps1 pack` 重打包并做 inflate 往返哈希核对（解压
+    7,933,440 字节 SHA-256 `CF9F1F5C95154726B78658EAEB11BF7018CF95FD8D5F508873B7563A2FEB27ED`）。
 - **构建顺序注意**：旧 seed 不能直接构建包限定 import 的源码；阶段一用旧 seed
   构建“模块树 + 修复过的 driver”，重打包得到模块化 seed，阶段二再由它构建
   workspace。`pkg_owner` 修复后必须再重打包一次 seed（最终 seed 如上）。
@@ -742,5 +835,8 @@ powershell -ExecutionPolicy Bypass -File tools\check-repository.ps1
   Windows 上验证（路径/ABI 假定仍是 Windows x64）；`generics`/`resolver`
   尚未拆；`interp_exec`/`lower_expr`/`parse_grammar` 强连通簇尚未重构到
   2,000 以下；import/pub 已按字符串/注释感知扫描收紧一次，仍是词法级近似，
-  `VM`/`Ctx`/`LG` 字段全 `pub` 与无 `pub(package)` 的问题未解；`sys` 包
-  （std 47 个 extern，ffi-dev task-37 并行）、std/tools 包化未做（见 §3.4）。
+  `VM`/`Ctx`/`LG` 字段全 `pub` 与无 `pub(package)` 的问题未解；std 的 47 个
+  extern 已由 task-37 收口到 `std.sys`（`sys/windows.vel`，合并 `765ebc9`），
+  但 std 整体包化、`sys` 成为独立 `vela.pkg` 包、非 Windows 平台层、增量/并行
+  构建未做（见 §3.4）；编译器侧 `llvm_shim` 的 x64 `int` 指针 ABI 与完整
+  指针/内存模型仍是开放债。

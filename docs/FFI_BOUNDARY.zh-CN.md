@@ -18,13 +18,20 @@
 - 普通代码（safe 函数、普通语句）只能调用 safe 函数；标准库和编译器**自己**已经迁移：
   `library/std/src/{mem,thread,sync,net,fs}` 共 47 个 extern 声明是
   `unsafe extern c def`（mem 15、net 18、sync 9、thread 3、fs 2），它们的公开包装函数是 safe 的（`unsafe { ... }` 留在内部）。
-  编译器自己的 LLVM-C 桥已独立为 `compiler/pkgs/llvm_shim` 包（`compiler/pkgs/llvm_shim/src/llvm_shim.vel`）：它仅用一块
-  `unsafe extern c def` 声明 LLVM-C 入口（不透明 handle / C 指针以 `int` 过
-  x86-64 ABI，C 字符串以地址 `int` 传递），导出的 `vshim_*` 函数、句柄表、
-  校验和错误消息都是 Vela（130 个 LLVM-C 声明 + 142 个 `unsafe def vshim_*`，87 个导出）；
-  `llvm_backend` 包各模块对 87 个 `vshim_*` 的调用（1,433 次引用）仍在 unsafe
-  块里，所以边界规则没有放宽。`llvm_shim` 是编译器侧唯一的 FFI 包（llvm-sys 层）；
-  std 的 47 个 OS/C extern 尚未收口到计划中的 `sys` 包。
+  编译器自己的 LLVM-C 桥已独立为 `compiler/pkgs/llvm_shim` 包：
+  `compiler/pkgs/llvm_shim/src/llvm_c.vel` 集中 130 个 `unsafe extern c def`
+  LLVM-C 入口（不透明 handle / C 指针以 `int` 过 x86-64 ABI，C 字符串以地址
+  `int` 传递；Vela 不能跨模块 import extern 声明，所以每个 extern 配一个同签名
+  `pub unsafe def llvm_c_*` 薄包装），`llvm_shim.vel`（1,793 行）与
+  `shim_helpers.vel`（1,654 行）是 142 个 `unsafe def vshim_*`（87 个导出）、
+  句柄表、校验和错误消息，全是 Vela；`llvm_backend` 包各模块对 87 个 `vshim_*`
+  的调用（1,433 次引用）仍在 unsafe 块里，所以边界规则没有放宽。`llvm_shim`
+  是编译器侧唯一的 FFI 包（llvm-sys 层）。
+  std 的 47 个 OS/C extern 已由 task-37（合并 `765ebc9`）全部收口到
+  `library/std/src/sys/windows.vel`，`std.sys` 是安全、typed 的 PAL 门面，
+  `net`/`mem`/`sync`/`thread`/`fs` 业务模块 0 extern、无 unsafe（详见
+  `docs/FFI_SYS_BOUNDARY.zh-CN.md`）。这不是“FFI 已成熟”：平台仍只有 Windows，
+  能力仍是词法 `unsafe` 加人工契约，`std.sys` 是 std 模块而非独立 `vela.pkg` 包。
 - 规则是**静态**的、只有语法上的上下文：写不出 unsafe 上下文，就调用不到外部函数。
 
 ## 1. 表面语法
@@ -105,12 +112,15 @@ golden 不变）。
 
 ## 3. 编译器与标准库的迁移
 
-- `compiler/pkgs/llvm_shim/src/llvm_shim.vel`：LLVM-C 声明都是 `unsafe extern c def`（130 个）；Vela 包装是 142 个 `unsafe def vshim_*`（87 个导出）。
+- `compiler/pkgs/llvm_shim/src/llvm_c.vel`：130 个 LLVM-C 声明都是 `unsafe extern c def`，每个配一个 `llvm_c_*` 薄包装；`llvm_shim.vel` + `shim_helpers.vel` 是 142 个 `unsafe def vshim_*`（87 个导出）。
 - `llvm_backend` 包（拆分后 10 个模块）：调用 `vshim_*` 的函数都在 `unsafe { ... }` 块里（原先是 130 个顶层函数整体包进 `unsafe`；合并 main 的 async、字符串等之后）。
 - `library/std/src/mem/mod.vel`（15 个声明）、`thread`（3）、
-  `sync`（9）、`net`（18）、`fs`（2），共 47 个：声明改成
-  `unsafe extern c def`，公开包装函数内部把 extern 调用放进 `unsafe { ... }`。
-  公开 API 签名和语义不变；safe 调用者（`std.bytes`、测试、示例）不需要改。
+  `sync`（9）、`net`（18）、`fs`（2），共 47 个：迁移为 `unsafe extern c def`
+  后（公开包装函数内部把 extern 调用放进 `unsafe { ... }`）。**task-37 之后**
+  这 47 个声明已全部集中到 `library/std/src/sys/windows.vel`，业务模块经
+  `std.sys` 安全门面调用，0 extern、无 unsafe；`net`/`sync`/`thread` 的经
+  `*_to_word`/`*_from_word` 跨越 trampoline 的 typed handle 见
+  `docs/FFI_SYS_BOUNDARY.zh-CN.md`。
 - `run_command` 等 runtime **builtin 不在边界内**：它们是语言自己的操作（`read_text`、
   `env`、`now` 一样），不是 extern c 能力；`std.io.shell` 仍是 safe 包装。
   把 `run_command` 一起纳入 unsafe 会让编译器自己的 `driver.vel` 必须写 `unsafe`，

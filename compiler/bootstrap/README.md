@@ -8,10 +8,10 @@ nothing else compiled by anything but the repository itself.
 |---|---|
 | file | `compiler/bootstrap/vela-seed.exe.gz` |
 | format | raw gzip stream of one Windows x64 PE executable, no tar wrapper |
-| compressed size | 2,561,787 bytes |
-| sha256 (gzip file) | `3026913A4A2C2F99AADF7D7006C8510A0F8A6740F2C606755BB30CCE43F39833` |
-| inflated size | 7,928,320 bytes |
-| sha256 (inflated `build/vela.exe`) | `3692BE95D6D6A9AB43381ACFB76EE84DDA9FF3FF3558BC0978CCBD702073382B` |
+| compressed size | 2,564,457 bytes |
+| sha256 (gzip file) | `397823F3CD84DCCE877DAA82BAEA6C0D1F34AA5D64D08DB85CBCDF3BD72AE502` |
+| inflated size | 7,933,440 bytes |
+| sha256 (inflated `build/vela.exe`) | `CF9F1F5C95154726B78658EAEB11BF7018CF95FD8D5F508873B7563A2FEB27ED` |
 
 ## What it is
 
@@ -29,11 +29,11 @@ next. Nothing else in the tree is prebuilt.
 
 ## How it was produced
 
-From a checkout whose `compiler/bootstrap/vela-seed.exe.gz` was the Phase 3b
-seed (2,560,859 bytes,
-`5BC9178F61BEA8C8E441ECC56159C54C67C4945FA33B4D45CED993C063844003`), with the
-string/comment-aware import/pub precision pass and the `dbg_exit` mangled-name
-lookup fix in the driver:
+From the final Phase 3b tree (checker/interpreter/parser/llvm_shim split,
+string/comment-aware import/pub precision pass, `dbg_exit` fix, checker type
+consistency fix and `vela-pkg` array-buffer fix), the build ran with the
+previous seed, verified the LLVM IR fixpoint (51,378,068 bytes identical) and
+the verified stage2 was packed with the canonical codec:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -RegenerateSeed
@@ -93,12 +93,19 @@ The hash above is tied to that canonical codec. A different gzip implementation
 may write a different (equally valid) stream for the same executable; only
 `tools/seed.ps1` + `tools/build.vel` define the canonical seed.
 
+For this recorded seed: the verified stage2 (`build/vela.exe`, SHA-256
+`CF9F1F5C...`) was packed with `tools/seed.ps1 pack`; inflating the seed back
+gave a byte-identical executable, and a second pack of the same input produced a
+byte-identical gzip. The repack is the same canonical codec that
+`-RegenerateSeed` calls after the fixpoint.
+
 ## Regenerating
 
 After changing anything under `compiler/` (the fixpoint must stay green), run
 `tools\build.ps1 -RegenerateSeed`, then update the size and both sha256 values
-in this table in the same commit. The seed this one was built from was
-2,560,859 bytes
+in this table in the same commit. Previous recorded seeds include 2,561,787
+bytes (`3026913A4A2C2F99AADF7D7006C8510A0F8A6740F2C606755BB30CCE43F39833`,
+Phase 3c) and 2,560,859 bytes
 (`5BC9178F61BEA8C8E441ECC56159C54C67C4945FA33B4D45CED993C063844003`, the
 package modules for checker/interpreter/parser/llvm_shim); before that the
 Phase 3a seed was 2,558,972 bytes

@@ -34,7 +34,7 @@
 # called, so every branch here is a statement about the program.
 
 from check_async import as_concrete_kind, ck_arm_names_variant, ck_cond_kind, ck_condition, ck_const_int, ck_cov, ck_ctor_privacy, ck_extern_ok, ck_first_alt, ck_is_extern_param, ck_match_complete, ck_match_rows_build, ck_member_arity_msg, ck_member_msg, ck_narrow_store, ck_no_struct_name_msg, ck_op_div, ck_pat_wild, ck_prelude_ctor, ck_public_name, ck_push, ck_push_par, ck_recv_ck, ck_root_bound, ck_root_name, ck_row_of, ck_shift_count, ck_slice, ck_struct_fields, ck_struct_module, ck_ty_text
-from check_helpers import ck_adapt_pair, ck_arg_kind, ck_bind_kind, ck_bound, ck_compare, ck_compare_pair, ck_etype, ck_is_array_ck, ck_is_int_kind, ck_is_num_kind, ck_is_scalar_kind, ck_kind_of_ck, ck_kind_pair, ck_node_module, ck_op_floordiv, ck_op_mod, ck_op_msg, ck_op_pre, ck_op_quoted, ck_op_shl, ck_op_shr, ck_payload_field, ck_private_method, ck_ptr_builtin, ck_ptr_elem_ok, ck_safety, ck_spell_array, ck_spell_ck, ck_type, ck_value_kind
+from check_helpers import ck_adapt_pair, ck_arg_kind, ck_arg_kind_ok, ck_bind_kind, ck_bound, ck_compare, ck_compare_pair, ck_etype, ck_is_array_ck, ck_is_int_kind, ck_is_num_kind, ck_is_scalar_kind, ck_kind_of_ck, ck_kind_pair, ck_node_module, ck_op_floordiv, ck_op_mod, ck_op_msg, ck_op_pre, ck_op_quoted, ck_op_shl, ck_op_shr, ck_payload_field, ck_private_method, ck_ptr_builtin, ck_ptr_elem_ok, ck_safety, ck_spell_array, ck_spell_ck, ck_type, ck_value_kind
 from check_own import ck_arm_duplicate, ck_async_module, ck_call_params, ck_check_main, ck_dst_packed, ck_extern_call, ck_extern_conflicts, ck_fn_is_unsafe, ck_has_break, ck_index, ck_member_read, ck_member_write, ck_own_function, ck_packed_of, ck_ptr_builtin_result, ck_push_pat_bindings, ck_record_decls, ck_same_type, ck_seen, ck_to_str, ck_unary, ck_unsafe_call
 from core import B_OPTION_NONE, B_OPTION_SOME, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_EQ, B_PTR_LOAD, B_PTR_OFFSET, B_PTR_SIZE_OF, B_PTR_STORE, B_RESULT_ERR, CAP_DSTP, CAP_NAME, CAP_NEXT, ENB_NAME, ENB_NVAR, ENB_SID, ENB_VOFF, FLAG_UNSAFE, FT_BODY, FT_CAP, FT_DEF, FT_NPARAM, FT_OWNER, FT_PARAM, FT_RETTY, K_BAD, K_BOOL, K_ENUM, K_FLT, K_INT, K_NONE, K_PTR, K_ST, K_STR, MEM_LIBROOT, MET_FN, MET_MUTSELF, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NAME, VRB_NFIELD, cap_get, enb_get, ft_get, is_mut_binding, lam_is_expr, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_kind, ptr_elem_pk, ptr_is_mut, sfl_get, stb_get, unpack_kind, unpack_len, vfl_get, vrb_get
 from core.support import ck_int_text, ck_kind_name, ck_quoted, count_chain
@@ -334,6 +334,32 @@ def ck_expect(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
     if ac > 0 and not ck_same_type(expected, ac) {
         ck_type(path, nd_line(nd, e),
                 f"{"this expression has type "}{ck_ty_text(mem, vm, ac)}{", but "}{ck_ty_text(mem, vm, expected)}{" is expected here"}")
+    }
+}
+
+# The argument's own type against the declared parameter type.  A call the
+# LLVM back end cannot adapt (`the callee takes ptr but the list has i64` for
+# an `int` handed to a typed handle parameter, or vice versa) must already have
+# been refused by `check`: the same family rule as a binding or an assignment
+# applies here -- integer widths and the two float widths may meet, everything
+# else must match.  Prelude Option/Result expectations stay with ck_expect,
+# which resolves `Result.Ok(x)`'s error type and reports in its own words.
+# An argument this pass cannot type (`ck_packed` answers 0) is left alone.
+def ck_arg_check(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                 path: str, vm: VM, a: int, exp: int) -> None {
+    if unpack_kind(exp) == K_ENUM() {
+        eid: int = enum_of_row(mem, vm, unpack_len(exp))
+        if eid >= 0 and enum_prelude_kind(mem, eid) != 0 {
+            return
+        }
+    }
+    v: int = ck_packed(nd, mem, vm, a)
+    if v <= 0 {
+        return
+    }
+    if not ck_arg_kind_ok(exp, v) {
+        ck_type(path, nd_line(nd, a),
+                f"{"this argument has type "}{ck_ty_text(mem, vm, v)}{", but the parameter expects "}{ck_ty_text(mem, vm, exp)}")
     }
 }
 
@@ -887,6 +913,15 @@ def ck_expr(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
         if nd_kind(nd, callee) == 25 and nt_get(mem, callee, NT_SYM()) == SYM_STRUCT() {
             sidarg = nt_get(mem, callee, NT_ROW())
         }
+        # `extern c` calls have their own argument rule and diagnostic in
+        # ck_extern_call; the generic argument check must not steal its
+        # message (the golden texts are part of that contract).
+        mut is_ext: bool = False
+        if nd_kind(nd, callee) == 25 and nt_get(mem, callee, NT_SYM()) == SYM_FUNC() {
+            if ft_get(mem, nt_get(mem, callee, NT_VAL()), FT_BODY()) < 0 {
+                is_ext = True
+            }
+        }
         mut aj: int = 0
         mut a: int = nd[e * 10 + 2]
         while a > 0 {
@@ -901,6 +936,9 @@ def ck_expr(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
             }
             if exp > 0 {
                 ck_expect(nd, mem, path, vm, a, exp)
+                if not is_ext {
+                    ck_arg_check(nd, mem, path, vm, a, exp)
+                }
             }
             ck_expr(nd, mem, path, vm, a)
             a = nd_nx(nd, a)

@@ -1,0 +1,14 @@
+# Passing an int where a typed handle (a struct parameter) is expected must be
+# refused by check, not left to the LLVM back end.
+struct Socket {
+    raw: int
+}
+
+def send_to(s: Socket) -> int {
+    return s.raw
+}
+
+def main() -> None {
+    mut sock: int = -1
+    print(send_to(sock))
+}
