@@ -63,7 +63,7 @@ pub def ck_op_div() -> int { return 4 }
 # constant indices has to see through it or it misses exactly the case a reader
 # would write first.
 # Constant folding, as far as a *checker* needs it: enough to see `4`, `-1` and
-# `0 - 1` as the same kind of fact.  The bound is deliberate ï¿?the compiler's own
+# `0 - 1` as the same kind of fact.  The bound is deliberate ï¿½?the compiler's own
 # arithmetic is wrapping (it is built with --fast-int), so a fold that could
 # overflow is declined rather than performed wrongly.  Declining means the rule
 # does not fire, which shows up as a `diff_check` difference rather than as a
@@ -154,8 +154,8 @@ pub def ck_const_int(nd: Array[int, 2621440], e: int) -> int {
 # cannot drift about what a member is.
 #
 # What this rule reaches, and what telling the two failures apart bought: the
-# receiver's kind is resolved through *both* shapes that name a place ï¿?a plain
-# name, and a field of a place (`o.inner`, and `o.inner.x` through it) ï¿?because a
+# receiver's kind is resolved through *both* shapes that name a place ï¿½?a plain
+# name, and a field of a place (`o.inner`, and `o.inner.x` through it) ï¿½?because a
 # member rule that stops at a plain name is silent about every receiver one field
 # deep, which is the shape real code writes.  `ck_recv_ck` answers 0 for "this
 # pass cannot tell" (a call, an array element, a literal: `P(1).scale(2.0)` is
@@ -192,7 +192,7 @@ pub def ck_recv_ck(nd: Array[int, 2621440], mem: Array[int, 4429824], vm: VM,
     if k == 32 {
         # `o.inner`: the field's own declared type is the answer, so the lookup is
         # one step out and recursion is the whole of it.  A field that does not
-        # exist is *not* this rule's business ï¿?the read that named it is reported
+        # exist is *not* this rule's business ï¿½?the read that named it is reported
         # as rule 87 on its own line, and reporting it twice would bury it.
         base: int = ck_recv_ck(nd, mem, vm, nd[recv * 10 + 1])
         if unpack_kind(base) != K_ST() {
@@ -324,7 +324,7 @@ pub def ck_no_struct_name_msg(rc: int, what: str, name: int) -> str {
     return f"{m}{"'"}"
 }
 
-# `Pt.dot() takes 1 argument(s), got 3` ï¿?the struct, the method, what the
+# `Pt.dot() takes 1 argument(s), got 3` ï¿½?the struct, the method, what the
 # declaration takes past the receiver, and what the call site wrote.
 pub def ck_member_arity_msg(mem: Array[int, 4429824], sid: int, name: int,
                         want: int, got: int) -> str {
@@ -831,8 +831,8 @@ def ck_slice_bound(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
 #
 # `u8` and `i32` hold a value the language can represent in an `int` but not in the
 # slot: `mut x: u8 = 300` has no byte that means 300.  Before this rule the answer
-# depended on which front end ran the program ï¿?the interpreter kept 300 and the
-# compiled binary kept 44 (C's `uint8_t vl_x = 300`) ï¿?which is one program with
+# depended on which front end ran the program ï¿½?the interpreter kept 300 and the
+# compiled binary kept 44 (C's `uint8_t vl_x = 300`) ï¿½?which is one program with
 # two answers, and SAFETY.md Â§3 carried it as `hole_narrowing_binding_u8` under
 # SPEC 3.1's "state that refusal rather than guessing at the widening".
 #
@@ -1757,4 +1757,3 @@ pub def aw_expr(nd: Array[int, 2621440], ty: Array[int, 1048576],
     }
     return 0
 }
-

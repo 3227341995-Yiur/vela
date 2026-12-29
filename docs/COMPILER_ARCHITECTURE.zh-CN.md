@@ -867,7 +867,8 @@ powershell -ExecutionPolicy Bypass -File tools\check-repository.ps1
   （编译器中 `llvm_shim.vel` 一处 `ptr_addr_of_mut(idx)` 的 `idx` 因新规则改为 `mut idx`）；
   `ptr_store` 的 `int→i32/u8` 运行期范围检查；解释器以 `is_ptr_builtin` 统一 trap（native-only）。
 - **验证**：`-Dev` 重建与正常 `tools\build.ps1 -Quiet` 通过；IR fixpoint 52,008,016 字节一致；
-  全量 479 passed / 0 failed（含 selfhost_fixpoint）；checkrepo ok；seed 2,592,803 字节
+  全量 480 passed / 0 failed（480 checks，895 captures，含 selfhost_fixpoint 与 stdlib
+  memory_text_linear）；checkrepo ok（1,096 tracked files）；seed 2,592,803 字节
   （stage2 重打并 inflate/repack 往返哈希核对）。docs/MEMORY_MODEL.zh-CN.md 记录当前事实、
   合同与未完成项（provenance/边界检测、安全引用/借用/生命周期、切片、volatile/atomics、
   Send/Sync、std.mem 裸 int 地址 API 等仍开放）。

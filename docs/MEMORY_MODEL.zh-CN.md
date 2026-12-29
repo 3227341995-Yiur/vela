@@ -1,160 +1,334 @@
-﻿# Vela 鍐呭瓨涓庢寚閽堟ā鍨嬶紙typed raw pointers 瀹屾暣鍒囩墖锛?
-鏈枃鎻忚堪**褰撳墠鎻愪氦宸茬粡瀹炵幇**鐨?typed raw pointer 鍒囩墖锛屼互鍙婂畬鏁村唴瀛樻ā鍨嬬殑鐩爣
-杈圭晫銆傚畠涓嶆槸瀹屾暣鍐呭瓨妯″瀷锛歚&T`/`&mut T` 鍊熺敤銆佺敓鍛藉懆鏈?NLL銆乣Drop`銆佸甫杩愯鏃?provenance/杈圭晫妫€鏌ョ殑鎸囬拡銆佸師瀛愭搷浣滀笌鍒囩墖瑙嗗浘閮藉湪绗?7 鑺傞€愭潯鍒楀嚭銆傛湰鍒囩墖鏄?task-25 鐨勭涓€闃舵锛氭妸鍏堝墠鐨勨€滄爣閲忕帺鍏峰垏鐗団€濊ˉ鎴愮郴缁熺骇鐨勪竴绛夋寚閽堟ā鍨嬶紝浣嗕笉澹扮О
-宸插畬鎴愬畨鍏ㄥ紩鐢?鍊熺敤妫€鏌ワ紝鏇翠笉寰楁嵁姝ゅ０绉版瘮 Rust 瀹夊叏鎴栫敓浜ф垚鐔熴€?
-**褰撳墠鐘舵€侊紙branch `team/ptr-model`锛屽熀浜?main `7a21b21`锛?026-12-29锛?*锛歵yped
-raw pointers 瑕嗙洊 `bool`銆乣f32`銆乣str`銆乻truct銆乪num銆乣Array[T,N]`锛堝惈 struct
-鏁扮粍锛夈€佸祵濂楁寚閽堜笌鍑芥暟绫诲瀷 pointee锛沗ptr_addr_of(_mut)` 鏀寔鍙橀噺銆佸祵濂?struct
-瀛楁涓庢暟缁勫厓绱狅紝`ptr_addr_of_mut` 寮哄埗 `mut` 缁戝畾妫€鏌ワ紱鏂板 typed
-`alloc_value`/`alloc_array`銆乣ptr_realloc`銆乣ptr_free`銆乣ptr_null`銆?`ptr_cast`銆乣ptr_is_aligned`銆乣ptr_from_int`銆乣ptr_memcpy`/`ptr_memmove`锛?`ptr_store` 瀵?`int鈫抜32/u8` 鍋氳繍琛屾湡鑼冨洿妫€鏌ワ紱娉涘瀷鍑芥暟/缁撴瀯鍙惡甯︽寚閽堬紱鎵€鏈?鍘熻浠嶅彧鍦?unsafe 涓婁笅鏂囧彲鐢紝瑙ｉ噴鍣ㄤ粛 native-only銆傛暟缁?`str`/`bytes` 鍒囩墖
-瑙嗗浘銆佸€熺敤銆佺敓鍛藉懆鏈熴€乸rovenance 涓庤繍琛屾湡杈圭晫/UB 妫€娴嬩粛鏈疄鐜帮紱`std.mem` 鐨?瑁?`int` 鍦板潃 API 浠嶆槸宸茬煡鐨勫畨鍏ㄨ竟鐣岀己鍙ｏ紙瑙?搂7.8锛夈€侰 杩愯鏃跺凡鍦?P0 鍒犻櫎锛?`std.mem` 鐨勬爣閲?typed 鍒嗛厤鍖呰缁忓畨鍏?`std.sys` 璋冪敤 LLVM 鐢熸垚鐨?`vl$ptr_*`
-helper锛宍runtime/vela_llvm_runtime.c` 涓嶅瓨鍦ㄣ€?
-## 1. 涓轰粈涔堜笉鏄?`int` 鍖呰
+# Vela 内存与指针模型（typed raw pointers）
 
-鏈垏鐗囨柊澧炶瑷€绾х殑**绫诲瀷鍖栧師濮嬫寚閽堢被鍨?*锛宲ointee 鍙互鏄細
+> **状态更新（2026-12-29，team/ptr-model `c543a96`，已随 main 合并）**：typed raw
+> pointers 已从早期标量切片扩展为完整切片：全部 pointee（bool/f32/str/struct/enum/
+> array/嵌套指针/函数值）、struct 字段与数组元素 `addr_of`、realloc/typed free/
+> memcpy/memmove/alignment/cast 等 20 个原语、泛型指针支持。**当前实现事实、原语
+> 语义、测试与剩余缺口以 §11 为准；§1–§9 保留为早期切片的历史记录。**
+
+本文描述 typed raw pointers 切片及完整内存模型的目标边界。它不是完整内存模型：
+安全借用 `&T`/`&mut T`、生命周期/NLL、`Drop`/部分移动、运行时 provenance/边界检查、
+volatile/atomics、`Send`/`Sync`、数组/str/bytes 切片视图仍由后续 task-25/task-39/
+task-40 承担（§11 列明）。安全 `std.mem` 裸 `int` 地址 API 仍是安全边界缺口；
+task-25 完成前不得声称比 Rust 安全或生产成熟。
+
+## 1. 为什么不是 `int` 包装
+
+`std.mem` 现有的 `block/load_i64/store_i64` 把地址当 `int`：任何整数都能进入
+`load_i64`，`p + 1` 是整数加法而不是按元素步长，函数签名也看不出“这是 `int` 的
+指针”。本切片新增语言级的**类型化原始指针类型**：
 
 ```vela
-*mut int / *const int        # 64-bit 鏁存暟
-*mut i32 / *const i32        # 32-bit 鏈夌鍙峰瓨鍌?*mut u8  / *const u8         # 8-bit 鏃犵鍙峰瓨鍌?*mut float / *const float    # 64-bit 娴偣
-*mut bool / *const bool      # 1 瀛楄妭甯冨皵瀛樺偍
-*mut f32 / *const f32        # 32-bit 娴偣瀛樺偍锛堣涓?float锛屽啓鍏ユ敹绐勶級
-*mut str / *const str        # 16 瀛楄妭 { ptr, i64 } 瑙嗗浘鍊?*mut S / *const S            # struct锛堝惈宓屽 struct / 鎸囬拡瀛楁锛?*mut E / *const E            # enum锛坱agged 鍧楋級
-*mut Array[T, N]             # 鍏冪礌鍐呰仈锛宻tride 涓?N * sizeof(T)
-*mut *mut T / *const *const T  # 宓屽鎸囬拡
-*mut (int) -> int / *const ... # 鍑芥暟鍊硷紙closure 璁板綍鎸囬拡锛?```
+*mut int        # 可写，指向 int
+*const int      # 只读，指向 int
+*mut u8         # 字节缓冲
+*const u8
+*mut i32 / *const i32
+*mut float / *const float
+```
 
-鎸囬拡鏄嫭绔嬬被鍨嬶紝涓嶈兘涓?`int` 浜掔浉璧嬪€硷紱绠楁湳/姣旇緝杩愮畻绗﹀鎸囬拡鍦?*妫€鏌ュ櫒**鐩存帴
-鎷掔粷锛坄+ - == <` 绛夛級锛涢噴鏀炬垨杞垚鏁存暟蹇呴』鏄惧紡鍐?`ptr_to_int`/`ptr_from_int`锛?鑰?load/store/offset/鍙栧湴鍧€/alloc/cast/memcpy/realloc 绛夐兘蹇呴』鍐欏湪 `unsafe def`
-鎴?`unsafe { ... }` 閲屻€傚畨鍏ㄥ嚱鏁板彲浠ュ０鏄庛€佸鍒躲€佷紶閫掋€佽繑鍥炴寚閽堬紙涓嶉€忔槑鍙ユ焺锛夛紝
-浣嗘棤娉曡銆佸啓銆佺Щ鍔ㄦ垨鍙栧湴鍧€銆?
-鍙傝€冨璞′笌鍙栬垗锛?*Rust** `*const T`/`*mut T` 鐨勬嫾鍐欍€乣unsafe` 杈圭晫銆佽В寮曠敤鏄?unsafe 鍚堝悓銆佹寚閽堢畻鏈寜鍏冪礌姝ラ暱銆佸悓涓€鍒嗛厤鍐呭悎娉曪紱**C/C++ ABI** 鏈哄櫒瀛楁寚閽堛€?`extern c` 鍙傛暟/杩斿洖鍊煎彲涓?typed pointer锛?*LLVM** GEP/甯冨眬涓?`memcpy`/`memmove`
-璇箟锛?*Python ctypes/memoryview** 鐨勨€滃湴鍧€ + 鏄惧紡闀垮害 + 鍏冪礌绫诲瀷鈥濆垎绂伙紱
-`align_of`/`is_null` 閲囩敤 Rust 甯歌瘑銆傛病鏈夌収鎼?Rust 鐨?lifetime 璇硶锛堟湭瀹炵幇锛夈€?
-## 2. 绫诲瀷琛ㄧず涓庡竷灞€锛堢紪璇戝櫒瀹炵幇浜嬪疄锛?
-- 绫诲瀷琛ㄤ粛涓?8-word 璁板綍锛氭寚閽堢被鍨?`kind=1`銆乣base=intern("*const"|"*mut")`锛?  pointee 鐨?type 绱㈠紩鍦?word 5锛坄ty_ptr_elem`锛夈€?- packed kind锛歚K_PTR`锛?3锛夊湪浣?8 浣嶏紱bits 8..37 瀛?**pointee 鎻忚堪绗?id * 2 +
-  mut 浣?*銆傛弿杩扮琛ㄥ湪 `mem` 鐨?`MEM_PTRD()`锛?,440,000锛宍PTRD_MAX`=16384 鏉★級锛?  姣忔潯瀛?*瀹屾暣鐨?pointee packed kind**锛屾寜鍊艰鑼冨寲銆俙ptr_pk(mem, pointee, mut)`
-  杩斿洖瑙勮寖 id锛沗ptr_elem_pk(mem, packed)` 鍙栧洖 pointee packed kind銆?  杩欐牱 pointee 鍙互浠绘剰宓屽锛堝祵濂楁寚閽堛€乻truct 鏁扮粍銆佸嚱鏁扮被鍨嬶級鑰屼笉浼氳 30-bit
-  payload 鎴柇锛涚浉鍚?pointee 绫诲瀷鍏变韩鍚屼竴 id锛屽洜姝?packed 鐩哥瓑浠嶇瓑浜庢寚閽堢被鍨?  锛坧ointee + mut锛夌浉绛夈€?- `ck_ptr_pointee_eq`锛氬嚱鏁扮被鍨?packed payload 鏄鍚嶇殑 type 绱㈠紩锛屽悓涓€绛惧悕鍐欐硶
-  鍙兘涓嶅悓绱㈠紩锛涗綔涓?pointee 姣旇緝鏃舵寜鈥滃嚱鏁扮被鍨嬩竴鏃忊€濈浉绛夛紙涓?`ck_same_type` 瀵?  `K_FN` 鐨勬棦鏈夊鐞嗕竴鑷达級銆?- 杩愯鍊硷細鎸囬拡鏄満鍣ㄥ瓧鏍囬噺锛涜В閲婂櫒 cell 涓?LLVM slot 閮芥寜鏍囬噺瑁呰浇/澶嶅埗锛汱LVM
-  `ll_type_of(K_PTR)` 鏄?`ptr`锛屽ぇ灏忎负 8銆?- 澶嶅悎 pointee 鐨?size/alignment 鍙栬嚜 **LLVM 鏁版嵁甯冨眬**锛堟柊鐗?shim
-  `vshim_type_size`/`vshim_type_align`锛涙柊澧?`LLVMABIAlignmentOfType`銆?  `LLVMOffsetOfElement` 鐨?C 缁戝畾锛夛細struct 甯冨眬鍚?LLVM 鐨勫瓧娈靛榻愬～鍏咃紝鏋氫妇鏄?  tagged 鍧楋紝鏁扮粍鏄?`N * sizeof(elem)` 鍐呰仈銆俙ptr_size_of`/`ptr_align_of` 杩斿洖
-  鐪熷疄 size/align锛坄int/float/ptr/fn`:8/8锛宍i32/f32`:4/4锛宍u8/bool`:1/1锛?  `str`:16/8锛夈€傛棫鍒囩墖鈥渁lign==sizeof鈥濈殑绠€鍖栧凡鍘绘帀銆?- `f32` 鏄瓨鍌?kind锛歚ptr_load` 璇?`*const f32` 杩斿洖 `float`锛堜笌 `Array[f32,N]`
-  鍏冪礌璇诲彇涓€鑷达級锛宍ptr_store(*mut f32, float)` 鏀剁獎涓?32-bit锛沗ptr_addr_of` 鏁扮粍
-  鍏冪礌缁欏嚭 `*mut f32`銆?- 鍑芥暟鍊?pointee锛歏ela 鐨勫嚱鏁板€兼槸涓€涓?closure 璁板綍鎸囬拡锛坉irect/closure/env 涓?  瀛楋級銆俙*mut (int)->int` 鐨?8 瀛楄妭 pointee 瀛?鍙栫殑鏄繖涓褰曟寚閽堬紱`ptr_load`
-  缁撴灉鍙粦瀹氫负鍑芥暟绫诲瀷骞惰皟鐢ㄣ€?- 璇婃柇锛歚ck_type_name`/`ck_ty_text` 閫掑綊鎷煎嚭 `*mut S`銆乣*const Array[S, 2]` 绛?  瀹屾暣 pointee 鍚嶏紱鎸囬拡璧嬪€?鍙傛暟/杩斿洖鍊?瀛楁瀛樺偍鐨勯敊閰嶄俊鎭笉鍐嶅彧璇?"a raw
-  pointer"銆?- 娉涘瀷锛歚gen_ty_key`/`gen_ty_key_self` 鎶婃寚閽堥敭鎷兼垚 `*mut$T`/`*const$T`锛堝惈閫掑綊
-  pointee锛夛紝`gen_subst_type` 涓烘寚閽堝厠闅嗘浛鎹?pointee锛涘洜姝?  `*mut T` 鍙互鍑虹幇鍦ㄦ硾鍨嬪嚱鏁板弬鏁?杩斿洖銆佹硾鍨?struct 瀛楁涓庢樉寮忕被鍨嬪疄鍙備腑
-  锛堟祴璇?`idp[*mut int]`銆乣read_via[int]`銆乣Holder[*mut int]`锛夈€?
-## 3. `unsafe def` 涓庡畨鍏ㄨ竟鐣?
-娌跨敤 task-13 鐨?FFI 瀹夊叏杈圭晫锛歚unsafe def`銆乣unsafe extern c def`銆?`unsafe { ... }`锛沗vm.unsd` 娣卞害琛ㄧず unsafe 涓婁笅鏂囥€傚畨鍏ㄤ笂涓嬫枃璋冪敤 `unsafe def`
-琚?`ck_unsafe_call` 鎷掔粷銆?*鍏ㄩ儴 20 涓寚閽堝師璇?*锛坄is_ptr_builtin`锛夊悓鏍峰彧鍦?`vm.unsd > 0` 鏃跺厑璁革紝鍚﹀垯鏄被鍨嬮敊璇細
+指针是独立类型，不能与 `int` 互相赋值，算术/比较运算符对指针在**检查器**直接拒绝；
+释放或转成整数必须显式写 `ptr_to_int`，而 deref/write/offset 必须写在 `unsafe def`
+里。这样安全函数可以持有、传递、返回指针（它们只是不透明句柄），却无法读、写或
+移动指针指向的内存。
 
-> `ptr_load`銆乣ptr_store`銆乣ptr_offset`銆乣ptr_eq`銆乣ptr_is_null`銆乣ptr_to_int`銆?> `ptr_size_of`銆乣ptr_align_of`銆乣ptr_addr_of`銆乣ptr_addr_of_mut`銆乣ptr_cast`銆?> `ptr_is_aligned`銆乣ptr_realloc`銆乣ptr_free`銆乣ptr_null`銆乣alloc_value`銆?> `alloc_array`銆乣ptr_from_int`銆乣ptr_memcpy`銆乣ptr_memmove`
+参考对象与取舍：
 
-瀹夊叏浠ｇ爜浠嶅彲锛氬０鏄?浼犻€?杩斿洖鎸囬拡鍙橀噺涓庡弬鏁帮紱璋冪敤 `std.mem` 鐨?`alloc_*`/`null_*`
-鍖呰锛堝唴閮ㄥ彧鍙栧湴鍧€/鍒嗛厤锛屼笉瑙ｅ紩鐢級銆?*`ptr_cast` 涓?`ptr_from_int` 鏄?unsafe
-鐨勬樉寮忚浆鎹紝涓嶅瓨鍦ㄥ畨鍏ㄧ殑 int鈫抰yped pointer 宸ュ巶**锛沗ptr_from_int` 鍙敤浜?FFI/
-閲嶅缓宸茬煡鍦板潃锛屼吉閫犱换鎰忓湴鍧€浠嶆槸 unsafe 璋冪敤鑰呯殑璐ｄ换/娼滃湪 UB銆?
-鎸囬拡璧嬪€艰鍒欙紙缁戝畾銆佽祴鍊笺€佸疄鍙傘€佽繑鍥炲€笺€乻truct 瀛楁 store 缁熶竴锛夛細
-`*mut T 鈫?*const T` 鍏佽锛沗*const T 鈫?*mut T` 鎷掔粷锛堜俊鎭鏄庘€滃彧鏈?*mut T 鍙浆
-*const T鈥濓級锛沺ointee 涓嶅悓鎷掔粷锛涙暣鏁板搴?娴偣瀹藉害浠嶆寜鏃㈡湁瑙勫垯鐩稿锛岀獎鍖栧瓨鍌ㄧ敱
-`ptr_store` 杩愯鏈熸鏌ワ紙瑙?搂4锛夈€?
-## 4. 鍘熻璇箟涓?unsafe 鍚堝悓
+- **Rust** References / Raw Pointers：`*const T`/`*mut T` 的拼写、`unsafe` 边界、
+  “deref 是 unsafe 契约、指针算术按元素步长、在同一分配内才合法”的规则。切片没有
+  照搬 Rust 的 lifetime 语法（未实现）。
+- **C / C++ ABI**：指针是一个机器字；`extern c` 的参数/返回值可以是 `*const T`/
+  `*mut T`，与 C 的 `const T*`/`T*` 在同一寄存器/栈槽上传递；未定义行为（越界、
+  空指针解引用、释放后使用）不作为 Vela 的安全保证，而是 `unsafe` 调用者的合同。
+- **Python 的 ctypes / memoryview**：借鉴“原始地址 + 显式长度 + 元素类型”分开
+  表达的思路（本切片用单独长度参数，不把长度塞进指针）；Vela 不采用 Python 的
+  动态类型/对象引用，因为语言已有所有权与静态类型。
+- 句柄/对齐/空指针的规则按 C ABI 与 Rust `align_of`/`is_null` 的常识，不引入未
+  验证的新语义。
 
-| 鍘熻 | 绫诲瀷瑙勫垯 | 璇箟 / 鍚堝悓 |
+## 2. 类型表示（编译器的实现事实）
+
+- 类型表仍为 8-word 记录。指针类型是 `kind=1`、`base=intern("*const"|"*mut")`，
+  **word 5 存 pointee 的 type 索引**；word 2 保持 -1，所以现有数组代码不会把指针
+  误认成 `Array`。
+- 打包 kind：`K_PTR`（23；main 的 `K_GROUP` 占 22）在低 8 位；bits 8..39 为
+  `pointee_packed * 2 + mut`。
+  `pack_kind/unpack_len` 原样复用；`ptr_elem_pk(packed)` 取回 pointee 的 packed
+  kind，`ptr_is_mut(packed)` 取 mut 位。指针类型相等比较整个 payload
+  （`ck_same_type` 对 `K_PTR` 比较 `unpack_len`），所以 `*mut int` 与 `*const int`
+  或 `*mut u8` 都不是同一个类型。
+- 运行值：指针是机器字标量。解释器 cell 与 LLVM slot 都按标量装载/复制；
+  LLVM 的 `ll_type_of(K_PTR)` 是 `ptr`，`ll_esize(K_PTR)` 为 8。
+- 本切片的 pointee 只允许标量：`int`（8 字节）、`float`（8）、`i32`（4）、
+  `u8`（1）。`ptr_load/store/offset/size_of/align_of` 会对其他 pointee（struct、
+  array、str、嵌套指针）给出具名拒绝；指针类型本身可出现在参数/返回值/
+  `unsafe extern c def` 声明中。`bool`/`f32` pointee 暂未列入（见第 7 节）。
+
+## 3. `unsafe def` 与安全边界
+
+顶层函数可以写：
+
+```vela
+unsafe def touch(p: *mut int) -> None {
+    ptr_store(p, 7)
+}
+```
+
+本切片沿用 main 的 task-13 FFI 安全边界（不是另造的一套）：`unsafe def`、
+`unsafe extern c def` 和 `unsafe { ... }` 三种形状由 `parse_unsafe_stmt` 解析；
+`unsafe def`/`unsafe extern c def` 节点带 flag `256`（`FLAG_UNSAFE`）。检查器用
+`VM.unsd` 深度表示当前 unsafe 上下文（`unsafe def` 体从 0 置 1，`unsafe { ... }`
+块递增/恢复，因此可嵌套）；main 的 `ck_unsafe_call` 在调用点拒绝安全上下文中
+调用 `unsafe def` 或 `unsafe extern c` 声明，也拒绝把 unsafe 函数/外部函数当值。
+以下**编译器原语**同样只在 `vm.unsd > 0`（`unsafe def` 体或 `unsafe { ... }`
+块内）允许，否则是类型错误：
+
+> `ptr_load`、`ptr_store`、`ptr_offset`、`ptr_eq`、`ptr_is_null`、`ptr_to_int`、
+> `ptr_size_of`、`ptr_align_of`、`ptr_addr_of`、`ptr_addr_of_mut`
+
+（`ptr_size_of`/`ptr_align_of` 是静态可算的常量，但保留在 unsafe 集合里，语义上
+它们描述的是原始指针的布局契约。）
+
+安全代码仍可：
+- 声明/传递/返回指针类型变量与参数；
+- 调用 `std.mem` 的分配/空指针包装（`alloc_*`/`null_*`，内部用 `unsafe { ... }`
+  块只取得一个地址，不解引用），例如 `mem.alloc_int(4)`、`mem.null_int()`。
+
+调用 `unsafe def` 或 `unsafe extern c def` 必须位于 unsafe 上下文（由 main 的
+`ck_unsafe_call` 强制）；方法不能声明为 `unsafe def`（parser 拒绝）；lambda 需要
+自己的 `unsafe { ... }` 块，不继承外层块上下文。
+
+`ptr_store` 的整数宽度规则沿用绑定规则：`int` 值可以存入 `*mut i32`/`*mut u8`，
+按低位截断，**不**做运行期范围检查（本切片没有窄化检查）；浮点只接受同宽
+`float`。`ptr_addr_of_mut` 不检查变量是否声明为 `mut`——它是 unsafe 原语，
+把可变性责任交给调用者。两者都在第 7 节列为缺口。
+
+## 4. 原语语义
+
+| 原语 | 类型规则 | 语义 / 契约 |
 |---|---|---|
-| `ptr_load(p)` | `p: *const T`/`*mut T`锛岃繑鍥?`T`锛坄f32` 杩斿洖 `float`锛?| 璇讳竴涓?`T`锛泂truct/enum/str 鎸夊€煎鍒跺埌缁撴灉妲斤紙涓嶄笌 pointee 鍒悕锛夛紱鏁扮粍杩斿洖鍏冪礌缂撳啿鍙ユ焺锛堟暟缁勫€兼湰韬槸鎸囬拡锛夛紱`u8` 闆舵墿灞曘€乣i32` 绗﹀彿鎵╁睍鍒?`int` |
-| `ptr_store(p, v)` | `p: *mut T`锛宍v: T`锛沗*const` 鎷掔粷 | 鍐欎竴涓?`T`锛泂truct/enum/str 鎸夊€煎鍒讹紱鏁扮粍鎸?`N*sizeof(elem)` 瀛楄妭澶嶅埗锛堝唴閮ㄧ敤 memmove锛屾簮鍙噸鍙狅級锛沗int鈫抜32/u8` **杩愯鏈熻寖鍥存鏌?*锛堝悓绐勫寲缁戝畾锛岃秺鐣?panic锛夛紝`float鈫抐32` 鏀剁獎 |
-| `ptr_offset(p, n)` | `n: int`锛涜繑鍥炲悓 mut 鎸囬拡 | 鎸?*鍏冪礌**姝ラ暱鍋忕Щ锛坰tride = `sizeof(T)` 鏉ヨ嚜 LLVM 甯冨眬锛屽惈 struct 濉厖锛夛紱绛変环瀛楄妭 GEP锛岃礋鍋忕Щ鍏佽锛涜秺鐣?涓€杩囧熬/婧㈠嚭鏄?unsafe 鍚堝悓锛堟湭鍋氳繍琛屾湡妫€鏌ワ級 |
-| `ptr_eq(a, b)` | 涓や釜鎸囬拡锛宲ointee 鐩稿悓鍗冲彲锛坢ut 鍙笉鍚岋級锛涜繑鍥?bool | 鍦板潃鐩哥瓑 |
-| `ptr_is_null(p)` | 浠绘剰鎸囬拡锛沚ool | 涓庣┖鎸囬拡姣旇緝 |
-| `ptr_to_int(p)` | 浠绘剰鎸囬拡锛沬nt | 鍦板潃鏁板€硷紱鍙敤浜庢棩蹇?FFI/寰€杩?|
-| `ptr_from_int(n)` | 缁撴灉绫诲瀷鏉ヨ嚜涓婁笅鏂囷紙缁戝畾娉ㄨВ/鍙傛暟/杩斿洖绫诲瀷锛夛紱unsafe | `inttoptr` 閲嶅缓锛沗ptr_from_int(0)` 涓虹┖鎸囬拡锛涗吉閫犲湴鍧€鏄?UB 鍚堝悓 |
-| `ptr_size_of(p)` | 浠绘剰鏀寔鐨?pointee锛沬nt | `sizeof(T)`锛堢紪璇戞湡甯搁噺锛孡LVM 甯冨眬锛?|
-| `ptr_align_of(p)` | 浠绘剰鏀寔鐨?pointee锛沬nt | `alignof(T)`锛堢湡瀹?ABI 瀵归綈锛岀紪璇戞湡甯搁噺锛?|
-| `ptr_is_aligned(p)` | 浠绘剰鎸囬拡锛沚ool | 鍦板潃鎸?pointee 鑷劧瀵归綈锛涚┖鎸囬拡瀵逛换浣曞榻愰兘涓?true锛沘lign=1 鎭?true |
-| `ptr_addr_of(x)` | place锛氬彉閲忋€乻truct 瀛楁锛堝祵濂楋級銆佹暟缁勫厓绱狅紱杩斿洖 `*const T` | 璇?place 鐨勫湴鍧€锛涜姹?place 鏈夌ǔ瀹氬瓨鍌紱涓存椂鍊?鍑芥暟璋冪敤缁撴灉琚嫆缁濓紱鈥滃彧璇烩€濅笉瑕佹眰 `mut` |
-| `ptr_addr_of_mut(x)` | 鍚屼笂锛屼絾鏍圭粦瀹氬繀椤诲０鏄庝负 `mut`锛坄mut` 鍙傛暟甯﹀悓涓€ bit锛涘瓧娈?鍏冪礌閫掑綊鍒版牴锛?| 鍙啓 place 鍦板潃锛涢潪 `mut` 缁戝畾妫€鏌ュ櫒鎷掔粷锛涙暟缁勫悕鍦板潃鏄厓绱犵紦鍐插湴鍧€锛坄*mut Array[T,N]`锛?|
-| `ptr_cast(p)` | 缁撴灉绫诲瀷鏉ヨ嚜涓婁笅鏂囷紱婧?鐩爣鍧囨寚閽堬紱pointee 浠绘剰鏀寔绫诲瀷锛沗*const鈫?mut` 鎷掔粷 | 绾綅閲嶈В閲婏紙涓嶅啀妫€鏌ュ榻?澶у皬锛夛紱绫诲瀷闂磋浆鎹㈢殑鏄惧紡 unsafe 鍏ュ彛 |
-| `ptr_null()` | 缁撴灉绫诲瀷鏉ヨ嚜涓婁笅鏂囷紱鍙?`*const T` 鎴?`*mut T` | 绌烘寚閽?|
-| `alloc_value(x)` | `x: T`锛涜繑鍥?`*mut T` | `malloc(sizeof(T))`锛屾妸 `x` 鎸夊€煎瓨鍏ワ紙struct/enum/str 澶嶅埗锛涙暟缁勫厓绱犲唴鑱斿鍒讹紱闆跺瓧鑺備笉 store锛夛紱鍒嗛厤澶辫触杩斿洖 null锛涗笉鍒濆鍖栧叾浣欏瓧鑺?|
-| `alloc_array(xs)` | `xs: Array[T,N]`锛涜繑鍥?`*mut T`锛堟寚鍚戦鍏冪礌锛?| `malloc(N*sizeof(T))` 骞跺鍒?`xs` 鐨勫叏閮ㄥ厓绱狅紱绌烘暟缁?闆跺瓧鑺傝繑鍥?malloc(0) 缁撴灉锛涘け璐?null |
-| `ptr_realloc(p, n)` | `p: *mut T`锛宍n: int`锛涜繑鍥?`*mut T` | 浠?*鍏冪礌涓暟**閲嶅垎閰嶏紱`realloc` 淇濈暀鏃у唴瀹癸紙鏃у潡鍒版柊澶у皬锛夆€斺€斿闀?缂╁皬閮戒繚鐣欏墠缂€锛涘け璐ヨ繑鍥?null 涓旀棫鍧椾粛鏈夋晥锛堣皟鐢ㄨ€呬繚鐣欐棫鎸囬拡锛夛紱`n==0` 閲婃斁 `p` 骞惰繑鍥?null锛沗n<0` 涓?`n*sizeof(T)` 婧㈠嚭鍦ㄨ皟鐢ㄥ panic |
-| `ptr_free(p)` | `p: *mut T`锛坄*const` 鎷掔粷锛夛紱杩斿洖 None | 閲婃斁锛沗p` 涓?null 瀹夊叏锛涗笌 `mem.release(ptr_to_int(p))` 鍚屼竴鍒嗛厤鍣紝鏃犲ご閮?鍋忕Щ锛堜袱鑰呭彲浜掓崲锛沗mem.release` 鏄棫 int API锛?|
-| `ptr_memcpy(d, s, n)` | `d: *mut T`锛宍s: *const T`/`*mut T` 鍚?pointee锛沗n: int` | 澶嶅埗 `n` 涓厓绱狅紙`n*sizeof(T)` 瀛楄妭锛夛紱`n<0`/婧㈠嚭 panic锛沗n==0` 涓嶈皟鐢紱瑕佹眰婧?鐩殑涓嶉噸鍙狅紝閲嶅彔鏄?unsafe 鍚堝悓 |
-| `ptr_memmove(d, s, n)` | 鍚屼笂 | 鍚屼笂锛屼絾**鍏佽閲嶅彔**锛坔ost `memmove`锛涙祴璇曚簡鍙崇Щ閲嶅彔锛?|
+| `ptr_load(p)` | `p: *const T` 或 `*mut T`，返回 `T` | 读一个 `T`；`u8` 零扩展、`i32` 符号扩展到 `int` 值 |
+| `ptr_store(p, v)` | `p: *mut T`，`v: T`；返回 None | 写一个 `T`；`*const T` 被拒绝（`needs a *mut T pointer`） |
+| `ptr_offset(p, n)` | `p: *const T`/`*mut T`，`n: int`；返回同 mut 的指针 | 按**元素**偏移 `n`（步长 `sizeof(T)`），不是字节偏移；等价 LLVM GEP |
+| `ptr_eq(a, b)` | 两个相同的指针类型；返回 bool | 地址相等（同一对象/同一偏移）；不同类型拒绝 |
+| `ptr_is_null(p)` | 任意指针；返回 bool | 与空指针比较 |
+| `ptr_to_int(p)` | 任意指针；返回 int | 地址的数值形式；只用于日志/`mem.release` 等 |
+| `ptr_size_of(p)` | 标量 pointee；返回 int | `sizeof(T)`（8/8/4/1） |
+| `ptr_align_of(p)` | 标量 pointee；返回 int | 本切片 `alignof(T) == sizeof(T)`（malloc 返回的块至少 16 对齐） |
+| `ptr_addr_of(x)` | `x` 是标量变量名；返回 `*const T` | 该变量槽的地址（`*const`） |
+| `ptr_addr_of_mut(x)` | 同上；返回 `*mut T` | 可写槽地址 |
 
-`ptr_offset` 瓒婄晫/璐熷亸绉?璺ㄥ垎閰嶃€乣ptr_load/store` 绌烘寚閽?瓒婄晫/鏈榻?鎮瀭銆?`ptr_addr_of` 杩斿洖鍦板潃鍦ㄥ彉閲忕寮€浣滅敤鍩熷悗鐨勪娇鐢ㄣ€侀噴鏀惧悗浣跨敤銆侀噸澶嶉噴鏀俱€?`ptr_realloc` 鍚庣户缁娇鐢ㄦ棫鎸囬拡銆乣ptr_cast` 鍚庣殑瀵归綈/鏈夋晥鎬с€乣ptr_memcpy` 閲嶅彔銆?`ptr_from_int` 闈炵湡瀹炲湴鍧€锛岄兘鏄?**unsafe 鍚堝悓**锛歯ative 鍙兘宕╂簝鎴栬鍒板瀮鍦撅紝涓嶆槸
-绫诲瀷绯荤粺鎵胯銆傛湰鍒囩墖娌℃湁杩愯鏈熻竟鐣?provenance 杩借釜锛埪?.2锛夈€傛祴璇曞彧杩愯鍚堝悓鍐?绋嬪簭銆傚鐓ф祴璇曡 搂8銆?
-杩愮畻绗︼細`*p`銆乣p + 1`銆乣p == q` 绛夊啓妫€鏌ュ櫒鎷掔粷锛堟寚鍚?`ptr_load`/`ptr_offset`/
-`ptr_eq`锛夛紱`ptr_eq` 鍏佽鍚屼竴 pointee 鐨?`*mut`/`*const` 姣旇緝銆?
-## 5. 鍒嗛厤銆佺┖鎸囬拡涓?FFI typed ABI
+`ptr_offset` 的边界、`ptr_load/store` 的空指针/越界/悬垂、`ptr_addr_of` 返回地址
+在变量离开作用域后的使用、释放后使用、重复释放都是 **unsafe 合同**：native 程序
+可能崩溃或读到垃圾，这不是类型系统的承诺；测试只运行合同内程序。对照测试见
+`tests/cases/core/ptr_basic.vel` 与 `check_cases/ptr_*_refuse.vel`。
 
-`library/std/src/mem/mod.vel` 浠嶆湁鏃ф爣閲忓寘瑁?`alloc_int/u8/i32/float` 涓?`null_int/u8/i32/float`锛堝唴閮ㄧ粡瀹夊叏 `std.sys`/`std.sys.windows` 鐨?`unsafe extern c` 澹版槑锛孡LVM 闄嶄负姣忔ā鍧楃敓鎴愮殑 `vl$ptr_alloc_*`/`vl$ptr_null`
-helper锛孶CRT `malloc` 鍏ュ彛锛夛紱**娌℃湁鏀瑰姩 `library/std/**`**銆傛柊绫诲瀷鐨?typed
-鍒嗛厤/绌烘寚閽堜笉璧?stdlib锛岃€岀敱璇█鍘熻 `alloc_value`/`alloc_array`/`ptr_null`
-鎻愪緵锛坄let p: *mut S = ptr_null()`銆乣alloc_value(S(...))` 绛夛級銆俙std.mem` 鐨?`alloc_*` 鎸囬拡鍙敤 `ptr_free` 閲婃斁锛堝悓涓€鍒嗛厤鍣紝鏃犲ご閮級锛屼篃鍙户缁?`mem.release(ptr_to_int(p))`銆?
-FFI typed ABI 涓嶅彉锛歚unsafe extern c def` 鐨勫弬鏁?杩斿洖鍙互鏄?`*mut T`/`*const T`
-锛堝惈 pointee 绫诲瀷锛夛紱LLVM 鐢熸垚鐪熸鐨?`ptr` 绛惧悕锛埪? 鐨?`ptr_basic` 涓?`vela_ptr_sum_i64(p: *mut int, n: int)` 浠嶆祴璇曪級銆侰/LLVM 涓嶈璇嗙殑 pointee
-锛坰truct/array/str锛夎法 `extern c` 鏄惁鍙浠嶆部鐢ㄦ棦鏈夊悗绔檺鍒讹紝涓嶅湪鏈垏鐗囨墿澶с€?
-## 6. 鎵ц璺緞
+指针算术不通过 `+`/`-`/`==` 运算符表达：`*mut int + 1`、`p == q`、`*p` 这些写法
+在检查器会被拒绝（错误信息指向 `ptr_offset`/`ptr_eq`/`ptr_load`），避免“安全
+语法里偷偷做指针运算”。
 
-- **LLVM锛坣ative锛?*锛氭柊鏂囦欢 `compiler/pkgs/llvm_backend/src/lower_ptr.vel`
-  锛坄ll_ptr_load_value`/`ll_ptr_store_pk`/`ll_ptr_offset_by`/
-  `ll_ptr_elem_size`/`ll_ptr_elem_align`/`ll_ptr_realloc_to`/
-  `ll_ptr_memcopy_elem`/`ll_alloc_value_of`/`ll_alloc_array_of` 绛夛級锛涙€?  dispatch 鍦?`lower_expr.vel` 鐨?`is_ptr_builtin(b)` 鍒嗘敮锛宍ptr_addr_of` 鐨?  place 鍒ゅ畾涔熷湪璇ユ枃浠剁殑 `ll_ptr_addr_of`锛堝鐢?`ll_field_addr`/
-  `ll_index_addr`/`ll_addr`锛屾暟缁勫厓绱犲甫瓒婄晫妫€鏌ワ級銆俙ptr_load` 鐨勮仛鍚堢粨鏋滃啓鍒?  璋冪敤鑺傜偣棰勭暀鐨?entry-block 妲斤紱鏁扮粍鍊煎嵆鍏冪礌鍦板潃銆俙ptr_offset` 鐢?  `gep i8` + 缂栬瘧鏈?stride锛圠LVM 甯冨眬锛夛紱`ptr_memcpy/memmove` 璋?UCRT
-  `memcpy`/`memmove`锛沗ptr_realloc` 璋?UCRT `realloc` 骞跺仛璐熸暟/婧㈠嚭/闆惰鏁?  妫€鏌ワ紙闆惰鏁板厛 `free` 鍐嶈繑鍥?null锛夛紱绐勫寲閫氳繃 `ll_fit`锛堝悓缁戝畾绐勫寲妫€鏌ワ級銆?  `ll_type_of_st` 鐜板湪鏀寔鎸囬拡/鍑芥暟鍊煎瓧娈碉紱`ll_param_type` 鏀寔鎸囬拡/鍑芥暟
-  鍙傛暟锛沗expr_packed` 瀵?struct 鏁扮粍鍚嶉噸寤?canonical elem row锛堜慨澶?checker
-  mut bit 姹℃煋 `unpack_elem_sid`锛夈€?- **瑙ｉ噴鍣?*锛氭槑纭?**native-only**锛歚interp_values.do_builtin` 鐢?  `is_ptr_builtin(b)` 瑕嗙洊鍏ㄩ儴 20 涓師璇紝缁熶竴 trap 鈥渞aw-pointer operations are
-  native-only ...鈥濄€傝В閲婂櫒娌℃湁鍙毚闇茬殑瀹夸富鍦板潃绌洪棿銆佷篃娌℃湁涓?LLVM 甯冨眬涓€鑷寸殑
-  澶嶅悎绫诲瀷瀛楄妭瑙嗗浘锛屽洜姝や笉瀹炵幇锛涘叡浜鏌ュ櫒鐨勭被鍨?unsafe 瑙勫垯涓よ竟涓€鑷达紝鍙湁
-  native 鑳借繍琛屼娇鐢ㄦ寚閽堝師璇殑绋嬪簭锛坄tests/cases/core/ptr_interp_boundary.vel`
-  浠?`refuse-interp` 璁板綍杩欎竴杈圭晫锛夈€傛病鏈夊湪 native 涓庤В閲婂櫒涔嬮棿鍒堕€犻潤榛樹笉鍚?  璇箟銆?- 娴嬭瘯妯″紡锛歚ptr_basic/ptr_struct/ptr_scalars/ptr_ops` 涓?manifest 鐨?`native`
-  鐢ㄤ緥锛沗ptr_narrow_overflow` 涓?`panic`锛堢紪璇戣繍琛?panic锛岃В閲婂櫒鎷掔粷锛夛紱
-  `ptr_interp_boundary` 涓?`refuse-interp`锛沜heck 鎷掔粷鐢ㄤ緥涓?`refuse`銆?
-## 7. 鏄庣‘鐨勭己鍙ｏ紙涓嶈兘澹扮О瀹屾暣妯″瀷锛?
-1. **瀹夊叏鍊熺敤寮曠敤 `&T`/`&mut T` 灏氭湭瀹炵幇**锛氭病鏈夊€熺敤璇硶銆佺敓鍛藉懆鏈熸爣娉?鎺ㄦ柇銆?   NLL銆佺嫭鍗犲埆鍚嶅垎鏋愩€佺姝㈡偓鍨傚紩鐢ㄧ殑绫诲瀷瑙勫垯锛涚幇鏈夋墍鏈夋潈浠嶆槸鍙傛暟鎸夊€?鏁扮粍 Move/
-   鍗曟璋冪敤鍊熺敤鎺╃爜锛坄docs/OWNERSHIP.zh-CN.md`锛夛紝涓嶈兘鏇夸唬鍊熺敤妫€鏌ュ櫒銆?2. **娌℃湁甯﹁繍琛屾椂 provenance/杈圭晫/鏈夋晥鎬ф鏌ョ殑鎸囬拡**锛氭病鏈夊垎閰嶈〃銆佽竟鐣屾鏌ャ€?   tagged pointer銆乸rovenance 浼犳挱鎴?Miri 寮忓姩鎬佹娴嬶紱瓒婄晫/鎮瀭/鍙岄噸閲婃斁/绌?   瑙ｅ紩鐢?鏈榻?鏈垵濮嬪寲璇讳粛鏄?UB 鍚堝悓銆俙ptr_offset` 涓嶅仛杈圭晫鎴栦箻娉曟孩鍑烘鏌ワ紱
-   `ptr_memcpy` 閲嶅彔鏄?UB锛堜粎 `ptr_memmove` 淇濊瘉閲嶅彔姝ｇ‘锛夈€?3. **pointee 鑼冨洿**锛氬祵濂楁暟缁勭被鍨?`Array[Array[T,N],M]` 涓嶆槸 Vela 鐜版湁绫诲瀷绯荤粺
-   鐨勪竴閮ㄥ垎锛坄elem_kind_of` 瀵规暟缁勫厓绱犺繑鍥?K_BAD锛夛紝鍥犳娌℃湁 `*mut Array[Array[
-   ...]]`锛沗str`/bytes 鐨勫垏鐗囪鍥俱€乣bytes` 绫诲瀷鏁翠綋浠嶇己澶憋紙`*mut str` 鍙槸 16
-   瀛楄妭 {ptr,len} 鍊肩殑璇诲啓锛屼笉寤堕暱鍏跺瓧鑺傜敓鍛芥湡锛夛紱enum 瀛楁/鏁扮粍鐨勫悗绔檷绾т粛
-   娌跨敤鏃㈡湁鏀寔搴︼紙struct 鎸囬拡璺緞宸叉祴璇曪紝enum pointee 鍘熻璺緞瀹炵幇浣嗘祴璇曡鐩?   鏈夐檺锛夛紱鍑芥暟 pointee 瀛樼殑鏄?Vela closure 璁板綍鎸囬拡锛屼笉鏄?C 鍑芥暟鎸囬拡 ABI銆?4. **unsafe 杈圭晫缁嗚妭**锛歚unsafe def` 鏂规硶浠嶈 parser 鎷掔粷锛沴ambda 闇€瑕佽嚜宸辩殑
-   `unsafe { ... }` 鍧楋紱妯″潡绾?capability 澹版槑缂哄け锛泆nsafe 鍐呯殑瓒婄晫/瀵归綈浠嶆槸
-   浣滆€呰矗浠汇€?5. **缂哄皯鐨?API**锛歚ptr::swap/swap_nonoverlapping/swap_bytes`銆乣offset_from`銆?   wrapping 绠楁湳銆乣read_unaligned/write_unaligned`銆乣volatile` 璇?鍐欍€乣NonNull`銆?   `dangling`銆佹寜瀵归綈鍊肩殑 allocator/Layout API銆乣transmute`銆乣Box/Vec/String::
-   from_raw` 鏃忥紱`ptr_realloc` 鍙帴鍙楀厓绱犺鏁帮紙鏃犲瓧鑺傛暟鐗堟湰锛夛紱`alloc_value`/
-   `alloc_array` 涓嶅垵濮嬪寲 padding/鍏朵綑瀛楄妭銆佷笉杩斿洖閿欒鐮侊紙null 琛ㄧず澶辫触锛夈€?6. **娉涘瀷浜や簰鐨勫墿浣?*锛氭湰鍒囩墖鏀寔鎸囬拡浣滀负娉涘瀷鍑芥暟鍙傛暟/杩斿洖鍜屾硾鍨?struct 瀛楁锛?   浣?`*const T` 涓嶅惈鐢熷懡鍛ㄦ湡锛屾硾鍨?trait 瀵硅薄/`unsafe impl` 涓嶅瓨鍦紱generic
-   鏂规硶浠嶇己澶便€?7. **`addr_of` 鐨勮寖鍥?*锛氬彧鎺ュ彈鍙橀噺/鍙傛暟銆乻truct 瀛楁锛堝祵濂楋級銆佹暟缁勫厓绱狅紙宓屽锛夛紱
-   涓存椂鍊笺€佸嚱鏁拌皟鐢ㄧ粨鏋溿€乣ptr_load` 缁撴灉涓嶈鎺ュ彈锛堟棤绋冲畾鍦板潃/鏃?place 璇箟锛夈€?   涓嶆敮鎸佸彇 `ptr_addr_of(ptr_load(p).f)` 杩欑被闂存帴 place锛涜繖鏄竴涓槑纭殑鎷掔粷锛?   涓嶆槸闈欓粯閿欒銆?8. **`std.mem` 鏃ф暣鏁?API 浠嶆槸瀹夊叏杈圭晫缂哄彛**锛歚block/load_i64/store_i64/
-   release/copy/fill` 鏄畨鍏?`pub def`锛屼换浣?`int` 閮借兘杩涘叆锛屽畨鍏ㄤ唬鐮佸彲鐢?   `ptr_to_int(p)` + `load_i64` 缁曡繃 typed pointer 鐨?unsafe 闂ㄧ锛涙湰浠诲姟娌℃湁
-   鏀?`library/std/**`锛岃娓呯悊锛圙-31锛夌暀缁欏悗缁?stdlib/瀹夊叏杈圭晫浠诲姟锛屾槑纭褰曚负
-   鍓╀綑缂哄彛锛屼笉绛変环浜庡凡瀹夊叏銆?9. **骞跺彂/FFI 浜や簰**锛氭病鏈?`Send`/`Sync`/auto trait銆佸師瀛愮被鍨?鍐呭瓨搴?fence锛?   raw pointer 鍙瀹夊叏浠ｇ爜璺ㄧ嚎绋嬬粡 `int` 浼犻€掞紙`std.thread` 鏃?API锛夛紝鏁版嵁绔炰簤
-   浠嶆槸 UB锛沗unsafe extern c` 鍥炶皟銆佽法 FFI 鐢熷懡鍛ㄦ湡/鎵€鏈夋潈杞Щ銆乸anic 璺?FFI
-   瑙勫垯鍧囨湭瀹炵幇锛沘rray/str/bytes 璺?FFI 鐨勫竷灞€绾﹀畾鏈墿澶с€?
-## 8. 娴嬭瘯锛堝綋鍓嶆爲锛?
-- 姝ｅ悜 native锛歚tests/cases/core/ptr_basic.vel`锛堝師鏈夛細鏍囬噺 alloc/load/store/
-  offset/eq/size/align/addr_of/FFI typed 鍙傛暟锛夛紝
-  `ptr_struct.vel`锛坰truct pointee load/store銆佸祵濂楀瓧娈靛湴鍧€涓庡啓鍥炪€佹暟缁勫厓绱?  鍦板潃銆乻truct 鏁扮粍 stride/size/align銆乣*mut Array[int,4]`/`*mut Array[Outer,2]`
-  鐨?alloc_value/ptr_cast/ptr_store/ptr_load銆乸tr_free锛夛紝
-  `ptr_scalars.vel`锛坆ool銆乫32銆乻tr pointee锛屽祵濂楁寚閽?`*mut *mut int`銆佸嚱鏁板€?  pointee 鍙婅皟鐢ㄣ€佹硾鍨?`idp[*mut int]`/`read_via[int]`/`Holder[*mut int]`锛夛紝
-  `ptr_ops.vel`锛坅lloc_array銆乺ealloc 澧為暱/缂╁皬/0銆乵emmove 閲嶅彔銆乵emcpy銆?  ptr_size_of/align_of銆乸tr_is_aligned 鍚湭瀵归綈鍦板潃銆乸tr_cast/ptr_from_int/
-  ptr_null銆佺獎鍖栬寖鍥村唴鐨?i32/u8 store銆乴egacy alloc + ptr_free锛夈€?- 杩愯鏈?panic锛歚ptr_narrow_overflow.vel`锛坄ptr_store(u8, 300)` 杩愯鏈熸嫆缁濓紝
-  瑙ｉ噴鍣ㄦ寜 native-only 杈圭晫鎷掔粷锛夈€?- 瑙ｉ噴鍣ㄨ竟鐣岋細`ptr_interp_boundary.vel`锛坄refuse-interp`锛夈€?- 鎷掔粷锛坄tests/cases/core/check_cases/`锛夛細鏃㈡湁 `ptr_safe_refuse`銆?  `ptr_mut_refuse`銆乣ptr_value_refuse`銆乣ptr_arith_refuse`銆?  `ptr_compare_refuse`锛涙柊澧?`ptr_const_to_mut_refuse`銆?  `ptr_arg_const_to_mut_refuse`銆乣ptr_addr_mut_nonmut_refuse`銆?  `ptr_addr_temp_refuse`銆乣ptr_cast_const_mut_refuse`銆?  `ptr_cast_no_type_refuse`銆乣ptr_from_int_safe_refuse`銆?  `ptr_store_struct_refuse`銆乣ptr_free_const_refuse`銆?  `ptr_memcpy_type_refuse`銆乣ptr_addr_mut_field_nonmut_refuse`銆?  `ptr_addr_safe_refuse`銆?- 璁板綍锛歚tests/golden/ptr_*.out|err` 涓?`tests/golden/digests.txt` 宸茬敤褰撳墠
-  缂栬瘧鍣ㄩ噸褰曪紱`tests/manifest.txt` 宸茬櫥璁颁笂杩?17 涓柊鐢ㄤ緥銆?
-瀹炵幇浣嶇疆锛歚compiler/pkgs/sema/src/check_ptr.vel`锛堟柊锛屾寚閽堟鏌ヨ鍒欙級銆?`check_helpers.vel`锛坱ype spelling/pointee 瑙勫垯/place 妫€鏌?鎸囬拡璧嬪€硷級銆?`check_own.vel`锛堟寚閽堢粨鏋?packed kind锛夈€乣check_async.vel`锛坄ck_ty_text`/
-aw_expr锛夈€乣checker.vel`锛堝鎵樹笌缁戝畾/瀛楁/杩斿洖妫€鏌ワ級銆乣generics.vel`锛堟寚閽?subst/key锛夈€乣resolver.vel`锛堟柊 builtin id 涓?arity锛夈€?`compiler/pkgs/core/src/state.vel`锛圥ointee 鎻忚堪绗﹁〃涓?packed 缂栫爜銆佹柊 B_*锛夈€?`core/type_info.vel`锛坱ype_packed/expr_packed/array_elem_pk锛夈€?`compiler/pkgs/llvm_backend/src/lower_ptr.vel`锛堟柊锛屾墍鏈夋寚閽?lowering helper锛夈€?`lower_expr.vel`锛坉ispatch 涓?`ll_ptr_addr_of`锛夈€乣rt_async.vel`/
-`rt_io_os.vel`锛堝弬鏁?瀛楁 IR 绫诲瀷锛夈€?`compiler/pkgs/llvm_shim/src/llvm_c.vel`+`llvm_shim.vel`锛圠LVM ABI 瀵归綈/瀛楁
-鍋忕Щ缁戝畾锛夈€乣compiler/pkgs/interp/src/interp_values.vel`锛坣ative-only 闂ㄧ锛夈€?`compiler/pkgs/llvm_shim/src/llvm_shim.vel` 涓€澶?`ptr_addr_of_mut(idx)` 缁戝畾
-杩佺Щ涓?`mut idx`锛堟柊 mut 妫€鏌ョ殑蹇呴渶杩佺Щ锛屼粎缂栬瘧鍣ㄥ疄鐜颁唬鐮侊級銆?
-## 9. 楠岃瘉璁板綍
+## 5. 分配、空指针与 FFI typed ABI
 
-- `tools\build.ps1 -Dev -Quiet` 澶氳疆杩唬閫氳繃锛坰eed 閲嶅缓 stage1锛夈€?- 鏈€缁堟甯告瀯寤?`tools\build.ps1 -Quiet`锛?*RESULT: ok**锛坰elf-compile銆乪mit
-  bootstrap IR銆乪mit stage2 IR銆丩LVM IR fixpoint **52,008,016 bytes identical**銆?  package build compiler銆乸ackage-build smoke锛夈€?- seed锛歠ixpoint 鍚庢妸宸查獙璇?stage2 `build\vela.exe` 鐢?`tools/seed.ps1 pack`
-  閲嶆墦涓?`compiler/bootstrap/vela-seed.exe.gz`锛?*2,592,803 瀛楄妭**锛夛紱inflate
-  鍥炴潵鐨?exe SHA-256 涓?stage2 鐩稿悓锛屽啀 pack 鐨?gzip SHA-256 涓庡叆搴?seed 鐩稿悓
-  锛堝線杩旀牳瀵归€氳繃锛夈€傛湭鐢?`-RegenerateSeed` 璺緞銆?- 鍏ㄩ噺娴嬭瘯锛歚tests/run_tests.exe digests` 鏇存柊 62 鏉?digest锛涢殢鍚?  `tests/run_tests.exe all`锛堝惈 `selfhost_fixpoint`锛夛細
-  **479 passed, 0 failed锛?79 checks锛?92 captures锛?*銆?- `tools/check-repository.ps1`锛?*RESULT: ok**锛?057 tracked files锛屾ā鍧楄鏁版杞?  鏈秴锛歭ower_expr 2242/2300銆乬enerics 2072/2200銆乺esolver 1974/2100锛屽叾浣欌墹2000锛?  鏂版ā鍧?check_ptr 330 琛屻€乴ower_ptr 430 琛岋級銆?- 鍘嗗彶璁板綍锛堟鍓嶇殑鍚堝苟/瀹归噺涓婅皟锛変繚鐣欏湪 git 鍘嗗彶涓紱鏈枃鍙弿杩板綋鍓嶅垎鏀幇鐘躲€?
-**浠诲姟鎸囧悜**锛氬畬鏁村唴瀛樺畨鍏ㄦā鍨嬶紙瀹夊叏寮曠敤/鍊熺敤/鐢熷懡鍛ㄦ湡銆丏rop銆乸rovenance/
-杈圭晫/UB 妫€娴嬨€佸畨鍏?`std.mem`銆佸垏鐗囥€乤tomics/Send/Sync 绛夛級浠嶇敱鍚庣画 task-25/
-task-38/task-39/task-40 绛夋壙鎷咃紱鏈垏鐗囧畬鎴愮殑鏄?typed raw pointer 璇█鍘熻涓?native lowering 鐨勭郴缁熷寲琛ュ叏锛屼笉鑳芥嵁姝ゅ０绉板唴瀛樺畨鍏ㄥ凡瑙ｅ喅銆?
+`library/std/src/mem/mod.vel` 提供（普通 `pub def`，内部调用安全 `std.sys`，不
+解引用）：`alloc_int/alloc_u8/alloc_i32/alloc_float` 返回 `*mut T`，
+`null_int/null_u8/null_i32/null_float` 返回 `*const T`。当前链路由 `std.sys`
+（`ptr_alloc_*`/`ptr_null_*`）转交 `sys/windows.vel` 的
+`unsafe extern c def vela_ptr_alloc_*`/`vela_ptr_null_*`（签名就是 `*mut T`/
+`*const T`），LLVM 后端再把这些符号降为每模块生成的 `vl$ptr_*` helper（UCRT
+`malloc` 入口）——**C 运行时已在 P0 删除，`runtime/vela_llvm_runtime.c` 不存在**；
+`std.mem` 业务模块 0 extern、无 unsafe。Vela 侧 `unsafe extern c` 的参数/返回类型
+仍是 `*mut T`/`*const T`，LLVM 生成真正的 `ptr` 类型签名，C 侧收到/返回同样的
+机器指针，这就是 **FFI typed pointer ABI** 的实现与测试面（`ptr_basic` 中的
+`unsafe extern c def vela_ptr_sum_i64(p: *mut int, n: int)`，在 `unsafe def main`
+内调用）。
+
+分配失败/`n <= 0` 返回空指针；释放用 `mem.release(ptr_to_int(p))`（`ptr_to_int`
+是 unsafe 原语）。`ptr_alloc` 不初始化内存，`ptr_load` 未写入的块是未定义值——
+测试只读取自己写过的位置。
+
+## 6. 执行路径
+
+- **LLVM（native）**：`ptr_load/store/offset` 直接构建 LLVM `load/store` 和
+  `getelementptr`；`ptr_eq/ptr_is_null` 是 `icmp eq`；`ptr_to_int` 是 `ptrtoint`；
+  `ptr_addr_of` 取变量槽的 alloca 地址；`ptr_offset` 的步长来自 packed pointee
+  kind 的 LLVM 类型。结果经 `default<O2>`，没有运行时包装开销（零成本目标）。
+- **解释器**：本切片明确 **native-only**：`do_builtin` 对这些 id 统一 trap
+  “raw-pointer operations are native-only in this slice...”，因为解释器的数组/堆
+  是自身池，没有可暴露的宿主地址空间（与现有 `addr` 的解释器拒绝同一理由）。
+  这不是用后端差异规避语义：所有安全/类型/unsafe 规则都在共享检查器中；需要运行
+  指针程序的路径由语言规范明确限定为 native。
+- 测试模式：`ptr_basic` 是 manifest 的 `native` 用例；refuse 用例在共享检查器
+  `check` 即失败。
+
+## 7. 明确的缺口（不能声称完整模型）
+
+1. **安全借用引用 `&T`/`&mut T` 尚未实现**：没有借用语法、生命周期标注/推断、
+   NLL、独占别名（aliasing）分析、禁止悬垂引用的类型规则；现有所有权仍是
+   参数按值/数组 Move/单次调用的借用掩码（`docs/OWNERSHIP.zh-CN.md`），不能
+   替代借用检查器。
+2. **没有带运行时 provenance/边界的指针**：没有分配表、边界检查、tagged pointer、
+   指针 provenance 传播或 Miri 式动态别名/UB 检测；越界/悬垂/双重释放是 UB 合同。
+3. **pointee 只支持标量**：不支持 `*mut struct`、`*mut Array[T,N]`、`*mut str`、
+   `*const *const T`（类型可写但原语会具名拒绝）；没有 `bool`/`f32` pointee。
+4. **unsafe 边界已与 main task-13 合并**：`unsafe def`/`unsafe extern c def`/
+   `unsafe { ... }` 和调用点门槛都是 main 的语义；指针原语只额外要求 `vm.unsd>0`。
+   仍没有：不继承外层上下文的 unsafe lambda 语法（lambda 需要自己的 unsafe 块）、
+   `unsafe def` 方法（parser 拒绝）、模块级 capability 声明；unsafe 内错原型/越界
+   仍是作者责任。
+5. **缺少的 API**：typed `realloc`、`memcpy`/`memmove`/`slice`/`bytes view`/typed
+   `free`（用 `ptr_to_int`+`mem.release` 代替）、`ptr_cast`/类型间转换、
+   `null_mut`、`ptr_is_aligned`、对数组/切片视图的 typed pointer；数组/`str`/
+   `bytes` 切片视图整体缺失（只有 `str` 的 `s[a:b]`/`s[a:]`，见 §7.8 与
+   FEATURE_GAP_MATRIX）。
+6. **generic 交互**：`*const T` 不能出现在泛型类型参数替换/单态化中（`gen_ty_key`/
+   `gen_subst_type` 未处理指针记录；compile-time 可能报未知键/误配）；没有 trait
+   的 unsafe 方法（main 的 parser 拒绝所有 `unsafe def` 方法）。
+7. **`addr_of` 只接受变量名**（局部/参数槽），不接受字段、数组元素或临时值；
+   `ptr_addr_of` 的借用生命周期检查不存在。
+8. **std.mem 旧整数 API 仍在**：`block/load_i64/...` 保留给旧代码，没有迁移到
+   typed API；新代码应使用 `alloc_*`/原语。安全 `std.mem` 仍暴露裸 `int` 地址
+   （task-25 需把底层 API 收进安全边界）；数组/`str`/`bytes` 切片视图缺失，
+   只有 `str` 的 `s[a:b]`/`s[a:]`。
+9. **窄化/别名细节**：`ptr_store` 对 `int -> i32/u8` 低位截断，不做范围检查；
+   `ptr_addr_of_mut` 不检查变量是否 `mut`；没有运行期别名检查。
+
+## 8. 测试
+
+- `tests/cases/core/ptr_basic.vel`（`native`）：分配、空指针、`ptr_load/store`、
+   逐元素 offset、`ptr_eq`、size/align、`ptr_to_int`、u8/i32 窄化宽化、float、
+   `ptr_addr_of`/`ptr_addr_of_mut`、零大小分配返回 null、以及 typed FFI
+   指针参数（`vela_ptr_sum_i64`）。
+- `tests/cases/core/check_cases/ptr_safe_refuse.vel`：安全函数中调用 `ptr_load`。
+- `.../ptr_mut_refuse.vel`：通过 `*const int` 写。
+- `.../ptr_value_refuse.vel`：`ptr_store` 值类型与 pointee 不匹配。
+- `.../ptr_arith_refuse.vel`：`p + 1` 被拒绝。
+- `.../ptr_compare_refuse.vel`：`p == q` 被拒绝，要求 `ptr_eq`。
+
+实现位置（当前树）：`compiler/pkgs/syntax/src/parse_grammar.vel`、
+`compiler/pkgs/sema/src/{resolver,checker,generics}.vel`、
+`compiler/pkgs/core/src/state.vel`、`compiler/pkgs/interp/src/interpreter.vel`、
+`compiler/pkgs/llvm_backend/src/*.vel`、`library/std/src/mem/mod.vel`、
+`library/std/src/sys/{mod,windows}.vel`、`tests/manifest.txt`；无 C runtime 文件。
+
+**任务指向**：上述缺口与完整内存/指针模型由 **task-25** 承担（暂停未完成，排在
+llvm-sys typed ABI 之后）；`std.sync`/`std.thread` 的伪安全句柄由 task-38 重做；
+`base64` O(n²)/concat malloc 不释放等内存行为由 task-39 审计；宏/注解/元编程/
+条件编译/`import *`/re-export/`pub(crate)`/模块接口/泛型 trait 完整形态/切片等
+语言设计基线由 task-40 产出。task-25 完成前不得声称比 Rust 安全或生产成熟。
+
+## 9. 合并 main a8005f8 与自举/容量记录
+
+- **unsafe 语义以 main task-13 为准**：`unsafe def`、`unsafe extern c def`、
+  `unsafe { ... }`、`FLAG_UNSAFE=256`、`VM.unsd` 深度、`ck_unsafe_call` 的调用点
+  门槛与函数值拒绝全部来自 main；本分支只删掉合并前的临时 `vm.ckunsafe` 草案，
+  把指针原语的 gate 接到 `vm.unsd`，并把自己的 `std.mem` 包装改成
+  `unsafe extern c def` + 安全 `pub def` 内的 `unsafe { ... }` 调用。
+- **编号避让**：main 的 task-18 占用 `K_GROUP=22` 与 B id 52–56（
+  `B_CANCEL..B_GROUP_WAIT`），所以 `K_PTR=23`，`B_PTR_*` 改为 57–66。
+- **AST 容量（与 team/pkg 4e903ff 对齐）**：合并后的链接源码超过 main 种子的
+  131072 节点上限（seed 在 `build/compiler.vel` 第 33376 行报 `too many syntax
+  nodes`）。最终采用 team/pkg 同一套 **139264 nodes 双 bank 布局**：
+  `NODE_FIRST()=131072`、`NODE_MAX()=139264`、`MEM_NT2()=1432000`，只有
+  `nt_get/nt_put` 分 bank；所有节点数组 `Array[int, 1392640]`，LLVM 每节点缓存
+  `Array[int, 140288]`，`LL_NODES()=NODE_MAX()`，parser 的 `new_node` 上限为
+  `NODE_MAX()`。第一 bank 仍是 [1,600,000, 2,648,576)，第二 bank 是
+  [1,432,000, 1,497,536)；本分支没有 package context，其上方的小表结束于
+  1,358,192，所以 1,432,000 起仍是空闲区，不需要移动其它表（`mem` 大小不变）；
+  类型注记池的 131072 条上限不变。合并源码实测约 133.3k 节点，在 139264 内。
+- **自举**：合并源码超出 main 种子时，先用临时 worktree 里的 main a8005f8 +
+  容量上调（过渡期 196608 单 bank）构建过渡种子；用过渡种子构建本树得到
+  fixpoint 45,723,477 字节；随后切换到上面的 team/pkg 139264 双 bank 布局，
+  再用该种子重建（seed → stage2）——**LLVM IR fixpoint 45,755,594 字节一致**，
+  `-RegenerateSeed` 生成最终种子 **2,357,629 字节**。
+- **最终验证**：`tests/run.ps1 -UpdateDigests -Quiet`：**450 passed, 0 failed
+  （450 checks, 846 captures）**，含 `selfhost_fixpoint`；指针 6 项（7 captures）
+  与 main 的 unsafe 10 项（15 captures）均通过；`tools/check-repository.ps1` ok。
+
+## 10. AST/token 容量上调记录（2026-12-26，team/shrt；与 team/shos、team/refs 共享布局）
+
+- 基线 main `1a9e590` 的链接编译器实测 **138,685 / 139,264 节点**、
+  **262,002 / 262,144 token**（余量 579 / 142）。本轮 runtime 生成 helper
+  首次构建即报 `too many syntax nodes`，因此三支自托管分支统一到同一 parked
+  布局，避免合并时出现不同容量常量：
+  - `NODE_MAX()=147456`，`nd: Array[int, 1474560]`（全部函数签名/分配同步），
+    LLVM 字面量/结构类型缓存 `Array[int, 148480]`（`NODE_MAX()+1024`）。
+  - 第二节点 bank 仍在 `MEM_NT2()=1432000`，16384 条记录到 **1,563,071** 结束；
+    `MEM_LIBROOT()=1580000`（原 1,560,000），位于第二 bank 之后、`PKG_OPT`
+    （1,595,000）之前。其它表/池与 `MEM_SIZE()=3741696` 未动。
+  - token 池 **393,216**：`tk: Array[int, 2359296]`（393216*6），
+    `tkf`/`flt: Array[float, 393216]`（每 token 一格），lexer `push_tok` 上限
+    393,216。
+- 引导：原 main 种子（139,264/262,144）先构建**仅含容量布局变更**的源并
+  `-RegenerateSeed`，得到过渡种子（`vela.llvm_backend.vel` 仍为 main 版本；
+  IR fixpoint **46,881,287 字节一致**，种子 **2,412,238 字节**）。随后新容量
+  种子构建 arena 切片（runtime 临时保持 main 旧导出以链接旧种子生成的代码，
+  IR mismatch 预期，产出修复后的 stage2），最终以 stage2 为 interim seed 跑
+  `tools/build.ps1 -RegenerateSeed` 得到入库种子。
+
+## 11. typed raw pointer 完整化（task-25 第一阶段，team/ptr-model，`c543a96`）
+
+> 本节取代 §1–§9 中“仅标量 pointee / 缺 API / 泛型不支持”等早期描述；这些功能已在
+> 2026-12-29 落地（联合树包含 stdlib 内存切片）。
+
+**已实现**
+- **pointee 类型**：`*const T`/`*mut T` 支持 `bool`、`f32`、`str`、struct（含嵌套字段/
+  指针字段）、enum、`Array[T,N]`（含 struct 数组）、嵌套指针 `*mut *mut int`、函数值
+  pointee（存 Vela closure 记录指针，不是 C 函数指针 ABI）。`ptr_load`/`ptr_store`
+  对聚合值按值复制/内联拷贝。
+- **类型表示**：`K_PTR` payload 改为 pointee 描述符 id*2+mut；描述符表 `MEM_PTRD()`
+  （1,440,000，16384 条）保存完整 pointee packed kind（避免 30-bit inline payload
+  截断）。诊断用 `ck_type_name` 递归输出完整 `*mut T` 类型名。
+- **addr_of（place 规则）**：支持局部/参数变量、嵌套 struct 字段、数组元素（含嵌套
+  字段/元素）；`ptr_addr_of_mut` 要求根绑定 `mut`（含 `mut` 参数），非 mut、字段非
+  mut、临时值均拒绝；`ptr_addr_of` 只读可用且写入拒绝。
+- **原语（20 个，全部 unsafe-only）**：`ptr_load/store/offset/eq/is_null/size_of/
+  align_of/to_int/addr_of/addr_of_mut` 之外，新增/补全 `ptr_cast`（*mut→*const 允许、
+  *const→*mut 拒绝、需上下文类型）、`ptr_from_int`（仅 unsafe）、`ptr_is_aligned`、
+  `ptr_null`、`ptr_realloc`（保留内容；0 计数释放并返回 null；负数/溢出 panic；
+  失败 null 旧块有效）、`ptr_free`（typed）、`alloc_value`、`alloc_array`、
+  `ptr_memcpy`、`ptr_memmove`（按元素计数；重叠正确）；`ptr_size_of`/`ptr_align_of`/
+  `ptr_offset` 使用 LLVM 数据布局（struct 填充、数组 stride 精确）；`ptr_store` 对
+  int→i32/u8 做运行期范围检查；`ptr_eq` 允许同 pointee 的 mut/const 比较。
+- **泛型**：`gen_ty_key`/`gen_ty_key_self`/`gen_subst_type` 处理指针 pointee；
+  `idp[*mut int]`、`read_via[int]`、`Holder[*mut int]` 等通过。
+- **安全/unsafe 边界**：20 个原语均经 `is_ptr_builtin` 要求 `vm.unsd>0`；安全函数取
+  地址/解引用/alloc/cast/free 均拒绝；`ptr_cast`/`ptr_from_int` 只在 unsafe 可用，
+  无安全 int→ptr 工厂；`*mut T → *const T` 赋值/实参/返回允许、反向拒绝。
+- **解释器边界**：解释器以 `is_ptr_builtin` 对全部 20 个原语统一 native-only trap；
+  共享检查器类型/unsafe 规则一致；新 `ptr_interp_boundary` 用例记录。
+- **模块**：新增 `compiler/pkgs/sema/src/check_ptr.vel`（330 行）与
+  `compiler/pkgs/llvm_backend/src/lower_ptr.vel`（430 行）；`checker.vel` 经
+  `ck_ptr_call` 委托，`lower_expr.vel` 经 `is_ptr_builtin` 分派。`llvm_shim` 新增
+  `LLVMABIAlignmentOfType`/`LLVMOffsetOfElement` 绑定与 `vshim_type_align`/
+  `vshim_type_field_offset`。
+- **测试**：新增 positive（`ptr_struct`、`ptr_scalars`、`ptr_ops`、
+  `ptr_narrow_overflow` panic、`ptr_interp_boundary` refuse-interp）与 12 个 refuse
+  检查用例（const→mut、参数协变反向、addr_of_mut 非 mut、临时 addr_of、ptr_cast
+  const→mut/无类型、ptr_from_int 安全调用、错 struct pointee store、free const、
+  memcpy 类型不符、字段 addr_of_mut 非 mut、安全取地址）；更新 manifest/golden/digests。
+
+**验证（联合树，含 stdlib 内存切片）**
+- 正常完整构建 `tools\build.ps1 -Quiet`：`RESULT: ok`；LLVM IR fixpoint
+  **52,008,016 字节一致**；self-compile、emit、package build 通过。
+- seed：fixpoint 后以已验证 stage2 `build\vela.exe` 用 `tools\seed.ps1 pack` 重打
+  （**2,592,803 字节**）；inflate 回 exe SHA-256 与 stage2 一致，再 pack 的 gzip
+  SHA-256 与入库 seed 一致。
+- 全量测试：**480 passed, 0 failed（480 checks，895 captures）**，含
+  `selfhost_fixpoint` 与 stdlib 新 `memory_text_linear`。
+- checkrepo：**RESULT: ok**，**1,096 tracked files**（联合树）。
+- 注：seed 未因后期只改文档/注释而重打；fixpoint/测试反映 `c543a96` 编译器源码。
+
+**仍开放的缺口（不能声称完整内存模型/内存安全）**
+1. 安全借用 `&T`/`&mut T`、生命周期/NLL、独占别名、跨调用/返回/字段/数组/切片借用、
+   `Drop`/部分移动、未初始化规则未实现。
+2. 无 provenance/运行期边界/有效性/对齐/别名检测；越界、悬垂、双重释放、UAF、
+   未对齐、重叠 memcpy、`ptr_from_int` 伪造地址仍是 unsafe UB 合同；`ptr_offset`
+   不做边界/乘法溢出检查；Miri-like 检测未做。
+3. `str`/`bytes`/数组切片视图整体缺失（只有 `str` 的 `s[a:b]`/`s[a:]`，数组切片仍
+   被拒；`Array[Array[T,N],M]` 也不是现有类型系统一部分）。
+4. `volatile`/MMIO、atomics/内存序、`Send`/`Sync`、panic 跨 FFI、`ptr::swap`/
+   `offset_from`/`read_unaligned`/`NonNull`/`transmute` 等未做；enum pointee 路径
+   实现但未有专门测试；函数 pointee 不是 C 函数指针 ABI。
+5. `std.mem` 旧裸 `int` 地址 API 仍是安全边界缺口（安全代码可用 `ptr_to_int(p)` +
+   `mem.load_i64` 绕过 typed pointer 门禁）；std.sync/std.thread 假安全（task-38）、
+   runtime `concat` malloc 不释放/arena 回收（task-39）、完整语言设计（task-40）仍未完成。
