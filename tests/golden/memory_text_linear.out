@@ -1,0 +1,23 @@
+binary len=64000 sum=478473984 edges=0b30557a/779cc1e6
+base64 enc_len=85336 enc_sum=492312897 enc_edges=437a4256/35673d3d dec_len=64000 dec_sum=478473984 dec_edges=0b30557a/779cc1e6 rt=True
+hex enc_len=128000 enc_sum=716950272 enc_edges=30623330/63316536 dec_len=64000 dec_sum=478473984 dec_edges=0b30557a/779cc1e6 rt=True
+percent enc_len=159000 enc_sum=880544692 enc_edges=25304230/31254536 dec_len=64000 dec_sum=478473984 dec_edges=0b30557a/779cc1e6 rt=True
+base64url enc_len=85334 enc_sum=554455657 enc_edges=437a4256/7a423567 dec_len=64000 dec_sum=478473984 dec_edges=0b30557a/779cc1e6 rt=True
+text len=20000 sum=224493760 edges=41c3a9e2/f09d849e
+utf16le enc_len=20000 enc_sum=82574032 enc_edges=4100e900/34d81edd dec_len=20000 dec_sum=224493760 dec_edges=41c3a9e2/f09d849e rt=True
+utf16be enc_len=20000 enc_sum=621213808 enc_edges=004100e9/d834dd1e dec_len=20000 dec_sum=224493760 dec_edges=41c3a9e2/f09d849e rt=True
+utf32le enc_len=32000 enc_sum=278943872 enc_edges=41000000/1ed10100 dec_len=20000 dec_sum=224493760 dec_edges=41c3a9e2/f09d849e rt=True
+utf32be enc_len=32000 enc_sum=1014489600 enc_edges=00000041/0001d11e dec_len=20000 dec_sum=224493760 dec_edges=41c3a9e2/f09d849e rt=True
+letters len=64000 sum=729509120 edges=61626162/61626162
+upper len=64000 sum=986115328 edges=41424142/41424142 lower_back=True
+lower len=64000 sum=729509120 edges=61626162/61626162 rt=True
+replace len=32000 sum=194523136 edges=58585858/58585858 rt=True
+replace_miss len=64000 sum=729509120 same=True
+pad_left len=64000 sum=689750219 edges=30303030/30656e64 tail=[end]
+pad_noop True
+repeat len=64002 sum=511740356 edges=78797a78/7a78797a
+path_deep len=16001 sum=739535266 edges=615c615c/5c615c62 last=[b]
+path_updown len=1 value=[z]
+path_drive len=4 sum=151629609 edges=433a5c7a
+errors [not a hex digit at byte 0] [invalid base64 digit at byte 4] [invalid percent escape at byte 0] [base64url input must be unpadded]
+empty [] [] [] [] []

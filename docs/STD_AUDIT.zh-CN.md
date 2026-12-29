@@ -36,9 +36,10 @@ word 通道；但线程安全类型、超时/取消、原子、其余时区、�
   handle 且公开 `to_word`/`from_word`（不安全）；`std.thread` 仅 `(int) -> None`
   单字入口、typed handle 无法跨线程 → **task-38** 重做。
 - **当前开放缺口/任务**：task-38 `std.sync`/`std.thread`（RAII/Send-Sync/泛型
-  通道/typed thread spawn）；task-39 内存行为（`std.encoding.base64_encode` 的
-  f-string 拼接 O(n²)、Vela concat malloc 不释放 100KB→~9GB、stdlib 线性构建
-  审计）；task-40 完整语言设计基线（宏/注解/元编程/条件编译/`import *`/
+  通道/typed thread spawn）；task-39 内存行为（**第一切片已落地**：`std.encoding`/
+  `std.str`/`std.path.normalize` 的 O(n²) 累积循环改为 runtime byte-buffer 线性
+  构建，并有 `memory_text_linear` 回归门禁；仍开放 Vela concat malloc 不释放、
+  字符串内存模型/arena 回收、compiler/tools 拼接审计与分配统计）；task-40 完整语言设计基线（宏/注解/元编程/条件编译/`import *`/
   re-export/`pub(crate)`/模块接口/泛型 trait 完整形态/切片等）；task-25 完整
   内存/指针模型（安全 `&T`/`&mut T`、生命周期/NLL、`Drop`/部分移动；typed raw
   pointers 仅标量 pointee、无 provenance，越界/悬垂/双重释放仍 UB 未检测；安全
@@ -46,6 +47,103 @@ word 通道；但线程安全类型、超时/取消、原子、其余时区、�
   `s[a:b]`/`s[a:]`；暂停未完成）。task-25 完成前不得声称比 Rust 安全或生产成熟。
   本文件“当前真实清单”中仍写“C runtime / extern c 直接声明”的行已按当前事实
   修正；更全面的缺口见 FEATURE_GAP_MATRIX 与 ROADMAP。
+
+### task-39 第一切片：stdlib 线性构建（team/std-memory，2026-12-29）
+
+**已修**（均在 `library/std/src/**`；公开函数签名、返回类型、错误文本与边界行为不变，
+旧 golden 不变）：
+
+- `std.encoding`：`hex_encode`/`hex_decode`、`base64_encode`/`base64_decode`、
+  `base64url_encode`/`base64url_decode`、`percent_encode`/`percent_decode`、
+  `utf16_encode`/`utf16_decode`（LE/BE 包装同）、`utf32_encode`/`utf32_decode`。
+  旧实现用 `out = f"{out}..."` 每段分配一份含整段前缀的新串，runtime concat 又从不
+  释放旧串，输入 n 字节复制/分配 O(n²)。现在每个函数用 runtime byte-buffer 句柄
+  （`rt_new`/`rt_int`/`rt_text`，16 B 起倍增/realloc，末尾一次物化并 release），
+  容量按最坏输出大小预留；错误返回前 `out_discard` 释放。`base64url_encode` 直接
+  用 URL 字母表一次编码并省略 padding（不再 encode + 两次 `str.replace` + 裁尾）；
+  `base64url_decode` 用缓冲还原 padding。`base64_decode` 逐字节读取，不再每组 4 次
+  `substr`。`utf8_validate` 将严格规则内联进单字节循环（与 `scan_scalar` 相同判定与
+  错误文本；`Utf8Decoder`/`utf8_codepoint_count` 仍走 `scan_scalar`）。
+- `std.str`：`replace`、`upper`、`lower`、`repeat`、`pad_left` 改为同一 runtime
+  byte-buffer 线性构建；`replace` 内联前向搜索（不再每次匹配调用用户函数）；
+  `to_str_f` 的零填充改走 `pad_left`。`pad_left` 的空 fill 旧实现永不终止，现返回
+  原串（唯一有意的行为修正；非 golden 路径）。
+- `std.path.normalize`：段累积与 `..` 回退改为可截断的 runtime byte-buffer（尾字节
+  扫描/截断不复制），消除每段 `f"{out}\\{seg}"` 与 `last_index_of(out)` 的 O(n²)。
+
+**为什么不用 `std.bytes.Buffer`／`std.text.TextBuilder`：** `bytes.Buffer` 基于
+`mem.block`，仅编译路径可用；encoding 的现有 `run` 用例要求编译+解释双跑，且
+`std.text` 导入 `std.encoding`（其 `String`/`TextBuilder` 已用同一 runtime 句柄），
+encoding 反向导入 `std.text` 会构成 import cycle。因此 encoding/str/path 各自定义
+私有 `out_new`/`out_finish`/`out_discard`/`out_fail` 包 `rt_*`。热循环直接调用
+`rt_int` 等内建而不经用户函数包装：解释器当前在循环中反复调用用户定义函数会累积
+消耗其固定 200000 个栈 cell（实测 95,000 次最小 wrapper 调用通过、100,000 次耗尽；
+直接内建调用 100,000 次通过），大输入在解释器下不能每字节调用一次 helper。
+公开签名无分配失败通道（旧实现同样没有），失败统一经
+`out_fail()` → `panic("<module>: allocation failed")`，绝不返回截断结果。
+
+**可复现测量**（`tests/bench/memory_encoding.vel`，native，`now()` 计时；旧/新各编
+译为独立 exe；峰值为 1–2 ms 轮询 `PeakWorkingSet64` 的 3 次中位数，含进程基线）：
+
+| 场景 | 旧实现 | 新实现 |
+|---|---|---|
+| encoding 8 KiB（base64/hex/percent/base64url 编+解） | 峰值 651.2 MB；直跑墙钟中位 385 ms | 峰值 2.68 MB；17 ms |
+| encoding 4 KiB | 峰值 162.87 MB | — |
+| encoding 64 KiB / 100 KiB / 1 MiB | 旧实现未跑（危险；理论见下） | 35 / 42 / 308 ms；峰值 6.4 / 8.5 / 60.9 MB |
+| utf 8 KiB（UTF-16LE/UTF-32LE 编+解） | 72.11 MB；60 ms | 2.63 MB；15 ms（64 KiB 24 ms） |
+| str 8 KiB（upper/lower/replace/pad_left/repeat） | 107.13 MB；79 ms | 2.79 MB；15 ms（64 KiB 21 ms） |
+
+旧 `base64_encode` 理论分配：G=ceil(n/3) 组、每组 4 次拼接，L=4G 个字符逐字符追加的
+累计分配 = L(L+1)/2 字节；n=8192 → 59,672,350 B；n=100000 → 8,889,311,116 B
+（≈8.28 GiB，与事故 ~9 GB 一致）。旧 `hex_encode` 为 n(2n+1) B（100 KB →
+20,000,100,000 B）。新实现为倍增缓冲 + 一次物化，O(n) 分配/复制。
+
+**回归与等价性：**
+
+- 新增 `run` 用例 `memory_text_linear`（`tests/cases/core/memory_text_linear.vel`，
+  golden `tests/golden/memory_text_linear.out` 1954 B，已加入 `tests/manifest.txt`）：
+  64 KB 确定性二进制经 base64/hex/percent/base64url 编解码 round-trip；20 KB 多字节
+  UTF-8 经 UTF-16LE/BE、UTF-32LE/BE 编解码；64 KB ASCII 经 upper/lower/replace/
+  pad_left/repeat；16 KB 深路径 `normalize` 与 8000 级 `a/../` 抵消；以及错误/空输入
+  边界。只打印长度、校验和、首尾字节，不打印大输入。编译运行约 40–90 ms，解释约
+  3.3 s（在线性实现内，主要受解释器开销影响），两者输出逐字节一致。
+- 旧/新 benchmark exe 在 2048/4096/8192 三档 × encoding/utf/str 三模式下，去掉时间
+  字段后的长度/校验和/round-trip 输出逐一相同。`path.normalize` 旧算法 vs 新实现
+  183,708 条确定性用例 0 差异；`str.replace/upper/lower/repeat/pad_left` 1,770 条
+  deterministic 用例 0 差异。
+- 过滤测试（`build\build.exe -TestOnly -Fast -Filter ...`）：`memory_text_linear`、
+  `encoding`（8）、`text`（4，含 `owned_text`）、`path_normalize`、`str`（67）、
+  `io`（33）、`net`（5）全部通过。
+- 提交前全量（`build\build.exe -TestOnly -Quiet`，一次性）：**463 passed, 0 failed
+  （463 checks, 873 captures）**；`tools\check-repository.ps1`：`RESULT: ok`
+  （1,060 tracked files，limit 5 MB，无生成/非语言产物）。
+
+**解释器 `owned_text` 事件（未改编译器，如实记录）：** 接入后 `owned_text` 在解释器
+下报 `index -4 out of range for array of length 4429824 @ compiler/pkgs/driver/src/main.vel:20866`。
+二分确认是既有解释器长循环/栈生命周期脆弱性（`OWNED_TEXT_COLLECTIONS_FILEIO` §6.3
+记录的同类问题）：`owned_text` 的 5000 次 `push_ascii_byte` 结果循环在基线通过，
+但 stdlib 代码/字面量增长后跨过其非单调阈值（缩减到 1 次 push 仍触发）。把每个
+模块重复的 `panic("...: allocation failed")` 字面量与分支收敛为单点 `out_fail()`
+后恢复通过；根因仍在解释器（`compiler/**` 属其他 agent/范围，本切片未改），仅记录
+为已知风险。
+
+**未修/仍开放（不能宣称内存安全）：**
+
+- runtime `ll_concat_into`（f-string/`concat` 降级）仍是 `f_malloc` 且从不 free：
+  任何一次字符串拼接仍泄漏一次堆分配。本次热点不再走该路径，但字符串内存模型、
+  arena/回收、统计/上限/OOM 策略仍未解决（G-29/G-30/J-06/J-20，task-39 后续与
+  task-25）。
+- `str.join`、`io.read_all`、`bytes.text_at`、`sys.bytes_text` 仍是二进制计数器/
+  二分平衡的 O(n log n) 复制（非 O(n²)，未改）。
+- `str.int_text`/`str.hex_of` 仍逐位前置拼接（输出 ≤20 字符，有界，未改）；
+  `io.FileWriter.pending` 仍 `f"{pending}{text}"`，但缓冲在 ≥8192 B 时 flush，单次
+  增长有界（未改）。
+- `std.text.utf8_codepoint_count`/`Utf8Decoder.next` 仍每标量调用 `scan_scalar`
+  （大输入在解释器下仍受上述长循环脆弱性影响；未改）。
+- 编译器/工具内部（`compiler/**`、`tools/**`）的拼接热点未审计/未改（超出本切片
+  提交范围；G-30 仍开放）。`std.bytes.Buffer` 仍仅编译路径；`String`/`Buffer` 仍无
+  自动 Drop；编码/str/path 的分配失败为 panic（公开签名无错误通道，旧实现同样无法
+  报告）。
 
 ## 当前真实清单
 

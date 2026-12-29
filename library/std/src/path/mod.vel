@@ -9,6 +9,44 @@
 # OS to resolve links, normalize `..`, or check that a path exists.
 import std.str as str
 
+# Private linear output buffer over the runtime byte-buffer handle
+# (`rt_new`/`rt_int`/`rt_text`, both engines).  `normalize` used to extend
+# `out` with `f"{out}\\{seg}"` and rescan it with `last_index_of` for every
+# segment, copying O(n^2) bytes for a deep path; the buffer grows by doubling
+# and can be inspected/truncated at its tail without copying, making the walk
+# linear.  A failed allocation has no error channel through `normalize`, so it
+# panics rather than returning a truncated path.
+#
+# `normalize`'s per-segment loop calls `rt_int` directly rather than through
+# append/read wrappers: the interpreter does not reclaim a user-defined call's
+# stack cells in a loop (100,000 tiny wrapper calls exhaust its 200,000-cell
+# table), and a deep path touches thousands of segments.
+def out_fail() -> None {
+    panic("path: allocation failed")
+}
+
+def out_new(capacity: int) -> int {
+    h: int = rt_new(1, capacity, 0, "")
+    if h <= 0 {
+        out_fail()
+    }
+    return h
+}
+
+def out_finish(h: int) -> str {
+    text: str = rt_text(1, h, 0, 0, "")
+    rt_int(11, h, 0, 0, "")
+    return text
+}
+
+def out_discard(h: int) -> None {
+    rt_int(11, h, 0, 0, "")
+}
+
+def is_sep_byte(b: int) -> bool {
+    return b == 92 or b == 47
+}
+
 def is_separator(ch: str) -> bool {
     return ch == "\\" or ch == "/"
 }
@@ -140,17 +178,17 @@ pub def normalize(p: str) -> str {
     mut prefix: str = ""
     mut start: int = 0
     mut rootlen: int = 0
-    if n >= 2 and is_separator(str.char_at(p, 0)) and is_separator(str.char_at(p, 1)) {
+    if n >= 2 and is_sep_byte(bytes_at(p, 0)) and is_sep_byte(bytes_at(p, 1)) {
         mut a: int = 2
-        while a < n and not is_separator(str.char_at(p, a)) {
+        while a < n and not is_sep_byte(bytes_at(p, a)) {
             a += 1
         }
         mut b: int = a
-        while b < n and is_separator(str.char_at(p, b)) {
+        while b < n and is_sep_byte(bytes_at(p, b)) {
             b += 1
         }
         mut c: int = b
-        while c < n and not is_separator(str.char_at(p, c)) {
+        while c < n and not is_sep_byte(bytes_at(p, c)) {
             c += 1
         }
         if a > 2 and c > b {
@@ -162,22 +200,35 @@ pub def normalize(p: str) -> str {
             prefix = "\\\\"
             start = 2
         }
-    } else if n >= 3 and str.char_at(p, 1) == ":" and is_separator(str.char_at(p, 2)) {
+    } else if n >= 3 and str.char_at(p, 1) == ":" and is_sep_byte(bytes_at(p, 2)) {
         prefix = f"{str.char_at(p, 0)}:\\"
         start = 3
-    } else if n >= 1 and is_separator(str.char_at(p, 0)) {
+    } else if n >= 1 and is_sep_byte(bytes_at(p, 0)) {
         prefix = "\\"
         start = 1
     }
     rootlen = len(prefix)
-    mut out: str = prefix
+    h: int = out_new(len(prefix) + n)
+    if rt_int(4, h, 0, 0, prefix) != 1 {
+        out_fail()
+    }
+    mut olen: int = len(prefix)
     mut i: int = start
     while i < n {
-        while i < n and is_separator(str.char_at(p, i)) {
-            i += 1
+        while i < n {
+            b1: int = bytes_at(p, i)
+            if b1 == 92 or b1 == 47 {
+                i += 1
+            } else {
+                break
+            }
         }
         seg_start: int = i
-        while i < n and not is_separator(str.char_at(p, i)) {
+        while i < n {
+            b2: int = bytes_at(p, i)
+            if b2 == 92 or b2 == 47 {
+                break
+            }
             i += 1
         }
         if seg_start < i {
@@ -187,38 +238,85 @@ pub def normalize(p: str) -> str {
             }
             if seg == ".." {
                 if rootlen > 0 {
-                    if len(out) > rootlen {
-                        last: int = str.last_index_of(out, "\\")
+                    if olen > rootlen {
+                        mut last: int = olen - 1
+                        while last >= 0 {
+                            if rt_int(5, h, last, 0, "") == 92 {
+                                break
+                            }
+                            last -= 1
+                        }
+                        mut cut: int = last
                         if last < rootlen {
-                            out = substr(out, 0, rootlen)
-                        } else {
-                            out = substr(out, 0, last)
+                            cut = rootlen
+                        }
+                        if rt_int(7, h, cut, 0, "") != 1 {
+                            out_fail()
+                        }
+                        olen = cut
+                    }
+                } elif olen == 0 {
+                    if rt_int(4, h, 0, 0, "..") != 1 {
+                        out_fail()
+                    }
+                    olen = 2
+                } else {
+                    mut last2: int = olen - 1
+                    while last2 >= 0 {
+                        if rt_int(5, h, last2, 0, "") == 92 {
+                            break
+                        }
+                        last2 -= 1
+                    }
+                    mut is_dotdot: bool = False
+                    if olen - (last2 + 1) == 2 {
+                        if rt_int(5, h, last2 + 1, 0, "") == 46 {
+                            if rt_int(5, h, last2 + 2, 0, "") == 46 {
+                                is_dotdot = True
+                            }
                         }
                     }
-                } else if len(out) == 0 {
-                    out = ".."
-                } else {
-                    last: int = str.last_index_of(out, "\\")
-                    prev: str = substr(out, last + 1, len(out))
-                    if prev == ".." {
-                        out = f"{out}\\.."
-                    } else if last < 0 {
-                        out = ""
+                    if is_dotdot {
+                        if rt_int(4, h, 0, 0, "\\..") != 1 {
+                            out_fail()
+                        }
+                        olen += 3
+                    } else if last2 < 0 {
+                        if rt_int(7, h, 0, 0, "") != 1 {
+                            out_fail()
+                        }
+                        olen = 0
                     } else {
-                        out = substr(out, 0, last)
+                        if rt_int(7, h, last2, 0, "") != 1 {
+                            out_fail()
+                        }
+                        olen = last2
                     }
                 }
                 continue
             }
-            if len(out) > 0 and not is_separator(str.char_at(out, len(out) - 1)) {
-                out = f"{out}\\{seg}"
-            } else {
-                out = f"{out}{seg}"
+            mut need_sep: bool = False
+            if olen > 0 {
+                bprev: int = rt_int(5, h, olen - 1, 0, "")
+                if bprev != 92 and bprev != 47 {
+                    need_sep = True
+                }
             }
+            if need_sep {
+                if rt_int(4, h, 0, 0, "\\") != 1 {
+                    out_fail()
+                }
+                olen += 1
+            }
+            if rt_int(4, h, 0, 0, seg) != 1 {
+                out_fail()
+            }
+            olen += len(seg)
         }
     }
-    if rootlen == 0 and len(out) == 0 {
+    if rootlen == 0 and olen == 0 {
+        out_discard(h)
         return "."
     }
-    return out
+    return out_finish(h)
 }
