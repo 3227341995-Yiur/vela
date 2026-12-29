@@ -13,6 +13,10 @@
 #     build\build.exe -RegenerateSeed    ... and re-pack the verified stage2
 #     build\build.exe -Tests             ... and run the full suite
 #     build\build.exe -TestOnly          run the suite against build/vela.exe
+#     build\build.exe -Dev               dev fast path: one self-compile only;
+#                                         skips stage2 IR, fixpoint, seed repack
+#                                         and package-build smoke (never a release
+#                                         or acceptance gate; use the full build)
 #     build\build.exe -Fast -Filter x -UpdateDigests -Quiet -Report p
 #
 # The native compiler is a Vela executable that carries libLLVM in process,
@@ -194,7 +198,7 @@ def bad_usage(msg: str) -> None {
     warn_str("build: ")
     warn_str(msg)
     warn_nl()
-    warn_str("usage: build.exe [-Quiet] [-Tests] [-TestOnly] [-RegenerateSeed] [-Fast] [-Filter text] [-UpdateDigests] [-Report path]\n")
+    warn_str("usage: build.exe [-Quiet] [-Tests] [-TestOnly] [-RegenerateSeed] [-Dev] [-Fast] [-Filter text] [-UpdateDigests] [-Report path]\n")
     warn_str("  (or run tools\\build.ps1 with the same options to bootstrap from the seed)\n")
     exit_code(2)
 }
@@ -433,6 +437,7 @@ def main() -> None {
     mut want_tests: bool = False
     mut test_only: bool = False
     mut regen: bool = False
+    mut dev: bool = False
     mut fast: bool = False
     mut update_digests: bool = False
     mut filter: str = ""
@@ -448,6 +453,8 @@ def main() -> None {
             test_only = True
         } elif a == "-RegenerateSeed" {
             regen = True
+        } elif a == "-Dev" {
+            dev = True
         } elif a == "-Fast" {
             fast = True
         } elif a == "-UpdateDigests" {
@@ -465,7 +472,7 @@ def main() -> None {
             }
             report = arg(i)
         } elif a == "-Help" or a == "--help" or a == "-h" {
-            emit_str("build.exe [-Quiet] [-Tests] [-TestOnly] [-RegenerateSeed] [-Fast] [-Filter text] [-UpdateDigests] [-Report path]\n")
+            emit_str("build.exe [-Quiet] [-Tests] [-TestOnly] [-RegenerateSeed] [-Dev] [-Fast] [-Filter text] [-UpdateDigests] [-Report path]\n")
             exit_code(0)
         } else {
             bad_usage(f"{"unknown argument: "}{a}")
@@ -587,6 +594,27 @@ def main() -> None {
     run_command(f"{"move /y "}{quoted("compiler\\pkgs\\driver\\src\\main.exe")}{" "}{quoted("build\\compiler.exe")}{" >nul"}")
     if not exists("build\\compiler.exe") {
         fail(j, "could not move the built compiler entry into build/compiler.exe.")
+    }
+
+    # Development fast path: the compiler just built by the bootstrap seed is
+    # promoted to build/vela.exe and the driver stops before emitting the second
+    # generation's IR, the fixpoint, the seed repack and the package-build smoke.
+    # This is for edit/iterate loops only: it is NOT an acceptance gate (the full
+    # build still verifies fixpoint + seed + package build).
+    if dev {
+        run_command(f"{"copy /y "}{quoted("build\\compiler.exe")}{" "}{quoted(j.seed_exe)}{" >nul"}")
+        if not exists(j.seed_exe) {
+            fail(j, "could not promote build/compiler.exe to build/vela.exe.")
+        }
+        if want_tests {
+            say(j, "Vela test suite (dev)")
+            rc = run_suite(j, update_digests, fast, filter, quiet)
+            if rc != 0 {
+                fail(j, f"{"tests/run_tests.vel failed (exit "}{to_str(rc)}{")"}")
+            }
+        }
+        say(j, "RESULT: ok (dev: one self-compile; fixpoint/seed/package-build skipped)")
+        exit_code(0)
     }
 
     # Fixpoint: both generations must emit byte-identical LLVM IR for the same
