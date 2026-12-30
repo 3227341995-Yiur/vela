@@ -1,0 +1,2 @@
+vela: type error: this argument has type &int, but the parameter expects int
+  at tests/cases/core/check_cases/ref_call_result_to_int.vel:13

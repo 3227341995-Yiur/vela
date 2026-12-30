@@ -1,0 +1,11 @@
+# Refuse.  A function declared to return int cannot return a reference.
+def id(r: &int) -> &int {
+    return r
+}
+
+def bad(r: &int) -> int {
+    return id(r)
+}
+
+def main() -> None {
+}

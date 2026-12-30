@@ -1,0 +1,2 @@
+vela: safety error: cannot read 'r' because it is mutably borrowed
+  at tests/cases/core/check_cases/ref_reborrow_mut_reuse.vel:8

@@ -1,0 +1,314 @@
+# compiler/pkgs/sema/src/check_ref.vel - reference helpers for the borrow checker.
+#
+# Pure helpers over the node/arena tables: place roots, dereference chains,
+# reference origins (which reference parameter or owner a reference binding
+# derives from) and the promotion of a reference binding's borrow into its
+# block.  The walking pass itself stays in check_own.vel.
+
+from core import FT_PARAM, K_REF, K_ST, NT_LIT, NT_SYM, NT_TY, NT_VAL, SYM_FUNC, SYM_LOCAL, VM, ft_get, nd_kind, nd_nx, nt_get, ptr_elem_pk, ref_is_mut, unpack_kind
+from check_helpers import BRW_PMUT, BRW_PSLOT, MEM_OWN, OWN_NP, brw_get, ck_safety, own_nw
+from core.support import ck_quoted
+
+# Origin of the reference each frame slot holds: 0 means "derived from a local
+# owner (or unknown)", slot+1 means "derived from parameter / reference slot
+# `slot`".  A returned reference must derive from the function's reference
+# parameter, so the return rule compares this value with the lifetime slot+1.
+pub def ORIG_BASE() -> int { return 1410000 }
+pub def RET_REF() -> int { return 1399805 }
+pub def LIFE_SLOT() -> int { return 1399806 }
+pub def LIFE_NAME() -> int { return 1399807 }
+
+# The binding a place expression is rooted at: `a`, `a[i]`, `s.f`, `a[i].f`
+# all answer the slot of `a` / `s`.  -1 for anything that is not a local place
+# (a call result, a literal, a global).
+pub def ck_own_root_slot(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                     e: int) -> int {
+    mut x: int = e
+    while x > 0 {
+        k: int = nd_kind(nd, x)
+        if k == 25 {
+            if nt_get(mem, x, NT_SYM()) == SYM_LOCAL() {
+                return nt_get(mem, x, NT_VAL())
+            }
+            return -1
+        }
+        if k == 32 or k == 31 {
+            x = nd[x * 10 + 1]
+        } else {
+            return -1
+        }
+    }
+    return -1
+}
+
+# 1 when the place is rooted at a local binding, 2 when it goes through a
+# dereference (`*r`, `(*r).f`, `(*r)[i]`), 0 when it is not a place at all.
+pub def ck_own_place_kind(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                      e: int) -> int {
+    mut x: int = e
+    while x > 0 {
+        k: int = nd_kind(nd, x)
+        if k == 25 {
+            if nt_get(mem, x, NT_SYM()) == SYM_LOCAL() {
+                return 1
+            }
+            return 0
+        }
+        if k == 64 {
+            return 2
+        }
+        if k == 32 or k == 31 {
+            x = nd[x * 10 + 1]
+        } else {
+            return 0
+        }
+    }
+    return 0
+}
+
+# The dereference node a place chain goes through (`*r`, `(*r).f`, `(*r)[i]`),
+# or -1 when the place is rooted at a plain local.
+pub def ck_own_deref_node(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                      e: int) -> int {
+    mut x: int = e
+    while x > 0 {
+        k: int = nd_kind(nd, x)
+        if k == 64 {
+            return x
+        }
+        if k == 32 or k == 31 {
+            x = nd[x * 10 + 1]
+        } else {
+            return -1
+        }
+    }
+    return -1
+}
+
+pub def ck_place_has_deref(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                        e: int) -> bool {
+    return ck_own_deref_node(nd, mem, e) >= 0
+}
+
+# How a write target reaches through references: 0 = no dereference in the
+# chain, 1 = the dereference goes through a `&mut T`, 2 = a write would reach
+# through a shared `&T` (or a non-reference).
+pub def ck_deref_write_ok(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
+                       vm: VM, e: int) -> int {
+    mut x: int = e
+    while x > 0 {
+        k: int = nd_kind(nd, x)
+        if k == 64 {
+            op: int = nd[x * 10 + 1]
+            if nd_kind(nd, op) != 25 {
+                return 2
+            }
+            if nt_get(mem, op, NT_SYM()) != SYM_LOCAL() {
+                return 2
+            }
+            p: int = nt_get(mem, op, NT_LIT())
+            if unpack_kind(p) != K_REF() {
+                return 2
+            }
+            if not ref_is_mut(p) {
+                return 2
+            }
+            return 1
+        }
+        if k == 32 or k == 31 {
+            x = nd[x * 10 + 1]
+        } else {
+            return 0
+        }
+    }
+    return 0
+}
+
+# The reference binding name a write target reaches through (`r` in `*r = v`,
+# `(*r).f = v`, `(*r)[i] = v`), or 0.
+pub def ck_own_deref_ref_name(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                          e: int) -> int {
+    dn: int = ck_own_deref_node(nd, mem, e)
+    if dn < 0 {
+        return 0
+    }
+    op: int = nd[dn * 10 + 1]
+    if nd_kind(nd, op) != 25 {
+        return 0
+    }
+    if nt_get(mem, op, NT_SYM()) != SYM_LOCAL() {
+        return 0
+    }
+    return nd[op * 10 + 1]
+}
+
+# The lifetime-source argument of a call that returns a reference: the argument
+# passed to the callee's unique reference parameter (input-lifetime elision).
+# 0 when the call is not to a named function with exactly one reference
+# parameter.  Calls through methods or function values cannot return a
+# reference in this slice.
+pub def ck_own_life_arg(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                    e: int) -> int {
+    callee: int = nd[e * 10 + 1]
+    if nd_kind(nd, callee) != 25 {
+        return 0
+    }
+    if nt_get(mem, callee, NT_SYM()) != SYM_FUNC() {
+        return 0
+    }
+    fn: int = nt_get(mem, callee, NT_VAL())
+    mut p: int = ft_get(mem, fn, FT_PARAM())
+    mut j: int = 0
+    mut rpos: int = -1
+    mut cnt: int = 0
+    while p > 0 {
+        if unpack_kind(nt_get(mem, p, NT_TY())) == K_REF() {
+            cnt += 1
+            rpos = j
+        }
+        p = nd_nx(nd, p)
+        j += 1
+    }
+    if cnt != 1 {
+        return 0
+    }
+    mut a: int = nd[e * 10 + 2]
+    mut i: int = 0
+    while a > 0 and i < rpos {
+        a = nd_nx(nd, a)
+        i += 1
+    }
+    return a
+}
+
+# Which reference's lifetime an expression's reference value derives from:
+# 0 = a local owner / unknown (not returnable), slot+1 = parameter or reference
+# slot `slot`.  A borrow (`&place`, `&mut place`) of a plain local is a local
+# origin; a reborrow (`&*r`) inherits r's origin; a call returning a reference
+# inherits its lifetime-source argument's origin; a name carries its binding's
+# origin (a reference parameter is its own origin).
+pub def ck_own_ref_expr_origin(nd: Array[int, 2621440],
+                            mem: Array[int, 4429824], e: int,
+                            nlocal: int) -> int {
+    if e <= 0 {
+        return 0
+    }
+    k: int = nd_kind(nd, e)
+    if k == 25 {
+        if nt_get(mem, e, NT_SYM()) == SYM_LOCAL() {
+            slot: int = nt_get(mem, e, NT_VAL())
+            if slot >= 0 and slot < nlocal {
+                if slot < mem[MEM_OWN() + OWN_NP()] {
+                    if unpack_kind(nt_get(mem, e, NT_LIT())) == K_REF() {
+                        return slot + 1
+                    }
+                    return 0
+                }
+                return mem[ORIG_BASE() + slot]
+            }
+        }
+        return 0
+    }
+    if k == 63 {
+        dn: int = ck_own_deref_node(nd, mem, nd[e * 10 + 1])
+        if dn >= 0 {
+            return ck_own_ref_expr_origin(nd, mem, nd[dn * 10 + 1], nlocal)
+        }
+        return 0
+    }
+    if k == 26 {
+        src: int = ck_own_life_arg(nd, mem, e)
+        if src > 0 {
+            return ck_own_ref_expr_origin(nd, mem, src, nlocal)
+        }
+        return 0
+    }
+    if k == 52 {
+        a: int = ck_own_ref_expr_origin(nd, mem, nd[e * 10 + 1], nlocal)
+        b: int = ck_own_ref_expr_origin(nd, mem, nd[e * 10 + 3], nlocal)
+        if a > 0 and a == b {
+            return a
+        }
+        return 0
+    }
+    return 0
+}
+
+# The root slot (or reborrowed reference slot) whose borrow a reference
+# expression's lifetime is tied to, recorded for the statement-end promotion:
+# a borrow of a plain local promotes that root; a reborrow promotes the
+# reference binding's own slot (so the source reference stays blocked while the
+# reborrow lives); a call promotes the same root as its lifetime argument.
+pub def ck_own_ref_promote(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
+                        e: int, nlocal: int) -> None {
+    if e <= 0 {
+        return
+    }
+    k: int = nd_kind(nd, e)
+    if k == 63 {
+        bmut: int = nd[e * 10 + 2]
+        pl: int = nd[e * 10 + 1]
+        if ck_own_place_kind(nd, mem, pl) == 2 {
+            dn: int = ck_own_deref_node(nd, mem, pl)
+            if dn >= 0 {
+                op: int = nd[dn * 10 + 1]
+                if nd_kind(nd, op) == 25 and nt_get(mem, op, NT_SYM()) == SYM_LOCAL() {
+                    rs: int = nt_get(mem, op, NT_VAL())
+                    if rs >= 0 and rs < nlocal {
+                        mem[BRW_PSLOT()] = rs
+                        mem[BRW_PMUT()] = bmut
+                    }
+                }
+            }
+            return
+        }
+        rs2: int = ck_own_root_slot(nd, mem, pl)
+        if rs2 >= 0 and rs2 < nlocal {
+            mem[BRW_PSLOT()] = rs2
+            mem[BRW_PMUT()] = bmut
+        }
+        return
+    }
+    if k == 26 {
+        src: int = ck_own_life_arg(nd, mem, e)
+        if src > 0 {
+            ck_own_ref_promote(nd, mem, src, nlocal)
+        }
+        return
+    }
+}
+
+
+# A write through a dereference (`*r = v`, `(*r).f = v`, `(*r)[i] = v`,
+# `*r += v`) when the reference binding is the source of a live reborrow:
+#   * a shared reborrow (`&*r`) makes the pointee read-only through `r`;
+#   * a mutable reborrow (`&mut *r`) makes `r` itself unusable while it lives.
+# A plain `&mut` reference (no reborrow) passes this guard.
+pub def ck_own_write_reborrow_guard(nd: Array[int, 2621440],
+                                mem: Array[int, 4429824], path: str, line: int,
+                                tgt: int, nlocal: int) -> None {
+    dn: int = ck_own_deref_node(nd, mem, tgt)
+    if dn < 0 {
+        return
+    }
+    op: int = nd[dn * 10 + 1]
+    if nd_kind(nd, op) != 25 or nt_get(mem, op, NT_SYM()) != SYM_LOCAL() {
+        return
+    }
+    rs: int = nt_get(mem, op, NT_VAL())
+    if rs < 0 or rs >= nlocal {
+        return
+    }
+    nw: int = own_nw(nlocal)
+    nm: int = nd[op * 10 + 1]
+    if brw_get(mem, nw, rs, 0) == 1 {
+        ck_safety(path, line,
+                  ck_quoted("cannot write through '", nm,
+                            "' because it is borrowed as shared (a shared reborrow is alive)"))
+    }
+    if brw_get(mem, nw, rs, 1) == 1 {
+        ck_safety(path, line,
+                  ck_quoted("cannot write through '", nm,
+                            "' because it is mutably borrowed (a mutable reborrow is alive)"))
+    }
+}

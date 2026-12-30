@@ -879,6 +879,12 @@ def ll_aug(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
                      "this augmented assignment's destination is not a struct field")
             }
             h = ll_field_addr(lg, nd, ty, mem, vm, slots, slotkind, lit, path, tgt, flt, src, fns)
+        } else if nd_kind(nd, tgt) == 64 {
+            # `*r += v`: the reference's pointer value is the destination
+            # address; the load/op/store below run through it.
+            k = unpack_kind(expr_packed(nd, ty, mem, vm, tgt))
+            h = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                        lit, fns, nd[tgt * 10 + 1])
         } else {
             trap(path, line,
                  "only a local variable, an array element or a struct field can be updated in place by the LLVM back end so far")

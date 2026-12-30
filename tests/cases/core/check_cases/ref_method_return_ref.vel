@@ -1,0 +1,11 @@
+# Refuse.  A method returning a reference is not in this slice.
+struct Point {
+    pub x: int
+
+    pub def get(self: Point, r: &int) -> &int {
+        return r
+    }
+}
+
+def main() -> None {
+}

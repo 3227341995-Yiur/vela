@@ -1,0 +1,22 @@
+# Returning a shared reference to a field of the reference parameter:
+# `&(*r).x` is a reborrow through the parameter's lifetime.
+struct Point {
+    pub x: int
+}
+
+def field(r: &Point) -> &int {
+    return &(*r).x
+}
+
+def read(r: &int) -> int {
+    return *r
+}
+
+def main() -> None {
+    p: Point = Point(33)
+    print(read(field(&p)))
+    if True {
+        r: &int = field(&p)
+        print(*r)
+    }
+}

@@ -7,8 +7,8 @@
 实现，测试在
 `tests/cases/core/own_*.vel` 与 `tests/cases/core/check_cases/own_*.vel`。
 
-这不是完整的借用检查器。第 4 节描述 `&T` / `&mut T` 安全引用与借用检查的
-第一切片；第 7 节列出明确没有做的部分。
+这不是完整的借用检查器。第 4 节描述 `&T` / `&mut T` 安全引用与借用检查
+（第一切片 + 返回引用/重借用/方法调用扩展）；第 7 节列出明确没有做的部分。
 
 ## 1. Copy 分类
 
@@ -90,7 +90,7 @@ vela: safety error: cannot borrow 'a' as mutable because it is also borrowed by 
 路径。本切片只保证上列两条：非 Copy 参数不能被移出；单次直接调用的非 Copy
 实参别名检查。它不是完整的借用检查器（见第 6 节）。
 
-## 4. 安全引用 `&T` / `&mut T` 与借用检查（team/safe-refs 第一切片）
+## 4. 安全引用 `&T` / `&mut T` 与借用检查（team/safe-refs + team/safe-refs2）
 
 本切片新增安全引用类型、取借用（`&place` / `&mut place`）与解引用
 （`*r` / `*r = v` / `(*r).field` / `(*r)[i]`）表达式，以及一个保守但健全的
@@ -113,17 +113,33 @@ vela: safety error: cannot borrow 'a' as mutable because it is also borrowed by 
   `a * (*r)`）。`*` 的优先级与 Rust 一致：`*r.f` 是 `*(r.f)`，`(*r).f` 是
   pointee 的字段，`*r + 1` 是 `(*r) + 1`。
 - 解引用只接受**引用绑定名**（局部或参数）：`*r` 中的 `r` 必须是 `&T` /
-  `&mut T` 类型的局部或参数绑定；`*(f())`、`*&x`、`**r` 都拒绝。因此引用不会
-  跨函数返回、不会被存入聚合值，也不会在解引用前被复制到别处。
+  `&mut T` 类型的局部或参数绑定；`*(f())`、`*&x`、`**r` 都拒绝。引用不能被
+  存入聚合值，也不能在解引用前被复制到别处；引用可以由函数返回（见 4.2 的
+  生命周期规则），但调用结果必须先绑定到引用绑定（或作为实参传给另一个函数）
+  才能解引用。
 - `*r` 是读取 pointee 的表达式；`*r = v` 是写语句（只允许 `&mut T`）。
   `(*r).field` 可读可写（写仅 `&mut T`）；`(*r)[i]` 可读可写（写仅
   `&mut T`，仅写元素，不整体替换数组）；`*r = v` 整体写入对 struct / enum /
-  标量成立，对 `Array` 整体赋值明确拒绝；对引用的方法调用（`(*r).m()`）明确
-  拒绝。
+  标量成立，对 `Array` 整体赋值明确拒绝。数值 pointee 支持 `*r += v`
+  （`-=`、`*=`、`/=` 等同样走复合赋值检查）。`&*r` / `&mut *r`（以及
+  `&(*r).f`、`&(*r)[i]`）是对引用的**重借用**：`&mut *r` 要求 `r: &mut T`。
+  `(*r).m()` 与自动解引用 `r.m()` 可调用 pointee struct 的方法（`mut self`
+  仍要求可变引用，对 `&T` 调用 `mut self` 拒绝）。字段读取的自动解引用
+  （`r.x`）仍不支持，请写 `(*r).x`。
 - 绑定/参数：`r: &T = &x`、`r: &mut T = &mut x`。引用绑定不能声明为 `mut`
-  （本切片不实现引用重新绑定/再借用），引用参数也不能写 `mut`。引用绑定必须
-  由 `&place` / `&mut place` 或另一个引用绑定直接初始化；`if` 条件表达式等
-  可能携带临时借用的初始化形式被拒绝。
+  （本切片不实现引用重新绑定），引用参数也不能写 `mut`。引用绑定必须由
+  `&place` / `&mut place`（含重借用）、返回引用的函数调用（其生命周期实参
+  必须能追溯）、或另一个引用绑定直接初始化；`if` 条件表达式等可能携带临时
+  借用的初始化形式被拒绝。
+- 返回引用：`def f(r: &T) -> &T` / `-> &mut T` 仅当函数**恰好一个**引用参数
+  时允许（单输入引用生命周期省略：返回引用的生命周期就是这个参数的生命周期）。
+  没有引用参数、或有多个引用参数而无显式生命周期标注（本切片没有 `'a` 语法）
+  时在函数定义处拒绝；方法不能返回引用。返回表达式必须可追溯到这个引用参数：
+  直接返回该参数 `return r`、返回它的重借用 `return &*r` / `return &mut *r` /
+  `return &(*r).f`、或返回由它作生命周期实参的调用 `return g(r)`；返回局部
+  `&x`、按值参数 `&x`、临时借用或与参数无关的引用报“not derived from the
+  reference parameter”。`&T` 与 `&mut T` 仍不互相转换（`def bad(r: &int) ->
+  &mut int { return r }` 是类型错误）。
 - 实参与返回值：`&mut T` 传给函数参数会**移动**该引用绑定（`&mut` 不是 Copy，
   之后再用是 use-after-move）；`&T` 是 Copy。`&mut T` 不满足 `&T`，`&T` 也
   不满足 `&mut T`：引用类型不协变、不隐式转换，实参与形参的 packed 引用类型
@@ -164,8 +180,23 @@ vela: safety error: cannot borrow 'a' as mutable because it is also borrowed by 
 9. 闭包按值捕获：捕获一个引用被拒绝；捕获时根绑定被可变借用、或（非 Copy
    移动）被借用也被拒绝。
 10. 被接受的程序中引用的 pointee 是调用栈上（或调用方存储中）的局部、参数、
-    字段或元素，引用只向下传参并只在其词法区间内被使用：不返回引用、不把引用
-    放入 struct/数组/enum/闭包/全局、不产生指向已释放存储的引用。
+    字段或元素；引用只向下传参或由“单输入引用”函数返回，并只在其词法区间内
+    被使用：不把引用放入 struct/数组/enum/闭包/全局、不捕获引用、不产生指向
+    已释放存储的引用。
+11. 返回引用的调用点：结果引用的借用绑定到被调函数**唯一引用形参对应的实参**。
+    `f(&mut x)` 的临时借用覆盖所在语句；`r: &mut int = f(&mut x)` 把 `x` 的
+    可变借用提升到 `r` 的块；`r: &int = f(&mut *q)` 把 `q` 的重借用（共享或
+    可变，取决于实参）提升到 `r` 的块；`f(r)` 传入的引用绑定按 Copy/Move
+    规则复制（`&T`）或移动（`&mut T`），其 owner 借用仍由原声明/调用方覆盖。
+    调用结果作为临时实参继续下传（`g(f(&mut x))`）时借用只在该语句内有效；
+    冲突（如 `h(f(&mut x), &mut x)`）照常被实参借用规则拒绝。
+12. 重借用：`&*r` / `&mut *r` / `&(*r).f` / `&(*r)[i]` 把借用记在引用绑定 `r`
+    自己的槽上。共享重借 `&*r` 与其它共享重借并存，期间通过 `r` 读 pointee
+    允许，而写 `*r` / `(*r).f` / `(*r)[i]` / `*r += v`、调用 `mut self` 方法、
+    对 `r` 再取 `&mut *r` 都拒绝；可变重借 `&mut *r` 独占 `r`：期间 `r`
+    不能读、写、移动或再重借。作为实参的 `h(&mut *r)` 是语句级临时重借，
+    调用返回后同一块内可继续使用 `r`；存进引用绑定
+    `s: &mut int = &mut *r` 则重借存活到 `s` 的块结束。
 
 ### 4.3 Copy/Move
 
@@ -192,23 +223,30 @@ raw-pointer 原语不受影响：安全引用不保护 `ptr_addr_of*` 这类 uns
   `-(1 + kind * 67108864 + 池下标)` 的负编码（`ipool`/`fpool`/`bpool`）；
   `Array[S, N]` 元素同样是负编码，kind 为 `K_AX`、偏移为首个字段 cell。
   `ref_read` / `ref_write` 按静态 pointee packed 类型读写；`*r = v` 写目标
-  cell/池，owner 立即读到新值。
+  cell/池，owner 立即读到新值。`&*r` / `&mut *r` 在 `place_addr` 里复用源引用
+  cell 的编码；`ref_read` 对 struct pointee 结果别名目标字段 cell（`*r` 读与
+  `(*r).f`、`mut self` 方法写回都走同一存储）；引用接收者的方法调用在
+  `call_method` 里自动解引用。
 - **LLVM**：引用是 `ptr`；`&place` 复用 `ll_ptr_addr_of`（名字/字段/带边界
   检查的数组元素地址），`*r` 用 `ll_ptr_load_value`，`*r = v` 用
   `ll_ptr_store_pk`；`(*r).field`、`(*r)[i]` 复用同一套字段/元素地址
-  lowering。引用参数与局部都是 `ptr` 值，不复制 pointee。
+  lowering。`&*r` / `&mut *r` 取源引用的指针值；`*r += v` 通过指针读写；
+  `(*r).bump()` 的 `mut self` 接收者直接传源引用的指针（不是聚合副本），
+  `r.bump()` 的接收者指针就是 pointee 地址；返回引用的函数返回 `ptr`。
+  引用参数与局部都是 `ptr` 值，不复制 pointee。
 - 两引擎共享同一套检查规则（拒绝都发生在 check 阶段）；正的 `run` 用例同时被
   解释执行和编译执行并比对输出。
 
 ### 4.6 明确不在本切片内
 
-- 没有 NLL/最后使用分析、没有显式生命周期参数或标注、没有跨变量借用区间推断
-  （只有根绑定粒度位图 + 块/语句词法作用域）。
-- 不返回引用、不把引用存入 struct/enum/数组/闭包、不捕获引用、不支持引用字段、
-  泛型引用、函数类型中的引用、嵌套引用；没有 `&T → &mut T` 或
+- 没有 NLL/最后使用分析、没有显式生命周期参数/标注（`'a`）、没有多输入引用的
+  生命周期消歧；只有“单输入引用”省略规则 + 根绑定粒度位图 + 块/语句词法作用域。
+- 方法不能返回引用；不把引用存入 struct/enum/数组/闭包、不捕获引用、不支持
+  引用字段、泛型引用、函数类型中的引用、嵌套引用；没有 `&T → &mut T` 或
   `&mut T → &T` 转换。
-- 不支持 `&*r` / `&mut *r` 重借用、不支持 `mut` 引用重新绑定、不支持对引用
-  整体赋数组、不支持 `*r += v` 复合赋值、不支持通过引用调用方法。
+- 不支持 `mut` 引用重新绑定、不支持对引用整体赋数组、不支持非数值 pointee 的
+  复合赋值（`*r += v` 仅数值）、不支持字段读取的自动解引用（`r.x`）、不支持
+  对调用返回值直接解引用（`*f(&x)`，先绑定到引用绑定）。
 - 借用检查是**根绑定粒度**的：`&mut s.a` 与 `&s.b` 视为冲突，`&mut a[0]` 与
   `&mut a[1]` 也视为冲突，会拒绝不少其实安全的程序。
 - 引用只在下传调用中有意义：被调函数不能把引用返回或存起来；不存在跨线程/异步
@@ -313,3 +351,8 @@ vela: safety error: an array assignment needs another array binding name
 | 返回引用 | `returning a reference is not supported in this slice: a reference may only point into storage that outlives it, and this slice has no return-borrow rules` |
 | 借用参数 mut/临时值 | `cannot borrow a temporary value: ...` / `borrowing through a dereference (`&*r` / `&mut *r`) is not supported in this slice: ...` |
 | 引用类型不匹配 | `this expression has type &mut int, but &int is expected here` |
+| 返回引用缺少来源/多引用参数 | `a function returning a reference needs a reference parameter to derive the reference's lifetime from: this function takes none` / `a function returning a reference with more than one reference parameter needs explicit lifetime annotations, which this slice does not have: keep a single reference parameter` |
+| 返回的引用不来自引用参数 | `cannot return a reference that is not derived from the reference parameter 'r': a local, a by-value parameter, or a temporary cannot be returned` |
+| 方法返回引用 | `a method returning a reference is not supported in this slice: write a free function that takes the receiver as a reference parameter` |
+| 重借用冲突 | `cannot reborrow 'r' as mutable because it is already mutably borrowed` / `cannot mutably reborrow through the shared reference 'r': &mut *r needs r to be &mut T` / `cannot write through 'r' because it is borrowed as shared (a shared reborrow is alive)` |
+| 通过共享引用调用 `mut self` | `cannot call the mut self method 'bump' through a shared reference &T` / `cannot call the mut self method 'bump': the receiver is a shared reference &T` |

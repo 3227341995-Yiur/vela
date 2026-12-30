@@ -1,0 +1,14 @@
+# Refuse.  A call returning a reference cannot be passed where an int is
+# expected: the reference types must match exactly.
+def id(r: &int) -> &int {
+    return r
+}
+
+def take(v: int) -> int {
+    return v
+}
+
+def main() -> None {
+    x: int = 1
+    print(take(id(&x)))
+}

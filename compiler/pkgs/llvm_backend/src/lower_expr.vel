@@ -15,7 +15,7 @@
 # `lit` here is the struct-type cache (`ll_sty_of`), which is the upper half of
 # the string-literal table.
 
-from core import B_ABS, B_ADDR, B_ALLOC_ARRAY, B_ALLOC_VALUE, B_ARG, B_ARGC, B_BLOCK_ON, B_BYTES_AT, B_CANCEL, B_CONCAT, B_EMIT_FLT, B_EMIT_INT, B_EMIT_NL, B_EMIT_STR, B_ENV, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FABS, B_FAIL, B_FLAT_MAP, B_FLOOR, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_INTERN, B_INTERNED, B_LEN, B_MAP, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_PANIC, B_POW, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_CAST, B_PTR_EQ, B_PTR_FREE, B_PTR_FROM_INT, B_PTR_IS_ALIGNED, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_MEMCPY, B_PTR_MEMMOVE, B_PTR_NULL, B_PTR_OFFSET, B_PTR_REALLOC, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_READ_TEXT, B_RECOVER, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_RUN_CMD, B_SQRT, B_SUBSTR, B_THEN, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WARN_INT, B_WARN_NL, B_WARN_STR, B_WRITE_TEXT, FT_BODY, FT_NPARAM, FT_PARAM, FT_RETTY, K_BAD, K_BOOL, K_ENUM, K_F32, K_FLT, K_FN, K_FUTURE, K_INT, K_NONE, K_ST, K_STR, K_U8, MET_FN, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_FOFF, VRB_NFIELD, elem_kind_of, ft_get, is_array, is_ptr_builtin, met_get, nd_kind, nd_line, nd_nx, nt_get, ptr_elem_pk, stb_get, ty_elem, ty_farity, ty_fparam, ty_fret, unpack_kind, unpack_len, unpack_elem_sid, vfl_get, vrb_get
+from core import B_ABS, B_ADDR, B_ALLOC_ARRAY, B_ALLOC_VALUE, B_ARG, B_ARGC, B_BLOCK_ON, B_BYTES_AT, B_CANCEL, B_CONCAT, B_EMIT_FLT, B_EMIT_INT, B_EMIT_NL, B_EMIT_STR, B_ENV, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FABS, B_FAIL, B_FLAT_MAP, B_FLOOR, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_INTERN, B_INTERNED, B_LEN, B_MAP, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_PANIC, B_POW, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_CAST, B_PTR_EQ, B_PTR_FREE, B_PTR_FROM_INT, B_PTR_IS_ALIGNED, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_MEMCPY, B_PTR_MEMMOVE, B_PTR_NULL, B_PTR_OFFSET, B_PTR_REALLOC, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_READ_TEXT, B_RECOVER, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_RUN_CMD, B_SQRT, B_SUBSTR, B_THEN, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WARN_INT, B_WARN_NL, B_WARN_STR, B_WRITE_TEXT, FT_BODY, FT_NPARAM, FT_PARAM, FT_RETTY, K_BAD, K_BOOL, K_ENUM, K_F32, K_FLT, K_FN, K_FUTURE, K_INT, K_NONE, K_REF, K_ST, K_STR, K_U8, MET_FN, MET_MUTSELF, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_FOFF, VRB_NFIELD, elem_kind_of, ft_get, is_array, is_ptr_builtin, met_get, nd_kind, nd_line, nd_nx, nt_get, ptr_elem_pk, stb_get, ty_elem, ty_farity, ty_fparam, ty_fret, unpack_kind, unpack_len, unpack_elem_sid, vfl_get, vrb_get
 from core.support import join, trap
 from core.tables import find_method
 from core.type_info import enum_of_row, expr_kind, expr_packed, is_async_fn, local_kind, param_packed, type_kind, type_packed
@@ -51,9 +51,7 @@ pub def ll_field_addr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 104857
             ea1: int = ll_index_addr(lg, nd, ty, flt, src, path, mem, vm, slots,
                                      slotkind, lit, fns, base)
             idx1: int = ll_find_field(mem, sid1, nd[e * 10 + 2])
-            if idx1 < 0 {
-                trap(path, nd_line(nd, e), "this struct has no field of that name")
-            }
+            if idx1 < 0 { trap(path, nd_line(nd, e), "this struct has no field of that name") }
             return ll_ck(lg, "a field's address",
                          vshim_build_gep_field(lg.sh, lg.m, st1, ea1, idx1))
         }
@@ -66,16 +64,12 @@ pub def ll_field_addr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 104857
             # not a name", so the two back ends disagreed on a program one of them answered.
             bp0: int = expr_packed(nd, ty, mem, vm, base)
             sid0: int = unpack_len(bp0)
-            if sid0 < 0 or sid0 >= lg.nstruct {
-                trap(path, nd_line(nd, e), "this struct has no id this back end knows")
-            }
+            if sid0 < 0 or sid0 >= lg.nstruct { trap(path, nd_line(nd, e), "this struct has no id this back end knows") }
             st0: int = ll_sty_of(lg, mem, vm, lit, sid0, path, nd_line(nd, e))
             h0: int = ll_field_addr(lg, nd, ty, mem, vm, slots, slotkind, lit, path, base, flt, src, fns)
             name0: int = nd[e * 10 + 2]
             idx0: int = ll_find_field(mem, sid0, name0)
-            if idx0 < 0 {
-                trap(path, nd_line(nd, e), "this struct has no field of that name")
-            }
+            if idx0 < 0 { trap(path, nd_line(nd, e), "this struct has no field of that name") }
             return ll_ck(lg, "a field's address",
                          vshim_build_gep_field(lg.sh, lg.m, st0, h0, idx0))
         }
@@ -96,14 +90,10 @@ pub def ll_field_addr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 104857
         }
         bp: int = expr_packed(nd, ty, mem, vm, base)
         sid: int = unpack_len(bp)
-        if sid < 0 or sid >= lg.nstruct {
-            trap(path, nd_line(nd, e), "this struct has no id this back end knows")
-        }
+        if sid < 0 or sid >= lg.nstruct { trap(path, nd_line(nd, e), "this struct has no id this back end knows") }
         name: int = nd[e * 10 + 2]
         idx: int = ll_find_field(mem, sid, name)
-        if idx < 0 {
-            trap(path, nd_line(nd, e), "this struct has no field of that name")
-        }
+        if idx < 0 { trap(path, nd_line(nd, e), "this struct has no field of that name") }
         st: int = ll_sty_of(lg, mem, vm, lit, sid, path, nd_line(nd, e))
         # `NT_VAL` and not `NT_SLOT`: the base here is a *reference* to a binding, and
         # a reference carries its frame slot in `NT_VAL` -- `NT_SLOT` is the
@@ -132,9 +122,7 @@ pub def ll_store_into(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 104857
                   fns: Array[int, 8192], fk: int, fa: int, v: int) -> None {
     unsafe {
         k: int = unpack_kind(fk)
-        if k == K_BAD() {
-            trap(path, nd_line(nd, v), "this struct has no field at that index")
-        }
+        if k == K_BAD() { trap(path, nd_line(nd, v), "this struct has no field at that index") }
         val: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
                            fns, v)
         if k == K_STR() {
@@ -275,13 +263,9 @@ def ll_addr_of(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
     unsafe {
         line: int = nd_line(nd, e)
         base: int = nd[e * 10 + 2]
-        if base <= 0 {
-            trap(path, line, "addr needs an array and an index")
-        }
+        if base <= 0 { trap(path, line, "addr needs an array and an index") }
         idx: int = nd_nx(nd, base)
-        if idx <= 0 {
-            trap(path, line, "addr needs an array and an index")
-        }
+        if idx <= 0 { trap(path, line, "addr needs an array and an index") }
         bk: int = unpack_kind(expr_packed(nd, ty, mem, vm, base))
         if not is_array(bk) {
             trap(path, line,
@@ -292,18 +276,14 @@ def ll_addr_of(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
         # the base name records the element's struct row as its shape (`NT_ROW`), which is
         # what `bind_name` copied out of the scope cache at the declaration.
         mut sid_e: int = -1
-        if nd_kind(nd, base) == 25 {
-            sid_e = nt_get(mem, base, NT_ROW())
-        }
+        if nd_kind(nd, base) == 25 { sid_e = nt_get(mem, base, NT_ROW()) }
         mut et: int = 0
         if sid_e >= 0 {
             et = ll_sty_of(lg, mem, vm, lit, sid_e, path, line)
         } else {
             et = ll_type_of(lg, elem_kind_of(bk))
         }
-        if et == 0 {
-            trap(path, line, "an array of this element kind has no IR type yet")
-        }
+        if et == 0 { trap(path, line, "an array of this element kind has no IR type yet") }
         p: int = ll_array_ptr(lg, nd, mem, slots, slotkind, path, base)
         iv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
                           fns, idx)
@@ -342,18 +322,14 @@ pub def ll_index_addr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 104857
         # what `bind_name` copied out of the scope cache at the declaration.
         mut sid_e: int = -1
         if nd_kind(nd, base) == 25 { sid_e = nt_get(mem, base, NT_ROW()) }
-        if sid_e < 0 and elem_kind_of(bk) == K_ST() {
-            sid_e = unpack_elem_sid(expr_packed(nd, ty, mem, vm, base))
-        }
+        if sid_e < 0 and elem_kind_of(bk) == K_ST() { sid_e = unpack_elem_sid(expr_packed(nd, ty, mem, vm, base)) }
         mut et: int = 0
         if sid_e >= 0 {
             et = ll_sty_of(lg, mem, vm, lit, sid_e, path, line)
         } else {
             et = ll_type_of(lg, elem_kind_of(bk))
         }
-        if et == 0 {
-            trap(path, line, "an array of this element kind has no IR type yet")
-        }
+        if et == 0 { trap(path, line, "an array of this element kind has no IR type yet") }
         return ll_ck(lg, "an element address", vshim_build_gep(lg.sh, lg.m, et, p, iv))
     }
 }
@@ -366,9 +342,7 @@ def ll_array_value_ptr(mut lg: LG, nd: Array[int, 2621440],
                     path: str, mem: Array[int, 4429824], vm: VM,
                     slots: Array[int, 4096], slotkind: Array[int, 4096],
                     lit: Array[int, 263168], fns: Array[int, 8192], a: int) -> int {
-    if nd_kind(nd, a) == 25 {
-        return ll_array_ptr(lg, nd, mem, slots, slotkind, path, a)
-    }
+    if nd_kind(nd, a) == 25 { return ll_array_ptr(lg, nd, mem, slots, slotkind, path, a) }
     return ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
                    fns, a)
 }
@@ -387,9 +361,7 @@ pub def ll_ptr_addr_of(mut lg: LG, nd: Array[int, 2621440],
     if k == 25 {
         pk: int = local_kind(mem, a)
         kk: int = unpack_kind(pk)
-        if is_array(kk) {
-            return ll_array_ptr(lg, nd, mem, slots, slotkind, path, a)
-        }
+        if is_array(kk) { return ll_array_ptr(lg, nd, mem, slots, slotkind, path, a) }
         return ll_addr(lg, slots, slotkind, nt_get(mem, a, NT_VAL()), kk, pk,
                        path, nd_line(nd, a))
     }
@@ -400,6 +372,12 @@ pub def ll_ptr_addr_of(mut lg: LG, nd: Array[int, 2621440],
     if k == 31 {
         return ll_index_addr(lg, nd, ty, flt, src, path, mem, vm, slots,
                              slotkind, lit, fns, a)
+    }
+    if k == 64 {
+        # `&*r` / `&mut *r` / `&(*r).f`: the reborrow's address is the source
+        # reference's pointer value (or a field/element address derived from it).
+        return ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
+                       fns, nd[a * 10 + 1])
     }
     trap(path, nd_line(nd, a),
          "`ptr_addr_of` needs a place: a variable, a struct field or an array element")
@@ -516,18 +494,10 @@ def ll_binop(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
                  "this integer operator is not compiled by the LLVM back end yet")
         }
         if lk == K_FLT() {
-            if op == 1 {
-                return ll_ck(lg, "a float add", vshim_build_fadd(lg.sh, lg.m, a, b))
-            }
-            if op == 2 {
-                return ll_ck(lg, "a float subtract", vshim_build_fsub(lg.sh, lg.m, a, b))
-            }
-            if op == 3 {
-                return ll_ck(lg, "a float multiply", vshim_build_fmul(lg.sh, lg.m, a, b))
-            }
-            if op == 4 {
-                return ll_ck(lg, "a float divide", vshim_build_fdiv(lg.sh, lg.m, a, b))
-            }
+            if op == 1 { return ll_ck(lg, "a float add", vshim_build_fadd(lg.sh, lg.m, a, b)) }
+            if op == 2 { return ll_ck(lg, "a float subtract", vshim_build_fsub(lg.sh, lg.m, a, b)) }
+            if op == 3 { return ll_ck(lg, "a float multiply", vshim_build_fmul(lg.sh, lg.m, a, b)) }
+            if op == 4 { return ll_ck(lg, "a float divide", vshim_build_fdiv(lg.sh, lg.m, a, b)) }
             trap(path, line, "this operator has no LLVM lowering for two floats yet")
         }
         trap(path, line, "the LLVM back end has no arithmetic for this operand kind yet")
@@ -674,9 +644,7 @@ def ll_ifexpr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
             ll_ckst(lg, "storing the then arm",
                     vshim_build_store(lg.sh, lg.m, va, dst))
         }
-        if lg.term == 0 {
-            ll_br(lg, join)
-        }
+        if lg.term == 0 { ll_br(lg, join) }
         ll_at(lg, elseb, "positioning the builder in the conditional expression's else arm")
         vb: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
                           fns, en)
@@ -689,13 +657,9 @@ def ll_ifexpr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
             ll_ckst(lg, "storing the else arm",
                     vshim_build_store(lg.sh, lg.m, vb, dst))
         }
-        if lg.term == 0 {
-            ll_br(lg, join)
-        }
+        if lg.term == 0 { ll_br(lg, join) }
         ll_at(lg, join, "positioning the builder after the conditional expression")
-        if agg == 1 {
-            return dst
-        }
+        if agg == 1 { return dst }
         return ll_ck(lg, "loading a selected value",
                      vshim_build_load(lg.sh, lg.m, rt, dst))
     }
@@ -845,18 +809,17 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
             # the pointer, a plain one copies the pointee -- so mutability never has to
             # be negotiated at the call site.
             recv: int = nd[callee * 10 + 1]
-            sid: int = unpack_len(expr_packed(nd, ty, mem, vm, recv))
-            if sid < 0 or sid >= vm.nstruct {
-                trap(path, nd_line(nd, e), "this receiver's struct has no id this back end knows")
+            mut rpk_m: int = expr_packed(nd, ty, mem, vm, recv)
+            if unpack_kind(rpk_m) == K_REF() {
+                # `r.method()` with `r` a reference: the method is the pointee's.
+                rpk_m = ptr_elem_pk(mem, rpk_m)
             }
+            sid: int = unpack_len(rpk_m)
+            if sid < 0 or sid >= vm.nstruct { trap(path, nd_line(nd, e), "this receiver's struct has no id this back end knows") }
             mi: int = find_method(mem, sid, nd[callee * 10 + 2])
-            if mi < 0 {
-                trap(path, nd_line(nd, e), "this struct has no method of that name")
-            }
+            if mi < 0 { trap(path, nd_line(nd, e), "this struct has no method of that name") }
             mf: int = met_get(mem, mi, MET_FN())
-            if fns[mf] == 0 {
-                trap(path, nd_line(nd, e), "this method was never declared to the back end")
-            }
+            if fns[mf] == 0 { trap(path, nd_line(nd, e), "this method was never declared to the back end") }
             # A method whose result needs the hidden pointer is the *same* call shape as
             # a free function's -- the hidden pointer is parameter 0, so it is argument 0
             # here and the receiver shifts to 1, exactly as `ll_function` numbers them.
@@ -875,8 +838,17 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
                 ms[0] = msdc
                 mn = 1
             }
-            ms[mn] = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
-                             lit, fns, recv)
+            mut rv_m: int = 0
+            if met_get(mem, mi, MET_MUTSELF()) == 1 and nd_kind(nd, recv) == 64 {
+                # `(*r).bump()`: the reference's pointer value IS the struct's storage
+                # for a `mut self` method; loading the aggregate would write a copy.
+                rv_m = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                               lit, fns, nd[recv * 10 + 1])
+            } else {
+                rv_m = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
+                               lit, fns, recv)
+            }
+            ms[mn] = rv_m
             mn += 1
             mut ma: int = nd[e * 10 + 2]
             while ma > 0 {
@@ -1006,9 +978,7 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
                 ak: int = expr_kind(nd, ty, mem, vm, nd[e * 10 + 2])
                 v: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
                                  lit, fns, nd[e * 10 + 2])
-                if ak == K_FLT() {
-                    return v
-                }
+                if ak == K_FLT() { return v }
                 if ak == K_INT() or ll_iso_wide(ak) {
                     return ll_ck(lg, "an integer-to-float conversion",
                                  vshim_build_sitofp(lg.sh, lg.m, lg.t_f64, ll_wide(lg, ak, v)))
@@ -1024,12 +994,8 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
                 ak: int = expr_kind(nd, ty, mem, vm, nd[e * 10 + 2])
                 v: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
                                  lit, fns, nd[e * 10 + 2])
-                if ak == K_INT() {
-                    return v
-                }
-                if ll_iso_wide(ak) {
-                    return ll_wide(lg, ak, v)
-                }
+                if ak == K_INT() { return v }
+                if ll_iso_wide(ak) { return ll_wide(lg, ak, v) }
                 if ak == K_FLT() {
                     return ll_ck(lg, "a float-to-integer conversion",
                                  vshim_build_fptosi(lg.sh, lg.m, lg.t_i64, v))
@@ -1064,9 +1030,7 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
                 # `>`, and the arms are the two operands unchanged.
                 a1: int = nd[e * 10 + 2]
                 mut a2: int = 0
-                if a1 > 0 {
-                    a2 = nd_nx(nd, a1)
-                }
+                if a1 > 0 { a2 = nd_nx(nd, a1) }
                 ak: int = expr_kind(nd, ty, mem, vm, a1)
                 x: int = ll_wide(lg, ak, ll_expr(lg, nd, ty, flt, src, path, mem, vm,
                                                  slots, slotkind, lit, fns, a1))
@@ -1074,9 +1038,7 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
                                  ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
                                          slotkind, lit, fns, a2))
                 mut ik: int = ak
-                if ll_iso_wide(ak) {
-                    ik = K_INT()
-                }
+                if ll_iso_wide(ak) { ik = K_INT() }
                 mut c: int = 0
                 if ik == K_INT() {
                     if b == B_MIN_INT() {
@@ -1098,9 +1060,7 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
                                  ll_ck(lg, "a choice between two values",
                                        vshim_build_select(lg.sh, lg.m, c, x, y)))
             }
-            if b == B_TOKEN_NEW() {
-                return const_i64(lg, 0)
-            }
+            if b == B_TOKEN_NEW() { return const_i64(lg, 0) }
             if b == B_RT_NEW() {
                 mut rargs: Array[int, 16]
                 mut rn: int = 0
@@ -1210,16 +1170,10 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
             if is_ptr_builtin(b) {
                 a1: int = nd[e * 10 + 2]
                 mut a2: int = 0
-                if a1 > 0 {
-                    a2 = nd_nx(nd, a1)
-                }
+                if a1 > 0 { a2 = nd_nx(nd, a1) }
                 mut a3: int = 0
-                if a2 > 0 {
-                    a3 = nd_nx(nd, a2)
-                }
-                if b == B_PTR_NULL() {
-                    return ll_null_ptr(lg)
-                }
+                if a2 > 0 { a3 = nd_nx(nd, a2) }
+                if b == B_PTR_NULL() { return ll_null_ptr(lg) }
                 if b == B_PTR_ADDR_OF() or b == B_PTR_ADDR_OF_MUT() {
                     return ll_ptr_addr_of(lg, nd, ty, flt, src, path, mem, vm,
                                           slots, slotkind, lit, fns, a1)
@@ -1246,9 +1200,7 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
                 }
                 p: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
                                  slotkind, lit, fns, a1)
-                if b == B_PTR_CAST() {
-                    return p
-                }
+                if b == B_PTR_CAST() { return p }
                 if b == B_PTR_LOAD() {
                     return ll_ptr_load_value(lg, mem, vm, lit, path, nd_line(nd, e),
                                              e, p, ptr_elem_pk(mem, pk1))
@@ -1279,12 +1231,8 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
                                      slotkind, lit, fns, a2)
                     return ll_ptr_eq_bits(lg, p, q)
                 }
-                if b == B_PTR_IS_NULL() {
-                    return ll_ptr_null_bits(lg, p)
-                }
-                if b == B_PTR_TO_INT() {
-                    return ll_ptr_bits(lg, p)
-                }
+                if b == B_PTR_IS_NULL() { return ll_ptr_null_bits(lg, p) }
+                if b == B_PTR_TO_INT() { return ll_ptr_bits(lg, p) }
                 if b == B_PTR_SIZE_OF() {
                     return const_i64(lg, ll_ptr_elem_size(lg, mem, vm, lit, path,
                                                           nd_line(nd, e),
@@ -1304,9 +1252,7 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
                     ll_call1(lg, lg.f_free, p)
                     return const_i64(lg, 0)
                 }
-                if b == B_PTR_FROM_INT() {
-                    return ll_ptr_from_int_bits(lg, p)
-                }
+                if b == B_PTR_FROM_INT() { return ll_ptr_from_int_bits(lg, p) }
                 if b == B_PTR_REALLOC() {
                     n2: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
                                       slotkind, lit, fns, a2)
@@ -1318,9 +1264,7 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
                 n3: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
                                   slotkind, lit, fns, a3)
                 mut ov: bool = False
-                if b == B_PTR_MEMMOVE() {
-                    ov = True
-                }
+                if b == B_PTR_MEMMOVE() { ov = True }
                 return ll_ptr_memcopy_elem(lg, mem, vm, lit, path, nd_line(nd, e),
                                            p, q2, n3, ptr_elem_pk(mem, pk1), ov)
             }
@@ -1344,9 +1288,7 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
                 ak2: int = expr_kind(nd, ty, mem, vm, nd[e * 10 + 2])
                 v2: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind,
                                   lit, fns, nd[e * 10 + 2])
-                if ak2 == K_STR() {
-                    return v2
-                }
+                if ak2 == K_STR() { return v2 }
                 if ak2 == K_FLT() {
                     trap(path, nd_line(nd, e),
                          "`to_str` of a float has no spelling: Vela's one float formatting rule names the precision, so write `to_str_f(x, 2)`")
@@ -1422,12 +1364,8 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
                                 ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
                                         slotkind, lit, fns, nd[e * 10 + 2]))
             }
-            if b == B_NOW() {
-                return ll_call0(lg, lg.f_now)
-            }
-            if b == B_ARGC() {
-                return ll_call0(lg, lg.f_argc)
-            }
+            if b == B_NOW() { return ll_call0(lg, lg.f_now) }
+            if b == B_ARGC() { return ll_call0(lg, lg.f_argc) }
             if b == B_PANIC() {
                 msg: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
                                    slotkind, lit, fns, nd[e * 10 + 2])
@@ -1520,9 +1458,7 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
                  "this call is neither a function, a builtin, nor a struct constructor")
         }
         f: int = nt_get(mem, callee, NT_VAL())
-        if fns[f] == 0 {
-            trap(path, nd_line(nd, e), "this function was never declared to the back end")
-        }
+        if fns[f] == 0 { trap(path, nd_line(nd, e), "this function was never declared to the back end") }
         mut callfn: int = fns[f]
         if ft_get(mem, f, FT_BODY()) < 0 {
             # The raw-memory primitives `std.mem` declares `extern c`
@@ -1613,9 +1549,7 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
         mut pnode: int = ft_get(mem, f, FT_PARAM())
         mut a: int = nd[e * 10 + 2]
         while a > 0 {
-            if n >= 16 {
-                trap(path, nd_line(nd, e), "the LLVM back end's argument list holds sixteen arguments")
-            }
+            if n >= 16 { trap(path, nd_line(nd, e), "the LLVM back end's argument list holds sixteen arguments") }
             mut ppk: int = 0
             if pnode > 0 {
                 ppk = param_packed(nd, ty, mem, vm, pnode)
@@ -1651,9 +1585,7 @@ def ll_call_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
             a = nd_nx(nd, a)
         }
         v: int = ll_call_n(lg, callfn, ps, n)
-        if srf != 0 {
-            return ps[0]
-        }
+        if srf != 0 { return ps[0] }
         return v
     }
 }
@@ -1683,13 +1615,9 @@ def ll_call_value(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
     unsafe {
         line: int = nd_line(nd, e)
         pk: int = local_kind(mem, callee)
-        if unpack_kind(pk) != K_FN() {
-            trap(path, line, "this is not something that can be called")
-        }
+        if unpack_kind(pk) != K_FN() { trap(path, line, "this is not something that can be called") }
         ft: int = unpack_len(pk)
-        if ft < 0 {
-            trap(path, line, "this function value has no signature")
-        }
+        if ft < 0 { trap(path, line, "this function value has no signature") }
         retty: int = ty_fret(ty, ft)
         rk: int = type_kind(ty, retty, mem, vm)
         rp: int = type_packed(ty, retty, mem, vm)
@@ -1708,39 +1636,25 @@ def ll_call_value(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
         mut ret_ir: int = lg.t_void
         if sret_ty == 0 and rk != K_NONE() {
             ret_ir = ll_type_of(lg, rk)
-            if ret_ir == 0 {
-                trap(path, line, "this function value's result type has no IR spelling")
-            }
+            if ret_ir == 0 { trap(path, line, "this function value's result type has no IR spelling") }
         }
         npar: int = ty_farity(ty, ft)
         mut sig: int = vshim_sig_begin(lg.sh, lg.m, ret_ir)
-        if sig == 0 {
-            ll_fail(lg, "starting a closure call's signature")
-        }
+        if sig == 0 { ll_fail(lg, "starting a closure call's signature") }
         if sret_ty != 0 {
-            if vshim_sig_param(lg.sh, sig, lg.t_ptr) != 0 {
-                ll_fail(lg, "a closure call's hidden result pointer")
-            }
+            if vshim_sig_param(lg.sh, sig, lg.t_ptr) != 0 { ll_fail(lg, "a closure call's hidden result pointer") }
         }
         mut j: int = 0
         while j < npar {
             pkk: int = type_kind(ty, ty_fparam(ty, ft, j), mem, vm)
             pir: int = ll_closure_param_ir(lg, pkk)
-            if pir == 0 {
-                trap(path, line, "a parameter of this function value has no IR spelling")
-            }
-            if vshim_sig_param(lg.sh, sig, pir) != 0 {
-                ll_fail(lg, "a parameter type of a closure call")
-            }
+            if pir == 0 { trap(path, line, "a parameter of this function value has no IR spelling") }
+            if vshim_sig_param(lg.sh, sig, pir) != 0 { ll_fail(lg, "a parameter type of a closure call") }
             j += 1
         }
-        if vshim_sig_param(lg.sh, sig, lg.t_ptr) != 0 {
-            ll_fail(lg, "a closure call's environment pointer")
-        }
+        if vshim_sig_param(lg.sh, sig, lg.t_ptr) != 0 { ll_fail(lg, "a closure call's environment pointer") }
         fnty: int = vshim_sig_finish(lg.sh, sig)
-        if fnty == 0 {
-            ll_fail(lg, "finishing a closure call's signature")
-        }
+        if fnty == 0 { ll_fail(lg, "finishing a closure call's signature") }
         cv: int = ll_name(lg, nd, ty, mem, vm, slots, slotkind, path, callee)
         mut cvp: int = cv
         if ll_type_of(lg, K_FN()) == lg.t_ptr {
@@ -1759,9 +1673,7 @@ def ll_call_value(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
         envptr: int = ll_ck(lg, "a closure's environment pointer",
                             vshim_build_inttoptr(lg.sh, lg.m, lg.t_ptr, env_bits))
         mut l: int = vshim_arglist_begin(lg.sh, lg.m)
-        if l == 0 {
-            ll_fail(lg, "starting a closure call's argument list")
-        }
+        if l == 0 { ll_fail(lg, "starting a closure call's argument list") }
         mut outslot: int = 0
         if sret_ty != 0 {
             outslot = lit[e]
@@ -1812,9 +1724,7 @@ def ll_call_value(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
         }
         res: int = ll_ck(lg, "a call through a function value",
                          vshim_call_indirect(lg.sh, l, fnty, fnptr))
-        if sret_ty != 0 {
-            return outslot
-        }
+        if sret_ty != 0 { return outslot }
         return res
     }
 }
@@ -1887,9 +1797,7 @@ def ll_try_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
         # A struct, a str and an enum value are all represented by the address of
         # their cells in this backend (the reserve pass made `dst` an alloca of the
         # payload's own type), so the slot the extraction just filled is the value.
-        if pk == K_ST() or pk == K_STR() or pk == K_ENUM() {
-            return dst
-        }
+        if pk == K_ST() or pk == K_STR() or pk == K_ENUM() { return dst }
         ft: int = ll_type_of(lg, pk)
         if ft == 0 {
             trap(path, line, "this `?` payload kind has no IR spelling in the LLVM back end")
@@ -2040,9 +1948,7 @@ pub def ll_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
                 return ep
             }
             et: int = ll_type_of(lg, ek)
-            if ek == K_ST() {
-                return ep
-            }
+            if ek == K_ST() { return ep }
             mut lv: int = ll_ck(lg, "loading an element", vshim_build_load(lg.sh, lg.m, et, ep))
             if ek == K_F32() {
                 # an `Array[f32, N]` element is 32 bits in memory and worth a `float`
@@ -2096,14 +2002,10 @@ pub def ll_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
                                     unpack_len(expr_packed(nd, ty, mem, vm,
                                                            nd[e * 10 + 1])),
                                     nd[e * 10 + 2])
-            if unpack_kind(fk) == K_BAD() {
-                trap(path, nd_line(nd, e), "this struct has no field of that name")
-            }
+            if unpack_kind(fk) == K_BAD() { trap(path, nd_line(nd, e), "this struct has no field of that name") }
             fa: int = ll_field_addr(lg, nd, ty, mem, vm, slots, slotkind, lit, path, e, flt, src, fns)
             fkind: int = unpack_kind(fk)
-            if fkind == K_ST() or fkind == K_STR() or fkind == K_ENUM() {
-                return fa
-            }
+            if fkind == K_ST() or fkind == K_STR() or fkind == K_ENUM() { return fa }
             ft: int = ll_type_of_st(lg, mem, vm, lit, path, nd_line(nd, e), fkind,
                                     unpack_len(fk))
             if ft == 0 {
@@ -2112,12 +2014,8 @@ pub def ll_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
             }
             return ll_ck(lg, "loading a field", vshim_build_load(lg.sh, lg.m, ft, fa))
         }
-        if k == 33 {
-            trap(path, nd_line(nd, e), "an array literal is not compiled by the LLVM back end yet")
-        }
-        if k == 24 {
-            trap(path, nd_line(nd, e), "`None` is not a value the LLVM back end can build")
-        }
+        if k == 33 { trap(path, nd_line(nd, e), "an array literal is not compiled by the LLVM back end yet") }
+        if k == 24 { trap(path, nd_line(nd, e), "`None` is not a value the LLVM back end can build") }
         trap(path, nd_line(nd, e), "the LLVM back end has no lowering for this expression yet")
         return 0
     }
@@ -2133,9 +2031,7 @@ def ll_emit_async_call(mut lg: LG, nd: Array[int, 2621440],
         line: int = nd_line(nd, e)
         nparam: int = ft_get(mem, f, FT_NPARAM())
         mut nwords: int = nparam
-        if nwords < 1 {
-            nwords = 1
-        }
+        if nwords < 1 { nwords = 1 }
         envp: int = ll_call1(lg, lg.f_malloc, const_i64(lg, nwords * 8))
         mut ap: int = nd[e * 10 + 2]
         mut p: int = ft_get(mem, f, FT_PARAM())
@@ -2221,9 +2117,7 @@ def ll_emit_combinator(mut lg: LG, nd: Array[int, 2621440],
     a1: int = nd[e * 10 + 2]
     a2: int = nd_nx(nd, a1)
     pp: int = expr_packed(nd, ty, mem, vm, a1)
-    if unpack_kind(pp) != K_FUTURE() {
-        trap(path, line, "this combinator needs a Future[T] first argument")
-    }
+    if unpack_kind(pp) != K_FUTURE() { trap(path, line, "this combinator needs a Future[T] first argument") }
     ti: int = unpack_len(pp)
     mut uti: int = 0
     mut rti: int = 0
@@ -2286,11 +2180,7 @@ def ll_emit_combinator(mut lg: LG, nd: Array[int, 2621440],
         as2[2] = ll_fn_as_ptr(lg, tok)
     }
     as2[3] = const_i64(lg, raw_out)
-    if b == B_MAP() {
-        return ll_call_n(lg, lg.f_map, as2, 4)
-    }
-    if b == B_FLAT_MAP() {
-        return ll_call_n(lg, lg.f_flat_map, as2, 4)
-    }
+    if b == B_MAP() { return ll_call_n(lg, lg.f_map, as2, 4) }
+    if b == B_FLAT_MAP() { return ll_call_n(lg, lg.f_flat_map, as2, 4) }
     return ll_call_n(lg, lg.f_recover, as2, 4)
 }

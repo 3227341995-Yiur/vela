@@ -1,0 +1,11 @@
+# Refuse.  A mutable borrow of one array element borrows the whole root
+# binding: moving the array while that borrow is alive is rejected.
+def main() -> None {
+    mut a: Array[int, 4] = [1, 2, 3, 4]
+    if True {
+        r: &mut int = &mut a[1]
+        mut b: Array[int, 4] = a
+        *r = 9
+        print(b[0])
+    }
+}

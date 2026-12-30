@@ -1,0 +1,2 @@
+vela: safety error: cannot capture 'x' in a closure because it is mutably borrowed
+  at tests/cases/core/check_cases/ref_closure_borrowed_owner.vel:7

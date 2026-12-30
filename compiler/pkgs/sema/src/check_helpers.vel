@@ -182,6 +182,11 @@ pub def ck_place_pk(nd: Array[int, 2621440], mem: Array[int, 4429824],
         base2: int = ck_place_pk(nd, mem, vm, nd[e * 10 + 1])
         return array_elem_pk(mem, vm, base2)
     }
+    if k == 64 {
+        # `*r` is a place: the pointee of the reference (ck_etype of a deref
+        # answers the pointee's packed kind).
+        return ck_etype(nd, mem, vm, e)
+    }
     return 0
 }
 

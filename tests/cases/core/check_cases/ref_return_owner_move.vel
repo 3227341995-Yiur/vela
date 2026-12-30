@@ -1,0 +1,13 @@
+# Refuse.  Moving the owner while a returned `&mut` reference is alive.
+def ida(r: &mut Array[int, 2]) -> &mut Array[int, 2] {
+    return r
+}
+
+def main() -> None {
+    mut a: Array[int, 2] = [1, 2]
+    if True {
+        r: &mut Array[int, 2] = ida(&mut a)
+        mut b: Array[int, 2] = a
+        print((*r)[0], b[0])
+    }
+}

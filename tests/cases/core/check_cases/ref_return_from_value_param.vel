@@ -1,0 +1,8 @@
+# Refuse.  A by-value parameter is a local copy: returning a reference to it
+# does not derive from the reference parameter.
+def leak(x: int, r: &int) -> &int {
+    return &x
+}
+
+def main() -> None {
+}

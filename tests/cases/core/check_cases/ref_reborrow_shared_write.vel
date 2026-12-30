@@ -1,0 +1,11 @@
+# Refuse.  While a shared reborrow `&*r` is alive, the pointee is read-only
+# through `r`: writing `*r` conflicts with the shared reborrow.
+def main() -> None {
+    mut x: int = 1
+    if True {
+        r: &mut int = &mut x
+        s: &int = &*r
+        *r = 5
+        print(*s)
+    }
+}

@@ -1,0 +1,15 @@
+# Refuse.  Auto-deref `r.bump()` on a shared reference receiver.
+struct Point {
+    pub x: int
+
+    pub def bump(mut self: Point) -> None {
+        self.x = self.x + 1
+    }
+}
+
+def main() -> None {
+    mut p: Point = Point(1)
+    r: &Point = &p
+    r.bump()
+    print(p.x)
+}
