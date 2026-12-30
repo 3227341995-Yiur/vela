@@ -81,22 +81,14 @@ pub def ll_field_addr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 104857
         }
         if nd_kind(nd, base) == 64 {
             # `(*r).f`: the reference's pointer value is the struct's address.
-            # The pointee type comes from the packed reference kind (`expr_packed`
-            # of the dereference is the pointee's K_ST row).
             bp64: int = expr_packed(nd, ty, mem, vm, base)
             sid64: int = unpack_len(bp64)
-            if sid64 < 0 or sid64 >= lg.nstruct {
-                trap(path, nd_line(nd, e), "this struct has no id this back end knows")
-            }
+            if sid64 < 0 or sid64 >= lg.nstruct { trap(path, nd_line(nd, e), "this struct has no id this back end knows") }
             st64: int = ll_sty_of(lg, mem, vm, lit, sid64, path, nd_line(nd, e))
-            h64: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
-                               slotkind, lit, fns, nd[base * 10 + 1])
+            h64: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, nd[base * 10 + 1])
             idx64: int = ll_find_field(mem, sid64, nd[e * 10 + 2])
-            if idx64 < 0 {
-                trap(path, nd_line(nd, e), "this struct has no field of that name")
-            }
-            return ll_ck(lg, "a field's address",
-                         vshim_build_gep_field(lg.sh, lg.m, st64, h64, idx64))
+            if idx64 < 0 { trap(path, nd_line(nd, e), "this struct has no field of that name") }
+            return ll_ck(lg, "a field's address", vshim_build_gep_field(lg.sh, lg.m, st64, h64, idx64))
         }
         if nd_kind(nd, base) != 25 {
             trap(path, nd_line(nd, e),
@@ -337,9 +329,7 @@ pub def ll_index_addr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 104857
         len: int = unpack_len(expr_packed(nd, ty, mem, vm, base))
         mut p: int = 0
         if nd_kind(nd, base) == 64 {
-            # `(*r)[i]`: the dereference of an `&Array` yields the element buffer.
-            p = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
-                        fns, base)
+            p = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, base)
         } else {
             p = ll_array_ptr(lg, nd, mem, slots, slotkind, path, base)
         }
@@ -351,9 +341,7 @@ pub def ll_index_addr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 104857
         # the base name records the element's struct row as its shape (`NT_ROW`), which is
         # what `bind_name` copied out of the scope cache at the declaration.
         mut sid_e: int = -1
-        if nd_kind(nd, base) == 25 {
-            sid_e = nt_get(mem, base, NT_ROW())
-        }
+        if nd_kind(nd, base) == 25 { sid_e = nt_get(mem, base, NT_ROW()) }
         if sid_e < 0 and elem_kind_of(bk) == K_ST() {
             sid_e = unpack_elem_sid(expr_packed(nd, ty, mem, vm, base))
         }
@@ -1975,17 +1963,12 @@ pub def ll_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
             return ll_name(lg, nd, ty, mem, vm, slots, slotkind, path, e)
         }
         if k == 63 {
-            # `&place` / `&mut place`: the address of the place, which is also
-            # every consumer's spelling of a reference.  The same place lowering
-            # `ptr_addr_of` uses handles names, struct fields and array elements
-            # (with the array bounds check).
+            # `&place`: the address of the place, the same lowering `ptr_addr_of` uses.
             return ll_ptr_addr_of(lg, nd, ty, flt, src, path, mem, vm, slots,
                                   slotkind, lit, fns, nd[e * 10 + 1])
         }
         if k == 64 {
-            # `*r`: load the pointee through the pointer the reference binding
-            # holds.  Aggregates are copied into this node's reserved slot; an
-            # array's value is the element buffer pointer itself.
+            # `*r`: load the pointee through the reference binding's pointer.
             pk64: int = expr_packed(nd, ty, mem, vm, e)
             p64: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
                                slotkind, lit, fns, nd[e * 10 + 1])

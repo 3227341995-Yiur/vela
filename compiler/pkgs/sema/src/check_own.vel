@@ -19,7 +19,7 @@
 # bit 41, above the pointer bit the back end already uses for `mut` parameters.
 
 from check_async import as_check_bind, aw_expr, ck_arm_irref_variant, ck_c_name, ck_conflict_msg, ck_const_int, ck_extern_mismatch, ck_extern_too_big, ck_find_main, ck_first_alt, ck_member_msg, ck_no_struct_msg, ck_own_no_param_move, ck_own_root_name, ck_push, ck_recv_ck, ck_struct_module, own_merge, own_restore, own_set, own_snap, own_union
-from check_helpers import MEM_OWN, OWN_NP, OWN_STATE, OWN_WORDS, ck_arg_kind, ck_bound, ck_builtin_kind, ck_etype, ck_fits_kind, ck_flt_kind, ck_is_array_ck, ck_is_int_kind, ck_is_num_kind, ck_is_scalar_kind, ck_kind_of_ck, ck_moved_use, ck_no_const, ck_node_module, ck_op_pre, ck_own_alias_err, ck_place_pk, ck_place_root_mut, ck_private_field, ck_private_method, ck_ptr_builtin, ck_safety, ck_spell_array, ck_spell_ck, ck_type, ck_type_name, own_drop, own_get, own_nw
+from check_helpers import BRW_CNT, BRW_PMUT, BRW_PSLOT, BRW_SNAP, BRW_SNAP_MAX, BRW_STATE, MEM_OWN, MUTM_BASE, OWN_NP, OWN_STATE, OWN_WORDS, brw_get, brw_pop, brw_push, brw_set, ck_arg_kind, ck_bound, ck_builtin_kind, ck_etype, ck_fits_kind, ck_flt_kind, ck_is_array_ck, ck_is_int_kind, ck_is_num_kind, ck_is_scalar_kind, ck_kind_of_ck, ck_moved_use, ck_no_const, ck_node_module, ck_op_pre, ck_own_alias_err, ck_place_pk, ck_place_root_mut, ck_private_field, ck_private_method, ck_ptr_builtin, ck_safety, ck_spell_array, ck_spell_ck, ck_type, ck_type_name, own_drop, own_get, own_mut_get, own_mut_set, own_nw
 from core import B_ALLOC_ARRAY, B_ALLOC_VALUE, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_CAST, B_PTR_EQ, B_PTR_FREE, B_PTR_FROM_INT, B_PTR_IS_ALIGNED, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_MEMCPY, B_PTR_MEMMOVE, B_PTR_NULL, B_PTR_OFFSET, B_PTR_REALLOC, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_TO_STR, CAP_NAME, CAP_NEXT, CAP_SRC, CAP_SRCP, ENB_NVAR, ENB_SID, ENB_VOFF, FLAG_UNSAFE, FT_BODY, FT_CAP, FT_DEF, FT_NLOCAL, FT_NPARAM, FT_PARAM, FT_RETTY, K_AX, K_BAD, K_BOOL, K_ENUM, K_FLT, K_FN, K_INT, K_NONE, K_PTR, K_REF, K_ST, K_STR, K_TOKEN, MET_FN, MET_MUTSELF, NT_LIT, NT_ROW, NT_SLOT, NT_SYM, NT_TY, NT_VAL, SCOPE_BASE, STB_FOFF, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NFIELD, cap_get, elem_kind_of, enb_get, ft_get, lam_is_expr, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_elem_sid, pack_kind, ptr_elem_pk, ptr_is_mut, ptr_load_value_pk, ptr_pk, ref_is_mut, ref_pk, sfl_get, stb_get, unpack_kind, unpack_len, vfl_get, vrb_get
 from core.support import ck_int_text, ck_quoted
 from core.tables import find_field, find_method
@@ -609,100 +609,6 @@ def ck_own_root_slot(nd: Array[int, 2621440], mem: Array[int, 4429824],
         }
     }
     return -1
-}
-
-# ------------------------------------------------------- safe reference state
-#
-# The borrow state is two bitmaps per function, one bit per frame slot: bit
-# `slot` of the shared map records that a shared `&T` derived from that binding
-# is alive, bit `slot` of the mutable map records that an exclusive `&mut T`
-# derived from it is alive.  Both maps are snapshotted per lexical body and per
-# statement (see `ck_own_body`/`ck_own_stmt`):
-#
-#   * a borrow created by a `&place` / `&mut place` expression that is *not* the
-#     direct initialiser of a reference binding is a temporary and ends with the
-#     statement that evaluated it (call arguments, constructor arguments, ...);
-#   * a borrow that initialises a reference binding is promoted after its
-#     statement and lives until the end of the block that declared the binding
-#     (the nearest enclosing `ck_own_body` scope).  This is lexical liveness,
-#     not NLL: a reference binding keeps its owner borrowed for the rest of its
-#     block even if the binding is never read again.
-#
-# The state lives in the free tail of `mem` just above the move-state snapshot
-# area (OWN_SNAP ends below 1,400,000; the node table starts at 1,600,000).
-def BRW_CNT() -> int { return 1399800 }
-def BRW_PSLOT() -> int { return 1399801 }
-def BRW_PMUT() -> int { return 1399802 }
-def BRW_STATE() -> int { return 1400000 }
-def BRW_SNAP() -> int { return 1420000 }
-def BRW_SNAP_MAX() -> int { return 160000 }
-
-# Mutability of each frame slot (one bit per slot), recorded by the ownership
-# walk itself: when the walk runs, the checker's scope stack no longer holds the
-# function's locals, so the binding's `mut` flag has to travel in the frame-slot
-# state.  Parameters are filled in from the parameter nodes at function entry
-# and every declaration sets its bit as the walk reaches it.
-def MUTM_BASE() -> int { return 1399700 }
-
-def own_mut_get(mem: Array[int, 4429824], slot: int) -> int {
-    return (mem[MUTM_BASE() + slot // 64] >> (slot % 64)) & 1
-}
-
-def own_mut_set(mut mem: Array[int, 4429824], slot: int, v: int) -> None {
-    w: int = MUTM_BASE() + slot // 64
-    bit: int = 1 << (slot % 64)
-    if v == 1 {
-        mem[w] = mem[w] | bit
-    } else {
-        mem[w] = mem[w] & (0 - 1 - bit)
-    }
-}
-
-def brw_get(mem: Array[int, 4429824], nw: int, slot: int, ismut: int) -> int {
-    mut off: int = 0
-    if ismut == 1 {
-        off = nw
-    }
-    return (mem[BRW_STATE() + off + slot // 64] >> (slot % 64)) & 1
-}
-
-def brw_set(mut mem: Array[int, 4429824], nw: int, slot: int, ismut: int,
-            v: int) -> None {
-    mut off: int = 0
-    if ismut == 1 {
-        off = nw
-    }
-    w: int = BRW_STATE() + off + slot // 64
-    bit: int = 1 << (slot % 64)
-    if v == 1 {
-        mem[w] = mem[w] | bit
-    } else {
-        mem[w] = mem[w] & (0 - 1 - bit)
-    }
-}
-
-def brw_push(mut mem: Array[int, 4429824], nlocal: int) -> int {
-    nw: int = own_nw(nlocal)
-    c: int = mem[BRW_CNT()]
-    if c + 2 * nw > BRW_SNAP_MAX() {
-        panic("vela: compiler: the borrow analysis ran out of snapshot space")
-    }
-    mut i: int = 0
-    while i < 2 * nw {
-        mem[BRW_SNAP() + c + i] = mem[BRW_STATE() + i]
-        i += 1
-    }
-    mem[BRW_CNT()] = c + 2 * nw
-    return c
-}
-
-def brw_pop(mut mem: Array[int, 4429824], nlocal: int, base: int) -> None {
-    nw: int = own_nw(nlocal)
-    mut i: int = 0
-    while i < 2 * nw {
-        mem[BRW_STATE() + i] = mem[BRW_SNAP() + base + i]
-        i += 1
-    }
 }
 
 # 1 when the place is rooted at a local binding, 2 when it goes through a

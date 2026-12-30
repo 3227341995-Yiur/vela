@@ -14,6 +14,7 @@
 from core import B_ABS, B_ADDR, B_ARG, B_ARGC, B_BYTES_AT, B_CONCAT, B_EMIT_FLT, B_EMIT_INT, B_EMIT_NL, B_EMIT_STR, B_ENV, B_FABS, B_FLOOR, B_INTERN, B_INTERNED, B_LEN, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_PANIC, B_POW, B_PRINT, B_READ_TEXT, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_RUN_CMD, B_SQRT, B_SUBSTR, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WARN_INT, B_WARN_NL, B_WARN_STR, B_WRITE_TEXT, CAP_NEXT, CAP_SRC, CELL_HEAP_MAX, ENB_SID, ENB_STRIDE, FT_CAP, K_A32, K_AA, K_AB, K_AF, K_AF32, K_AI, K_AS, K_AX, K_BAD, K_BOOL, K_ENUM, K_FLT, K_I32, K_INT, K_NONE, K_REF, K_ST, K_STR, K_U8, NT_LIT, ptr_elem_pk, NT_SLOT, NT_SYM, NT_VAL, STB_FOFF, STB_SIZE, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, cap_get, elem_kind_of, enb_get, ft_get, is_array, is_ptr_builtin, nd_kind, nd_nx, nt_get, nt_put, pack_kind, sfl_get, stb_get, unpack_kind, unpack_len, vrb_get
 from core.support import ck_int_text, ck_kind_name, count_chain, trap
 from core.tables import find_field
+from core.type_info import expr_place_packed
 from interp_tables import D_NEXT, D_OUT, D_STEP, ERR_STRIDE, GROUP_CANCEL, GROUP_CANCEL_LINE, GROUP_FIRST_ERR, GROUP_HEAD_OBS, GROUP_MAX, GROUP_NEXT_OWNED, GROUP_OWNER, GROUP_PENDING, GROUP_STRIDE, MEM_ERRT, MEM_GROUP, MEM_OBS, MEM_PROM, MEM_TASK, OBS_MAX, OBS_STRIDE, OB_GROUP, OB_GROUP_NEXT, PROM_MAX, PROM_STRIDE, TASK_CANCEL, TASK_CERR, TASK_FIRST_CHILD, TASK_FIRST_GERR, TASK_FIRST_GROUP, TASK_NEXT_SIB, TASK_PARENT, TASK_PID, TASK_STATE, TASK_STRIDE, af_enqueue, af_new_error, af_notify, af_reject, af_task_cancel_error, arg_cell, cell_alloc, cell_text_kind, copy_cell, dbg_bp_get, dbg_lines, dbg_next_file, dbg_say, dbg_tr_eval, elem_bounds, floor_mod, mul_int, selflimit, set_bool, set_closure, set_flt, set_fn, set_int, set_none, set_str, set_token, shift_int, sub_int
 from sema.check_helpers import ck_fits_kind
 
@@ -380,142 +381,54 @@ pub def elem_store(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
 # it uses the same negative form with tag K_AX and offset = the first field's
 # cell index.  B and C carry the struct row and field count of the pointee (for
 # `(*r).field` and for reading/writing a whole struct through the reference).
-def POOL_SPAN() -> int { return 67108864 }
+pub def POOL_SPAN() -> int { return 67108864 }
 
-pub def set_ref(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
-             dst: int, code: int, sid: int, nf: int) -> None {
-    mem[dst * 4 + 0] = K_REF()
-    mem[dst * 4 + 1] = code
-    mem[dst * 4 + 2] = sid
-    mem[dst * 4 + 3] = nf
-    fmem[dst] = 0.0
-}
-
-pub def ref_read(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
-              mut ipool: Array[int, 2097152], mut fpool: Array[float, 1048576],
-              mut bpool: Array[u8, 33554432], path: str, mut vm: VM, rc: int,
-              pk: int, dst: int) -> None {
-    code: int = mem[rc * 4 + 1]
-    k: int = unpack_kind(pk)
-    if code >= 0 {
-        if k == K_ST() or k == K_ENUM() {
-            if mem[code * 4 + 0] != K_ST() {
-                trap(path, vm.line, "this reference does not point at a struct value")
-            }
-            mem[dst * 4 + 0] = K_ST()
-            mem[dst * 4 + 1] = mem[code * 4 + 1]
-            mem[dst * 4 + 2] = mem[code * 4 + 2]
-            mem[dst * 4 + 3] = mem[code * 4 + 3]
-            fmem[dst] = 0.0
-            return
-        }
-        copy_cell(mem, fmem, dst, code)
-        return
+# The field cell of a place whose base is already encoded in `inner`
+# (`&p.x`, `&a[i].f`, `&p.inner.x`).  A non-negative base is a cell that holds
+# a K_ST value and `field_cell` walks one level down; a K_AX element base is a
+# block of field cells whose row comes from the base place's packed type.
+pub def place_field_code(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                      mem: Array[int, 4429824], mut vm: VM, e: int, inner: int,
+                      path: str) -> int {
+    if inner >= 0 {
+        return field_cell(mem, path, vm, inner, nd[e * 10 + 2])
     }
-    m: int = 0 - code - 1
+    m: int = 0 - inner - 1
     kind: int = m // POOL_SPAN()
     off: int = m % POOL_SPAN()
-    if kind == K_AX() {
-        row: int = unpack_len(pk)
-        mem[dst * 4 + 0] = K_ST()
-        mem[dst * 4 + 1] = off
-        mem[dst * 4 + 2] = row
-        mem[dst * 4 + 3] = stb_get(mem, row, STB_SIZE())
-        fmem[dst] = 0.0
-        return
+    if kind != K_AX() {
+        trap(path, vm.line, "only a struct field can be borrowed")
     }
-    if kind == K_AI() or kind == K_AB() or kind == K_A32() {
-        set_int(mem, fmem, dst, ipool[off])
-        return
+    pp: int = expr_place_packed(nd, ty, mem, vm, nd[e * 10 + 1])
+    sid: int = unpack_len(pp)
+    fi: int = find_field(mem, sid, nd[e * 10 + 2])
+    if fi < 0 {
+        trap(path, vm.line, "this struct has no field of that name")
     }
-    if kind == K_AS() {
-        set_str(mem, fmem, dst, ipool[off])
-        return
-    }
-    if kind == K_AF() {
-        set_flt(mem, fmem, dst, fpool[off])
-        return
-    }
-    if kind == K_AA() {
-        set_bool(mem, fmem, dst, bpool[off] != 0)
-        return
-    }
-    trap(path, vm.line, "this reference points at an element kind the interpreter does not support")
+    return off + fi
 }
 
-pub def ref_write(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
-               mut ipool: Array[int, 2097152], mut fpool: Array[float, 1048576],
-               mut bpool: Array[u8, 33554432], path: str, mut vm: VM, rc: int,
-               src: int, pk: int) -> None {
-    code: int = mem[rc * 4 + 1]
-    if code >= 0 {
-        assign_value(mem, fmem, path, vm, code, src)
-        return
+# The encoded place of an array element given the array's value cell `ac` and
+# the evaluated index cell `ic` (the bounds check is the runtime's, shared with
+# `elem_load`).  A scalar element names its entry in the array's pool; an
+# array-of-struct element names the first cell of its field block.
+pub def place_elem_code(mem: Array[int, 4429824], ac: int, ic: int, path: str,
+                     mut vm: VM) -> int {
+    if mem[ic * 4 + 0] != K_INT() {
+        trap(path, vm.line, "an index must be an int")
     }
-    m: int = 0 - code - 1
-    kind: int = m // POOL_SPAN()
-    off: int = m % POOL_SPAN()
-    if kind == K_AX() {
-        if mem[src * 4 + 0] != K_ST() {
-            trap(path, vm.line, "this array element holds structs")
-        }
-        sb: int = mem[src * 4 + 1]
-        nf: int = mem[src * 4 + 3]
-        mut f: int = 0
-        while f < nf {
-            assign_value(mem, fmem, path, vm, off + f, sb + f)
-            f += 1
-        }
-        return
+    tag: int = mem[ac * 4 + 0]
+    if not is_array(tag) {
+        trap(path, vm.line, "only an array element can be borrowed")
     }
-    if kind == K_AF() {
-        if mem[src * 4 + 0] != K_FLT() {
-            trap(path, vm.line, "this array holds floats")
-        }
-        fpool[off] = fmem[src]
-        return
+    elem_bounds(path, vm, mem[ac * 4 + 2], mem[ic * 4 + 1])
+    if tag == K_AX() {
+        nf: int = stb_get(mem, mem[ac * 4 + 3], STB_SIZE())
+        return 0 - 1 - K_AX() * POOL_SPAN() - (mem[ac * 4 + 1] + mem[ic * 4 + 1] * nf)
     }
-    if kind == K_AA() {
-        if mem[src * 4 + 0] != K_BOOL() {
-            trap(path, vm.line, "this array holds bools")
-        }
-        if mem[src * 4 + 1] == 1 {
-            bpool[off] = 1
-        } else {
-            bpool[off] = 0
-        }
-        return
-    }
-    if kind == K_AS() {
-        if mem[src * 4 + 0] != K_STR() {
-            trap(path, vm.line, "this array holds strings")
-        }
-        ipool[off] = mem[src * 4 + 1]
-        return
-    }
-    if kind == K_AB() {
-        if mem[src * 4 + 0] != K_INT() {
-            trap(path, vm.line, "this array holds bytes")
-        }
-        ipool[off] = mem[src * 4 + 1] % 256
-        return
-    }
-    if kind == K_A32() {
-        if mem[src * 4 + 0] != K_INT() {
-            trap(path, vm.line, "this array holds ints")
-        }
-        ipool[off] = (mem[src * 4 + 1] << 32) >> 32
-        return
-    }
-    if kind == K_AI() {
-        if mem[src * 4 + 0] != K_INT() {
-            trap(path, vm.line, "this array holds ints")
-        }
-        ipool[off] = mem[src * 4 + 1]
-        return
-    }
-    trap(path, vm.line, "this reference points at an element kind the interpreter does not support")
+    return 0 - 1 - tag * POOL_SPAN() - (mem[ac * 4 + 1] + mem[ic * 4 + 1])
 }
+
 
 # ------------------------------------------------------------ expressions
 

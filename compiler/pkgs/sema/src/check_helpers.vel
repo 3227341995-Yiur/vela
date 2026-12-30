@@ -1118,3 +1118,97 @@ pub def ck_ptr_value_ok(ppk: int, vpk: int) -> bool {
     }
     return ppk == vpk
 }
+
+# ------------------------------------------------------- safe reference state
+#
+# The borrow state is two bitmaps per function, one bit per frame slot: bit
+# `slot` of the shared map records that a shared `&T` derived from that binding
+# is alive, bit `slot` of the mutable map records that an exclusive `&mut T`
+# derived from it is alive.  Both maps are snapshotted per lexical body and per
+# statement (see `ck_own_body`/`ck_own_stmt`):
+#
+#   * a borrow created by a `&place` / `&mut place` expression that is *not* the
+#     direct initialiser of a reference binding is a temporary and ends with the
+#     statement that evaluated it (call arguments, constructor arguments, ...);
+#   * a borrow that initialises a reference binding is promoted after its
+#     statement and lives until the end of the block that declared the binding
+#     (the nearest enclosing `ck_own_body` scope).  This is lexical liveness,
+#     not NLL: a reference binding keeps its owner borrowed for the rest of its
+#     block even if the binding is never read again.
+#
+# The state lives in the free tail of `mem` just above the move-state snapshot
+# area (OWN_SNAP ends below 1,400,000; the node table starts at 1,600,000).
+pub def BRW_CNT() -> int { return 1399800 }
+pub def BRW_PSLOT() -> int { return 1399801 }
+pub def BRW_PMUT() -> int { return 1399802 }
+pub def BRW_STATE() -> int { return 1400000 }
+pub def BRW_SNAP() -> int { return 1420000 }
+pub def BRW_SNAP_MAX() -> int { return 160000 }
+
+# Mutability of each frame slot (one bit per slot), recorded by the ownership
+# walk itself: when the walk runs, the checker's scope stack no longer holds the
+# function's locals, so the binding's `mut` flag has to travel in the frame-slot
+# state.  Parameters are filled in from the parameter nodes at function entry
+# and every declaration sets its bit as the walk reaches it.
+pub def MUTM_BASE() -> int { return 1399700 }
+
+pub def own_mut_get(mem: Array[int, 4429824], slot: int) -> int {
+    return (mem[MUTM_BASE() + slot // 64] >> (slot % 64)) & 1
+}
+
+pub def own_mut_set(mut mem: Array[int, 4429824], slot: int, v: int) -> None {
+    w: int = MUTM_BASE() + slot // 64
+    bit: int = 1 << (slot % 64)
+    if v == 1 {
+        mem[w] = mem[w] | bit
+    } else {
+        mem[w] = mem[w] & (0 - 1 - bit)
+    }
+}
+
+pub def brw_get(mem: Array[int, 4429824], nw: int, slot: int, ismut: int) -> int {
+    mut off: int = 0
+    if ismut == 1 {
+        off = nw
+    }
+    return (mem[BRW_STATE() + off + slot // 64] >> (slot % 64)) & 1
+}
+
+pub def brw_set(mut mem: Array[int, 4429824], nw: int, slot: int, ismut: int,
+            v: int) -> None {
+    mut off: int = 0
+    if ismut == 1 {
+        off = nw
+    }
+    w: int = BRW_STATE() + off + slot // 64
+    bit: int = 1 << (slot % 64)
+    if v == 1 {
+        mem[w] = mem[w] | bit
+    } else {
+        mem[w] = mem[w] & (0 - 1 - bit)
+    }
+}
+
+pub def brw_push(mut mem: Array[int, 4429824], nlocal: int) -> int {
+    nw: int = own_nw(nlocal)
+    c: int = mem[BRW_CNT()]
+    if c + 2 * nw > BRW_SNAP_MAX() {
+        panic("vela: compiler: the borrow analysis ran out of snapshot space")
+    }
+    mut i: int = 0
+    while i < 2 * nw {
+        mem[BRW_SNAP() + c + i] = mem[BRW_STATE() + i]
+        i += 1
+    }
+    mem[BRW_CNT()] = c + 2 * nw
+    return c
+}
+
+pub def brw_pop(mut mem: Array[int, 4429824], nlocal: int, base: int) -> None {
+    nw: int = own_nw(nlocal)
+    mut i: int = 0
+    while i < 2 * nw {
+        mem[BRW_STATE() + i] = mem[BRW_SNAP() + base + i]
+        i += 1
+    }
+}

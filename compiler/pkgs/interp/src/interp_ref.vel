@@ -1,0 +1,149 @@
+# compiler/pkgs/interp/src/interp_ref.vel - safe reference runtime representation.
+#
+# A reference value is a K_REF cell whose A word is an encoded place; B and C
+# carry the pointee struct row and field count (for struct/enum pointees).  The
+# encoding is shared with interp_exec.vel (place_addr) and interp_values.vel
+# (place_field_code / place_cell / dst_packed_of): non-negative code is a mem
+# cell index; a negative code -(1 + kind * POOL_SPAN + offset) names a scalar
+# array element in ipool/fpool/bpool (kind = array tag) or the first field cell
+# of an array-of-struct element (kind = K_AX).
+
+from core import K_A32, K_AA, K_AB, K_AF, K_AI, K_AS, K_AX, K_BOOL, K_ENUM, K_FLT, K_INT, K_REF, K_ST, K_STR, STB_SIZE, VM, stb_get, unpack_kind, unpack_len
+from core.support import trap
+from interp_tables import copy_cell, set_bool, set_flt, set_int, set_str
+from interp_values import POOL_SPAN, assign_value
+
+pub def set_ref(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+             dst: int, code: int, sid: int, nf: int) -> None {
+    mem[dst * 4 + 0] = K_REF()
+    mem[dst * 4 + 1] = code
+    mem[dst * 4 + 2] = sid
+    mem[dst * 4 + 3] = nf
+    fmem[dst] = 0.0
+}
+
+pub def ref_read(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+              mut ipool: Array[int, 2097152], mut fpool: Array[float, 1048576],
+              mut bpool: Array[u8, 33554432], path: str, mut vm: VM, rc: int,
+              pk: int, dst: int) -> None {
+    code: int = mem[rc * 4 + 1]
+    k: int = unpack_kind(pk)
+    if code >= 0 {
+        if k == K_ST() or k == K_ENUM() {
+            if mem[code * 4 + 0] != K_ST() {
+                trap(path, vm.line, "this reference does not point at a struct value")
+            }
+            mem[dst * 4 + 0] = K_ST()
+            mem[dst * 4 + 1] = mem[code * 4 + 1]
+            mem[dst * 4 + 2] = mem[code * 4 + 2]
+            mem[dst * 4 + 3] = mem[code * 4 + 3]
+            fmem[dst] = 0.0
+            return
+        }
+        copy_cell(mem, fmem, dst, code)
+        return
+    }
+    m: int = 0 - code - 1
+    kind: int = m // POOL_SPAN()
+    off: int = m % POOL_SPAN()
+    if kind == K_AX() {
+        row: int = unpack_len(pk)
+        mem[dst * 4 + 0] = K_ST()
+        mem[dst * 4 + 1] = off
+        mem[dst * 4 + 2] = row
+        mem[dst * 4 + 3] = stb_get(mem, row, STB_SIZE())
+        fmem[dst] = 0.0
+        return
+    }
+    if kind == K_AI() or kind == K_AB() or kind == K_A32() {
+        set_int(mem, fmem, dst, ipool[off])
+        return
+    }
+    if kind == K_AS() {
+        set_str(mem, fmem, dst, ipool[off])
+        return
+    }
+    if kind == K_AF() {
+        set_flt(mem, fmem, dst, fpool[off])
+        return
+    }
+    if kind == K_AA() {
+        set_bool(mem, fmem, dst, bpool[off] != 0)
+        return
+    }
+    trap(path, vm.line, "this reference points at an element kind the interpreter does not support")
+}
+
+pub def ref_write(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+               mut ipool: Array[int, 2097152], mut fpool: Array[float, 1048576],
+               mut bpool: Array[u8, 33554432], path: str, mut vm: VM, rc: int,
+               src: int, pk: int) -> None {
+    code: int = mem[rc * 4 + 1]
+    if code >= 0 {
+        assign_value(mem, fmem, path, vm, code, src)
+        return
+    }
+    m: int = 0 - code - 1
+    kind: int = m // POOL_SPAN()
+    off: int = m % POOL_SPAN()
+    if kind == K_AX() {
+        if mem[src * 4 + 0] != K_ST() {
+            trap(path, vm.line, "this array element holds structs")
+        }
+        sb: int = mem[src * 4 + 1]
+        nf: int = mem[src * 4 + 3]
+        mut f: int = 0
+        while f < nf {
+            assign_value(mem, fmem, path, vm, off + f, sb + f)
+            f += 1
+        }
+        return
+    }
+    if kind == K_AF() {
+        if mem[src * 4 + 0] != K_FLT() {
+            trap(path, vm.line, "this array holds floats")
+        }
+        fpool[off] = fmem[src]
+        return
+    }
+    if kind == K_AA() {
+        if mem[src * 4 + 0] != K_BOOL() {
+            trap(path, vm.line, "this array holds bools")
+        }
+        if mem[src * 4 + 1] == 1 {
+            bpool[off] = 1
+        } else {
+            bpool[off] = 0
+        }
+        return
+    }
+    if kind == K_AS() {
+        if mem[src * 4 + 0] != K_STR() {
+            trap(path, vm.line, "this array holds strings")
+        }
+        ipool[off] = mem[src * 4 + 1]
+        return
+    }
+    if kind == K_AB() {
+        if mem[src * 4 + 0] != K_INT() {
+            trap(path, vm.line, "this array holds bytes")
+        }
+        ipool[off] = mem[src * 4 + 1] % 256
+        return
+    }
+    if kind == K_A32() {
+        if mem[src * 4 + 0] != K_INT() {
+            trap(path, vm.line, "this array holds ints")
+        }
+        ipool[off] = (mem[src * 4 + 1] << 32) >> 32
+        return
+    }
+    if kind == K_AI() {
+        if mem[src * 4 + 0] != K_INT() {
+            trap(path, vm.line, "this array holds ints")
+        }
+        ipool[off] = mem[src * 4 + 1]
+        return
+    }
+    trap(path, vm.line, "this reference points at an element kind the interpreter does not support")
+}
