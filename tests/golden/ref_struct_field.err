@@ -1,0 +1,2 @@
+vela: type error: a struct field cannot have a reference type in this slice: a reference may not be stored in a value; pass `&T`/`&mut T` to a function instead
+  at tests/cases/core/check_cases/ref_struct_field.vel:4

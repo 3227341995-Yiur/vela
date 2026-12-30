@@ -1,0 +1,2 @@
+vela: safety error: cannot write through a shared reference `&T`: only `&mut T` permits writing through it
+  at tests/cases/core/check_cases/ref_write_shared_field.vel:9

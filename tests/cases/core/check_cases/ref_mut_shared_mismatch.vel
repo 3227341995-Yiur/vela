@@ -1,0 +1,10 @@
+# Refuse.  `&mut T` does not satisfy a `&T` parameter: reference types are
+# invariant and are never converted.
+def read(r: &int) -> int {
+    return *r
+}
+
+def main() -> None {
+    mut x: int = 1
+    print(read(&mut x))
+}

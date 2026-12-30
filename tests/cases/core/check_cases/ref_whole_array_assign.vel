@@ -1,0 +1,9 @@
+# Refuse.  Assigning a whole array through a reference is not in this slice:
+# write elements through `(*r)[i]` instead.
+def main() -> None {
+    mut a: Array[int, 2] = [1, 2]
+    mut b: Array[int, 2] = [3, 4]
+    r: &mut Array[int, 2] = &mut a
+    *r = b
+    print(a[0])
+}

@@ -6,7 +6,7 @@
 # groups the definitions listed in this module.
 #
 
-from core import B_ABS, B_ADDR, B_ARG, B_ARGC, B_BYTES_AT, B_EMIT_FLT, B_EMIT_INT, B_EMIT_NL, B_EMIT_STR, B_ENV, B_FABS, B_FLOOR, B_INTERN, B_INTERNED, B_LEN, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_PANIC, B_POW, B_PRINT, B_READ_TEXT, B_SQRT, B_SUBSTR, B_TO_FLOAT, B_TO_INT, B_UNESCAPE, B_WARN_INT, B_WARN_NL, B_WARN_STR, B_WRITE_TEXT, CAP_NEXT, CAP_SRC, CAP_SRCP, FT_CAP, FT_DEF, FT_PARAM, FT_RETTY, K_BOOL, K_ENUM, K_ERROR, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, K_U8, NT_LIT, NT_SYM, NT_VAL, SYM_FUNC, SYM_LOCAL, VM, cap_get, ft_get, is_array, is_ptr_binding, lam_sigty, nd_kind, nd_line, nd_nx, nt_get, ty_fret, unpack_kind, unpack_len
+from core import B_ABS, B_ADDR, B_ARG, B_ARGC, B_BYTES_AT, B_EMIT_FLT, B_EMIT_INT, B_EMIT_NL, B_EMIT_STR, B_ENV, B_FABS, B_FLOOR, B_INTERN, B_INTERNED, B_LEN, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_PANIC, B_POW, B_PRINT, B_READ_TEXT, B_SQRT, B_SUBSTR, B_TO_FLOAT, B_TO_INT, B_UNESCAPE, B_WARN_INT, B_WARN_NL, B_WARN_STR, B_WRITE_TEXT, CAP_NEXT, CAP_SRC, CAP_SRCP, FT_CAP, FT_DEF, FT_PARAM, FT_RETTY, K_BOOL, K_ENUM, K_ERROR, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_REF, K_ST, K_STR, K_TOKEN, K_U8, NT_LIT, NT_SYM, NT_VAL, SYM_FUNC, SYM_LOCAL, VM, cap_get, ft_get, is_array, is_ptr_binding, lam_sigty, nd_kind, nd_line, nd_nx, nt_get, ty_fret, unpack_kind, unpack_len
 from core.support import trap
 from core import line_for_file, path_for_line
 from core.type_info import expr_packed, param_packed, type_packed
@@ -96,7 +96,7 @@ pub def ll_param_type(lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
         # `ll_declare_fn`.
         return lg.t_ptr
     }
-    if k == K_PTR() or k == K_FN() {
+    if k == K_PTR() or k == K_REF() or k == K_FN() {
         # A typed raw pointer (and a function value, which is a closure-record
         # pointer) crosses a call as one machine pointer.
         return lg.t_ptr

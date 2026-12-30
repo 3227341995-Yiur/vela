@@ -19,8 +19,8 @@
 # bit 41, above the pointer bit the back end already uses for `mut` parameters.
 
 from check_async import as_check_bind, aw_expr, ck_arm_irref_variant, ck_c_name, ck_conflict_msg, ck_const_int, ck_extern_mismatch, ck_extern_too_big, ck_find_main, ck_first_alt, ck_member_msg, ck_no_struct_msg, ck_own_no_param_move, ck_own_root_name, ck_push, ck_recv_ck, ck_struct_module, own_merge, own_restore, own_set, own_snap, own_union
-from check_helpers import MEM_OWN, OWN_NP, OWN_STATE, OWN_WORDS, ck_arg_kind, ck_bound, ck_builtin_kind, ck_etype, ck_fits_kind, ck_flt_kind, ck_is_array_ck, ck_is_int_kind, ck_is_num_kind, ck_is_scalar_kind, ck_kind_of_ck, ck_moved_use, ck_no_const, ck_node_module, ck_op_pre, ck_own_alias_err, ck_place_pk, ck_private_field, ck_private_method, ck_ptr_builtin, ck_safety, ck_spell_array, ck_spell_ck, ck_type, own_drop, own_get
-from core import B_ALLOC_ARRAY, B_ALLOC_VALUE, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_CAST, B_PTR_EQ, B_PTR_FREE, B_PTR_FROM_INT, B_PTR_IS_ALIGNED, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_MEMCPY, B_PTR_MEMMOVE, B_PTR_NULL, B_PTR_OFFSET, B_PTR_REALLOC, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_TO_STR, CAP_NAME, CAP_NEXT, CAP_SRC, CAP_SRCP, ENB_NVAR, ENB_SID, ENB_VOFF, FLAG_UNSAFE, FT_BODY, FT_CAP, FT_DEF, FT_NLOCAL, FT_NPARAM, FT_PARAM, FT_RETTY, K_AX, K_BAD, K_BOOL, K_ENUM, K_FLT, K_FN, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, MET_FN, MET_MUTSELF, NT_LIT, NT_ROW, NT_SLOT, NT_SYM, NT_TY, NT_VAL, SCOPE_BASE, STB_FOFF, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NFIELD, cap_get, elem_kind_of, enb_get, ft_get, lam_is_expr, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_elem_sid, pack_kind, ptr_elem_pk, ptr_is_mut, ptr_load_value_pk, ptr_pk, sfl_get, stb_get, unpack_kind, unpack_len, vfl_get, vrb_get
+from check_helpers import MEM_OWN, OWN_NP, OWN_STATE, OWN_WORDS, ck_arg_kind, ck_bound, ck_builtin_kind, ck_etype, ck_fits_kind, ck_flt_kind, ck_is_array_ck, ck_is_int_kind, ck_is_num_kind, ck_is_scalar_kind, ck_kind_of_ck, ck_moved_use, ck_no_const, ck_node_module, ck_op_pre, ck_own_alias_err, ck_place_pk, ck_place_root_mut, ck_private_field, ck_private_method, ck_ptr_builtin, ck_safety, ck_spell_array, ck_spell_ck, ck_type, ck_type_name, own_drop, own_get, own_nw
+from core import B_ALLOC_ARRAY, B_ALLOC_VALUE, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_CAST, B_PTR_EQ, B_PTR_FREE, B_PTR_FROM_INT, B_PTR_IS_ALIGNED, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_MEMCPY, B_PTR_MEMMOVE, B_PTR_NULL, B_PTR_OFFSET, B_PTR_REALLOC, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_TO_STR, CAP_NAME, CAP_NEXT, CAP_SRC, CAP_SRCP, ENB_NVAR, ENB_SID, ENB_VOFF, FLAG_UNSAFE, FT_BODY, FT_CAP, FT_DEF, FT_NLOCAL, FT_NPARAM, FT_PARAM, FT_RETTY, K_AX, K_BAD, K_BOOL, K_ENUM, K_FLT, K_FN, K_INT, K_NONE, K_PTR, K_REF, K_ST, K_STR, K_TOKEN, MET_FN, MET_MUTSELF, NT_LIT, NT_ROW, NT_SLOT, NT_SYM, NT_TY, NT_VAL, SCOPE_BASE, STB_FOFF, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NFIELD, cap_get, elem_kind_of, enb_get, ft_get, lam_is_expr, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_elem_sid, pack_kind, ptr_elem_pk, ptr_is_mut, ptr_load_value_pk, ptr_pk, ref_is_mut, ref_pk, sfl_get, stb_get, unpack_kind, unpack_len, vfl_get, vrb_get
 from core.support import ck_int_text, ck_quoted
 from core.tables import find_field, find_method
 from core.type_info import array_elem_pk, enum_of_row, expr_packed, is_async_fn, type_kind, type_packed
@@ -142,6 +142,9 @@ pub def ck_same_type(a: int, b: int) -> bool {
         return False
     }
     if ak == K_PTR() {
+        return unpack_len(a) == unpack_len(b)
+    }
+    if ak == K_REF() {
         return unpack_len(a) == unpack_len(b)
     }
     if ck_is_int_kind(ak) {
@@ -417,6 +420,15 @@ pub def ck_dst_packed(nd: Array[int, 2621440], mem: Array[int, 4429824], vm: VM,
             }
         }
     }
+    if nd_kind(nd, tgt) == 64 {
+        op64: int = nd[tgt * 10 + 1]
+        if nd_kind(nd, op64) == 25 {
+            rpk: int = nt_get(mem, op64, NT_LIT())
+            if unpack_kind(rpk) == K_REF() {
+                return ptr_elem_pk(mem, rpk)
+            }
+        }
+    }
     return K_BAD()
 }
 
@@ -518,6 +530,11 @@ def ck_is_copy_packed(mem: Array[int, 4429824], vm: VM, pk: int,
     if k == K_TOKEN() {
         return False
     }
+    if k == K_REF() {
+        # A shared reference is Copy; an exclusive reference is moved like any
+        # other non-Copy value (passing it to a function moves the binding).
+        return not ref_is_mut(pk)
+    }
     if k == K_ST() {
         return ck_struct_copy(mem, vm, unpack_len(pk), depth)
     }
@@ -594,6 +611,203 @@ def ck_own_root_slot(nd: Array[int, 2621440], mem: Array[int, 4429824],
     return -1
 }
 
+# ------------------------------------------------------- safe reference state
+#
+# The borrow state is two bitmaps per function, one bit per frame slot: bit
+# `slot` of the shared map records that a shared `&T` derived from that binding
+# is alive, bit `slot` of the mutable map records that an exclusive `&mut T`
+# derived from it is alive.  Both maps are snapshotted per lexical body and per
+# statement (see `ck_own_body`/`ck_own_stmt`):
+#
+#   * a borrow created by a `&place` / `&mut place` expression that is *not* the
+#     direct initialiser of a reference binding is a temporary and ends with the
+#     statement that evaluated it (call arguments, constructor arguments, ...);
+#   * a borrow that initialises a reference binding is promoted after its
+#     statement and lives until the end of the block that declared the binding
+#     (the nearest enclosing `ck_own_body` scope).  This is lexical liveness,
+#     not NLL: a reference binding keeps its owner borrowed for the rest of its
+#     block even if the binding is never read again.
+#
+# The state lives in the free tail of `mem` just above the move-state snapshot
+# area (OWN_SNAP ends below 1,400,000; the node table starts at 1,600,000).
+def BRW_CNT() -> int { return 1399800 }
+def BRW_PSLOT() -> int { return 1399801 }
+def BRW_PMUT() -> int { return 1399802 }
+def BRW_STATE() -> int { return 1400000 }
+def BRW_SNAP() -> int { return 1420000 }
+def BRW_SNAP_MAX() -> int { return 160000 }
+
+# Mutability of each frame slot (one bit per slot), recorded by the ownership
+# walk itself: when the walk runs, the checker's scope stack no longer holds the
+# function's locals, so the binding's `mut` flag has to travel in the frame-slot
+# state.  Parameters are filled in from the parameter nodes at function entry
+# and every declaration sets its bit as the walk reaches it.
+def MUTM_BASE() -> int { return 1399700 }
+
+def own_mut_get(mem: Array[int, 4429824], slot: int) -> int {
+    return (mem[MUTM_BASE() + slot // 64] >> (slot % 64)) & 1
+}
+
+def own_mut_set(mut mem: Array[int, 4429824], slot: int, v: int) -> None {
+    w: int = MUTM_BASE() + slot // 64
+    bit: int = 1 << (slot % 64)
+    if v == 1 {
+        mem[w] = mem[w] | bit
+    } else {
+        mem[w] = mem[w] & (0 - 1 - bit)
+    }
+}
+
+def brw_get(mem: Array[int, 4429824], nw: int, slot: int, ismut: int) -> int {
+    mut off: int = 0
+    if ismut == 1 {
+        off = nw
+    }
+    return (mem[BRW_STATE() + off + slot // 64] >> (slot % 64)) & 1
+}
+
+def brw_set(mut mem: Array[int, 4429824], nw: int, slot: int, ismut: int,
+            v: int) -> None {
+    mut off: int = 0
+    if ismut == 1 {
+        off = nw
+    }
+    w: int = BRW_STATE() + off + slot // 64
+    bit: int = 1 << (slot % 64)
+    if v == 1 {
+        mem[w] = mem[w] | bit
+    } else {
+        mem[w] = mem[w] & (0 - 1 - bit)
+    }
+}
+
+def brw_push(mut mem: Array[int, 4429824], nlocal: int) -> int {
+    nw: int = own_nw(nlocal)
+    c: int = mem[BRW_CNT()]
+    if c + 2 * nw > BRW_SNAP_MAX() {
+        panic("vela: compiler: the borrow analysis ran out of snapshot space")
+    }
+    mut i: int = 0
+    while i < 2 * nw {
+        mem[BRW_SNAP() + c + i] = mem[BRW_STATE() + i]
+        i += 1
+    }
+    mem[BRW_CNT()] = c + 2 * nw
+    return c
+}
+
+def brw_pop(mut mem: Array[int, 4429824], nlocal: int, base: int) -> None {
+    nw: int = own_nw(nlocal)
+    mut i: int = 0
+    while i < 2 * nw {
+        mem[BRW_STATE() + i] = mem[BRW_SNAP() + base + i]
+        i += 1
+    }
+}
+
+# 1 when the place is rooted at a local binding, 2 when it goes through a
+# dereference (`*r`, `(*r).f`, `(*r)[i]`), 0 when it is not a place at all.
+def ck_own_place_kind(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                      e: int) -> int {
+    mut x: int = e
+    while x > 0 {
+        k: int = nd_kind(nd, x)
+        if k == 25 {
+            if nt_get(mem, x, NT_SYM()) == SYM_LOCAL() {
+                return 1
+            }
+            return 0
+        }
+        if k == 64 {
+            return 2
+        }
+        if k == 32 or k == 31 {
+            x = nd[x * 10 + 1]
+        } else {
+            return 0
+        }
+    }
+    return 0
+}
+
+# Index subexpressions inside a place (`&a[i]`, `&s.f`): the root name is the
+# place being borrowed, but the index is an ordinary read expression that must
+# still be checked (a moved or mutably borrowed name there is an error).
+def ck_own_place_subexprs(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                          mut mem: Array[int, 4429824], path: str, vm: VM,
+                          e: int, nlocal: int) -> None {
+    k: int = nd_kind(nd, e)
+    if k == 32 {
+        ck_own_place_subexprs(nd, ty, mem, path, vm, nd[e * 10 + 1], nlocal)
+        return
+    }
+    if k == 31 {
+        ck_own_place_subexprs(nd, ty, mem, path, vm, nd[e * 10 + 1], nlocal)
+        ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 2], nlocal, 0)
+        return
+    }
+}
+
+pub def ck_place_has_deref(nd: Array[int, 2621440], mem: Array[int, 4429824],
+                        e: int) -> bool {
+    mut x: int = e
+    while x > 0 {
+        k: int = nd_kind(nd, x)
+        if k == 64 {
+            return True
+        }
+        if k == 32 or k == 31 {
+            x = nd[x * 10 + 1]
+        } else {
+            return False
+        }
+    }
+    return False
+}
+
+# How a write target reaches through references: 0 = no dereference in the
+# chain, 1 = every dereference goes through a `&mut T`, 2 = a write would reach
+# through a shared `&T` (or a non-reference).  The checker calls this for
+# `*r = v`, `(*r).f = v`, `(*r)[i] = v` and `mut self` method receivers.
+pub def ck_deref_write_ok(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
+                       vm: VM, e: int) -> int {
+    mut x: int = e
+    while x > 0 {
+        k: int = nd_kind(nd, x)
+        if k == 64 {
+            p: int = ck_expr_packed(nd, mem, vm, nd[x * 10 + 1])
+            if unpack_kind(p) != K_REF() {
+                return 2
+            }
+            if not ref_is_mut(p) {
+                return 2
+            }
+            return 1
+        }
+        if k == 32 or k == 31 {
+            x = nd[x * 10 + 1]
+        } else {
+            return 0
+        }
+    }
+    return 0
+}
+
+# `expected` is a packed `&T` / `&mut T`: the expression's reference type must be
+# identical (same pointee, same mutability).  `&mut T` is not accepted where
+# `&T` is expected and the reverse is refused as well; there is no coercion.
+pub def ck_expect_ref(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
+                   path: str, vm: VM, e: int, expected: int) -> None {
+    ac: int = ck_expr_packed(nd, mem, vm, e)
+    if ac <= 0 {
+        return
+    }
+    if unpack_kind(ac) != K_REF() or unpack_len(ac) != unpack_len(expected) {
+        ck_type(path, nd_line(nd, e),
+                f"{"this expression has type "}{ck_type_name(mem, vm, ac)}{", but "}{ck_type_name(mem, vm, expected)}{" is expected here"}")
+    }
+}
+
 # One call's borrows.  The receiver of a method is parameter 0; a `mut self`
 # receiver is a mutable borrow of the receiver's root binding, and a `mut`
 # parameter is a mutable borrow of the argument's root binding.  A mutable
@@ -602,7 +816,7 @@ def ck_own_root_slot(nd: Array[int, 2621440], mem: Array[int, 4429824],
 # non-`mut` parameters), and a borrow ends when the call returns.
 def ck_own_alias(nd: Array[int, 2621440], ty: Array[int, 1048576],
                  mem: Array[int, 4429824], path: str, vm: VM, e: int,
-                 callee: int) -> None {
+                 callee: int, nlocal: int) -> None {
     mut fn: int = -1
     mut rslot: int = -1
     mut rmut: int = 0
@@ -645,6 +859,15 @@ def ck_own_alias(nd: Array[int, 2621440], ty: Array[int, 1048576],
     }
     # a mutable receiver conflicts with any argument that borrows the same binding
     if rmut == 1 and rslot >= 0 {
+        nwr: int = own_nw(nlocal)
+        if brw_get(mem, nwr, rslot, 0) == 1 or brw_get(mem, nwr, rslot, 1) == 1 {
+            ck_safety(path, nd_line(nd, e),
+                      ck_quoted("cannot borrow '",
+                                ck_own_root_name(nd, nd[callee * 10 + 1]),
+                                "' as mutable because it is already borrowed"))
+        }
+    }
+    if rmut == 1 and rslot >= 0 {
         mut a0: int = nd[e * 10 + 2]
         while a0 > 0 {
             if ck_own_root_slot(nd, mem, a0) == rslot {
@@ -672,6 +895,12 @@ def ck_own_alias(nd: Array[int, 2621440], ty: Array[int, 1048576],
             if aslot >= 0 {
                 if not ck_is_copy_packed(mem, vm,
                                          expr_packed(nd, ty, mem, vm, a), 0) {
+                    nwa: int = own_nw(nlocal)
+                    if brw_get(mem, nwa, aslot, 0) == 1 or brw_get(mem, nwa, aslot, 1) == 1 {
+                        ck_safety(path, nd_line(nd, e),
+                                  ck_quoted("cannot borrow '", ck_own_root_name(nd, a),
+                                            "' as mutable because it is already borrowed"))
+                    }
                     if rslot == aslot {
                         ck_own_alias_err(path, nd_line(nd, e),
                                          ck_own_root_name(nd, a))
@@ -719,10 +948,23 @@ def ck_own_call(nd: Array[int, 2621440], ty: Array[int, 1048576],
     # arguments by value, so those are consuming positions.
     mut a: int = nd[e * 10 + 2]
     while a > 0 {
-        ck_own_expr(nd, ty, mem, path, vm, a, nlocal, consume_args)
+        mut ac: int = 0
+        if consume_args == 0 {
+            # A `&mut T` reference value passed to a function is moved (a shared
+            # `&T` is Copy and is merely copied).  Moving the `&mut` binding is
+            # what stops `g(r, r)` from handing one exclusive reference out
+            # twice; a borrow expression argument (`g(&mut x)`) is unaffected.
+            apk: int = ck_packed_of(nd, mem, vm, a)
+            if unpack_kind(apk) == K_REF() and ref_is_mut(apk) {
+                ac = 1
+            }
+        } else {
+            ac = consume_args
+        }
+        ck_own_expr(nd, ty, mem, path, vm, a, nlocal, ac)
         a = nd_nx(nd, a)
     }
-    ck_own_alias(nd, ty, mem, path, vm, e, callee)
+    ck_own_alias(nd, ty, mem, path, vm, e, callee, nlocal)
 }
 
 # `consume` is 1 when the expression's value is taken (moved if non-Copy) and 0
@@ -752,6 +994,26 @@ def ck_own_expr(nd: Array[int, 2621440], ty: Array[int, 1048576],
                 if own_get(mem, srcslot) == 1 {
                     ck_moved_use(path, nd_line(nd, e),
                                  cap_get(mem, c, CAP_NAME()))
+                }
+                cpk: int = cap_get(mem, c, CAP_SRCP())
+                if unpack_kind(cpk) == K_REF() {
+                    ck_safety(path, nd_line(nd, e),
+                              ck_quoted("a closure cannot capture the reference '",
+                                        cap_get(mem, c, CAP_NAME()),
+                                        "' in this slice: a reference may not escape the scope that owns its pointee"))
+                }
+                nwc: int = own_nw(nlocal)
+                if brw_get(mem, nwc, srcslot, 1) == 1 {
+                    ck_safety(path, nd_line(nd, e),
+                              ck_quoted("cannot capture '",
+                                        cap_get(mem, c, CAP_NAME()),
+                                        "' in a closure because it is mutably borrowed"))
+                }
+                if brw_get(mem, nwc, srcslot, 0) == 1 and not ck_is_copy_packed(mem, vm, cpk, 0) {
+                    ck_safety(path, nd_line(nd, e),
+                              ck_quoted("cannot move '",
+                                        cap_get(mem, c, CAP_NAME()),
+                                        "' into a closure because it is borrowed"))
                 }
                 if not ck_is_copy_packed(mem, vm,
                                          cap_get(mem, c, CAP_SRCP()), 0) {
@@ -811,10 +1073,31 @@ def ck_own_expr(nd: Array[int, 2621440], ty: Array[int, 1048576],
                 if own_get(mem, slot) == 1 {
                     ck_moved_use(path, nd_line(nd, e), nd[e * 10 + 1])
                 }
+                # A use of a binding that is currently borrowed: reading is
+                # allowed only under shared borrows, moving is never allowed
+                # while any borrow is alive, and nothing is allowed while a
+                # mutable borrow is alive.
+                nwb: int = own_nw(nlocal)
+                ncopy: bool = ck_is_copy_packed(mem, vm, nt_get(mem, e, NT_LIT()), 0)
+                if brw_get(mem, nwb, slot, 1) == 1 {
+                    if consume == 1 and not ncopy {
+                        ck_safety(path, nd_line(nd, e),
+                                  ck_quoted("cannot move '", nd[e * 10 + 1],
+                                            "' because it is mutably borrowed"))
+                    }
+                    ck_safety(path, nd_line(nd, e),
+                              ck_quoted("cannot read '", nd[e * 10 + 1],
+                                        "' because it is mutably borrowed"))
+                }
+                if brw_get(mem, nwb, slot, 0) == 1 and consume == 1 and not ncopy {
+                    ck_safety(path, nd_line(nd, e),
+                              ck_quoted("cannot move '", nd[e * 10 + 1],
+                                        "' because it is borrowed"))
+                }
                 if consume == 1 {
                     if not ck_is_copy_packed(mem, vm, nt_get(mem, e, NT_LIT()),
                                              0) {
-                        if slot < mem[MEM_OWN() + OWN_NP()] {
+                        if slot < mem[MEM_OWN() + OWN_NP()] and unpack_kind(nt_get(mem, e, NT_LIT())) != K_REF() {
                             ck_own_no_param_move(path, nd_line(nd, e),
                                                  nd[e * 10 + 1], slot, mem)
                         } else {
@@ -885,17 +1168,101 @@ def ck_own_expr(nd: Array[int, 2621440], ty: Array[int, 1048576],
         ck_own_expr(nd, ty, mem, path, vm, nd[e * 10 + 1], nlocal, 0)
         return
     }
+    if k == 63 {
+        # `&place` / `&mut place`.  The place must be rooted at a local or
+        # parameter binding; a temporary, a literal or a dereference cannot be
+        # borrowed in this slice.  The borrow is recorded in the owner's slot
+        # bitmaps: shared borrows coexist, an exclusive borrow excludes every
+        # other borrow of the same root, and a `&mut` needs a `mut` binding.
+        bmut: int = nd[e * 10 + 2]
+        pl: int = nd[e * 10 + 1]
+        pk: int = ck_own_place_kind(nd, mem, pl)
+        if pk == 0 {
+            ck_safety(path, nd_line(nd, e),
+                      "cannot borrow a temporary value: `&` and `&mut` take a place -- a variable, a parameter, a struct field or an array element")
+            return
+        }
+        if pk == 2 {
+            ck_safety(path, nd_line(nd, e),
+                      "borrowing through a dereference (`&*r` / `&mut *r`) is not supported in this slice: pass the reference `r` itself to a function instead")
+            return
+        }
+        slot: int = ck_own_root_slot(nd, mem, pl)
+        if slot < 0 or slot >= nlocal {
+            ck_safety(path, nd_line(nd, e),
+                      "cannot borrow a temporary value: `&` and `&mut` take a place -- a variable, a parameter, a struct field or an array element")
+            return
+        }
+        nm: int = ck_own_root_name(nd, pl)
+        if own_get(mem, slot) == 1 {
+            ck_moved_use(path, nd_line(nd, e), nm)
+        }
+        if bmut == 1 {
+            if own_mut_get(mem, slot) == 0 {
+                ck_safety(path, nd_line(nd, e),
+                          ck_quoted("cannot borrow '", nm,
+                                    "' as mutable: it was not declared `mut`"))
+                return
+            }
+        }
+        ck_own_place_subexprs(nd, ty, mem, path, vm, pl, nlocal)
+        nwr: int = own_nw(nlocal)
+        if bmut == 1 {
+            if brw_get(mem, nwr, slot, 1) == 1 {
+                ck_safety(path, nd_line(nd, e),
+                          ck_quoted("cannot borrow '", nm,
+                                    "' as mutable because it is already mutably borrowed"))
+                return
+            }
+            if brw_get(mem, nwr, slot, 0) == 1 {
+                ck_safety(path, nd_line(nd, e),
+                          ck_quoted("cannot borrow '", nm,
+                                    "' as mutable because it is already borrowed as shared"))
+                return
+            }
+            brw_set(mem, nwr, slot, 1, 1)
+        } else {
+            if brw_get(mem, nwr, slot, 1) == 1 {
+                ck_safety(path, nd_line(nd, e),
+                          ck_quoted("cannot borrow '", nm,
+                                    "' as shared because it is already mutably borrowed"))
+                return
+            }
+            brw_set(mem, nwr, slot, 0, 1)
+        }
+        return
+    }
+    if k == 64 {
+        # `*r`: using the reference binding is a read of that binding (never a
+        # move of the reference), and moving a non-Copy pointee out of the
+        # reference is refused: the reference does not own the pointee.
+        operand: int = nd[e * 10 + 1]
+        ck_own_expr(nd, ty, mem, path, vm, operand, nlocal, 0)
+        if consume == 1 {
+            rp: int = ck_packed_of(nd, mem, vm, operand)
+            if unpack_kind(rp) == K_REF() {
+                pp: int = ptr_elem_pk(mem, rp)
+                if not ck_is_copy_packed(mem, vm, pp, 0) {
+                    ck_safety(path, nd_line(nd, e),
+                              "cannot move out of a reference: `*r` yields a borrow, not an owned value; copy the value into a binding first")
+                }
+            }
+        }
+        return
+    }
     # literals and the remaining leaves have nothing to move
 }
 
 def ck_own_body(nd: Array[int, 2621440], ty: Array[int, 1048576],
                 mut mem: Array[int, 4429824], path: str, vm: VM, head: int,
                 nlocal: int) -> None {
+    bbase: int = brw_push(mem, nlocal)
     mut s: int = head
     while s > 0 {
         ck_own_stmt(nd, ty, mem, path, vm, s, nlocal)
         s = nd_nx(nd, s)
     }
+    brw_pop(mem, nlocal, bbase)
 }
 
 # Every binding node a pattern introduces is a frame slot of the arm's body, and
@@ -932,6 +1299,23 @@ def ck_own_pat_bindings(nd: Array[int, 2621440], mem: Array[int, 4429824],
 def ck_own_stmt(nd: Array[int, 2621440], ty: Array[int, 1048576],
                 mut mem: Array[int, 4429824], path: str, vm: VM, s: int,
                 nlocal: int) -> None {
+    # A statement is a temporary-borrow scope: a borrow created by an argument
+    # expression ends here.  A borrow that initialises a reference binding is
+    # promoted after the restore and lives to the end of the enclosing block.
+    bbase: int = brw_push(mem, nlocal)
+    mem[BRW_PSLOT()] = -1
+    mem[BRW_PMUT()] = 0
+    ck_own_stmt_inner(nd, ty, mem, path, vm, s, nlocal)
+    brw_pop(mem, nlocal, bbase)
+    psl: int = mem[BRW_PSLOT()]
+    if psl >= 0 {
+        brw_set(mem, own_nw(nlocal), psl, mem[BRW_PMUT()], 1)
+    }
+}
+
+def ck_own_stmt_inner(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                      mut mem: Array[int, 4429824], path: str, vm: VM, s: int,
+                      nlocal: int) -> None {
     k: int = nd_kind(nd, s)
     if k == 6 {
         tgt: int = nd[s * 10 + 1]
@@ -942,8 +1326,28 @@ def ck_own_stmt(nd: Array[int, 2621440], ty: Array[int, 1048576],
             slot: int = nt_get(mem, s, NT_SLOT())
             if slot >= 0 and slot < nlocal {
                 own_set(mem, slot, 0)
+                if (nd[s * 10 + 6] & 1) == 1 {
+                    own_mut_set(mem, slot, 1)
+                }
             }
             if v > 0 {
+                dpk: int = nt_get(mem, s, NT_LIT())
+                if unpack_kind(dpk) == K_REF() {
+                    # A reference binding may only be initialised by a direct
+                    # borrow or by another reference binding; anything else
+                    # (a conditional, a call, ...) could smuggle in a
+                    # temporary borrow that outlives its statement.
+                    if nd_kind(nd, v) == 63 {
+                        psl2: int = ck_own_root_slot(nd, mem, nd[v * 10 + 1])
+                        if psl2 >= 0 and psl2 < nlocal {
+                            mem[BRW_PSLOT()] = psl2
+                            mem[BRW_PMUT()] = nd[v * 10 + 2]
+                        }
+                    } elif nd_kind(nd, v) != 25 {
+                        ck_safety(path, nd_line(nd, s),
+                                  "a reference binding must be initialised with `&place`, `&mut place`, or another reference binding")
+                    }
+                }
                 ck_own_expr(nd, ty, mem, path, vm, v, nlocal, 1)
             }
             return
@@ -956,6 +1360,12 @@ def ck_own_stmt(nd: Array[int, 2621440], ty: Array[int, 1048576],
                 slot2 = nt_get(mem, tgt, NT_VAL())
             }
             if slot2 >= 0 and slot2 < nlocal {
+                nws: int = own_nw(nlocal)
+                if brw_get(mem, nws, slot2, 0) == 1 or brw_get(mem, nws, slot2, 1) == 1 {
+                    ck_safety(path, nd_line(nd, s),
+                              ck_quoted("cannot assign to '", nd[tgt * 10 + 1],
+                                        "' because it is borrowed"))
+                }
                 # an array binding is fixed storage: it may only be assigned
                 # when it is moved (a re-initialisation).  A live array is
                 # still refused, with the message the checker always used.
@@ -984,6 +1394,15 @@ def ck_own_stmt(nd: Array[int, 2621440], ty: Array[int, 1048576],
             }
             return
         }
+        wslot: int = ck_own_root_slot(nd, mem, tgt)
+        if wslot >= 0 and wslot < nlocal {
+            nww: int = own_nw(nlocal)
+            if brw_get(mem, nww, wslot, 0) == 1 or brw_get(mem, nww, wslot, 1) == 1 {
+                ck_safety(path, nd_line(nd, s),
+                          ck_quoted("cannot write to '", ck_own_root_name(nd, tgt),
+                                    "' because it is borrowed"))
+            }
+        }
         ck_own_expr(nd, ty, mem, path, vm, tgt, nlocal, 0)
         if v > 0 {
             ck_own_expr(nd, ty, mem, path, vm, v, nlocal, 1)
@@ -991,6 +1410,15 @@ def ck_own_stmt(nd: Array[int, 2621440], ty: Array[int, 1048576],
         return
     }
     if k == 7 {
+        wslot7: int = ck_own_root_slot(nd, mem, nd[s * 10 + 1])
+        if wslot7 >= 0 and wslot7 < nlocal {
+            nw7: int = own_nw(nlocal)
+            if brw_get(mem, nw7, wslot7, 0) == 1 or brw_get(mem, nw7, wslot7, 1) == 1 {
+                ck_safety(path, nd_line(nd, s),
+                          ck_quoted("cannot modify '", ck_own_root_name(nd, nd[s * 10 + 1]),
+                                    "' because it is borrowed"))
+            }
+        }
         ck_own_expr(nd, ty, mem, path, vm, nd[s * 10 + 1], nlocal, 0)
         ck_own_expr(nd, ty, mem, path, vm, nd[s * 10 + 2], nlocal, 1)
         return
@@ -1125,6 +1553,32 @@ pub def ck_own_function(nd: Array[int, 2621440], ty: Array[int, 1048576],
         mem[MEM_OWN() + OWN_STATE() + i] = 0
         i += 1
     }
+    # a fresh function starts with no reference borrows alive
+    mem[BRW_CNT()] = 0
+    mem[BRW_PSLOT()] = -1
+    mem[BRW_PMUT()] = 0
+    nwb0: int = own_nw(nlocal)
+    mut bi: int = 0
+    while bi < 2 * nwb0 {
+        mem[BRW_STATE() + bi] = 0
+        bi += 1
+    }
+    # mutability of the frame slots: parameters first (slot i is parameter i),
+    # then each declaration sets its own bit as the ownership walk reaches it.
+    mut mi: int = 0
+    while mi < 32 {
+        mem[MUTM_BASE() + mi] = 0
+        mi += 1
+    }
+    mut pm: int = ft_get(mem, f, FT_PARAM())
+    mut pks: int = 0
+    while pm > 0 {
+        if (nd[pm * 10 + 6] & 1) == 1 {
+            own_mut_set(mem, pks, 1)
+        }
+        pm = nd_nx(nd, pm)
+        pks += 1
+    }
     d: int = ft_get(mem, f, FT_DEF())
     if nd_kind(nd, d) == 48 and lam_is_expr(nd, d) {
         # an expression-bodied lambda's body is an expression node, not a
@@ -1153,15 +1607,14 @@ pub def ck_packed_of(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
     if k == 24 { return K_NONE() }
     if k == 52 { return ck_packed_of(nd, mem, vm, nd[e * 10 + 1]) }
     if k == 25 {
-        i: int = ck_bound(mem, vm, nd[e * 10 + 1])
-        if i < 0 {
-            return 0
-        }
-        mut p: int = ck_kind_of_ck(sc_ckind(mem, i))
+        # A resolved name node carries its binding's packed kind in NT_LIT, at
+        # every point after the resolver runs (the checker's scope stack no
+        # longer holds locals by the time the ownership walk runs).
+        mut p: int = nt_get(mem, e, NT_LIT())
         if unpack_kind(p) == K_AX() {
             # an Array[S, N]'s element row is the scope shape, exactly the word
             # `type_packed` puts above the length bits for other expressions.
-            p = pack_elem_sid(p, sc_shape(mem, i))
+            p = pack_elem_sid(p, nt_get(mem, e, NT_ROW()))
         }
         return p
     }

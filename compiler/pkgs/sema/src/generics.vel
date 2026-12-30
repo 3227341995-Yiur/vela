@@ -38,7 +38,7 @@
 from lexer import Ctx
 from core.modreg import decl_owner, decl_record
 from syntax.parse_base import new_node, ty_add
-from core import FLAG_GENERIC, GEN_MAX, GIMPL_MAX, GINST_MAX, IMPL_MAX, IMP_MAX, MEM_GEN, MEM_GIMPL, MEM_GINST, MEM_GTOPK, MEM_IMP, MEM_IMPL, MEM_TRT, NK_IMPL, NK_TRAIT, TRT_MAX, nd_kind, nd_line, nd_nx, ty_fparam, ty_garg, ty_is_fn, ty_ptr_elem
+from core import FLAG_GENERIC, GEN_MAX, GIMPL_MAX, GINST_MAX, IMPL_MAX, IMP_MAX, MEM_GEN, MEM_GIMPL, MEM_GINST, MEM_GTOPK, MEM_IMP, MEM_IMPL, MEM_TRT, NK_IMPL, NK_TRAIT, TRT_MAX, nd_kind, nd_line, nd_nx, ty_fparam, ty_garg, ty_is_fn, ty_ptr_elem, ty_ref_elem
 from core.support import ck_int_text, fail, fail_kind
 
 def gen_templates(mem: Array[int, 4429824]) -> int {
@@ -262,6 +262,9 @@ def gen_ty_key(ty: Array[int, 1048576], t: int) -> str {
     if base == "*const" or base == "*mut" {
         return f"{base}{"$"}{gen_ty_key(ty, ty_ptr_elem(ty, t))}"
     }
+    if base == "&" or base == "&mut" {
+        return f"{base}{"$"}{gen_ty_key(ty, ty_ref_elem(ty, t))}"
+    }
     e: int = ty[t * 8 + 2]
     if e < 0 {
         return base
@@ -313,6 +316,9 @@ def gen_ty_key_self(ty: Array[int, 1048576], t: int, key: int) -> str {
     base: str = interned(ty[t * 8 + 1])
     if base == "*const" or base == "*mut" {
         return f"{base}{"$"}{gen_ty_key_self(ty, ty_ptr_elem(ty, t), key)}"
+    }
+    if base == "&" or base == "&mut" {
+        return f"{base}{"$"}{gen_ty_key_self(ty, ty_ref_elem(ty, t), key)}"
     }
     e: int = ty[t * 8 + 2]
     if e < 0 {
@@ -551,6 +557,19 @@ def gen_subst_type(mut nd: Array[int, 2621440], mut ty: Array[int, 1048576],
         r3: int = ty_add(ty, cx, ty[t * 8 + 1], -1, -1, line)
         ty[r3 * 8 + 5] = ne3
         return r3
+    }
+    if interned(base) == "&" or interned(base) == "&mut" {
+        # Substitute the pointee of a reference type the same way a pointer's
+        # pointee is substituted: `&T` under `T = int` becomes `&int`.
+        pe2: int = ty_ref_elem(ty, t)
+        ne4: int = gen_subst_type(nd, ty, mem, path, cx, pe2, pnames, ptypes,
+                                  np, tpl, line)
+        if ne4 == pe2 {
+            return t
+        }
+        r4: int = ty_add(ty, cx, ty[t * 8 + 1], -1, -1, line)
+        ty[r4 * 8 + 5] = ne4
+        return r4
     }
     if e < 0 {
         if gen_find_template(mem, base, 2) >= 0 {

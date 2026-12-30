@@ -1,0 +1,9 @@
+# Refuse.  Returning a reference is refused by name: this slice has no
+# return-borrow rules, so the returned reference could dangle.
+def leak() -> &int {
+    x: int = 1
+    return &x
+}
+
+def main() -> None {
+}

@@ -1,0 +1,7 @@
+# Refuse.  Writing the owner while a mutable reference to it is alive.
+def main() -> None {
+    mut x: int = 1
+    r: &mut int = &mut x
+    x = 2
+    print(*r)
+}

@@ -1,0 +1,6 @@
+# Refuse.  `&mut x` needs the root binding `x` to be declared `mut`.
+def main() -> None {
+    x: int = 1
+    r: &mut int = &mut x
+    print(*r)
+}

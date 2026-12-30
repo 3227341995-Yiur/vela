@@ -1,0 +1,16 @@
+# Refuse.  Calling a method through a reference is not in this slice; read or
+# write a field with `(*r).field` instead.
+struct Point {
+    pub x: int
+
+    pub def bump(mut self: Point) -> None {
+        self.x = self.x + 1
+    }
+}
+
+def main() -> None {
+    mut p: Point = Point(1)
+    r: &mut Point = &mut p
+    (*r).bump()
+    print(p.x)
+}

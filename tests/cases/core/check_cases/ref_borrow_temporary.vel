@@ -1,0 +1,5 @@
+# Refuse.  `&` and `&mut` take a place, not a literal or a temporary value.
+def main() -> None {
+    r: &int = &5
+    print(*r)
+}

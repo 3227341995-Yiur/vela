@@ -1,0 +1,13 @@
+# Refuse.  `&mut T` is not Copy: passing the reference binding to a function
+# moves it, so a second use of the same binding is a use-after-move.
+def add(r: &mut int) -> None {
+    *r = *r + 1
+}
+
+def main() -> None {
+    mut x: int = 1
+    r: &mut int = &mut x
+    add(r)
+    add(r)
+    print(x)
+}

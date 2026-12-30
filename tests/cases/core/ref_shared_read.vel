@@ -1,0 +1,22 @@
+# Safe shared references (`&T`).  A shared reference is Copy: several may point
+# at the same binding, they may be passed to functions, and dereferencing one
+# (`*r`) reads the owner's current value.  Interpreted and compiled must print
+# the same bytes.
+def read_it(r: &int) -> int {
+    return *r + 1
+}
+
+def read_twice(r: &int, s: &int) -> int {
+    return *r + *s
+}
+
+def main() -> None {
+    x: int = 41
+    r: &int = &x
+    s: &int = &x
+    print(*r)
+    print(*s)
+    print(read_twice(r, s))
+    print(read_it(&x))
+    print(read_it(r))
+}

@@ -1,0 +1,7 @@
+# Refuse.  Reborrowing through `*r` (`&*r`, `&mut *r`) is not in this slice.
+def main() -> None {
+    mut x: int = 1
+    r: &mut int = &mut x
+    s: &int = &*r
+    print(*s)
+}

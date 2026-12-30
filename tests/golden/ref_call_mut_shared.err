@@ -1,0 +1,2 @@
+vela: safety error: cannot borrow 'x' as shared because it is already mutably borrowed
+  at tests/cases/core/check_cases/ref_call_mut_shared.vel:9

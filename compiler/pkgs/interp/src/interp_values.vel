@@ -11,7 +11,7 @@
 # the thing it came from — a field read, a declaration's initialiser, a
 # constructor's argument.
 
-from core import B_ABS, B_ADDR, B_ARG, B_ARGC, B_BYTES_AT, B_CONCAT, B_EMIT_FLT, B_EMIT_INT, B_EMIT_NL, B_EMIT_STR, B_ENV, B_FABS, B_FLOOR, B_INTERN, B_INTERNED, B_LEN, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_PANIC, B_POW, B_PRINT, B_READ_TEXT, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_RUN_CMD, B_SQRT, B_SUBSTR, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WARN_INT, B_WARN_NL, B_WARN_STR, B_WRITE_TEXT, CAP_NEXT, CAP_SRC, CELL_HEAP_MAX, ENB_SID, ENB_STRIDE, FT_CAP, K_A32, K_AA, K_AB, K_AF, K_AF32, K_AS, K_AX, K_BAD, K_BOOL, K_FLT, K_I32, K_INT, K_NONE, K_ST, K_STR, K_U8, NT_LIT, NT_SLOT, NT_SYM, NT_VAL, STB_FOFF, STB_SIZE, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, cap_get, elem_kind_of, enb_get, ft_get, is_array, is_ptr_builtin, nd_kind, nd_nx, nt_get, nt_put, pack_kind, sfl_get, stb_get, unpack_kind, unpack_len, vrb_get
+from core import B_ABS, B_ADDR, B_ARG, B_ARGC, B_BYTES_AT, B_CONCAT, B_EMIT_FLT, B_EMIT_INT, B_EMIT_NL, B_EMIT_STR, B_ENV, B_FABS, B_FLOOR, B_INTERN, B_INTERNED, B_LEN, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_PANIC, B_POW, B_PRINT, B_READ_TEXT, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_RUN_CMD, B_SQRT, B_SUBSTR, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WARN_INT, B_WARN_NL, B_WARN_STR, B_WRITE_TEXT, CAP_NEXT, CAP_SRC, CELL_HEAP_MAX, ENB_SID, ENB_STRIDE, FT_CAP, K_A32, K_AA, K_AB, K_AF, K_AF32, K_AI, K_AS, K_AX, K_BAD, K_BOOL, K_ENUM, K_FLT, K_I32, K_INT, K_NONE, K_REF, K_ST, K_STR, K_U8, NT_LIT, ptr_elem_pk, NT_SLOT, NT_SYM, NT_VAL, STB_FOFF, STB_SIZE, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, cap_get, elem_kind_of, enb_get, ft_get, is_array, is_ptr_builtin, nd_kind, nd_nx, nt_get, nt_put, pack_kind, sfl_get, stb_get, unpack_kind, unpack_len, vrb_get
 from core.support import ck_int_text, ck_kind_name, count_chain, trap
 from core.tables import find_field
 from interp_tables import D_NEXT, D_OUT, D_STEP, ERR_STRIDE, GROUP_CANCEL, GROUP_CANCEL_LINE, GROUP_FIRST_ERR, GROUP_HEAD_OBS, GROUP_MAX, GROUP_NEXT_OWNED, GROUP_OWNER, GROUP_PENDING, GROUP_STRIDE, MEM_ERRT, MEM_GROUP, MEM_OBS, MEM_PROM, MEM_TASK, OBS_MAX, OBS_STRIDE, OB_GROUP, OB_GROUP_NEXT, PROM_MAX, PROM_STRIDE, TASK_CANCEL, TASK_CERR, TASK_FIRST_CHILD, TASK_FIRST_GERR, TASK_FIRST_GROUP, TASK_NEXT_SIB, TASK_PARENT, TASK_PID, TASK_STATE, TASK_STRIDE, af_enqueue, af_new_error, af_notify, af_reject, af_task_cancel_error, arg_cell, cell_alloc, cell_text_kind, copy_cell, dbg_bp_get, dbg_lines, dbg_next_file, dbg_say, dbg_tr_eval, elem_bounds, floor_mod, mul_int, selflimit, set_bool, set_closure, set_flt, set_fn, set_int, set_none, set_str, set_token, shift_int, sub_int
@@ -365,6 +365,156 @@ pub def elem_store(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
         return
     }
     ipool[base + idx] = mem[src * 4 + 1]
+}
+
+# ----------------------------------------------------------- safe references
+#
+# A reference value is a K_REF cell whose A word is an *encoded place*.  The
+# encoding is the interpreter's own: a local, parameter, struct field or
+# array-of-struct element is a real cell in `mem` (code >= 0 is that cell
+# index); a scalar array element lives in ipool/fpool/bpool and has no cell, so
+# it is encoded as a negative word: code = -(1 + tag * POOL_SPAN + offset),
+# where `tag` is the array kind (K_AI, K_AF, K_AB, K_AS, K_AA, K_A32) and
+# `offset` is the element's absolute index in that pool.  An array-of-struct
+# element has no cell of its own either; its fields are consecutive cells, so
+# it uses the same negative form with tag K_AX and offset = the first field's
+# cell index.  B and C carry the struct row and field count of the pointee (for
+# `(*r).field` and for reading/writing a whole struct through the reference).
+def POOL_SPAN() -> int { return 67108864 }
+
+pub def set_ref(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+             dst: int, code: int, sid: int, nf: int) -> None {
+    mem[dst * 4 + 0] = K_REF()
+    mem[dst * 4 + 1] = code
+    mem[dst * 4 + 2] = sid
+    mem[dst * 4 + 3] = nf
+    fmem[dst] = 0.0
+}
+
+pub def ref_read(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+              mut ipool: Array[int, 2097152], mut fpool: Array[float, 1048576],
+              mut bpool: Array[u8, 33554432], path: str, mut vm: VM, rc: int,
+              pk: int, dst: int) -> None {
+    code: int = mem[rc * 4 + 1]
+    k: int = unpack_kind(pk)
+    if code >= 0 {
+        if k == K_ST() or k == K_ENUM() {
+            if mem[code * 4 + 0] != K_ST() {
+                trap(path, vm.line, "this reference does not point at a struct value")
+            }
+            mem[dst * 4 + 0] = K_ST()
+            mem[dst * 4 + 1] = mem[code * 4 + 1]
+            mem[dst * 4 + 2] = mem[code * 4 + 2]
+            mem[dst * 4 + 3] = mem[code * 4 + 3]
+            fmem[dst] = 0.0
+            return
+        }
+        copy_cell(mem, fmem, dst, code)
+        return
+    }
+    m: int = 0 - code - 1
+    kind: int = m // POOL_SPAN()
+    off: int = m % POOL_SPAN()
+    if kind == K_AX() {
+        row: int = unpack_len(pk)
+        mem[dst * 4 + 0] = K_ST()
+        mem[dst * 4 + 1] = off
+        mem[dst * 4 + 2] = row
+        mem[dst * 4 + 3] = stb_get(mem, row, STB_SIZE())
+        fmem[dst] = 0.0
+        return
+    }
+    if kind == K_AI() or kind == K_AB() or kind == K_A32() {
+        set_int(mem, fmem, dst, ipool[off])
+        return
+    }
+    if kind == K_AS() {
+        set_str(mem, fmem, dst, ipool[off])
+        return
+    }
+    if kind == K_AF() {
+        set_flt(mem, fmem, dst, fpool[off])
+        return
+    }
+    if kind == K_AA() {
+        set_bool(mem, fmem, dst, bpool[off] != 0)
+        return
+    }
+    trap(path, vm.line, "this reference points at an element kind the interpreter does not support")
+}
+
+pub def ref_write(mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+               mut ipool: Array[int, 2097152], mut fpool: Array[float, 1048576],
+               mut bpool: Array[u8, 33554432], path: str, mut vm: VM, rc: int,
+               src: int, pk: int) -> None {
+    code: int = mem[rc * 4 + 1]
+    if code >= 0 {
+        assign_value(mem, fmem, path, vm, code, src)
+        return
+    }
+    m: int = 0 - code - 1
+    kind: int = m // POOL_SPAN()
+    off: int = m % POOL_SPAN()
+    if kind == K_AX() {
+        if mem[src * 4 + 0] != K_ST() {
+            trap(path, vm.line, "this array element holds structs")
+        }
+        sb: int = mem[src * 4 + 1]
+        nf: int = mem[src * 4 + 3]
+        mut f: int = 0
+        while f < nf {
+            assign_value(mem, fmem, path, vm, off + f, sb + f)
+            f += 1
+        }
+        return
+    }
+    if kind == K_AF() {
+        if mem[src * 4 + 0] != K_FLT() {
+            trap(path, vm.line, "this array holds floats")
+        }
+        fpool[off] = fmem[src]
+        return
+    }
+    if kind == K_AA() {
+        if mem[src * 4 + 0] != K_BOOL() {
+            trap(path, vm.line, "this array holds bools")
+        }
+        if mem[src * 4 + 1] == 1 {
+            bpool[off] = 1
+        } else {
+            bpool[off] = 0
+        }
+        return
+    }
+    if kind == K_AS() {
+        if mem[src * 4 + 0] != K_STR() {
+            trap(path, vm.line, "this array holds strings")
+        }
+        ipool[off] = mem[src * 4 + 1]
+        return
+    }
+    if kind == K_AB() {
+        if mem[src * 4 + 0] != K_INT() {
+            trap(path, vm.line, "this array holds bytes")
+        }
+        ipool[off] = mem[src * 4 + 1] % 256
+        return
+    }
+    if kind == K_A32() {
+        if mem[src * 4 + 0] != K_INT() {
+            trap(path, vm.line, "this array holds ints")
+        }
+        ipool[off] = (mem[src * 4 + 1] << 32) >> 32
+        return
+    }
+    if kind == K_AI() {
+        if mem[src * 4 + 0] != K_INT() {
+            trap(path, vm.line, "this array holds ints")
+        }
+        ipool[off] = mem[src * 4 + 1]
+        return
+    }
+    trap(path, vm.line, "this reference points at an element kind the interpreter does not support")
 }
 
 # ------------------------------------------------------------ expressions
@@ -1252,7 +1402,17 @@ pub def dst_packed_of(nd: Array[int, 2621440], mem: Array[int, 4429824], vm: VM,
                   tgt: int) -> int {
     if nd_kind(nd, tgt) == 31 {
         base: int = nd[tgt * 10 + 1]
-        return pack_kind(elem_kind_of(unpack_kind(nt_get(mem, base, NT_LIT()))), 0)
+        mut bp: int = nt_get(mem, base, NT_LIT())
+        if nd_kind(nd, base) == 64 {
+            opb: int = nd[base * 10 + 1]
+            if nd_kind(nd, opb) == 25 {
+                rpb: int = nt_get(mem, opb, NT_LIT())
+                if unpack_kind(rpb) == K_REF() {
+                    bp = ptr_elem_pk(mem, rpb)
+                }
+            }
+        }
+        return pack_kind(elem_kind_of(unpack_kind(bp)), 0)
     }
     if nd_kind(nd, tgt) == 32 {
         base2: int = nd[tgt * 10 + 1]
@@ -1261,6 +1421,28 @@ pub def dst_packed_of(nd: Array[int, 2621440], mem: Array[int, 4429824], vm: VM,
             idx: int = find_field(mem, sid, nd[tgt * 10 + 2])
             if idx >= 0 {
                 return sfl_get(mem, stb_get(mem, sid, STB_FOFF()) + idx * 2 + 1)
+            }
+        }
+        if nd_kind(nd, base2) == 64 {
+            opd: int = nd[base2 * 10 + 1]
+            if nd_kind(nd, opd) == 25 {
+                rpd: int = nt_get(mem, opd, NT_LIT())
+                if unpack_kind(rpd) == K_REF() {
+                    sid2: int = unpack_len(ptr_elem_pk(mem, rpd))
+                    idx2: int = find_field(mem, sid2, nd[tgt * 10 + 2])
+                    if idx2 >= 0 {
+                        return sfl_get(mem, stb_get(mem, sid2, STB_FOFF()) + idx2 * 2 + 1)
+                    }
+                }
+            }
+        }
+    }
+    if nd_kind(nd, tgt) == 64 {
+        op64: int = nd[tgt * 10 + 1]
+        if nd_kind(nd, op64) == 25 {
+            rp64: int = nt_get(mem, op64, NT_LIT())
+            if unpack_kind(rp64) == K_REF() {
+                return ptr_elem_pk(mem, rp64)
             }
         }
     }
@@ -1288,11 +1470,64 @@ pub def place_cell(nd: Array[int, 2621440], mem: Array[int, 4429824], path: str,
         return vm.fp + nt_get(mem, tgt, NT_VAL())
     }
     if nd_kind(nd, tgt) == 32 {
+        base0: int = nd[tgt * 10 + 1]
+        if nd_kind(nd, base0) == 64 {
+            # `(*r).field`: the reference cell names either a struct cell or an
+            # array-of-struct element base; both resolve to a field cell here.
+            op0: int = nd[base0 * 10 + 1]
+            if nd_kind(nd, op0) != 25 {
+                return -1
+            }
+            rc0: int = vm.fp + nt_get(mem, op0, NT_VAL())
+            if mem[rc0 * 4 + 0] != K_REF() {
+                return -1
+            }
+            code0: int = mem[rc0 * 4 + 1]
+            if code0 >= 0 {
+                return field_cell(mem, path, vm, code0, nd[tgt * 10 + 2])
+            }
+            m0: int = 0 - code0 - 1
+            kind0: int = m0 // POOL_SPAN()
+            off0: int = m0 % POOL_SPAN()
+            if kind0 == K_AX() {
+                sid0: int = mem[rc0 * 4 + 2]
+                fi0: int = find_field(mem, sid0, nd[tgt * 10 + 2])
+                if fi0 < 0 {
+                    return -1
+                }
+                return off0 + fi0
+            }
+            return -1
+        }
         inner: int = place_cell(nd, mem, path, vm, nd[tgt * 10 + 1])
         if inner < 0 {
             return -1
         }
         return field_cell(mem, path, vm, inner, nd[tgt * 10 + 2])
+    }
+    if nd_kind(nd, tgt) == 64 {
+        op: int = nd[tgt * 10 + 1]
+        if nd_kind(nd, op) != 25 {
+            return -1
+        }
+        if nt_get(mem, op, NT_SYM()) != SYM_LOCAL() {
+            return -1
+        }
+        rc: int = vm.fp + nt_get(mem, op, NT_VAL())
+        if mem[rc * 4 + 0] != K_REF() {
+            return -1
+        }
+        code: int = mem[rc * 4 + 1]
+        if code >= 0 {
+            return code
+        }
+        m: int = 0 - code - 1
+        kind: int = m // POOL_SPAN()
+        off: int = m % POOL_SPAN()
+        if kind == K_AX() {
+            return off
+        }
+        return -1
     }
     return -1
 }

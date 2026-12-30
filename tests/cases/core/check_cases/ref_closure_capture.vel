@@ -1,0 +1,8 @@
+# Refuse.  A closure cannot capture a reference: the closure could outlive the
+# scope that owns the pointee.
+def main() -> None {
+    x: int = 1
+    r: &int = &x
+    f: (int) -> int = lambda(a: int) -> int: a + *r
+    print(f(1))
+}

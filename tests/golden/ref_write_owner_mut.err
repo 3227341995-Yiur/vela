@@ -1,0 +1,2 @@
+vela: safety error: cannot assign to 'x' because it is borrowed
+  at tests/cases/core/check_cases/ref_write_owner_mut.vel:5
