@@ -1,994 +1,406 @@
 # tests/run_tests.vel — Vela's test suite, written in Vela, run by Vela.
-#
-# Until stage 4 the suites here were Python programs whose whole method was to
-# run *two* front ends and print where they disagreed (tests/diff_*.py).  That
-# kind of test cannot survive its oracle: with the Python front end deleted
-# there is nothing left to disagree with.  So the corpus is held to *recorded*
-# evidence instead, in three shapes:
-#
-#   tests/golden/<name>.out    what a program must print — checked twice, once
-#                              compiled and once interpreted, because an
-#                              interpreter that quietly disagrees with the back
-#                              end is worse than no interpreter at all
-#   tests/golden/<name>.err    the diagnostic a refused program must produce,
-#                              byte for byte, as the head of stderr
-#   tests/golden/digests.txt   one number for a token stream, a syntax tree or a
-#                              body of emitted C — a megabyte of golden text
-#                              does not fit in a review, and does not have to
-#
-# Every golden here was recorded while the Python front end was still in the
-# tree and the differential suites still held both front ends to the same text
-# (lexer 24/24, parser 18/18, run 23/23, emit 23/23, checker 70/70 with 42
-# messages byte-identical).  That is what certifies them as evidence rather than
-# as a transcript of whatever this compiler happened to do.  From stage 4 on,
-# this file *is* the guarantee:
-#
-#   build/vela.exe build tests/run_tests.vel    && tests/run_tests.exe
-#   build/vela.exe run   tests/run_tests.vel       # no C compiler in the loop
-#   tests/run_tests.exe fast                              # skip the self-compile
-#   tests/run_tests.exe struct                            # cases whose name matches
-#   tests/run_tests.exe record                            # re-freeze the goldens
-#
-# `record` exists because a corpus nobody can re-bless after a deliberate change
-# is a corpus people delete instead.  It is not a way to make a failure go away:
-# read the diff first, then record.
-#
-# Nothing here reaches for anything outside the language: `read_text`,
-# `write_text`, `run_command`, `env` and `concat` are the whole of the host
-# surface it uses, and those are the same four calls the compiler itself needs.
-
-# ------------------------------------------------------------------ tallying
-#
-# There are no globals in Vela 0.1, so the counters travel as a mutable struct.
-# That is the same shape the compiler uses for its own parameter blocks.  The
-# fields are called npass/nfail because `pass` is a reserved word (it is the
-# do-nothing statement), which is the kind of thing a test runner written in the
-# language finds out immediately and a test runner written next to it does not.
-
+# Modes: all|fast|<filter>|record|digests; `run_tests.exe <mode> <shard> <count>`.
 struct Tally {
-    mut npass: int
-    mut nfail: int
-    mut ncap: int
+  mut npass: int
+  mut nfail: int
+  mut ncap: int
 }
-
-# The compiler under test.  `VELA_SELF` names one explicitly; without it the
-# suite tests the compiler a build just promoted to `build/vela.exe`, which is
-# why the test driver (build\build.exe -Tests / -TestOnly, or tests\run.ps1)
-# needs no environment variables of its own.  Every command the suite starts
-# runs from the repository root, so the relative path resolves there.
 def cli() -> str {
-    mut s: str = env("VELA_SELF")
-    if len(s) == 0 {
-        s = "build\\vela.exe"
-    }
-    return s
+  s: str = env("VELA_SELF")
+  return s if len(s) > 0 else "build\\vela.exe"
 }
-
-# The compiler source is a package workspace (`compiler/pkgs/**`), so every
-# mode that loads modules needs the package context file a build writes to
-# `build/compiler-pkg-context.txt`.  Single-file cases keep no flag.
-def compiler_ctx_flag(path: str) -> str {
-    if starts_with(path, "compiler/pkgs/") {
-        return " --pkg-context build/compiler-pkg-context.txt"
-    }
-    return ""
+def ctxflag(path: str) -> str {
+  return " --pkg-context build/compiler-pkg-context.txt" if starts(path, "compiler/pkgs/") else ""
 }
-
-# cmd's `copy` does not accept `/` in a source path; manifest paths use `/`.
 def win_path(path: str) -> str {
-    mut out: str = ""
-    mut i: int = 0
-    while i < len(path) {
-        if bytes_at(path, i) == 47 {
-            out = concat(out, "\\")
-        } else {
-            out = concat(out, substr(path, i, i + 1))
-        }
-        i += 1
-    }
-    return out
+  mut out: str = ""
+  mut i: int = 0
+  while i < len(path) {
+    out = f"{out}{"\\" if bytes_at(path, i) == 47 else substr(path, i, i + 1)}"
+    i += 1
+  }
+  return out
 }
-
 def digests_file() -> str { return "tests/golden/digests.txt" }
-def cases_file() -> str { return "tests/manifest.txt" }
 def cap_dir() -> str {
-    # Sharded runs set VELA_TEST_WORK to a per-shard directory (ending in /);
-    # the default keeps the historical single-suite capture directory.
-    mut d: str = env("VELA_TEST_WORK")
-    if len(d) == 0 {
-        return "tests/.work/"
-    }
-    return d
+  d: str = env("VELA_TEST_WORK")
+  return d if len(d) > 0 else "tests/.work/"
 }
-
-# Every capture gets a file of its own, and the reason is a host fact worth
-# writing down.  cl.exe starts a detached telemetry process (vctip.exe) and a PDB
-# server (mspdbsrv.exe); both inherit the handles of whatever ran them, including
-# the file this suite redirected the compiler's output into.  Those processes
-# outlive the build by minutes or hours, and while one of them is alive the file
-# it holds cannot be opened again — so a *reused* capture name turns into "the
-# process cannot access the file because it is being used by another process",
-# which is what this suite reported as "the compiled program exited non-zero".
-#
-# A name nothing has ever held cannot be blocked, so the name carries a stamp
-# taken when `main` starts plus a counter: one file per capture, and the suite
-# deletes its own litter on the way out.  The stamp is fixed rather than read
-# from the clock here, because whoever reads the capture back has to be able to
-# name the same file the writer made.
-def cap_file(n: int, step: str, ext: str) -> str {
-    return concat(concat(cap_dir(), "_cap_"),
-                  concat(concat(fmt_int(n), "_"), concat(step, ext)))
+def cap_file(n: int, step: str, ext: str) -> str { return f"{cap_dir()}_cap_{to_str(n)}_{step}{ext}" }
+def q(s: str) -> str { return f"\"{s}\"" }
+def shell(c: str) -> str { return f"\"{c}\"" if len(env("OS")) > 0 else c }
+def rcmd(path: str) -> str { return f"{q(cli())} run {q(path)}" }
+def rcap(mut t: Tally, cmd: str, step: str) -> int {
+  t.ncap += 1
+  outpath: str = cap_file(t.ncap, step, ".out")
+  errpath: str = cap_file(t.ncap, step, ".err")
+  write_text(outpath, "!")
+  write_text(errpath, "!")
+  mut c: str = cmd
+  if len(env("OS")) > 0 { c = f"set \"VELA_SELF={cli()}\" && {c}" }
+  return run_command(shell(f"{c} > {q(outpath)} 2> {q(errpath)}"))
 }
-
-# ------------------------------------------------------------------ the shell
-#
-# A command is run through the host's own shell, so quoting is the shell's.  On
-# Windows `cmd.exe /c` strips the first and the last quote character of the line
-# it is given, which would eat the quote in front of the program name; the whole
-# command therefore needs one more pair around it.  This is the same fix, for
-# the same reason, as `shell()` in compiler/src/driver.vel.
-
-def q(s: str) -> str {
-    return concat("\"", concat(s, "\""))
-}
-
-def shell(c: str) -> str {
-    if len(env("OS")) > 0 {
-        return concat("\"", concat(c, "\""))
-    }
-    return c
-}
-
-def run_capture(mut t: Tally, cmd: str, step: str) -> int {
-    # One file per capture (see cap_file), and a sentinel first: the shell
-    # truncates what it redirects into, so a capture that never happened leaves
-    # the sentinel behind instead of looking like a program that printed nothing.
-    t.ncap += 1
-    outpath: str = cap_file(t.ncap, step, ".out")
-    errpath: str = cap_file(t.ncap, step, ".err")
-    write_text(outpath, "!")
-    write_text(errpath, "!")
-    mut c: str = cmd
-    if len(env("OS")) > 0 {
-        # Some cases are host programs that start the compiler under test
-        # themselves (tests/cases/pkg/pkg_cli.vel reads VELA_SELF).  The suite
-        # already knows which compiler it is testing, so hand it to every child
-        # instead of requiring the caller's environment to set it: the runner
-        # works when started directly from a built tree.
-        c = concat("set \"VELA_SELF=", concat(cli(), concat("\" && ", c)))
-    }
-    c = concat(c, " > ")
-    c = concat(c, q(outpath))
-    c = concat(c, " 2> ")
-    c = concat(c, q(errpath))
-    return run_command(shell(c))
-}
-
-def reads(path: str) -> str {
-    return read_text(path)
-}
-
-def bytes_of(path: str) -> int {
-    return len(reads(path))
-}
-
-# ------------------------------------------------------------- text plumbing
-#
-# No regexes, no split, no globbing — the language has none of them, and a test
-# runner that needed them would be a test runner that could not be written in
-# the language it tests.
-
-def starts_with(s: str, p: str) -> bool {
-    if len(p) > len(s) {
-        return False
-    }
-    return substr(s, 0, len(p)) == p
-}
-
+def cout(t: Tally, step: str) -> str { return read_text(cap_file(t.ncap, step, ".out")) }
+def cerr(t: Tally, step: str) -> str { return read_text(cap_file(t.ncap, step, ".err")) }
+def starts(s: str, p: str) -> bool { return len(p) <= len(s) and substr(s, 0, len(p)) == p }
 def has(s: str, needle: str) -> bool {
-    n: int = len(needle)
-    if n == 0 {
-        return True
-    }
-    if n > len(s) {
-        return False
-    }
-    mut i: int = 0
-    while i + n <= len(s) {
-        if substr(s, i, i + n) == needle {
-            return True
-        }
-        i += 1
-    }
-    return False
+  n: int = len(needle)
+  if n == 0 { return True }
+  mut i: int = 0
+  while i + n <= len(s) {
+    if substr(s, i, i + n) == needle { return True }
+    i += 1
+  }
+  return False
 }
-
-# Lines are segments separated by '\n'; a trailing newline does not open an
-# empty last line, which is what every tool that reads a text file expects.
-
-def line_count(s: str) -> int {
-    mut n: int = 0
-    mut i: int = 0
-    while i < len(s) {
-        if bytes_at(s, i) == 10 {
-            n += 1
-        }
-        i += 1
-    }
-    if len(s) > 0 {
-        if bytes_at(s, len(s) - 1) != 10 {
-            n += 1
-        }
-    }
-    return n
+def lcnt(s: str) -> int {
+  mut n: int = 0
+  mut i: int = 0
+  while i < len(s) {
+    if bytes_at(s, i) == 10 { n += 1 }
+    i += 1
+  }
+  if len(s) > 0 and bytes_at(s, len(s) - 1) != 10 { n += 1 }
+  return n
 }
-
-def line_at(s: str, k: int) -> str {
-    mut start: int = 0
-    mut idx: int = 0
-    mut i: int = 0
-    while i <= len(s) {
-        mut at_end: bool = i == len(s)
-        mut nl: bool = False
-        if not at_end {
-            nl = bytes_at(s, i) == 10
-        }
-        if at_end or nl {
-            if idx == k {
-                mut e: int = i
-                if e > start {
-                    if bytes_at(s, e - 1) == 13 {
-                        e -= 1
-                    }
-                }
-                return substr(s, start, e)
-            }
-            idx += 1
-            start = i + 1
-        }
-        i += 1
+def lat(s: str, k: int) -> str {
+  mut start: int = 0
+  mut idx: int = 0
+  mut i: int = 0
+  while i <= len(s) {
+    if i == len(s) or bytes_at(s, i) == 10 {
+      if idx == k {
+        if i > start and bytes_at(s, i - 1) == 13 { return substr(s, start, i - 1) }
+        return substr(s, start, i)
+      }
+      idx += 1
+      start = i + 1
     }
-    return ""
+    i += 1
+  }
+  return ""
 }
-
 def field(line: str, k: int) -> str {
-    mut idx: int = 0
-    mut i: int = 0
-    n: int = len(line)
-    while i < n {
-        while i < n {
-            if bytes_at(line, i) != 32 {
-                break
-            }
-            i += 1
-        }
-        mut s0: int = i
-        while i < n {
-            if bytes_at(line, i) == 32 {
-                break
-            }
-            i += 1
-        }
-        if idx == k {
-            return substr(line, s0, i)
-        }
-        idx += 1
-    }
-    return ""
+  mut idx: int = 0
+  mut i: int = 0
+  n: int = len(line)
+  while i < n {
+    while i < n and bytes_at(line, i) == 32 { i += 1 }
+    s0: int = i
+    while i < n and bytes_at(line, i) != 32 { i += 1 }
+    if idx == k { return substr(line, s0, i) }
+    idx += 1
+  }
+  return ""
 }
-
-def parse_int(s: str) -> int {
-    mut v: int = 0
-    mut i: int = 0
-    while i < len(s) {
-        c: int = bytes_at(s, i)
-        if c >= 48 {
-            if c <= 57 {
-                v = v * 10 + (c - 48)
-            }
-        }
-        i += 1
-    }
-    return v
+def pint(s: str) -> int {
+  mut v: int = 0
+  mut i: int = 0
+  while i < len(s) {
+    c: int = bytes_at(s, i)
+    if c >= 48 and c <= 57 { v = v * 10 + (c - 48) }
+    i += 1
+  }
+  return v
 }
-
-def fmt_int(v: int) -> str {
-    if v == 0 {
-        return "0"
-    }
-    mut digits: str = ""
-    mut x: int = v
-    while x > 0 {
-        d: int = x % 10
-        digits = concat(substr("0123456789", d, d + 1), digits)
-        x = x // 10
-    }
-    return digits
-}
-
-# A digest is not cryptography and does not need to be: it is a detector for
-# "this output changed at all", and `h * 31` stays well inside a 64-bit int for
-# h < 10^9, so the arithmetic never trips the language's own overflow check.
-
 def digest(s: str) -> int {
-    mut h: int = 1
-    mut i: int = 0
-    while i < len(s) {
-        h = (h * 31 + bytes_at(s, i)) % 1000000007
-        i += 1
-    }
-    return h
+  mut h: int = 1
+  mut i: int = 0
+  while i < len(s) {
+    h = (h * 31 + bytes_at(s, i)) % 1000000007
+    i += 1
+  }
+  return h
 }
-
-# What a compiler says about a program, separated from what the command line
-# says about having stopped.
-#
-# A refused program produces two things on stderr: the diagnostic, and then —
-# once the driver has reported everything it has to say — a panic line of its own
-# ("the program was refused", "the front end stopped after an error", "the
-# interpreted program stopped").  The golden holds only the diagnostic, because
-# the driver's parting line is about the command line, not about the program, and
-# a golden that swallowed it would fail every time the driver's wording changed.
-#
-# Neither helper cares about line endings.  Both join with "\n" and drop empty
-# lines, so a golden recorded from Windows text-mode output compares equal to the
-# same diagnostic wherever it was produced.
-
-def diag_lines(e: str) -> str {
-    n: int = line_count(e)
-    mut out: str = ""
-    mut i: int = 0
-    mut past: bool = False
-    while i < n {
-        line: str = line_at(e, i)
-        if not past {
-            if starts_with(line, "vela: panic: ") {
-                past = True
-            } else {
-                if len(line) > 0 {
-                    out = concat(out, line)
-                    out = concat(out, "\n")
-                }
-            }
-        }
-        i += 1
-    }
-    return out
+def dlines(e: str) -> str {
+  mut out: str = ""
+  mut i: int = 0
+  while i < lcnt(e) {
+    line: str = lat(e, i)
+    if starts(line, "vela: panic: ") { break }
+    if len(line) > 0 { out = f"{out}{line}\n" }
+    i += 1
+  }
+  return out
 }
-
-# The other shape: the program itself stopped, so the *first* panic block is the
-# diagnostic and any later one belongs to whatever ran it.  A compiled program's
-# runtime panic, and an interpreted program that reaches for something the
-# interpreter cannot do, both read this way.
-def panic_block(e: str) -> str {
-    n: int = line_count(e)
-    mut out: str = ""
-    mut i: int = 0
-    mut inside: bool = False
-    mut done: bool = False
-    while i < n {
-        line: str = line_at(e, i)
-        if not done {
-            if starts_with(line, "vela: panic: ") {
-                if inside {
-                    done = True
-                } else {
-                    inside = True
-                    out = concat(out, concat(line, "\n"))
-                }
-            } else {
-                if inside {
-                    if len(line) > 0 {
-                        out = concat(out, concat(line, "\n"))
-                    }
-                }
-            }
-        }
-        i += 1
+def pblock(e: str) -> str {
+  mut out: str = ""
+  mut inside: bool = False
+  mut i: int = 0
+  while i < lcnt(e) {
+    line: str = lat(e, i)
+    if starts(line, "vela: panic: ") {
+      if inside { break }
+      inside = True
+      out = f"{out}{line}\n"
+    } elif inside and len(line) > 0 {
+      out = f"{out}{line}\n"
     }
-    return out
+    i += 1
+  }
+  return out
 }
-
-def strip_vel(path: str) -> str {
-    n: int = len(path)
-    if n > 4 {
-        if substr(path, n - 4, n) == ".vel" {
-            return substr(path, 0, n - 4)
-        }
-    }
-    return path
-}
-
 def exe_for(path: str) -> str {
-    return concat(strip_vel(path), ".exe")
+  return f"{substr(path, 0, len(path) - 4) if len(path) > 4 and substr(path, len(path) - 4, len(path)) == ".vel" else path}.exe"
 }
-
-def golden(name: str, ext: str) -> str {
-    return concat("tests/golden/", concat(name, ext))
-}
-
-# ------------------------------------------------------------------ reporting
-
+def golden(name: str, ext: str) -> str { return f"tests/golden/{name}{ext}" }
 def ok_line(name: str, note: str) -> None {
-    emit_str("  ok    ")
-    emit_str(name)
-    if len(note) > 0 {
-        emit_str("    (")
-        emit_str(note)
-        emit_str(")")
-    }
-    emit_nl()
+  emit_str(f"  ok    {name}")
+  if len(note) > 0 { emit_str(f"    ({note})") }
+  emit_nl()
 }
-
 def fail_line(name: str, why: str) -> None {
-    emit_str("  FAIL  ")
-    emit_str(name)
-    emit_str("    ")
-    emit_str(why)
-    emit_nl()
+  emit_str(f"  FAIL  {name}    {why}")
+  emit_nl()
 }
-
-def scored(mut t: Tally, good: bool, name: str, note: str, why: str) -> None {
-    if good {
-        t.npass += 1
-        ok_line(name, note)
-        return
-    }
-    t.nfail += 1
-    fail_line(name, why)
+def good(mut t: Tally, name: str, note: str) -> None {
+  t.npass += 1
+  ok_line(name, note)
 }
-
-# ------------------------------------------------------------------ the cases
-
-# `run` — the program is compiled by the compiler under test and executed; then,
-# unless it reaches for a C library, the same program is interpreted.  Both must
-# print exactly what the golden holds.  This is diff_run.py's promise without a
-# second front end to make it.
-#
-# WHICH BACK END, and why the row says so.  The compiler under test drives two:
-#
-#   `build`    the LLVM back end.  It builds the module in this process through
-#              libLLVM and calls only `lld-link` — no C compiler is started.  This
-#              is the default and it is what a plain `run` row gets.
-#   `build-c`  the C back end, which emits C and hands it to the host's compiler.
-#              A `run-c` row says so **in the corpus**, one row at a time, with a
-#              comment above it saying which construct the LLVM back end refuses
-#              and why.  There is no fallback inside `build`: a program that the
-#              LLVM back end cannot compile is a program this corpus has to name,
-#              or the two-sided ledger in `tests/llvm-refusals.txt` would be
-#              hidden by a switch nobody can see.
-#
-# `llvm-column.ps1` is the other half of that ledger: it runs every `run` row
-# through both paths and requires the interpreter and the LLVM product to agree,
-# and it fails if a program on the refusals list compiles — so a row that moves
-# from `run-c` to `run` is a row whose refusal is gone, and the ledger has to say
-# so too.
-
-
-def case_run(mut t: Tally, name: str, path: str, record: bool,
-             also_interp: bool) -> None {
-    mut rc: int = run_capture(t, concat(concat(q(cli()), " build "), q(path)), "build")
-    if rc != 0 {
-        scored(t, False, name, "", concat("could not be built: ", reads(cap_file(t.ncap, "build", ".err"))))
-        return
-    }
-    if bytes_of(exe_for(path)) == 0 {
-        scored(t, False, name, "", "the build driver reported success but wrote no executable")
-        return
-    }
-    rc = run_capture(t, q(exe_for(path)), "prog")
-    got: str = reads(cap_file(t.ncap, "prog", ".out"))
-    if rc != 0 {
-        scored(t, False, name, "", concat("the compiled program exited non-zero: ", reads(cap_file(t.ncap, "prog", ".err"))))
-        return
-    }
-    if record {
-        if not write_text(golden(name, ".out"), got) {
-            scored(t, False, name, "", concat("could not write ", golden(name, ".out")))
-            return
-        }
-        scored(t, True, name, "recorded", "")
-        return
-    }
-    want: str = reads(golden(name, ".out"))
-    if got != want {
-        scored(t, False, name, "", "the compiled program printed something else")
-        return
-    }
-    if not also_interp {
-        scored(t, True, name, "compiled", "")
-        return
-    }
-    rc = run_capture(t, concat(concat(q(cli()), " run "), q(path)), "interp")
-    got2: str = reads(cap_file(t.ncap, "interp", ".out"))
-    if rc != 0 {
-        scored(t, False, name, "", concat("the interpreter exited non-zero: ", reads(cap_file(t.ncap, "interp", ".err"))))
-        return
-    }
-    if got2 != want {
-        scored(t, False, name, "", "the interpreter disagrees with the compiled program")
-        return
-    }
-    scored(t, True, name, "compiled + interpreted", "")
+def bad(mut t: Tally, name: str, why: str) -> bool {
+  t.nfail += 1
+  fail_line(name, why)
+  return False
 }
-
-# `interpret` — the interpreter alone, with no build in front of it.
-#
-# It exists for one moment in this tree's life: step 2 of MODULES_PLAN.md makes
-# `check`, `run` and `parse` take a program out of several files, while `build` and
-# `build-c` still refuse one *by name* (D8).  A `run` row cannot express "this
-# program prints this" there -- `case_run` builds first and the build refuses -- so
-# the positive half of the loader's corpus is this mode, and `module_twin` is the
-# same program in one file so the two answers can be compared by the corpus rather
-# than by a paragraph.
-def case_interpret(mut t: Tally, name: str, path: str, record: bool) -> None {
-    mut rc: int = run_capture(t, concat(concat(q(cli()), " run "), q(path)), "interp")
-    got: str = reads(cap_file(t.ncap, "interp", ".out"))
-    if rc != 0 {
-        scored(t, False, name, "", concat("the interpreter exited non-zero: ", reads(cap_file(t.ncap, "interp", ".err"))))
-        return
-    }
-    if record {
-        if not write_text(golden(name, ".out"), got) {
-            scored(t, False, name, "", concat("could not write ", golden(name, ".out")))
-            return
-        }
-        scored(t, True, name, "recorded", "")
-        return
-    }
-    want: str = reads(golden(name, ".out"))
-    if got != want {
-        scored(t, False, name, "", "the interpreter printed something else")
-        return
-    }
-    scored(t, True, name, "interpreted", "")
+def serr(mut t: Tally, name: str, text: str) -> bool {
+  if not write_text(golden(name, ".err"), text) { return bad(t, name, f"could not write {golden(name, ".err")}") }
+  good(t, name, "recorded")
+  return True
 }
-
-# `refuse` — the program must not compile, the diagnostic must be the one on
-# record, and nothing may reach stdout.  run_tests.py's reject half, plus the
-# byte-for-byte part of diff_check.py.
-
-def case_refuse(mut t: Tally, name: str, path: str, record: bool) -> None {
-    mut rc: int = run_capture(t, concat(concat(q(cli()), " check "), q(path)), "check")
-    err: str = reads(cap_file(t.ncap, "check", ".err"))
-    out: str = reads(cap_file(t.ncap, "check", ".out"))
-    if record {
-        if rc == 0 {
-            scored(t, False, name, "", "accepted while recording — nothing to record")
-            return
-        }
-        if not write_text(golden(name, ".err"), diag_lines(err)) {
-            scored(t, False, name, "", concat("could not write ", golden(name, ".err")))
-            return
-        }
-        scored(t, True, name, "recorded", "")
-        return
-    }
-    want: str = reads(golden(name, ".err"))
-    if rc == 0 {
-        scored(t, False, name, "", "compiled, but it must not")
-        return
-    }
-    if len(want) == 0 {
-        scored(t, False, name, "", concat("no recorded diagnostic for ", name))
-        return
-    }
-    if diag_lines(err) != want {
-        scored(t, False, name, "", concat(concat("wrong diagnostic: ", diag_lines(err)), ""))
-        return
-    }
-    if len(out) > 0 {
-        scored(t, False, name, "", "wrote to stdout while being refused")
-        return
-    }
-    scored(t, True, name, "", "")
+def chkout(mut t: Tally, name: str, got: str, record: bool, badmsg: str) -> bool {
+  if record {
+    if not write_text(golden(name, ".out"), got) { return bad(t, name, f"could not write {golden(name, ".out")}") }
+    good(t, name, "recorded")
+    return False
+  }
+  if got != read_text(golden(name, ".out")) { return bad(t, name, badmsg) }
+  return True
 }
-
-# `refuse-interp` — the interpreter must refuse the program, for the reason on
-# record.  This is the honest shape of a real limit: the interpreter has no way
-# to call into a C library (`extern c` is a *code generator* feature — the
-# language has no FFI and deliberately never will), so a program that reaches for
-# `abs` cannot be interpreted, and saying so is a promise the language keeps
-# rather than a gap the test suite hides.
-
-def case_interp_refuse(mut t: Tally, name: str, path: str, record: bool) -> None {
-    mut rc: int = run_capture(t, concat(concat(q(cli()), " run "), q(path)), "interp")
-    err: str = reads(cap_file(t.ncap, "interp", ".err"))
-    if record {
-        if rc == 0 {
-            scored(t, False, name, "", "was interpreted while recording — nothing to record")
-            return
-        }
-        if not write_text(golden(name, ".err"), panic_block(err)) {
-            scored(t, False, name, "", concat("could not write ", golden(name, ".err")))
-            return
-        }
-        scored(t, True, name, "recorded", "")
-        return
-    }
-    want: str = reads(golden(name, ".err"))
-    if rc == 0 {
-        scored(t, False, name, "", "the interpreter ran what it cannot run")
-        return
-    }
-    if len(want) == 0 {
-        scored(t, False, name, "", concat("no recorded diagnostic for ", name))
-        return
-    }
-    if panic_block(err) != want {
-        scored(t, False, name, "", concat(concat("wrong refusal: ", panic_block(err)), ""))
-        return
-    }
-    scored(t, True, name, "refused by the interpreter", "")
+def rbuild(mut t: Tally, name: str, path: str) -> bool {
+  if rcap(t, f"{q(cli())} build {q(path)}", "build") != 0 { return bad(t, name, f"could not be built: {cerr(t, "build")}") }
+  if len(read_text(exe_for(path))) == 0 { return bad(t, name, "the build driver reported success but wrote no executable") }
+  return True
 }
-
-# `panic` — the program compiles, and the *program* stops at run time.  The
-# honest outcome for a divisor the compiler cannot see coming.
-#
-# `panic-c` is the same case on the C back end, for the same reason `run-c` exists:
-# a row the LLVM back end refuses by design, and a corpus that says which rows
-# those are instead of leaving the choice to a fallback.
-
-def case_panic(mut t: Tally, name: str, path: str, record: bool) -> None {
-    mut rc: int = run_capture(t, concat(concat(q(cli()), " build "), q(path)), "build")
-    if rc != 0 {
-        scored(t, False, name, "", concat("could not be built: ", reads(cap_file(t.ncap, "build", ".err"))))
-        return
-    }
-    if bytes_of(exe_for(path)) == 0 {
-        scored(t, False, name, "", "the build driver reported success but wrote no executable")
-        return
-    }
-    rc = run_capture(t, q(exe_for(path)), "prog")
-    err: str = reads(cap_file(t.ncap, "prog", ".err"))
-    if record {
-        if rc == 0 {
-            scored(t, False, name, "", "did not panic while recording")
-            return
-        }
-        if not write_text(golden(name, ".err"), panic_block(err)) {
-            scored(t, False, name, "", concat("could not write ", golden(name, ".err")))
-            return
-        }
-        scored(t, True, name, "recorded", "")
-        return
-    }
-    want: str = reads(golden(name, ".err"))
-    if rc == 0 {
-        scored(t, False, name, "", "was supposed to panic and did not")
-        return
-    }
-    if len(want) == 0 {
-        scored(t, False, name, "", concat("no recorded panic for ", name))
-        return
-    }
-    if panic_block(err) != want {
-        scored(t, False, name, "", "panicked for the wrong reason")
-        return
-    }
-    rc = run_capture(t, concat(concat(q(cli()), " run "), q(path)), "interp")
-    if rc == 0 {
-        scored(t, False, name, "", "the interpreter ran what must panic")
-        return
-    }
-    scored(t, True, name, "compiled panic + interpreter panic", "")
+def case_run(mut t: Tally, name: str, path: str, record: bool, also_interp: bool) -> bool {
+  if not rbuild(t, name, path) { return False }
+  mut rc: int = rcap(t, q(exe_for(path)), "prog")
+  mut got: str = cout(t, "prog")
+  if rc != 0 { return bad(t, name, f"the compiled program exited non-zero: {cerr(t, "prog")}") }
+  if not chkout(t, name, got, record, "the compiled program printed something else") { return False }
+  if not also_interp {
+    good(t, name, "compiled")
+    return True
+  }
+  rc = rcap(t, rcmd(path), "interp")
+  got = cout(t, "interp")
+  if rc != 0 { return bad(t, name, f"the interpreter exited non-zero: {cerr(t, "interp")}") }
+  if not chkout(t, name, got, False, "the interpreter disagrees with the compiled program") { return False }
+  good(t, name, "compiled + interpreted")
+  return True
 }
-
-# `ok` — accepted, with the verdict spelled out.  This is the half of a checker
-# suite that only ever shows up when it breaks: a compiler that refuses one
-# program too many is as wrong as one that accepts one too few.
-
-def case_ok(mut t: Tally, name: str, path: str) -> None {
-    mut rc: int = run_capture(t, concat(concat(concat(q(cli()), " check "), q(path)),
-                                         compiler_ctx_flag(path)), "check")
-    if rc != 0 {
-        scored(t, False, name, "", concat("was refused: ", reads(cap_file(t.ncap, "check", ".err"))))
-        return
-    }
-    # `ok` and nothing else.  Not `== "ok\n"`: stdout is a text stream, so the C
-    # runtime turns every "\n" a program writes into "\r\n" on Windows, and a
-    # comparison that forgot that would fail on a compiler that is behaving.
-    if not starts_with(reads(cap_file(t.ncap, "check", ".out")), "ok") {
-        scored(t, False, name, "", "check did not report ok")
-        return
-    }
-    scored(t, True, name, "", "")
+def case_interpret(mut t: Tally, name: str, path: str, record: bool) -> bool {
+  rc: int = rcap(t, rcmd(path), "interp")
+  got: str = cout(t, "interp")
+  if rc != 0 { return bad(t, name, f"the interpreter exited non-zero: {cerr(t, "interp")}") }
+  if not chkout(t, name, got, record, "the interpreter printed something else") { return False }
+  good(t, name, "interpreted")
+  return True
 }
-
-# `lex` / `parse` / `emit` — dump a phase and hold its digest to the recorded
-# one.  diff_lexer.py, diff_ast.py and diff_emit.py, in one number each.
-#
-# The corpus names the third phase the way the documentation does ("emit"); the
-# command line calls it `emit-c`, because that is the name that says which C it
-# is.  One translation, in one place.
-
-
-def lookup_digest(mode: str, name: str, text: str) -> int {
-    mut i: int = 0
-    n: int = line_count(text)
-    while i < n {
-        line: str = line_at(text, i)
-        i += 1
-        if field(line, 0) == mode {
-            if field(line, 1) == name {
-                return parse_int(field(line, 2))
-            }
-        }
-    }
-    return 0 - 1
+def case_refuse(mut t: Tally, name: str, path: str, record: bool) -> bool {
+  rc: int = rcap(t, f"{q(cli())} check {q(path)}", "check")
+  err: str = cerr(t, "check")
+  out: str = cout(t, "check")
+  if record {
+    if rc == 0 { return bad(t, name, "accepted while recording — nothing to record") }
+    return serr(t, name, dlines(err))
+  }
+  want: str = read_text(golden(name, ".err"))
+  if rc == 0 { return bad(t, name, "compiled, but it must not") }
+  if len(want) == 0 { return bad(t, name, f"no recorded diagnostic for {name}") }
+  if dlines(err) != want { return bad(t, name, f"wrong diagnostic: {dlines(err)}") }
+  if len(out) > 0 { return bad(t, name, "wrote to stdout while being refused") }
+  good(t, name, "")
+  return True
 }
-
+def case_interp_refuse(mut t: Tally, name: str, path: str, record: bool) -> bool {
+  rc: int = rcap(t, rcmd(path), "interp")
+  err: str = cerr(t, "interp")
+  if record {
+    if rc == 0 { return bad(t, name, "was interpreted while recording — nothing to record") }
+    return serr(t, name, pblock(err))
+  }
+  want: str = read_text(golden(name, ".err"))
+  if rc == 0 { return bad(t, name, "the interpreter ran what it cannot run") }
+  if len(want) == 0 { return bad(t, name, f"no recorded diagnostic for {name}") }
+  if pblock(err) != want { return bad(t, name, f"wrong refusal: {pblock(err)}") }
+  good(t, name, "refused by the interpreter")
+  return True
+}
+def case_panic(mut t: Tally, name: str, path: str, record: bool) -> bool {
+  if not rbuild(t, name, path) { return False }
+  mut rc: int = rcap(t, q(exe_for(path)), "prog")
+  err: str = cerr(t, "prog")
+  if record {
+    if rc == 0 { return bad(t, name, "did not panic while recording") }
+    return serr(t, name, pblock(err))
+  }
+  want: str = read_text(golden(name, ".err"))
+  if rc == 0 { return bad(t, name, "was supposed to panic and did not") }
+  if len(want) == 0 { return bad(t, name, f"no recorded panic for {name}") }
+  if pblock(err) != want { return bad(t, name, "panicked for the wrong reason") }
+  rc = rcap(t, rcmd(path), "interp")
+  if rc == 0 { return bad(t, name, "the interpreter ran what must panic") }
+  good(t, name, "compiled panic + interpreter panic")
+  return True
+}
+def case_ok(mut t: Tally, name: str, path: str) -> bool {
+  rc: int = rcap(t, f"{q(cli())} check {q(path)}{ctxflag(path)}", "check")
+  if rc != 0 { return bad(t, name, f"was refused: {cerr(t, "check")}") }
+  if not starts(cout(t, "check"), "ok") { return bad(t, name, "check did not report ok") }
+  good(t, name, "")
+  return True
+}
+def ldig(mode: str, name: str, text: str) -> int {
+  mut i: int = 0
+  while i < lcnt(text) {
+    line: str = lat(text, i)
+    i += 1
+    if field(line, 0) == mode and field(line, 1) == name { return pint(field(line, 2)) }
+  }
+  return -1
+}
+def bads(mut t: Tally, name: str, why: str) -> str {
+  bad(t, name, why)
+  return ""
+}
 def case_dump(mut t: Tally, mode: str, name: str, path: str, want: int, record: bool) -> str {
-    mut flags: str = ""
-    if mode == "parse" {
-        flags = compiler_ctx_flag(path)
-    }
-    mut rc: int = run_capture(t, concat(concat(concat(q(cli()), " "), mode), concat(concat(" ", q(path)), flags)), mode)
-    if rc != 0 {
-        scored(t, False, name, "", concat(concat(mode, " failed: "),
-                                          reads(cap_file(t.ncap, mode, ".err"))))
-        return ""
-    }
-    got: int = digest(reads(cap_file(t.ncap, mode, ".out")))
-    if record {
-        scored(t, True, name, "recorded", "")
-        return concat(concat(concat(concat(mode, " "), name), " "), concat(fmt_int(got), "\n"))
-    }
-    if want < 0 {
-        scored(t, False, name, "", concat("no recorded digest for ", mode))
-        return ""
-    }
-    if got != want {
-        scored(t, False, name, "", concat(mode, " output changed"))
-        return ""
-    }
-    scored(t, True, name, "", "")
-    return ""
+  flags: str = ctxflag(path) if mode == "parse" else ""
+  rc: int = rcap(t, f"{q(cli())} {mode} {q(path)}{flags}", mode)
+  if rc != 0 { return bads(t, name, f"{mode} failed: {cerr(t, mode)}") }
+  got: int = digest(cout(t, mode))
+  if record {
+    good(t, name, "recorded")
+    return f"{mode} {name} {to_str(got)}\n"
+  }
+  if want < 0 { return bads(t, name, f"no recorded digest for {mode}") }
+  if got != want { return bads(t, name, f"{mode} output changed") }
+  good(t, name, "")
+  return ""
 }
-
-# `fixpoint` — the compiler compiles itself, and the compiler it built writes
-# the C it wrote.  This is the case that makes the word self-hosting mean
-# something: it is not enough for a compiler to run, it has to reproduce itself
-# exactly, through its own build driver, with no other front end anywhere.
-
-def case_fixpoint(mut t: Tally, name: str, path: str, record: bool) -> None {
-    if record {
-        ok_line(name, "nothing to record: it is its own golden")
-        return
-    }
-    mut rc: int = run_capture(t, concat(concat(concat(q(cli()), " emit-llvm "), q(path)),
-                                         compiler_ctx_flag(path)), "gen1")
-    n_gen1: int = t.ncap
-    if rc != 0 {
-        scored(t, False, name, "", concat("generation 1 could not emit LLVM IR: ", reads(cap_file(t.ncap, "gen1", ".err"))))
-        return
-    }
-    rc = run_capture(t, concat(concat(concat(q(cli()), " build "), q(path)),
-                                compiler_ctx_flag(path)), "selfbuild")
-    if rc != 0 {
-        scored(t, False, name, "", concat("the compiler could not build itself: ", reads(cap_file(t.ncap, "selfbuild", ".err"))))
-        return
-    }
-    g2: str = exe_for(path)
-    if bytes_of(g2) == 0 {
-        scored(t, False, name, "", "the build driver reported success but wrote no compiler")
-        return
-    }
-    # The self-built compiler lands beside its source; `LLVM-C.dll` lives in
-    # build/, so run it from there (the build driver moves its compiler into
-    # build/ for the same reason).  Without this the DLL is not found and the
-    # process exits before it can report anything.
-    mut cp: str = concat("copy /y ", q(win_path(g2)))
-    cp = concat(cp, " build\\fixpoint-g2.exe >nul")
-    run_command(cp)
-    rc = run_capture(t, concat(concat(concat(q("build\\fixpoint-g2.exe"), " emit-llvm "), q(path)),
-                                compiler_ctx_flag(path)), "gen2")
-    if rc != 0 {
-        scored(t, False, name, "", concat("generation 2 could not emit LLVM IR: ", reads(cap_file(t.ncap, "gen2", ".err"))))
-        return
-    }
-    a: str = reads(cap_file(n_gen1, "gen1", ".out"))
-    b: str = reads(cap_file(t.ncap, "gen2", ".out"))
-    if len(a) == 0 {
-        scored(t, False, name, "", "generation 1 wrote no LLVM IR")
-        return
-    }
-    if a != b {
-        scored(t, False, name, "", "generation 2 does not emit the LLVM IR generation 1 emitted")
-        return
-    }
-    scored(t, True, name, "generation 2 reproduces the LLVM IR byte for byte", "")
+def case_fixpoint(mut t: Tally, name: str, path: str, record: bool) -> bool {
+  if record {
+    ok_line(name, "nothing to record: it is its own golden")
+    return True
+  }
+  ctx: str = ctxflag(path)
+  mut rc: int = rcap(t, f"{q(cli())} emit-llvm {q(path)}{ctx}", "gen1")
+  n_gen1: int = t.ncap
+  if rc != 0 { return bad(t, name, f"generation 1 could not emit LLVM IR: {cerr(t, "gen1")}") }
+  rc = rcap(t, f"{q(cli())} build {q(path)}{ctx}", "selfbuild")
+  if rc != 0 { return bad(t, name, f"the compiler could not build itself: {cerr(t, "selfbuild")}") }
+  g2: str = exe_for(path)
+  if len(read_text(g2)) == 0 { return bad(t, name, "the build driver reported success but wrote no compiler") }
+  run_command(f"copy /y {q(win_path(g2))} build\\fixpoint-g2.exe >nul")
+  rc = rcap(t, f"{q("build\\fixpoint-g2.exe")} emit-llvm {q(path)}{ctx}", "gen2")
+  if rc != 0 { return bad(t, name, f"generation 2 could not emit LLVM IR: {cerr(t, "gen2")}") }
+  a: str = read_text(cap_file(n_gen1, "gen1", ".out"))
+  b: str = cout(t, "gen2")
+  if len(a) == 0 { return bad(t, name, "generation 1 wrote no LLVM IR") }
+  if a != b { return bad(t, name, "generation 2 does not emit the LLVM IR generation 1 emitted") }
+  good(t, name, "generation 2 reproduces the LLVM IR byte for byte")
+  return True
 }
-
-# ---------------------------------------------------------------------- main
-
 def main() -> None {
-    mut mode: str = ""
-    if argc() >= 2 {
-        mode = arg(1)
-    }
-    mut only_digests: bool = mode == "digests"
-    mut record: bool = mode == "record" or only_digests
-    mut skip_fix: bool = mode == "fast"
-    mut filter: str = ""
-    if mode != "record" and mode != "digests" and mode != "fast" and mode != "all" {
-        filter = mode
-    }
-    # Optional parallel shard selection: `run_tests.exe <mode> <shard> <count>`.
-    # The driver (`tools/build.vel -Shards N`) launches N processes with isolated
-    # capture directories and summaries.  With two args (or fewer) this is the
-    # historical whole-suite run.
-    mut shard: int = 0
-    mut nshard: int = 1
-    if argc() >= 3 {
-        shard = parse_int(arg(2))
-    }
-    if argc() >= 4 {
-        nshard = parse_int(arg(3))
-    }
-
-    cases: str = reads(cases_file())
-    if len(cases) == 0 {
-        panic("run this from the repository root: tests/manifest.txt could not be read")
-    }
-    if bytes_of("build/vela.exe") == 0 {
-        panic("no compiler to test: run tools/build.ps1 first")
-    }
-    cdir: str = cap_dir()
-    if len(cdir) > 1 {
-        # strip the trailing separator before mkdir (CreateDirectory dislikes it)
-        run_command(concat(concat("mkdir ", q(win_path(substr(cdir, 0, len(cdir) - 1)))), " >nul 2>&1"))
-    }
-
-    emit_str("run_tests: ")
-    emit_str(cli())
-    emit_str("  manifest: tests/manifest.txt")
-    if record {
-        emit_str("  (recording)")
-    }
-    emit_nl()
-
-    stamp: int = to_int(now())
-    mut t: Tally = Tally(0, 0, stamp)
-    mut dig: str = ""
-    mut digests: str = ""
-    if not record {
-        digests = reads(digests_file())
-    }
-    mut total: int = 0
-    mut i: int = 0
-    n: int = line_count(cases)
-    while i < n {
-        line: str = line_at(cases, i)
-        i += 1
-        if len(line) > 0 and bytes_at(line, 0) != 35 {
-            m: str = field(line, 0)
-            name: str = field(line, 1)
-            path: str = field(line, 2)
-            mut wanted: bool = len(filter) == 0
-            if not wanted {
-                wanted = has(name, filter)
-            }
-            if wanted and nshard > 1 {
-                # The self-host fixpoint is the long pole: give it the last
-                # shard to itself.  Every other manifest entry is assigned by a
-                # stable hash of its source path, so lex/parse/run entries for
-                # the same source always land in the same shard and never race
-                # on the executable written beside it.  Shared-path tests
-                # (io_file, io_stream, pkg_cli, host_roundtrip) use disjoint
-                # files under tests/.work, so they hash like the rest.
-                if name == "selfhost_fixpoint" {
-                    if shard != nshard - 1 {
-                        wanted = False
-                    }
-                } else {
-                    if shard == nshard - 1 {
-                        wanted = False
-                    } else {
-                        mut hv: int = 0
-                        mut hj: int = 0
-                        while hj < len(path) {
-                            hv = (hv * 31 + bytes_at(path, hj)) % 1000003
-                            hj += 1
-                        }
-                        if hv % (nshard - 1) != shard {
-                            wanted = False
-                        }
-                    }
-                }
-            }
-            if wanted {
-                if only_digests and m != "dumps" and m != "lex" and m != "parse" {
-                    pass
-                } else if m == "run" {
-                    total += 1
-                    case_run(t, name, path, record, True)
-                } else if m == "native" {
-                    total += 1
-                    case_run(t, name, path, record, False)
-                } else if m == "interpret" {
-                    total += 1
-                    case_interpret(t, name, path, record)
-                } else if m == "refuse" {
-                    total += 1
-                    case_refuse(t, name, path, record)
-                } else if m == "refuse-interp" {
-                    total += 1
-                    case_interp_refuse(t, name, path, record)
-                } else if m == "panic" {
-                    total += 1
-                    case_panic(t, name, path, record)
-                } else if m == "ok" {
-                    total += 1
-                    case_ok(t, name, path)
-                } else if m == "dumps" {
-                    total += 2
-                    dig = concat(dig, case_dump(t, "lex", name, path,
-                                                lookup_digest("lex", name, digests), record))
-                    dig = concat(dig, case_dump(t, "parse", name, path,
-                                                lookup_digest("parse", name, digests), record))
-                } else if m == "lex" {
-                    total += 1
-                    dig = concat(dig, case_dump(t, "lex", name, path,
-                                                lookup_digest("lex", name, digests), record))
-                } else if m == "parse" {
-                    total += 1
-                    dig = concat(dig, case_dump(t, "parse", name, path,
-                                                lookup_digest("parse", name, digests), record))
-                } else if m == "fixpoint" {
-                    total += 1
-                    if skip_fix {
-                        emit_str("  skip  ")
-                        emit_str(name)
-                        emit_nl()
-                    } else {
-                        case_fixpoint(t, name, path, record)
-                    }
-                } else {
-                    total += 1
-                    t.nfail += 1
-                    fail_line(name, concat("unknown mode ", m))
-                }
-            }
+  mut mode: str = ""
+  if argc() >= 2 { mode = arg(1) }
+  only_digests: bool = mode == "digests"
+  record: bool = mode == "record" or only_digests
+  skip_fix: bool = mode == "fast"
+  mut filter: str = ""
+  if mode != "record" and mode != "digests" and mode != "fast" and mode != "all" { filter = mode }
+  mut shard: int = 0
+  mut nshard: int = 1
+  if argc() >= 3 { shard = pint(arg(2)) }
+  if argc() >= 4 { nshard = pint(arg(3)) }
+  cases: str = read_text("tests/manifest.txt")
+  if len(cases) == 0 { panic("run this from the repository root: tests/manifest.txt could not be read") }
+  if len(read_text("build/vela.exe")) == 0 { panic("no compiler to test: run tools/build.ps1 first") }
+  cdir: str = cap_dir()
+  if len(cdir) > 1 { run_command(f"mkdir {q(win_path(substr(cdir, 0, len(cdir) - 1)))} >nul 2>&1") }
+  emit_str(f"run_tests: {cli()}  manifest: tests/manifest.txt")
+  if record { emit_str("  (recording)") }
+  emit_nl()
+  stamp: int = to_int(now())
+  mut t: Tally = Tally(0, 0, stamp)
+  mut dig: str = ""
+  mut digests: str = ""
+  if not record { digests = read_text(digests_file()) }
+  mut total: int = 0
+  mut i: int = 0
+  n: int = lcnt(cases)
+  while i < n {
+    line: str = lat(cases, i)
+    i += 1
+    if len(line) == 0 or bytes_at(line, 0) == 35 { continue }
+    m: str = field(line, 0)
+    name: str = field(line, 1)
+    path: str = field(line, 2)
+    mut wanted: bool = len(filter) == 0 or has(name, filter)
+    if only_digests and m != "dumps" and m != "lex" and m != "parse" { wanted = False }
+    if wanted and nshard > 1 {
+      if name == "selfhost_fixpoint" {
+        if shard != nshard - 1 { wanted = False }
+      } elif shard == nshard - 1 {
+        wanted = False
+      } else {
+        mut hv: int = 0
+        mut hj: int = 0
+        while hj < len(path) {
+          hv = (hv * 31 + bytes_at(path, hj)) % 1000003
+          hj += 1
         }
+        if hv % (nshard - 1) != shard { wanted = False }
+      }
     }
-
-    if record and len(dig) > 0 {
-        if not write_text(digests_file(), dig) {
-            t.nfail += 1
-            fail_line(digests_file(), "could not be written")
-        }
-        emit_str("recorded ")
-        emit_int(line_count(dig))
-        emit_str(" digests to ")
-        emit_str(digests_file())
-        emit_nl()
+    if wanted {
+      mut add: int = 1
+      if m == "dumps" { add = 2 }
+      total += add
+      if m == "run" or m == "native" { case_run(t, name, path, record, m == "run") }
+      elif m == "interpret" { case_interpret(t, name, path, record) }
+      elif m == "refuse" { case_refuse(t, name, path, record) }
+      elif m == "refuse-interp" { case_interp_refuse(t, name, path, record) }
+      elif m == "panic" { case_panic(t, name, path, record) }
+      elif m == "ok" { case_ok(t, name, path) }
+      elif m == "dumps" {
+        dig = f"{dig}{case_dump(t, "lex", name, path, ldig("lex", name, digests), record)}"
+        dig = f"{dig}{case_dump(t, "parse", name, path, ldig("parse", name, digests), record)}"
+      } elif m == "lex" or m == "parse" {
+        dig = f"{dig}{case_dump(t, m, name, path, ldig(m, name, digests), record)}"
+      } elif m == "fixpoint" {
+        if skip_fix { emit_str(f"  skip  {name}\n") } else { case_fixpoint(t, name, path, record) }
+      } else {
+        bad(t, name, f"unknown mode {m}")
+      }
     }
-
-    emit_nl()
-    emit_int(t.npass)
-    emit_str(" passed, ")
-    emit_int(t.nfail)
-    emit_str(" failed  (of ")
-    emit_int(total)
-    emit_str(" checks, ")
-    emit_int(t.ncap - stamp)
-    emit_str(" captures)")
-    emit_nl()
-
-    mut sumpath: str = env("VELA_TEST_SUMMARY")
-    if len(sumpath) > 0 {
-        write_text(sumpath, f"PASS {fmt_int(t.npass)}\nFAIL {fmt_int(t.nfail)}\nCHECKS {fmt_int(total)}\nCAPTURES {fmt_int(t.ncap - stamp)}\n")
+  }
+  if record and len(dig) > 0 {
+    if not write_text(digests_file(), dig) {
+      t.nfail += 1
+      fail_line(digests_file(), "could not be written")
     }
-
-    if len(env("VELA_TEST_WORK")) > 0 {
-        run_command(concat(concat("rmdir /s /q ", q(win_path(cap_dir()))), " >nul 2>&1"))
-    } else {
-        run_command("del /q \"tests\\.work\\_cap_*\" > nul 2>&1")
-        run_command("del /q \"tests\\.work\\_rec.*\" > nul 2>&1")
-    }
-
-    if t.nfail > 0 {
-        panic("the corpus is not green")
-    }
+    emit_str(f"recorded {lcnt(dig)} digests to {digests_file()}\n")
+  }
+  emit_str(f"\n{t.npass} passed, {t.nfail} failed  (of {total} checks, {t.ncap - stamp} captures)\n")
+  sumpath: str = env("VELA_TEST_SUMMARY")
+  if len(sumpath) > 0 {
+    write_text(sumpath, f"PASS {to_str(t.npass)}\nFAIL {to_str(t.nfail)}\nCHECKS {to_str(total)}\nCAPTURES {to_str(t.ncap - stamp)}\n")
+  }
+  if len(env("VELA_TEST_WORK")) > 0 {
+    run_command(f"rmdir /s /q {q(win_path(cap_dir()))} >nul 2>&1")
+  } else {
+    run_command("del /q \"tests\\.work\\_cap_*\" > nul 2>&1")
+    run_command("del /q \"tests\\.work\\_rec.*\" > nul 2>&1")
+  }
+  if t.nfail > 0 { panic("the corpus is not green") }
 }
