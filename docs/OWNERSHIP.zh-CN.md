@@ -312,9 +312,11 @@ vela: safety error: an array assignment needs another array binding name
 
 ## 7. 明确没有做的部分
 
-- 安全引用 `&T` / `&mut T` 与借用检查的第一切片见第 4 节；它仍不是完整生命周期
-  系统：没有 NLL、显式生命周期标注、返回引用、引用字段/聚合存储/闭包捕获、
-  重借用、引用与 raw pointer 互转。数组不能从函数返回（既有规则）。
+- 安全引用 `&T` / `&mut T` 与借用检查（第一切片 + 返回引用/重借用/方法调用扩展）
+  见第 4 节；它仍不是完整生命周期系统：没有 NLL、显式生命周期标注、多输入引用
+  的生命周期消歧、引用字段/聚合存储/闭包捕获、引用与 raw pointer 互转。返回引用
+  只支持“恰好一个引用参数”的单输入省略，方法不能返回引用；数组不能从函数返回
+  （既有规则）。
 - 没有析构 / `Drop`，没有移动后的运行时清理。
 - 没有部分移动；不能从字段或数组元素移出。
 - 没有 struct 含数组字段（既有规则），所以今天 struct / enum 全是 Copy；
@@ -348,8 +350,7 @@ vela: safety error: an array assignment needs another array binding name
 | 可变借用期间访问 owner | `cannot read 'x' because it is mutably borrowed` / `cannot move 'x' because it is mutably borrowed` |
 | 通过 `&T` 写 | `cannot write through a shared reference `&T`: only `&mut T` permits writing through it` |
 | 从引用移出 | `cannot move out of a reference: `*r` yields a borrow, not an owned value; copy the value into a binding first` |
-| 返回引用 | `returning a reference is not supported in this slice: a reference may only point into storage that outlives it, and this slice has no return-borrow rules` |
-| 借用参数 mut/临时值 | `cannot borrow a temporary value: ...` / `borrowing through a dereference (`&*r` / `&mut *r`) is not supported in this slice: ...` |
+| 借用临时值 | `cannot borrow a temporary value: `&` and `&mut` take a place -- a variable, a parameter, a struct field or an array element` |
 | 引用类型不匹配 | `this expression has type &mut int, but &int is expected here` |
 | 返回引用缺少来源/多引用参数 | `a function returning a reference needs a reference parameter to derive the reference's lifetime from: this function takes none` / `a function returning a reference with more than one reference parameter needs explicit lifetime annotations, which this slice does not have: keep a single reference parameter` |
 | 返回的引用不来自引用参数 | `cannot return a reference that is not derived from the reference parameter 'r': a local, a by-value parameter, or a temporary cannot be returned` |

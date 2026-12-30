@@ -7,8 +7,9 @@
 > 语义、测试与剩余缺口以 §11 为准；§1–§9 保留为早期切片的历史记录。**
 
 本文描述 typed raw pointers 切片及完整内存模型的目标边界。它不是完整内存模型：
-安全借用 `&T`/`&mut T` 已有保守第一切片（§12，词法借用区间、无 NLL/返回引用/
-字段/闭包捕获，详见 `docs/OWNERSHIP.zh-CN.md` 第 4 节）；`Drop`/部分移动、运行时
+安全借用 `&T`/`&mut T` 已有保守的两阶段切片（§12，词法借用区间、返回引用单输入
+生命周期省略、`&*r`/`&mut *r` 重借用、`*r += v`、通过引用调方法；仍无 NLL、显式
+生命周期、引用字段/闭包捕获，详见 `docs/OWNERSHIP.zh-CN.md` 第 4 节）；`Drop`/部分移动、运行时
 provenance/边界检查、volatile/atomics、`Send`/`Sync`、数组/str/bytes 切片视图仍由
 后续 task-25/task-39/task-40 承担（§11、§12 列明）。`std.mem` 裸 `int` 地址 API
 已在 safety-api 合并（`7ea5821`）中收紧为 `unsafe def`，不再是安全代码逃逸口；
@@ -431,14 +432,19 @@ llvm-sys typed ABI 之后）；`std.sync`/`std.thread` 的伪安全句柄由 tas
    `unsafe` raw pointer 的 UB 合同不变（`std.mem` 裸 `int` 地址 API 已由
    safety-api 合并 `7ea5821` 收紧为 `unsafe def`）。
 
-**验证（phase-2：基线 main `c79dbc7` 的 `team/safe-refs2` 分支，2026-12-30）**：
+**验证（phase-2 当时：基线 main `c79dbc7` 的 `team/safe-refs2` 分支，2026-12-30）**：
 正常完整构建 `tools\build.ps1 -Quiet`：`RESULT: ok`，LLVM IR fixpoint
-**54,725,197 字节一致**（fixpoint-bootstrap.ll 与 fixpoint-stage2.ll 相同）；
-`-UpdateDigests` 重录 62 条 digest（编译器源文件本身参与 lex/parse digest 锁定）
-后全量 `-TestOnly -Shards 6`：**570 passed / 0 failed（570 checks，1,010
-captures，含 `selfhost_fixpoint`）**；checkrepo ok（**1,281 tracked files**）；
-seed 由已验证 stage2 重打成 **2,719,827 字节**
+**54,725,197 字节一致**；`-UpdateDigests` 重录 62 条 digest 后全量
+`-TestOnly -Shards 6`：**570 passed / 0 failed（570 checks，1,010 captures，含
+`selfhost_fixpoint`）**；checkrepo ok（1,281 tracked files）；seed 2,719,827 字节
 （SHA-256 `3C5480613F6E1B68A979A3D127BA53E167DB9DCF2CF8C19B3E33A63E0F7951FC`），
-解压 `build/vela.exe` **8,411,136 字节**（SHA-256
-`AEC0EF94B0C97215BC61498F88146003C72707254A482A9588F6237DA69373B6`），
-inflate/repack 往返哈希一致。
+解压 8,411,136 字节（SHA-256
+`AEC0EF94B0C97215BC61498F88146003C72707254A482A9588F6237DA69373B6`）。
+
+**当前 main `92714b4`（含 size 档，2026-12-30）**：正常完整构建 `RESULT: ok`，LLVM IR
+fixpoint **54,736,467 字节一致**（两代默认 O2 IR）；全量 `-TestOnly -Shards 6`：
+**570 passed / 0 failed（570 checks，1,010 captures）**；checkrepo ok（1,281 tracked）；
+seed **1,767,303 字节**（SHA-256
+`DE0CFCD8C6CCA5795E78EEC64481C617B48C74407267211E2D5F3FD21D217D4D`），解压
+`build/vela.exe` **4,976,128 字节**（SHA-256
+`D2DDA0D37EBD3BACDAA2E45DDFD20D692F87B934FE41CDEC17DB76A2627E57E5`）。
