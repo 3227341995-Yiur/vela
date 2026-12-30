@@ -3,12 +3,18 @@
 本文记录 **当前分支已经实现并有测试覆盖** 的包/工作区架构，不把目标写成现状。
 实现分两层：
 
-状态基线：main `c79dbc7`（2026-12-30，已推送）。编译器是 `compiler/vela.pkg` 的
+状态基线：main `92714b4`（2026-12-30）。编译器是 `compiler/vela.pkg` 的
 **9 包** workspace（core、lexer、syntax、sema、interp、llvm_shim、**llvm_sys**、
 llvm_backend、driver；40 个库模块 / 42 个 `.vel` 含 2 个 bin、真实 import/pub、
-无拼接；`llvm_sys` 为 llvm-abi 新增的 typed LLVM-C 叶子包）；fixpoint
-**54,242,435 bytes**、全量 **546 passed / 0 failed（546 checks，974 captures）**、
-checkrepo ok、**1,232 tracked files**。std 与 tools 尚未包化，根仓库仍无
+无拼接；`llvm_sys` 为 llvm-abi 新增的 typed LLVM-C 叶子包，当前 129 个 LLVM-C
+extern/typed 包装）；fixpoint
+**54,736,467 bytes**、全量 **570 passed / 0 failed（570 checks，1,010 captures）**、
+checkrepo ok、**1,281 tracked files**；seed 1,767,303 字节/解压 4,976,128 字节
+（size 档，**未达减半**）；仅 Vela 的内容哈希构建/测试缓存 `f777fa3` 已合入
+（热 `build\build.exe -Quiet` 0.56s、热测试 0.76–1.10s；经未改 PowerShell stage0
+热全量 2.79–4.13s 约 80–95×，未达 100×/2.5s）；size 档 `01d8e3f` 已合入但未达
+减半；**脚本源码减半未完成**（四项合计约 5,636 行/203KB，工作正在两个独立分支
+进行）。标准库与工具链仍需包化，根仓库仍无
 `vela.pkg`；Vela 保留自有包管理器/清单/锁格式（`vela-pkg`、`vela.pkg`、
 `vela.lock`、`[dependency.<name>]`、`packages/`；禁止 vela.toml/Cargo.toml/
 `[dependencies]`/`crates`）。
@@ -341,9 +347,11 @@ vela test [<dir|vela.pkg>] [--package <name>] [--target <name>] [--filter <subst
   缓存、发布/打包或签名；`version` 是精确串比较，`path` 是唯一依赖来源。
 - 虚拟工作区不支持根包、排除项、默认成员、成员自身锁文件/嵌套工作区、从成员
   目录向上发现工作区根（命令应在工作区根或以显式路径指向工作区根）。
-- 没有 profile/优化等级选项、增量编译缓存、并行目标构建；测试默认串行执行
+- vela-pkg 没有 profile/优化等级选项、增量编译缓存、并行目标构建；测试默认串行执行
   （task-19 已加 `build\build.exe -Shards N` 并行分片与 `-Dev`/`VELA_NO_OPT`
-  开发开关；`-UpdateDigests`/`-Filter` 仍串行；包目标构建仍串行），失败
+  开发开关；`-UpdateDigests`/`-Filter` 仍串行；包目标构建仍串行；构建/测试缓存
+  `f777fa3` 位于 `tools/build.vel` 的构建/测试阶段，不是模块级增量编译；
+  `VELA_SIZE_OPT` 是工具链 size 档开关，当前 129 个 LLVM-C extern），失败
   输出整段捕获而不做测试框架级断言/过滤注解；库目标没有 rlib/静态库产物；
   单元测试（库内测试）未实现，只有 `tests/*.vel` 集成测试。
 - 包构建跳过 `.ll` 落盘（`--out`）；"是否链接 LLVM-C.lib"已改为从加载的程序

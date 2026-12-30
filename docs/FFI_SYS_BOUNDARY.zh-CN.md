@@ -10,7 +10,7 @@ handle / safe wrapper 设计、当前编译器的表达力阻塞、跨平台缺�
 改 `vela.pkg`/`vela.lock`/`vela-pkg`：`std.*` 仍按现有标准库规则解析，不引入 Cargo 命名或
 工具。
 
-### 状态更新（main `c79dbc7`，2026-12-30）
+### 状态更新（main `92714b4`，2026-12-30；safe-refs 第二切片 + 缓存 + size 档）
 
 task-37 已合并入 main（`765ebc9`），本文件是当时 `592cf6a` 基线的 task-37 审计记录；
 以下为当前树状态，旧段落的 460/0、51,229,561、487/0 等数字保留为当时的历史验证
@@ -34,15 +34,18 @@ task-37 已合并入 main（`765ebc9`），本文件是当时 `592cf6a` 基线�
   无 RAII/Drop/guard、无 `Mutex<T>`+poisoning、无 Send/Sync、无泛型
   `Sender[T]`/`Receiver[T]`、`std.thread` 仍只有 `(int) -> None` 单字入口、
   typed handle 不能安全跨线程、无 typed thread spawn、无 M:N → **task-38 未完成**。
-  内存安全：安全引用第一切片（`c79dbc7`）已合入——`&T`/`&mut T`、`&place`/
-  `&mut place`、`*r` 读/写、函数参数引用、保守词法借用检查、`&T` Copy/`&mut T`
-  move-only、解释器 `interp_ref.vel` + LLVM 双路径、5 run + 24 refuse；typed raw
+  内存安全：安全引用第一切片（`c79dbc7`）与第二切片（`de21926`）已合入——已有
+  `&T`/`&mut T`、`&place`/`&mut place`、`*r` 读/写、函数参数引用、保守词法借用
+  检查、`&T` Copy/`&mut T` move-only、解释器 `interp_ref.vel` + LLVM 双路径、
+  返回引用+单输入生命周期省略、`&*r`/`&mut *r` 重借用、`*r += v`、通过引用调
+  方法，11 run + 42 refuse；typed raw
   pointers 已全 pointee（ptr-model）但无 provenance，越界/悬垂/双重释放仍 UB
-  未检测；仍缺 NLL/生命周期参数、返回引用、引用字段/struct/enum/数组/闭包/
-  全局、`&*r`/`&mut *r` 重借用、重新绑定、`*r += v`、方法调用、引用与 raw
+  未检测；仍缺 NLL/显式生命周期参数（`'a`）、多输入引用消歧、引用字段/struct/
+  enum/数组/闭包/全局聚合、方法返回引用、引用与 raw
   pointer/FFI 转换、Send/Sync/async 引用、`Drop`/部分移动、provenance/边界/UB
   检测、数组/`str`/`bytes` 切片视图（只有 `str` 的 `s[a:b]`/`s[a:]`）；借用是
-  根绑定粒度（`&mut s.a` 与 `&s.b` 冲突）→ **task-25 仍 in_progress/未完成**。
+  根绑定粒度（`&mut s.a` 与 `&s.b` 冲突）→ **task-25 仍 in_progress/未完成**；
+  安全引用仍保守，不可宣称比 Rust 安全。
   task-39 第一切片（`2581dd1`）已落地 encoding/str/path 线性化（8 KiB encoding
   651.2 MB/385ms → 2.68 MB/17ms；新 100 KiB 42ms/8.5MB；旧 base64 100 KiB 理论
   8.89GB）；仍开放 runtime `ll_concat_into` malloc 不释放/arena 回收、std 其他
@@ -50,15 +53,18 @@ task-37 已合并入 main（`765ebc9`），本文件是当时 `592cf6a` 基线�
   设计基线已交付（`7a21b21`：11 域 241 条机制、P0 42/P1 140/P2 59、19 个提案）；
   宏/注解/cfg/const eval/`import *`/re-export/分组导入/`pub(crate)`/模块接口/
   prelude/完整 trait/切片等仍是结构性空白（未实现）。
-- **编译器侧（当前，I-06/I-07 第一切片，`team/llvm-abi`）**：`compiler/pkgs/llvm_sys`
-  （新包，零依赖）`src/llvm_sys.vel`：12 个 opaque 句柄类型 + 125 个**私有**
-  `unsafe extern c def`（LLVM 23.1.1 头文件逐项核对；旧文档 130/123 有误）+ 125 个
+- **编译器侧（当前，I-06/I-07 第一切片，`team/llvm-abi`；LLVM-C 现为 129）**：
+  `compiler/pkgs/llvm_sys`
+  （新包，零依赖）`src/llvm_sys.vel`：12 个 opaque 句柄类型 + 129 个**私有**
+  `unsafe extern c def`（LLVM 23.1.1 头文件逐项核对；旧文档 130/123 有误；llvm-abi
+  时 125，size 档为 `iroutliner` 新增 `LLVMGetFirstFunction`/`LLVMGetNextFunction`/
+  `LLVMCountBasicBlocks`/`LLVMGetValueName2` 后为 129）+ 129 个
   typed `pub unsafe def llvm_c_*` 包装（句柄/指针/C 字符串/out 参数全部 typed：
   `*mut T`/`*const T`/`*const u8`/`*mut u8`/`*mut *mut T`）；`src/vela_mem.vel`
   单独放 7 个 `vela_*` 原始内存 helper（`vela_mem_*` 包装，仍是 int 地址，非
   LLVM-C）。`compiler/pkgs/llvm_shim`（依赖 `llvm_sys`）：`llvm_shim.vel` +
   `shim_helpers.vel`（92 个 `unsafe def vshim_*`，87 个 `pub`）+ `abi_bridge.vel`
-  （内部 int 句柄 ↔ typed 句柄的唯一转换层，`sh_llvm_c_*` 125 个 + `sh_out_int`）；
+  （内部 int 句柄 ↔ typed 句柄的唯一转换层，`sh_llvm_c_*` 129 个 + `sh_out_int`）；
   driver 另有 1 个私有 `_exit` extern。`llvm_shim`/`llvm_backend`/其它包 0 个 raw
   extern；`llvm_backend` 不依赖/不导入 `llvm_sys`（DAG：`llvm_backend -> llvm_shim
   -> llvm_sys`）。多文件程序中非 `pub` raw extern 按模块私有
@@ -66,18 +72,20 @@ task-37 已合并入 main（`765ebc9`），本文件是当时 `592cf6a` 基线�
   剩余 FFI 债：`llvm_shim` 内部 int 句柄表/状态块、`abi_bridge.vel` 的 int 桥、
   7 个 `vela_mem_*`、`std.sys` 的 47 个 x64 int 指针 extern、`usize`/`size_t`/
   `intptr_t` 等平台宽度类型与跨平台（I-06 完整内部 handle/所有权与 I-07 未完成）。
-- **当前门禁（main `c79dbc7`，2026-12-30，safe-refs 合并后）**：fixpoint
-  **54,242,435 bytes identical**；完整测试 **546 passed / 0 failed**（546 checks，
-  974 captures，含 `selfhost_fixpoint`）；`checkrepo` ok，**1,232 tracked files**；
-  seed **2,693,851 字节**（SHA-256
-  `6E1EF7A5BFC45C3FDC0E32920F1D185AAE8CDF7E3D635FDD004C3291213CD5B6`），解压
-  `build/vela.exe` **8,334,848 字节**（SHA-256
-  `4E0F94881B4ED32CDFA59D74AB4D3CE306143696DAD111A70163F544AF162204`），
-  inflate/repack 往返哈希一致。历史门禁：task-37/2d84e00 为 462/0（870 captures）、
-  fixpoint 51,378,068、1,056 tracked、seed 2,564,457；llvm-abi 联合树为 487/0
-  （904 captures）、fixpoint 52,067,667、1,114 tracked、seed 2,593,107；safety-api
-  为 517/0（935 captures）。详见 `docs/COMPILER_ARCHITECTURE.zh-CN.md` 文末附录与
-  `docs/ROADMAP.zh-CN.md` 第 0 节。
+- **当前门禁（main `92714b4`，2026-12-30；safe-refs 第二切片 + 缓存 + size 档）**：
+  fixpoint **54,736,467 bytes identical**（比较两代默认 O2 IR）；完整测试
+  **570 passed / 0 failed**（570 checks，1,010 captures，含 `selfhost_fixpoint`；
+  引用用例 11 run + 42 refuse），真实全量两次 570/0；`checkrepo` ok，
+  **1,281 tracked files**；seed **1,767,303 字节**（SHA-256
+  `DE0CFCD8C6CCA5795E78EEC64481C617B48C74407267211E2D5F3FD21D217D4D`），解压
+  `build/vela.exe` **4,976,128 字节**（SHA-256
+  `D2DDA0D37EBD3BACDAA2E45DDFD20D692F87B934FE41CDEC17DB76A2627E57E5`），
+  inflate/repack 往返哈希一致、稳态重生成可复现。历史门禁：task-37/2d84e00 为
+  462/0（870 captures）、fixpoint 51,378,068、1,056 tracked、seed 2,564,457；
+  llvm-abi 联合树为 487/0（904 captures）、fixpoint 52,067,667、1,114 tracked、
+  seed 2,593,107；safety-api 为 517/0（935 captures）；safe-refs 第一切片为
+  546/0、974 captures、fixpoint 54,242,435、seed 2,693,851。详见
+  `docs/COMPILER_ARCHITECTURE.zh-CN.md` 文末附录与 `docs/ROADMAP.zh-CN.md` 第 0 节。
 
 ### safety-api 第一切片（branch `team/safety-api`，基于 main `cb7bb13`，2026-12-30）
 
@@ -487,9 +495,9 @@ store_byte/copy/fill` 的参数与返回值就是裸地址 `int`。它们现在*
 
 - **llvm_shim 的 LLVM-C FFI**：本轮 task-37 没有改 `compiler/**`，没有把 `vshim_*`
   迁入 `std.sys`；那是后续 `llvm-abi` 切片的工作：**第一切片已把 LLVM-C 声明
-  typed 化并独立成 `llvm_sys` 包**（12 个 opaque 句柄类型、125 个私有 `unsafe
-  extern c def`——旧文档 130/123 有误——句柄/指针/字符串/out 参数全部 typed、
-  125 个 typed 包装；7 个 `vela_*` 原始内存 helper 隔到 `vela_mem.vel`）。
+  typed 化并独立成 `llvm_sys` 包**（12 个 opaque 句柄类型、129 个私有 `unsafe
+  extern c def`——旧文档 130/123 有误；llvm-abi 时 125，size 档新增 4 个——句柄/指针/字符串/out 参数全部 typed、
+  129 个 typed 包装；7 个 `vela_*` 原始内存 helper 隔到 `vela_mem.vel`）。
   `llvm_shim` 仍是内部 int 句柄/状态块，经 `abi_bridge.vel` 桥接 typed 句柄；
   `llvm_backend` 不依赖 `llvm_sys`；`llvm_shim`/`llvm_backend` 0 个 raw extern。
   **未完成**：`llvm_shim` 内部 handle 全部 typed、所有权/生命周期类型化、删除
@@ -566,17 +574,18 @@ Get-ChildItem library/std/src -Recurse -Filter *.vel |
 ## 10. 相关文档
 
 - [FFI_BOUNDARY.zh-CN.md](FFI_BOUNDARY.zh-CN.md)：`unsafe` 语法/检查器、任务 13 边界；
-  已按 main `c79dbc7` 同步：std 的 47 个 OS/C extern 已收口到 `sys/windows.vel`，
+  已按 main `92714b4` 同步：std 的 47 个 OS/C extern 已收口到 `sys/windows.vel`，
   业务模块 0 extern；safety-api 后业务模块可在受限入口内出现 `unsafe`（裸地址/
   可伪造句柄/误用 free 入口改为 `unsafe def` 或私有字段拒绝，`Buffer` move-only、
   `Channel` 不透明 typed handle）；`std.sys` 仍是 std 模块、Windows-only；编译器
-  侧为独立 `llvm_sys` 包（12 个 opaque 句柄类型 + 125 个私有 LLVM-C extern 全部
-  typed 指针 + 125 个 typed 包装）+ `llvm_shim` 的 int 句柄桥 `abi_bridge.vel` +
+  侧为独立 `llvm_sys` 包（12 个 opaque 句柄类型 + 129 个私有 LLVM-C extern 全部
+  typed 指针 + 129 个 typed 包装）+ `llvm_shim` 的 int 句柄桥 `abi_bridge.vel` +
   `vela_mem.vel` 的 7 个 `vela_*` raw-memory helper + driver 私有 `_exit`；
-  I-06/I-07 剩余项已列；task-25（in_progress，第一切片已落）/38/39（第一切片已落，
-  其余开放）/40（已完成）/19 指向已列。
+  I-06/I-07 剩余项已列；task-25（in_progress，第一、第二切片已落）/38/39（第一
+  切片已落，其余开放）/40（已完成）/19（构建/测试缓存与 size 档已落，未达 100×
+  且脚本源码减半未完成）指向已列。
 - [PACKAGES.zh-CN.md](PACKAGES.zh-CN.md)：`std.*` 查找规则、`library/std/src` 布局；
-  已按 main `c79dbc7` 同步编译器 9 包 workspace 与 std 收口状态，并修正包构建对
+  已按 main `92714b4` 同步编译器 9 包 workspace 与 std 收口状态，并修正包构建对
   LLVM shim 目标的旧说明。
 - [MEMORY_MODEL.zh-CN.md](MEMORY_MODEL.zh-CN.md)：typed raw pointer、`std.mem` raw API、
   `unsafe` 原语与 §7 缺口（本文件 §4.5 的边界定义沿用）。
@@ -638,25 +647,36 @@ Get-ChildItem library/std/src -Recurse -Filter *.vel |
 内存/安全引用模型（`&T`/`&mut T`、生命周期、provenance、typed free、切片）仍是
 **task-25**；`bytes.Buffer` 有 token 防别名但仍无自动 Drop。
 
-### 当前门禁（main `c79dbc7`，safe-refs 合并后）
+### 当前门禁（main `92714b4`，safe-refs 第二切片 + 缓存 + size 档）
 
-- 全量 **546 passed / 0 failed**（546 checks，974 captures，含 `selfhost_fixpoint`）；
-  fixpoint **54,242,435 bytes identical**；`checkrepo` ok（**1,232 tracked files**）；
-  seed **2,693,851 字节**（SHA-256
-  `6E1EF7A5BFC45C3FDC0E32920F1D185AAE8CDF7E3D635FDD004C3291213CD5B6`），解压
-  `build/vela.exe` **8,334,848 字节**（SHA-256
-  `4E0F94881B4ED32CDFA59D74AB4D3CE306143696DAD111A70163F544AF162204`）。
-  基线 517 checks + safe-refs 新增 29（5 run + 24 refuse）= 546。**safety-api 之后
-  的当前边界**见本文件顶部“状态更新（main c79dbc7）”与 `FFI_BOUNDARY.zh-CN.md`
-  当前状态节。
-- **安全引用第一切片（`c79dbc7`）**：`&T`/`&mut T`、`&place`/`&mut place`、`*r`
-  读/写、函数参数引用、保守词法借用检查、`&T` Copy/`&mut T` move-only、解释器
-  `interp_ref.vel` + LLVM 双路径一致；5 run + 24 refuse（`ref_*`）。仍缺 NLL/
-  生命周期参数、返回引用、引用字段/struct/enum/数组/闭包/全局、`&*r`/`&mut *r`
-  重借用、重新绑定、`*r += v`、方法调用、引用与 raw pointer/FFI 转换、Send/Sync/
-  async 引用、Drop/部分移动、provenance/边界/UB 检测、数组/`str`/`bytes` 切片
-  视图（只有 `str` 的 `s[a:b]`/`s[a:]`）；借用是根绑定粒度（`&mut s.a` 与
-  `&s.b` 冲突）。**task-25 仍 in_progress/未完成**；FFI 侧 `llvm_sys` typed ABI
-  已落第一切片，但 `llvm_shim` 内部 int 句柄/状态块、`abi_bridge.vel`、7 个
-  `vela_mem_*` int 地址与 `std.sys` 47 个 extern 仍是 x64 int 指针 ABI（I-06/
-  I-07 完整项未完成）。不得声称内存安全、比 Rust 安全或 FFI 成熟。
+- 全量 **570 passed / 0 failed**（570 checks，1,010 captures，含 `selfhost_fixpoint`；
+  引用用例 11 run + 42 refuse）；
+  fixpoint **54,736,467 bytes identical**（比较两代默认 O2 IR）；`checkrepo` ok
+  （**1,281 tracked files**）；
+  seed **1,767,303 字节**（SHA-256
+  `DE0CFCD8C6CCA5795E78EEC64481C617B48C74407267211E2D5F3FD21D217D4D`），解压
+  `build/vela.exe` **4,976,128 字节**（SHA-256
+  `D2DDA0D37EBD3BACDAA2E45DDFD20D692F87B934FE41CDEC17DB76A2627E57E5`）。
+  历史：基线 517 checks + safe-refs 第一切片新增 29（5 run + 24 refuse）= 546；
+  safe-refs 第二切片后为 570（11 run + 42 refuse，1,010 captures）。**safety-api
+  之后的当前边界**见本文件顶部“状态更新（main 92714b4）”与 `FFI_BOUNDARY.zh-CN.md`
+  当前状态节。size 档（默认 `oz`）**未达减半**（compiler 8,412,672→4,976,128 B
+  −40.85%、seed 2,719,827→1,767,303 B −35.03%，稳态完整构建约 428s）；内容哈希
+  构建/测试缓存（仅 Vela，`f777fa3`）热 `build\build.exe -Quiet` 0.56s、热
+  `build.exe -TestOnly -Shards 6 -Quiet` 0.76s、`tests\run.ps1 -Quiet -Shards 6`
+  1.10s，经未改 PowerShell stage0 热全量 2.79–4.13s（约 80–95×，未达 100×/2.5s）；
+  **脚本源码减半未完成**（四项合计约 5,636 行/203KB，工作正在两个独立分支进行）。
+- **安全引用第一、第二切片（`c79dbc7`/`de21926`）**：`&T`/`&mut T`、`&place`/
+  `&mut place`、`*r` 读/写、函数参数引用、保守词法借用检查、`&T` Copy/`&mut T`
+  move-only、解释器 `interp_ref.vel` + LLVM 双路径一致、返回引用+单输入生命周期
+  省略、`&*r`/`&mut *r` 重借用、`*r += v`、通过引用调方法；11 run + 42 refuse
+  （`ref_*`）。仍缺 NLL/显式生命周期参数（`'a`）、多输入引用消歧、引用字段/
+  struct/enum/数组/闭包/全局聚合、方法返回引用、引用与 raw pointer/FFI 转换、
+  Send/Sync/async 引用、Drop/部分移动、provenance/边界/UB 检测、数组/`str`/
+  `bytes` 切片视图（只有 `str` 的 `s[a:b]`/`s[a:]`）；借用是根绑定粒度
+  （`&mut s.a` 与 `&s.b` 冲突）。安全引用仍保守，**不可宣称比 Rust 安全**。
+  **task-25 仍 in_progress/未完成**；FFI 侧 `llvm_sys` typed ABI 已落第一切片
+  （当前 129 个 LLVM-C extern），但 `llvm_shim` 内部 int 句柄/状态块、
+  `abi_bridge.vel`、7 个 `vela_mem_*` int 地址与 `std.sys` 47 个 extern 仍是
+  x64 int 指针 ABI（I-06/I-07 完整项未完成）。不得声称内存安全、比 Rust 安全
+  或 FFI 成熟。

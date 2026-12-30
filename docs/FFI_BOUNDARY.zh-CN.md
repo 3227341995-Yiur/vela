@@ -5,20 +5,25 @@
 声明、没有句柄/生命周期规则；这些仍按 [FEATURE_GAP_MATRIX.zh-CN.md](FEATURE_GAP_MATRIX.zh-CN.md)
 和 [LANGUAGE_AUDIT.zh-CN.md](LANGUAGE_AUDIT.zh-CN.md) 的原文计算。
 
-## 当前状态（main `c79dbc7`，2026-12-30：llvm-abi 第一切片 + safety-api + safe-refs）
+## 当前状态（main `92714b4`，2026-12-30：llvm-abi 第一切片 + safety-api + safe-refs 第一/第二切片 + 缓存 + size 档）
 
 > 本节原为 `team/llvm-abi` 时的状态段，保留其 typed `llvm_sys` 事实；其后
-> safety-api（`7ea5821`）与 safe-refs（`c79dbc7`）已合入，std 侧与内存模型的
+> safety-api（`7ea5821`）、safe-refs 第一切片（`c79dbc7`）、safe-refs 第二切片
+> （`de21926`：返回引用+单输入生命周期省略、`&*r`/`&mut *r` 重借用、`*r += v`、
+> 通过引用调方法）、内容哈希构建/测试缓存（`f777fa3`）与 size 档（`01d8e3f`，
+> `92714b4` 把生效的 `VELA_SIZE_OPT` 档计入缓存键）已合入；std 侧与内存模型的
 > 当前表述已并入本节（“safety-api / safe-refs 之后”与“能力边界”）及文末
-> Task 指向；完整事实以 ROADMAP 第 0 节为准。
+> Task 指向；完整事实以 ROADMAP 第 0 节为准。LLVM-C 为 **129** 个私有 extern
+> 与 129 个 typed 包装（llvm-abi 时 125；size 档新增 `LLVMGetFirstFunction`/
+> `LLVMGetNextFunction`/`LLVMCountBasicBlocks`/`LLVMGetValueName2`）。
 
 - **编译器侧（typed LLVM-C ABI 已落地第一切片）**：LLVM-C 桥拆成两个包：
   - `compiler/pkgs/llvm_sys`（新包，零依赖）：`src/llvm_sys.vel` 定义 **12 个
     opaque 句柄类型**（`LLVMContext`、`LLVMModule`、`LLVMType`、`LLVMValue`、
     `LLVMBasicBlock`、`LLVMBuilder`、`LLVMTarget`、`LLVMTargetMachine`、
     `LLVMTargetData`、`LLVMAttribute`、`LLVMPassBuilderOptions`、`LLVMError`）+
-    **125 个私有 `unsafe extern c def`**（按 LLVM 23.1.1 头文件逐项核对；旧文档
-    的 130/123 计数有误）+ 125 个 typed `pub unsafe def llvm_c_*` 包装。句柄/
+    **129 个私有 `unsafe extern c def`**（按 LLVM 23.1.1 头文件逐项核对；旧文档
+    的 130/123 计数有误；llvm-abi 时 125，size 档新增 4 个后为 129）+ 129 个 typed `pub unsafe def llvm_c_*` 包装。句柄/
     指针/字符串/out 参数全部 typed：`LLVMContextRef` -> `*mut LLVMContext`，
     `const char*` -> `*const u8`，`char*` -> `*mut u8`，`T**` -> `*mut *mut T`；
     标量按 C 宽度（`unsigned`/C 枚举/`LLVMBool` -> `i32`，`size_t`/`uint64_t`/
@@ -26,7 +31,7 @@
     原始内存 helper 不与 LLVM-C 混放：在 `src/vela_mem.vel`（`vela_mem_*`，仍是
     int 地址）。
   - `compiler/pkgs/llvm_shim`（依赖 `llvm_sys`）：`abi_bridge.vel` 是内部 int
-    句柄/状态块与 typed 句柄之间的**唯一**转换层（`sh_llvm_c_*` 125 个一调用
+    句柄/状态块与 typed 句柄之间的**唯一**转换层（`sh_llvm_c_*` 129 个一调用
     转发 + `sh_out_int`；`ptr_from_int`/`ptr_to_int` 只在这里）；`llvm_shim.vel`
     + `shim_helpers.vel` 是 92 个 `unsafe def vshim_*`（87 个 `pub`）。内部句柄表
     仍是 `int`（`sh` 状态块、`(module id << 32) | slot`），**没有**声称内部
@@ -59,16 +64,17 @@
   poisoning、Send/Sync、泛型通道、typed thread spawn、M:N（task-38 未完成）。
 - **能力边界**：仍只是词法 `unsafe` 上下文 + 人工契约；无 capability 值/句柄
   生命周期/模块级策略/unsafe 方法；完整内存/安全引用模型由 task-25 承担
-  （**in_progress，第一切片已合入 `c79dbc7` 但远未完整**）：已有 `&T`/`&mut T`、
-  `&place`/`&mut place`、`*r` 读/写、函数参数引用、保守词法借用检查、`&T` Copy/
-  `&mut T` move-only、解释器 `interp_ref.vel` + LLVM 双路径与 5 run + 24 refuse；
-  typed raw pointers 已全 pointee（ptr-model）但无 provenance，越界/悬垂/双重
-  释放仍是未检测 UB；仍缺 NLL/生命周期参数、返回引用、引用字段/struct/enum/
-  数组/闭包/全局、`&*r`/`&mut *r` 重借用、重新绑定、`*r += v`、方法调用、引用与
-  raw pointer/FFI 转换、Send/Sync/async 引用、`Drop`/部分移动、provenance/边界/
-  UB 检测、数组/`str`/`bytes` 切片视图（只有 `str` 的 `s[a:b]`/`s[a:]`）；借用是
-  根绑定粒度（`&mut s.a` 与 `&s.b` 冲突）。task-25/38 完成前不得声称内存安全、
-  比 Rust 安全或生产成熟。
+  （**in_progress，第一、第二切片已合入 `c79dbc7`/`de21926` 但远未完整**）：已有
+  `&T`/`&mut T`、`&place`/`&mut place`、`*r` 读/写、函数参数引用、保守词法借用
+  检查、`&T` Copy/`&mut T` move-only、解释器 `interp_ref.vel` + LLVM 双路径、
+  返回引用+单输入生命周期省略、`&*r`/`&mut *r` 重借用、`*r += v`、通过引用调
+  方法，11 run + 42 refuse；typed raw pointers 已全 pointee（ptr-model）但无
+  provenance，越界/悬垂/双重释放仍是未检测 UB；仍缺 NLL/显式生命周期参数
+  （`'a`）、多输入引用消歧、引用字段/struct/enum/数组/闭包/全局聚合、方法返回
+  引用、引用与 raw pointer/FFI 转换、Send/Sync/async 引用、`Drop`/部分移动、
+  provenance/边界/UB 检测、数组/`str`/`bytes` 切片视图（只有 `str` 的
+  `s[a:b]`/`s[a:]`）；借用是根绑定粒度（`&mut s.a` 与 `&s.b` 冲突）。安全引用
+  仍保守，**不可宣称比 Rust 安全**。task-25/38 完成前不得声称内存安全或生产成熟。
 
 ## 0. 一句话
 
@@ -96,8 +102,8 @@
   但 extern 仍只在 `sys/windows.vel`。
   编译器自己的 LLVM-C 桥现在是两个包 `compiler/pkgs/llvm_sys`（typed ABI）与
   `compiler/pkgs/llvm_shim`（Vela 适配层）：`llvm_sys/src/llvm_sys.vel` 集中
-  **125 个私有 `unsafe extern c def`**（LLVM 23.1.1 头文件逐项核对；旧文档
-  130/123 有误）+ 12 个 opaque 句柄类型 + 125 个 typed `pub unsafe def
+  **129 个私有 `unsafe extern c def`**（LLVM 23.1.1 头文件逐项核对；旧文档
+  130/123 有误；llvm-abi 时 125，size 档新增 4 个后为 129）+ 12 个 opaque 句柄类型 + 129 个 typed `pub unsafe def
   llvm_c_*` 包装，指针/句柄/C 字符串/out 参数全部 typed（`*mut T`/`*const T`/
   `*const u8`/`*mut u8`/`*mut *mut T`），不再以 `int` 声明 C 指针；
   `llvm_sys/src/vela_mem.vel` 单独放 7 个 `vela_*` 原始内存 helper（非 LLVM-C，
@@ -193,7 +199,7 @@ golden 不变）。
 
 ## 3. 编译器与标准库的迁移
 
-- `compiler/pkgs/llvm_sys/src/llvm_sys.vel`：125 个 LLVM-C 私有 `unsafe extern c def`，句柄/指针/字符串/out 参数全部 typed（`*mut T`/`*const T`/`*const u8`/`*mut u8`/`*mut *mut T`），每个配一个 typed `pub unsafe def llvm_c_*` 薄包装；`vela_mem.vel` 单独放 7 个 `vela_*` 原始内存 helper（`vela_mem_*` 包装，非 LLVM-C，仍是 int 地址）。`llvm_shim` 依赖 `llvm_sys`：`abi_bridge.vel` 是内部 int 句柄 ↔ typed 句柄的唯一转换层（`sh_llvm_c_*` + `sh_out_int`），`llvm_shim.vel` + `shim_helpers.vel` 是 92 个 `unsafe def vshim_*`（87 个 `pub`）；driver 另有 `_exit` 1 个私有 extern。`llvm_shim`/`llvm_backend`/其它包 0 个 raw extern。
+- `compiler/pkgs/llvm_sys/src/llvm_sys.vel`：129 个 LLVM-C 私有 `unsafe extern c def`（llvm-abi 时 125；size 档新增 `LLVMGetFirstFunction`/`LLVMGetNextFunction`/`LLVMCountBasicBlocks`/`LLVMGetValueName2`），句柄/指针/字符串/out 参数全部 typed（`*mut T`/`*const T`/`*const u8`/`*mut u8`/`*mut *mut T`），每个配一个 typed `pub unsafe def llvm_c_*` 薄包装；`vela_mem.vel` 单独放 7 个 `vela_*` 原始内存 helper（`vela_mem_*` 包装，非 LLVM-C，仍是 int 地址）。`llvm_shim` 依赖 `llvm_sys`：`abi_bridge.vel` 是内部 int 句柄 ↔ typed 句柄的唯一转换层（`sh_llvm_c_*` + `sh_out_int`），`llvm_shim.vel` + `shim_helpers.vel` 是 92 个 `unsafe def vshim_*`（87 个 `pub`）；driver 另有 `_exit` 1 个私有 extern。`llvm_shim`/`llvm_backend`/其它包 0 个 raw extern。
 - `llvm_backend` 包（拆分后 10 个模块）：调用 `vshim_*` 的函数都在 `unsafe { ... }` 块里（原先是 130 个顶层函数整体包进 `unsafe`；合并 main 的 async、字符串等之后）。
 - `library/std/src/mem/mod.vel`（15 个声明）、`thread`（3）、
   `sync`（9）、`net`（18）、`fs`（2），共 47 个：迁移为 `unsafe extern c def`
@@ -292,24 +298,26 @@ C 种子（old-emitter + `compiler/bootstrap/vela.c`）下做的；合并 main �
   返回，没有结构体按值、变参或回调。
 - 没有 `unsafe` 与 async/`?`/defer 组合的专门测试（defer 的 `return` 在块里被测了；
   `?` 在 unsafe 块里应当按类型规则工作，未单独测）。
-- **Task 指向（当前状态，main `c79dbc7`）**：typed `llvm_sys` 第一切片已落
-  （125 个 LLVM-C extern 全部 typed、独立包、模块私有 extern、C 原型命名/符号
-  恢复）；剩余 FFI/OS 边界由 task-36 继续（`llvm_shim` 内部 int 句柄表/状态块、
-  `abi_bridge.vel`、7 个 `vela_mem_*` int 地址、`std.sys` 47 个 extern 的 x64 int
-  指针 ABI、`size_t` 等平台宽度、所有权/生命周期句柄类型、32 位/非 Windows；
-  I-06/I-07 完整项未完成）。完整内存/安全引用模型由 task-25 承担
-  （**in_progress，第一切片已合入 `c79dbc7` 但远未完整**）：已有 `&T`/`&mut T`、
-  `&place`/`&mut place`、`*r` 读/写、函数参数引用、保守词法借用检查、`&T` Copy/
-  `&mut T` move-only、解释器 `interp_ref.vel` + LLVM 双路径、5 run + 24 refuse；
-  typed raw pointers 已全 pointee（ptr-model）但无 provenance/边界检测；仍缺
-  NLL/生命周期参数、返回引用、引用字段/struct/enum/数组/闭包/全局、`&*r`/
-  `&mut *r` 重借用、重新绑定、`*r += v`、方法调用、引用与 raw pointer/FFI 转换、
-  Send/Sync/async 引用、`Drop`/部分移动、provenance/边界/UB 检测、数组/`str`/
-  `bytes` 切片视图（只有 `str` 的 `s[a:b]`/`s[a:]`）。`std.mem` 裸地址 API 已改
-  `unsafe def`（safety-api），但仍是 unsafe 边界而非安全抽象。`std.sync`/
-  `std.thread` 的 Copy typed handle、`Mutex<T>`/poisoning、Send/Sync、泛型通道、
-  typed thread spawn、M:N 由 task-38 重做（safety-api 只把 codec/free/unlock/
-  wait/join/shutdown 改为 `unsafe def`、`Channel` 改为不透明 typed handle）。
+- **Task 指向（当前状态，main `92714b4`）**：typed `llvm_sys` 第一切片已落
+  （129 个 LLVM-C extern 全部 typed、独立包、模块私有 extern、C 原型命名/符号
+  恢复；llvm-abi 时 125，size 档新增 4 个）；剩余 FFI/OS 边界由 task-36 继续
+  （`llvm_shim` 内部 int 句柄表/状态块、`abi_bridge.vel`、7 个 `vela_mem_*`
+  int 地址、`std.sys` 47 个 extern 的 x64 int 指针 ABI、`size_t` 等平台宽度、
+  所有权/生命周期句柄类型、32 位/非 Windows；I-06/I-07 完整项未完成）。完整
+  内存/安全引用模型由 task-25 承担（**in_progress，第一、第二切片已合入
+  `c79dbc7`/`de21926` 但远未完整**）：已有 `&T`/`&mut T`、`&place`/`&mut place`、
+  `*r` 读/写、函数参数引用、保守词法借用检查、`&T` Copy/`&mut T` move-only、
+  解释器 `interp_ref.vel` + LLVM 双路径、返回引用+单输入生命周期省略、`&*r`/
+  `&mut *r` 重借用、`*r += v`、通过引用调方法，11 run + 42 refuse；typed raw
+  pointers 已全 pointee（ptr-model）但无 provenance/边界检测；仍缺 NLL/显式
+  生命周期参数（`'a`）、多输入引用消歧、引用字段/struct/enum/数组/闭包/全局
+  聚合、方法返回引用、引用与 raw pointer/FFI 转换、Send/Sync/async 引用、
+  `Drop`/部分移动、provenance/边界/UB 检测、数组/`str`/`bytes` 切片视图（只有
+  `str` 的 `s[a:b]`/`s[a:]`）。`std.mem` 裸地址 API 已改 `unsafe def`（safety-api），
+  但仍是 unsafe 边界而非安全抽象。`std.sync`/`std.thread` 的 Copy typed handle、
+  `Mutex<T>`/poisoning、Send/Sync、泛型通道、typed thread spawn、M:N 由 task-38
+  重做（safety-api 只把 codec/free/unlock/wait/join/shutdown 改为 `unsafe def`、
+  `Channel` 改为不透明 typed handle）。安全引用仍保守，**不可宣称比 Rust 安全**。
   完整语言设计基线已由 task-40 产出（`7a21b21`：11 域 241 条机制、19 个提案）；
   宏/注解/cfg/const eval/`import *`/re-export/`pub(crate)`/模块接口/完整 trait/
   切片等仍未实现。`base64` 等 encoding/str/path 线性化已在 task-39 第一切片

@@ -4,14 +4,21 @@
 性质。当前实现运行在 Windows 的 Win32 线程/锁 ABI 上，不应被描述为已经完成
 可移植运行时、M:N 调度或 Rust 式 `Send`/`Sync` 类型系统。
 
-**当前状态（main `c79dbc7`，2026-12-30，已推送）**：safety-api 第一切片
+**当前状态（main `92714b4`，2026-12-30）**：safety-api 第一切片
 （`7ea5821`，基于 `cb7bb13`）只收紧安全边界，未改编译器，未做 task-38；其后
-safe-refs 第一切片（`c79dbc7`）合入 `&T`/`&mut T` 与保守词法借用检查，但引用
+safe-refs 第一、第二切片（`c79dbc7`/`de21926`）合入 `&T`/`&mut T` 与保守词法
+借用检查、返回引用+单输入生命周期省略、`&*r`/`&mut *r` 重借用、`*r += v`、
+通过引用调方法，但引用
 尚无与 raw pointer/FFI 的转换、无 Send/Sync/async 引用，也没有用于句柄/线程
-参数，**不改变本文的并发结论**；task-25 仍 in_progress/未完成。OS 原语仍集中在
+参数，**不改变本文的并发结论**；task-25 仍 in_progress/未完成（无 NLL/显式
+`'a`/引用字段聚合/切片/Drop/provenance，不可宣称比 Rust 安全）。OS 原语仍集中在
 `std.sys.windows` 的 `unsafe extern c def`，经 `std.sys` 门面调用；`std.sys`
-仍是 std 模块、Windows-only、不是独立 `vela.pkg` 包。全量门禁为 **546/0
-（974 captures）**，见 ROADMAP 第 0 节。
+仍是 std 模块、Windows-only、不是独立 `vela.pkg` 包。全量门禁为 **570/0
+（1,010 captures）**；构建/测试有仅 Vela 的内容哈希缓存（`f777fa3`，热
+`build\build.exe -Quiet` 0.56s、热测试 0.76–1.10s；经未改 PowerShell stage0
+热全量 2.79–4.13s 约 80–95×，未达 100×/2.5s）；size 档 `01d8e3f` 未达减半
+（compiler 4,976,128 B −40.85%、seed 1,767,303 B −35.03%）；脚本源码减半未
+完成。见 ROADMAP 第 0 节。
 
 本切片之后：`std.mem`/`std.sys` 的裸 `int` 地址内存操作与 `std.bytes` 的借用区域
 入口都是 `unsafe def`；`std.sync.Channel` 是不透明 typed handle（字段私有，无安全
@@ -136,8 +143,9 @@ count > 0 时从 head 取值、推进 head、减少 count 并 `wake_one(not_full
   codec 往返 + lock/unlock/wake/free 在显式 unsafe 合同下完成。
 
 用例在 manifest 中登记为 `native`，不宣称解释器能执行宿主线程调用。
-当前联合树（main `c79dbc7`）全量 **546 passed / 0 failed（546 checks，974
-captures）**；safety-api 切片时为 517/0（935 captures，历史）。
+当前联合树（main `92714b4`）全量 **570 passed / 0 failed（570 checks，1,010
+captures；引用用例 11 run + 42 refuse）**；safety-api 切片时为 517/0（935
+captures，历史）。
 
 ## 4. 尚未完成的隔离性质
 
@@ -145,7 +153,7 @@ captures）**；safety-api 切片时为 517/0（935 captures，历史）。
   任意线程都可以收到 `arg: int`（worker 若用 unsafe codec/地址还原就承担合同），
   `mem.load_i64`/`store_i64` 在 `unsafe` 内仍可绕开锁。本切片提供正确的显式同步
   原语并让安全代码无法直接触达裸地址/伪造句柄，不提供线程安全证明。
-- **没有所有权/生命周期（task-38；safe-refs 第一切片未改变句柄模型）。**
+- **没有所有权/生命周期（task-38；safe-refs 第一、第二切片未改变句柄模型）。**
   `Mutex`/`Condvar`/`Channel`/`Thread` 是
   Copy typed handle（`Channel` 无安全 codec）；句柄可复制，`*_free`/`join` 不消费
   （它们已是 `unsafe def`，契约由调用者承担）；没有 RAII/`Drop`、作用域任务组、

@@ -1,7 +1,7 @@
 # Vela architecture
 
 This document describes the tree as it exists now. Current baseline: main
-`c79dbc7` (2026-12-30, pushed). It does not preserve old plans or present proposed
+`92714b4` (2026-12-30). It does not preserve old plans or present proposed
 features as implemented. The next language surface is in [REDESIGN.md](REDESIGN.md).
 
 ## Invariants
@@ -37,7 +37,7 @@ compiler/pkgs/           core (state, support, modreg, tables, type_info),
                          lexer (+ bin vela-lexer), syntax (parser root,
                          parse_grammar, parse_base), sema (resolver, generics,
                          checker root, check_own, check_async, check_helpers,
-                         check_ptr), interp (interpreter root, interp_exec,
+                         check_ptr, check_ref), interp (interpreter root, interp_exec,
                          interp_values, interp_tables, interp_ref),
                          llvm_sys (llvm_sys: 12 opaque handle types + 129 private
                          typed LLVM-C externs + 129 typed llvm_c_* wrappers;
@@ -155,19 +155,24 @@ space. The ptr-model slice (`c4d0c86`) completed typed raw pointers for all
 pointees (bool/f32/struct/array/nested/function/generics), `addr_of` places,
 alloc/realloc/memcpy/alignment/cast and generic interaction; they still carry no
 provenance and out-of-bounds/dangling/double-free remain undetected UB.
-**Safe references (safe-refs first slice, `c79dbc7`)** add `&T`/`&mut T`,
-`&place`/`&mut place`, `*r` reads, `*r = v`/`(*r).f = v`/`(*r)[i] = v` writes,
-reference parameters, conservative lexical borrow checking, `&T` Copy/`&mut T`
-move-only, interpreter `interp_ref.vel` + LLVM parity, and 5 run + 24 refuse
-tests. **task-25 is still in_progress/incomplete**: NLL/last-use analysis,
-explicit lifetime parameters, returning references, reference fields/structs/
-enums/arrays/closures/globals, `&*r`/`&mut *r` reborrowing, rebinding, `*r += v`,
-method calls, references<->raw pointer/FFI, Send/Sync/async references, `Drop`/
-partial moves, dynamic provenance/bounds/UB detection and array/`str`/`bytes`
-slice views (only `str`'s `s[a:b]`/`s[a:]`) are missing; borrows are root-binding
-granular (`&mut s.a` conflicts with `&s.b`). `std.mem` raw-address operations are
-now `unsafe def` (safety-api) but remain an unsafe boundary with no runtime
-bounds checks. Details, references and the full gap list:
+**Safe references (safe-refs first slice `c79dbc7` and second slice `de21926`)**
+add `&T`/`&mut T`, `&place`/`&mut place`, `*r` reads, `*r = v`/`(*r).f = v`/
+`(*r)[i] = v` writes, reference parameters, conservative lexical borrow
+checking, `&T` Copy/`&mut T` move-only, interpreter `interp_ref.vel` + LLVM
+parity (first slice), and returned references with single-input lifetime
+elision, `&*r`/`&mut *r` reborrowing, `*r += v`, methods through references with
+auto-deref (`check_ref.vel`; second slice). The reference tests are now 11 run +
+42 refuse; full suite 570 checks, 1,010 captures. **task-25 is still
+in_progress/incomplete**: NLL/last-use analysis, explicit lifetime parameters
+(`'a`), multi-input reference disambiguation, reference fields/structs/enums/
+arrays/closure/global aggregates, methods returning references, references<->
+raw pointer/FFI, Send/Sync/async references, `Drop`/partial moves, dynamic
+provenance/bounds/UB detection and array/`str`/`bytes` slice views (only
+`str`'s `s[a:b]`/`s[a:]`) are missing; borrows are root-binding granular
+(`&mut s.a` conflicts with `&s.b`). Safe references remain conservative and are
+**not** "safer than Rust". `std.mem` raw-address operations are now `unsafe def`
+(safety-api) but remain an unsafe boundary with no runtime bounds checks.
+Details, references and the full gap list:
 [MEMORY_MODEL.zh-CN.md](MEMORY_MODEL.zh-CN.md).
 
 ## Self-hosting
@@ -215,21 +220,40 @@ compression primitive); `-Quiet`, `-Tests`, `-TestOnly`, `-Fast`, `-Filter`,
 `-UpdateDigests` and `-Report` are driver switches. `-Dev` is a single-generation
 dev fast path (seed inflate → build package tool → check compiler workspace → one
 self-compile → promote `build/vela.exe`; skips stage2 IR/fixpoint/seed repack and
-package-build smoke; measured 163s → 82s in several runs, also 97s O2 dev/56s
-warm, etc.; **not an acceptance gate**). `VELA_NO_OPT=1` with `-Dev`/`-TestOnly`
-skips O2 for dev only (unoptimised output is never valid for acceptance; the
-unoptimised compiler stack-overflows on large sources). `-Shards N` runs the full
-suite in N parallel shards (6-shard full 546/0 ~136–163s vs ~496s serial, measured
-at the old 487 suite; path-hash shards, fixpoint alone in the last shard,
-per-shard capture/summary/`.done`; `-UpdateDigests`/`-Filter` stay serial). The
-current baseline is main `c79dbc7`: full suite **546/0 (974 captures)**, IR
-fixpoint **54,242,435 bytes identical**, checkrepo ok with **1,232 tracked files**,
-seed **2,693,851 bytes** (SHA-256 `6E1EF7A5...`), inflated `build/vela.exe`
-**8,334,848 bytes** (SHA-256 `4E0F9488...`). Hard targets (Python ease, safer than
-Rust, faster than C++, 100× faster builds than rustc, high concurrency with low
-latency/footprint) remain unmet/unverified; remaining boundaries (LLVM-C/OS ABI,
-precompiled seed stage0, PowerShell stage0/gzip, MSVC/UCRT libraries, internal int
-bridges, `std.sys` x64 int-pointer externs) are not cleared.
+package-build smoke; measured 163s → 88s with the size tier; 82s, 97s O2 dev and
+56s warm are earlier; **not an acceptance gate**). `VELA_NO_OPT=1` with
+`-Dev`/`-TestOnly` skips O2 for dev only (unoptimised output is never valid for
+acceptance; the unoptimised compiler stack-overflows on large sources).
+`VELA_SIZE_OPT=oz|os|off` selects the toolchain size tier (default `oz`:
+`default<O2>` plus `optsize`/`minsize`, internal linkage except `main`,
+`globaldce`, two `iroutliner` passes; user `vela build/run` output stays
+`default<O2>`; `-Dev` keeps O2 for the self-compile; the fixpoint compares both
+generations' default-O2 IR). The tier has **not** halved the binaries: compiler
+8,412,672→4,976,128 bytes (−40.85%), seed 2,719,827→1,767,303 bytes (−35.03%),
+and a full steady-state size-tier build costs ~428s (~498s transitional; ~276s at
+O2); `-Dev` 88s. `-Shards N` runs the full suite in N parallel shards (6-shard
+full 570/0 ~136–181s cold vs ~496s/~500s serial measured at the old 546/487
+suites) and **the Vela-only content-hashed build/test cache** (in `tools/build.vel`
+since `f777fa3`, `build/cache`, 64-bit FNV double-hash keys including
+`VELA_NO_OPT`/`VELA_STD`/`VELA_SELF`/the effective size tier, failures not cached,
+`-Filter`/`-UpdateDigests` always run, `VELA_NO_CACHE=1` bypass) cuts warm builds:
+`build\build.exe -Quiet` 0.548–0.611s median 0.56s (~500×), `build.exe -TestOnly
+-Shards 6 -Quiet` 0.71–0.80s median 0.76s (~250×), `tests\run.ps1 -Quiet
+-Shards 6` median 1.10s, and the unchanged PowerShell stage0 `tools\build.ps1`
+warm full build 2.79–4.13s median 3.1–3.6s (~80–95×, **not** 100×/2.5s).
+`-UpdateDigests`/`-Filter` stay serial. The current baseline is main `92714b4`:
+full suite **570/0 (1,010 captures)**, IR fixpoint **54,736,467 bytes identical**,
+checkrepo ok with **1,281 tracked files**, seed **1,767,303 bytes** (SHA-256
+`DE0CFCD8...`), inflated `build/vela.exe` **4,976,128 bytes** (SHA-256
+`D2DDA0D3...`). Hard targets (Python ease, safer than Rust, faster than C++, 100×
+faster builds than rustc, high concurrency with low latency/footprint) remain
+unmet/unverified; remaining boundaries (LLVM-C/OS ABI, precompiled seed stage0,
+PowerShell stage0/gzip, MSVC/UCRT libraries, internal int bridges, `std.sys` x64
+int-pointer externs) are not cleared. Not done: script-source halving
+(`tools/build.vel` 1,628 lines/59.4KB, `tests/run_tests.vel` 994/36.4KB,
+`tools/check-repository.vel` 524/18.1KB, `tools/vela-pkg.vel` 2,490/89.7KB; ~5,636
+lines/~203KB; work continues on two separate branches) and small-tool halving
+(static CRT floor).
 
 ## Iteration
 
@@ -261,7 +285,9 @@ regenerates lexer/parser digest locks and never writes `.out/.err` expectations.
 keeps the fixpoint alone in the last shard and gives each shard its own capture,
 summary and `.done`; `tools/build.vel` generates the batches, launches them in
 the background, waits and aggregates the logs. `-UpdateDigests`/`-Filter` remain
-serial. Current full suite: **546/0 (974 captures)**.
+serial. Current full suite: **570/0 (1,010 captures)**. The test driver reuses the
+content-hashed test cache by default (`VELA_NO_CACHE=1` bypasses; failures are not
+cached; `-Filter`/`-UpdateDigests` always run).
 
 ## Deliberate removals
 

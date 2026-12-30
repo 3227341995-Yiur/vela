@@ -7,7 +7,7 @@ historical plans and session logs; it distinguishes the measured baseline,
 completed milestones, next work and targets. Nothing planned is reported as
 done.
 
-## 0. Current status and measured baseline (main `c79dbc7`, 2026-12-30, pushed)
+## 0. Current status and measured baseline (main `92714b4`, 2026-12-30)
 
 What merged at `2d84e00` (2026-12-29, kept as historical baseline):
 
@@ -28,17 +28,19 @@ What merged at `2d84e00` (2026-12-29, kept as historical baseline):
   `Future`, accept `*mut T → *const T` arguments, and preserve extern diagnostics;
   new negative tests `call_arg_int_for_handle` and `handle_value_to_int` were added.
 
-Merged after `2d84e00` (through `c79dbc7`):
+Merged after `2d84e00` (through `92714b4`):
 
 - **llvm-abi** (`eba68d9`, incl. `143cc13`/`94ab5f2`): new independent leaf package
-  `compiler/pkgs/llvm_sys` — 12 opaque handle empty structs + **125 private
-  LLVM-C `unsafe extern c def`** (checked item by item against the LLVM 23.1.1
-  headers; the old 130/123 counts were wrong) + 125 typed `pub unsafe def
+  `compiler/pkgs/llvm_sys` — 12 opaque handle empty structs + **129 private
+  LLVM-C `unsafe extern c def`** (125 at llvm-abi; the size tier `37a996e` added
+  `LLVMGetFirstFunction`/`LLVMGetNextFunction`/`LLVMCountBasicBlocks`/
+  `LLVMGetValueName2` for `iroutliner`; checked item by item against the LLVM
+  23.1.1 headers; the old 130/123 counts were wrong) + 129 typed `pub unsafe def
   llvm_c_*` wrappers; the 7 `vela_*` raw-memory helpers live in
   `llvm_sys/src/vela_mem.vel` (`vela_mem_*`, still int addresses).
   `llvm_shim/src/llvm_c.vel` is deleted; `llvm_shim/src/abi_bridge.vel` is the ONE
   conversion layer between the shim's internal int handles/state block and typed
-  handles (`ptr_from_int`/`ptr_to_int` only there; 125 `sh_llvm_c_*` forwarders +
+  handles (`ptr_from_int`/`ptr_to_int` only there; 129 `sh_llvm_c_*` forwarders +
   `sh_out_int`); `llvm_shim.vel` + `shim_helpers.vel` remain 92 `unsafe def
   vshim_*` (87 `pub`). `llvm_backend` does not directly depend on/import
   `llvm_sys` (DAG: `llvm_backend → llvm_shim → llvm_sys`); the driver has one
@@ -76,11 +78,27 @@ Merged after `2d84e00` (through `c79dbc7`):
   fixpoint exclusively in the last shard, each shard has independent
   capture/summary/`.done`; `tools/build.vel` generates batches, launches in the
   background, waits and aggregates logs; `-UpdateDigests`/`-Filter` remain serial).
-  `-Dev` measured 163s → 82s in several runs (also 97s O2 dev / 56s warm, etc.;
-  conditions vary, do not pin one number); **6-shard full suite 546/0 (974
-  captures) measured ~136–163s**; serial ~496s (measured at the old 487 suite; the
-  current 546 has not been re-measured serially). No incremental compilation /
-  stdlib cache / parallel compilation; 100× rustc untested and unmet.
+  `-Dev` measured 163s → 88s with the size tier (82s, 97s O2 dev and 56s warm were
+  earlier; conditions vary, do not pin one number); **6-shard full suite 570/0
+  measured ~136–181s cold** (136–163s at the old 546; serial ~496s/~500s are
+  historical). **The content-hashed build/test cache is merged** (`f777fa3`, Vela
+  only, in `tools/build.vel`): keys use 64-bit FNV double hashing and include
+  `VELA_NO_OPT`/`VELA_STD`/`VELA_SELF`/the effective `VELA_SIZE_OPT` tier and
+  other inputs; failures are not cached; `-Filter`/`-UpdateDigests` always run;
+  `VELA_NO_CACHE=1` bypasses. Warm measurements: `build\build.exe -Quiet`
+  0.548–0.611s, median 0.56s (~500×); `build.exe -TestOnly -Shards 6 -Quiet`
+  0.71–0.80s, median 0.76s (~250×); `tests\run.ps1 -Quiet -Shards 6` median
+  1.10s; the unchanged PowerShell stage0 `tools\build.ps1` warm full build
+  2.79–4.13s, median 3.1–3.6s (~80–95×; **not** the 100×/2.5s target — the
+  bottleneck is inflating the seed 0.46s, recompiling `build.vel` with the seed
+  ~2s, and PowerShell startup/DLL copying; build logic was not moved into
+  PowerShell). Real full runs twice: 570/0 (1,010 captures). **Not done**: the
+  script-source halving target (`tools/build.vel` 1,628 lines/59.4KB,
+  `tests/run_tests.vel` 994/36.4KB, `tools/check-repository.vel` 524/18.1KB,
+  `tools/vela-pkg.vel` 2,490/89.7KB; ~5,636 lines/~203KB total; work continues on
+  two separate branches); small-tool halving is limited by the static CRT floor;
+  incremental module/front-end caches and parallel lowering/builds; cold builds
+  remain full (size-tier steady-state build ~428s). 100× rustc untested and unmet.
 - **safety-api first slice** (`7ea5821`, `1c98792`): `std.mem`
   `block/release/load_i64/store_i64/load_byte/store_byte/copy/fill` are `unsafe def`;
   the 8 matching `std.sys` `mem_*` are unsafe; `std.bytes` raw access
@@ -99,17 +117,41 @@ Merged after `2d84e00` (through `c79dbc7`):
   lexical borrow checking (shared borrows may coexist, mutable is exclusive,
   writing/moving/re-borrowing during a borrow is rejected; shared/mutable
   conflicts, `&mut` from a non-mut binding, writing through `&T`, moving out of a
-  reference, returning references, reference fields/arrays/temporary borrows/
-  closure captures/call-argument alias conflicts etc. are refused); `&T` is Copy,
-  `&mut T` move-only; interpreter `interp_ref.vel` + LLVM paths agree; 5 run + 24
-  refuse tests (`ref_*`). **Still missing**: NLL/last-use analysis, explicit
-  lifetime parameters, returning references, reference fields/structs/enums/
-  arrays/closures/globals, `&*r`/`&mut *r` reborrowing, rebinding, `*r += v`,
-  method calls, references<->raw pointer/FFI conversions, Send/Sync/async
-  references, Drop/partial moves, provenance/bounds/UB detection, array/`str`/
-  `bytes` slice views (only str `s[a:b]`/`s[a:]`). Borrows are root-binding
-  granular (`&mut s.a` conflicts with `&s.b`). **task-25 remains in_progress /
-  incomplete**; do not claim memory safety or "safer than Rust".
+  reference, reference fields/arrays/temporary borrows/closure captures/
+  call-argument alias conflicts etc. are refused); `&T` is Copy, `&mut T`
+  move-only; interpreter `interp_ref.vel` + LLVM paths agree; 5 run + 24 refuse
+  tests (`ref_*`).
+- **safe-refs second slice** (`de21926`, `fedf774`, task-25 phase 2): **returned
+  references** (single-input lifetime elision when the function has exactly one
+  reference parameter), `&*r`/`&mut *r` reborrowing, `*r += v` compound
+  assignment, and methods through references (auto-deref); `check_ref.vel` etc.
+  landed, the reference tests became **11 run + 42 refuse**; the full suite is
+  **570 checks (1,010 captures)**, interpreter/LLVM parity. **Still missing**:
+  NLL/last-use analysis, explicit lifetime parameters (`'a`), multi-input
+  reference disambiguation, reference fields/struct/enum/array/closure/global
+  aggregates, methods returning references, references<->raw pointer/FFI
+  conversions, Send/Sync/async references, `Drop`/partial moves, provenance/
+  bounds/UB detection, array/`str`/`bytes` slice views (only `str`
+  `s[a:b]`/`s[a:]`). Borrows are root-binding granular (`&mut s.a` conflicts with
+  `&s.b`). Safe references remain conservative; **do not claim "safer than
+  Rust"**. **task-25 remains in_progress / incomplete**.
+- **size tier** (`01d8e3f` merged `team/size`, `74d2b61`/`37a996e`; `92714b4`
+  puts the effective `VELA_SIZE_OPT` tier into the build/test cache keys):
+  `VELA_SIZE_OPT=oz|os|off`, default `oz` — LLVM 23 has no `-Os`/`-Oz` pipeline
+  level, so it is `default<O2>` with the `optsize`/`minsize` attribute on every
+  function, internal linkage for every function except `main`, `globaldce`, and
+  two `iroutliner` passes. User programs built with `vela build/run` keep
+  `default<O2>`; `-Dev` self-compile stays O2; the fixpoint compares the two
+  generations' default-O2 IR. **Not halved**: compiler.exe/vela.exe
+  8,412,672→**4,976,128 B (−40.85%, 59.15%)**; seed gz 2,719,827→**1,767,303 B
+  (−35.03%, 64.97%)**; build.exe 217,600→195,584 (−10.1%); vela-pkg.exe
+  586,752→418,816 (−28.6%); check-repository.exe 180,224→172,544 (−4.3%);
+  run_tests.exe 209,408→191,488 (−8.6%); vela-lexer.exe 270,848 unchanged (not
+  in the list). Size-tier full suite **570/0 (1,010 captures)**, fixpoint
+  **54,736,467 bytes identical**, seed regeneration reproducible, checkrepo ok
+  (1,281 tracked). Cost: the full steady-state size-tier build takes ~**428s**
+  (~498s transitional; ~276s at O2; self-compile 262–311s vs O2 63–86s, mostly
+  the two `iroutliner` passes); `-Dev` 88s.
 
 **task-36 is still in_progress and must not be reported as complete.** Remaining:
 five >2,000-line modules (`interp_exec` 2,300, `lower_expr` 2,296, `generics`
@@ -123,27 +165,29 @@ int handle table/state block, `abi_bridge.vel` and `vela_mem_*` int addresses ar
 remaining internal int bridges; no incremental/parallel compilation; std/tools
 packaging and the root workspace are not done.
 
-Measured facts at `c79dbc7`:
+Measured facts at `92714b4`:
 
 | Fact | Value |
 |---|---|
 | C/C++ tracked files | **0**; `runtime/` deleted; C runtime exports **0**; ignored 0 |
-| LLVM-C bridge | Independent leaf package `compiler/pkgs/llvm_sys` (zero dependencies): 12 opaque handle empty structs + **125 private LLVM-C `unsafe extern c def`** (checked item by item against the LLVM 23.1.1 headers; the old 130/123 counts were wrong) + 125 typed `pub unsafe def llvm_c_*` wrappers (handles/pointers/C strings/out params all typed: `*mut T`/`*const T`/`*const u8`/`*mut u8`/`*mut *mut T`); the 7 `vela_*` raw-memory helpers are in `llvm_sys/src/vela_mem.vel` (`vela_mem_*`, still int addresses). `compiler/pkgs/llvm_shim` (depends on `llvm_sys`): `llvm_shim.vel` + `shim_helpers.vel` are 92 `unsafe def vshim_*` (87 `pub`); `abi_bridge.vel` is the ONE internal int-handle/state-block <-> typed-handle conversion layer (`ptr_from_int`/`ptr_to_int` only there); the driver has one private `_exit` extern; `llvm_backend` does not depend on `llvm_sys`. **Remaining FFI debt**: `llvm_shim`'s internal int handle table/state block, `abi_bridge.vel`, the 7 `vela_mem_*` int addresses, and `std.sys`'s 47 externs still use the x64 int-pointer ABI (I-06/I-07 complete items open) |
+| LLVM-C bridge | Independent leaf package `compiler/pkgs/llvm_sys` (zero dependencies): 12 opaque handle empty structs + **129 private LLVM-C `unsafe extern c def`** (checked item by item against the LLVM 23.1.1 headers; the old 130/123 counts were wrong; the size tier added `LLVMGetFirstFunction`/`LLVMGetNextFunction`/`LLVMCountBasicBlocks`/`LLVMGetValueName2` for `iroutliner`, 125→129) + 129 typed `pub unsafe def llvm_c_*` wrappers (handles/pointers/C strings/out params all typed: `*mut T`/`*const T`/`*const u8`/`*mut u8`/`*mut *mut T`); the 7 `vela_*` raw-memory helpers are in `llvm_sys/src/vela_mem.vel` (`vela_mem_*`, still int addresses). `compiler/pkgs/llvm_shim` (depends on `llvm_sys`): `llvm_shim.vel` + `shim_helpers.vel` are 92 `unsafe def vshim_*` (87 `pub`); `abi_bridge.vel` is the ONE internal int-handle/state-block <-> typed-handle conversion layer (`ptr_from_int`/`ptr_to_int` only there; 129 `sh_llvm_c_*` forwarders); the driver has one private `_exit` extern; `llvm_backend` does not depend on `llvm_sys`. **Remaining FFI debt**: `llvm_shim`'s internal int handle table/state block, `abi_bridge.vel`, the 7 `vela_mem_*` int addresses, and `std.sys`'s 47 externs still use the x64 int-pointer ABI (I-06/I-07 complete items open) |
 | Compiler structure | `compiler/vela.pkg` workspace: **9 packages, 40 library modules** (42 `.vel` including 2 bin roots; ~45.5k lines); real file=module, default private + explicit `pub`, `from ... import ...`; acyclic package DAG (`core`/`lexer`/`llvm_sys` leaves, `llvm_backend` depends only on `core`+`llvm_shim`, `llvm_shim` depends on `llvm_sys`, only `driver` depends on all stages); `compiler/vela.lock` committed (9 packages); `tools/link-compiler.vel` and `build/compiler.vel` deleted; import/pub sets are still generated from identifier occurrences (too wide); non-`pub` `unsafe extern c def` declarations are module-private in multi-file programs (`name$<file>`, the back end strips the suffix when emitting the symbol) |
-| Build/test/check tools | Vela: `tools/build.vel` 870 lines, `tools/check-repository.vel` 524 lines (incl. module line ratchet), `tests/run_tests.vel` 994 lines, `tools/vela-pkg.vel` 2,490 lines |
-| PowerShell remaining | Four required scripts plus one optional downloader: `tools/build.ps1` 52 lines (stage0 launcher), `tools/seed.ps1` 38 (gzip codec), `tests/run.ps1` 26, `tools/check-repository.ps1` 37; optional `tools/fetch-llvm.ps1` 193 lines |
+| Build/test/check tools | Vela: `tools/build.vel` **1,628 lines/59.4KB** (includes the content-hashed build/test cache), `tools/check-repository.vel` 524 lines/18.1KB (incl. module line ratchet), `tests/run_tests.vel` 994 lines/36.4KB, `tools/vela-pkg.vel` 2,490 lines/89.7KB; ~**5,636 lines/~203KB total**. **Script-source halving is not done** (work continues on two separate branches); small-tool halving is limited by the static CRT floor |
+| PowerShell remaining | Four required scripts plus one optional downloader: `tools/build.ps1` 58 lines (stage0 launcher), `tools/seed.ps1` 38 (gzip codec), `tests/run.ps1` 26, `tools/check-repository.ps1` 42; optional `tools/fetch-llvm.ps1` 193 lines |
 | Toolchain boundary | No `cl.exe`/`vcvars` in the build or link path; MSVC/UCRT library directories are still required as link inputs (`libcmt.lib` etc.); `benches/run_bench.vel` still has its own `find_vcvars` (not on the build path) |
 | External ABI | LLVM 23.1.1 (`LLVM-C.dll`, `LLVM-C.lib`, `lld-link`, headers) and the Windows x64 ABI remain external; the **47 `unsafe extern c def`** of `library/std/src` (mem 15, net 18, sync 9, thread 3, fs 2) all live in `sys/windows.vel`, business modules 0 extern; `std.sys` is a typed PAL facade (still a std module, not a standalone `vela.pkg`, Windows-only, capability is lexical `unsafe` + manual contract); after safety-api `std.mem` raw-address entry points are all `unsafe def`, `std.bytes` raw access is `unsafe def` and `Buffer` is move-only; `std.sync`'s `Channel` is an opaque typed handle (private raw, no safe codec), `Mutex`/`Condvar` remain Copy typed handles whose codecs are `unsafe def`; `std.thread` still has only a `(int) -> None` single-word entry, `join` is `unsafe def`, and typed handles cannot safely cross threads (task-38) |
-| IR fixpoint | **54,242,435 bytes identical** (measured by the full `c79dbc7` merged-tree build; 52,067,667 was the llvm-abi number, 51,378,068 the 2d84e00 number) |
-| Full suite | **546 passed / 0 failed** (546 checks, 974 captures, including `selfhost_fixpoint`; includes safe-refs' 5 run + 24 refuse) |
-| Seed | `compiler/bootstrap/vela-seed.exe.gz`: **2,693,851 bytes**, SHA-256 `6E1EF7A5BFC45C3FDC0E32920F1D185AAE8CDF7E3D635FDD004C3291213CD5B6`; inflated `build/vela.exe`: **8,334,848 bytes**, SHA-256 `4E0F94881B4ED32CDFA59D74AB4D3CE306143696DAD111A70163F544AF162204`; repacked from the verified stage2 through the canonical codec, inflate/repack round-trip hash matches; single tracked binary; still a precompiled stage0 |
+| IR fixpoint | **54,736,467 bytes identical** (measured by the full size-tier tree build at `92714b4`; compares both generations' default-O2 IR; historical: `c79dbc7` 54,242,435, llvm-abi 52,067,667, 2d84e00 51,378,068) |
+| Full suite | **570 passed / 0 failed** (570 checks, 1,010 captures, including `selfhost_fixpoint`; reference cases 11 run + 42 refuse); two real full runs, both 570/0 (1,010 captures) |
+| Seed | `compiler/bootstrap/vela-seed.exe.gz`: **1,767,303 bytes**, SHA-256 `DE0CFCD8C6CCA5795E78EEC64481C617B48C74407267211E2D5F3FD21D217D4D`; inflated `build/vela.exe`: **4,976,128 bytes**, SHA-256 `D2DDA0D37EBD3BACDAA2E45DDFD20D692F87B934FE41CDEC17DB76A2627E57E5`; repacked from the verified stage2 through the canonical codec, inflate/repack round-trip hash matches and steady-state regeneration is reproducible; single tracked binary; still a precompiled stage0. Historical: `c79dbc7` seed 2,693,851 bytes/inflated 8,334,848 bytes; pre-size seed 2,719,827 bytes/inflated 8,412,672 bytes |
+| Size tier | `VELA_SIZE_OPT=oz\|os\|off` (default `oz`): compiler.exe/vela.exe 8,412,672→**4,976,128 B (−40.85%, 59.15%)**; seed gz 2,719,827→**1,767,303 B (−35.03%, 64.97%)**; build.exe 217,600→195,584 (−10.1%); vela-pkg.exe 586,752→418,816 (−28.6%); check-repository.exe 180,224→172,544 (−4.3%); run_tests.exe 209,408→191,488 (−8.6%); vela-lexer.exe 270,848 unchanged. **Not halved.** Build-time cost: steady-state full build ~**428s** (~498s transitional; ~276s at O2; self-compile 262–311s vs O2 63–86s, mostly the two `iroutliner` passes); `-Dev` 88s |
+| Build/test cache | Vela-only (`tools/build.vel`, `build/cache`, 64-bit FNV double-hash content keys including `VELA_NO_OPT`/`VELA_STD`/`VELA_SELF`/`VELA_SIZE_OPT` tier; failures not cached; `-Filter`/`-UpdateDigests` always run; `VELA_NO_CACHE=1` bypasses). Warm: `build\build.exe -Quiet` 0.548–0.611s median 0.56s (~500×); `build.exe -TestOnly -Shards 6 -Quiet` 0.71–0.80s median 0.76s (~250×); `tests\run.ps1 -Quiet -Shards 6` median 1.10s; unchanged PowerShell stage0 `tools\build.ps1` warm full build 2.79–4.13s, median 3.1–3.6s (~80–95×, **not** 100×/2.5s) |
 | Directory layout | Rust-style structure: repository `benches/` (renamed from `benchmarks/`), `compiler/`, `library/std/src/`, `examples/`, `tests/`, `tools/`, `docs/`; `vela new` scaffolds `src/`, `tests/`, `examples/`, `benches/`; Vela keeps its own package manager (`vela-pkg`, `vela.pkg`, `vela.lock`, `[dependency.<name>]`); workspace fixtures still use `packages/` (listed explicitly in `members`) |
 | Benchmarks | `benches/` holds only Vela benchmark sources and historical raw results under `benches/results/`; C++ comparison sources and old benchmark `.ps1` scripts were removed earlier |
-| Repository gate | `checkrepo` ok; **1,232 tracked files**; C/C++ tracked files 0; ignored 0 |
+| Repository gate | `checkrepo` ok; **1,281 tracked files**; C/C++ tracked files 0; ignored 0 |
 
 Residual debt that remains open (not cleared, not hidden):
 
-- **FFI design**: the typed `llvm_sys` first slice is in (125 typed LLVM-C
+- **FFI design**: the typed `llvm_sys` first slice is in (129 typed LLVM-C
   externs, independent package, module-private externs, C prototype naming/symbol
   restoration), but `llvm_shim`'s internal int handle table/state block and
   `abi_bridge.vel` conversion layer, the 7 `vela_mem_*` int addresses, the driver's
@@ -151,18 +195,21 @@ Residual debt that remains open (not cleared, not hidden):
   32-bit/non-Windows remain open I-06/I-07 debt — not a mature FFI/OS design. The
   47 stdlib externs are converged into `std.sys`/`sys/windows.vel`, but `std.sys`
   is still a std module, Windows-only, with capability still lexical `unsafe`.
-- **Full memory/safe-reference model (task-25, in_progress; first slice done, far
-  from complete)**: the safe-reference first slice is merged (`&T`/`&mut T`,
-  `&place`, `*r` read/write, conservative lexical borrow checking, 5 run + 24
-  refuse, interpreter/LLVM parity); typed raw pointers are complete for all
-  pointees (ptr-model). Still missing: NLL/last-use analysis, explicit lifetime
-  parameters, returning references, reference fields/structs/enums/arrays/
-  closures/globals, `&*r`/`&mut *r` reborrowing, rebinding, `*r += v`, method
-  calls, references<->raw pointer/FFI conversions, Send/Sync/async references,
-  Drop/partial moves, provenance/bounds/UB detection, array/`str`/`bytes` slice
-  views (only `str` `s[a:b]`/`s[a:]`); borrows are root-binding granular (`&mut
-  s.a` conflicts with `&s.b`). Until task-25 is done, do not claim memory safety,
-  "safer than Rust" or production-ready.
+- **Full memory/safe-reference model (task-25, in_progress; first/second slices
+  merged, far from complete)**: the safe-reference first slice (`c79dbc7`) and
+  second slice (`de21926`) are merged (`&T`/`&mut T`, `&place`, `*r` read/write,
+  conservative lexical borrow checking, returned references with single-input
+  lifetime elision, `&*r`/`&mut *r` reborrowing, `*r += v`, methods through
+  references, interpreter/LLVM parity, 11 run + 42 refuse); typed raw pointers are
+  complete for all pointees (ptr-model). Still missing: NLL/last-use analysis,
+  explicit lifetime parameters (`'a`), multi-input reference disambiguation,
+  reference fields/structs/enums/arrays/closure/global aggregates, methods
+  returning references, references<->raw pointer/FFI conversions, Send/Sync/async
+  references, Drop/partial moves, provenance/bounds/UB detection, array/`str`/
+  `bytes` slice views (only `str` `s[a:b]`/`s[a:]`); borrows are root-binding
+  granular (`&mut s.a` conflicts with `&s.b`). Safe references remain
+  conservative; do not claim "safer than Rust". Until task-25 is done, do not
+  claim memory safety or production-ready.
 - **Concurrency (task-38, open)**: after safety-api `Channel` is an opaque typed
   handle and raw access/codec/free/unlock/wait/join/shutdown are `unsafe def`, so
   safe code cannot directly reach raw addresses or forged handles; but `Mutex`/
@@ -184,13 +231,24 @@ Residual debt that remains open (not cleared, not hidden):
 - **Build/test speed (task-19, in progress)**: `-Dev` single-generation dev fast
   path (seed inflate → build package tool → check compiler workspace → one
   self-compile → promote `build/vela.exe`; skips stage2 IR/fixpoint/seed repack/
-  package-build smoke; measured 163s → 82s, also 97s O2 dev/56s warm, etc., varies
-  with conditions; **not an acceptance gate** — acceptance still requires the full
-  build+fixpoint+seed+tests); `VELA_NO_OPT=1` with `-Dev`/`-TestOnly` skips O2
-  (dev only; the unoptimised compiler stack-overflows on large sources, never for
-  acceptance); `-Shards N` parallel tests (6 shards full 546/0 ~136–163s; serial
-  ~496s, measured at the old 487 suite); no incremental compilation/stdlib
-  cache/parallel compilation; the 100× rustc target is untested and unmet.
+  package-build smoke; measured 163s → 88s with the size tier; 82s, 97s O2 dev and
+  56s warm are earlier, varies with conditions; **not an acceptance gate** —
+  acceptance still requires the full build+fixpoint+seed+tests); `VELA_NO_OPT=1`
+  with `-Dev`/`-TestOnly` skips O2 (dev only; the unoptimised compiler
+  stack-overflows on large sources, never for acceptance); `-Shards N` parallel
+  tests (6 shards full 570/0 ~136–181s cold; serial ~496s/~500s historical).
+  **The Vela-only content-hashed build/test cache is merged** (`f777fa3`): warm
+  `build\build.exe -Quiet` 0.56s, `build.exe -TestOnly -Shards 6 -Quiet` 0.76s,
+  `tests\run.ps1 -Quiet -Shards 6` 1.10s; unchanged PowerShell stage0
+  `tools\build.ps1` warm full build 2.79–4.13s (~80–95×, **not** 100×/2.5s; the
+  bottleneck is inflating the seed 0.46s + recompiling `build.vel` with the seed
+  ~2s + PowerShell startup/DLL copying). **Not done**: script-source halving
+  (`tools/build.vel` 1,628 lines/59.4KB etc.; ~5,636 lines/~203KB total; work
+  continues on two separate branches), small-tool halving (static CRT floor),
+  incremental module/front-end caches, parallel lowering/builds, cold-build time
+  (size-tier steady state ~428s); the 100× rustc target is untested and unmet.
+  **The size tier is in but did not halve** (compiler 4,976,128 B, −40.85%; seed
+  1,767,303 B, −35.03%).
 - **task-15 backlog**: builtin cleanup, error/diagnostic unification, syntax completion.
 - **Compiler architecture (task-36, in_progress)**: 5 >2k-line modules and the SCC
   clusters, heavy shared VM/tables/global state, lexical import/pub approximation,
@@ -220,19 +278,22 @@ Current work order (2026-12-30):
 - **Completed/merged**: P0/P1 (task-32/33/34/35), task-37 (`765ebc9`), task-36
   Phase 1–3b (`592cf6a`, `2d84e00`), llvm-abi (`eba68d9`), ptr-model (`c4d0c86`),
   task-40 language design baseline (`7a21b21`), task-39 first slice (`2581dd1`),
-  safety-api first slice (`7ea5821`), safe-refs first slice (`c79dbc7`), and
-  task-19's `-Dev`/`VELA_NO_OPT`/`-Shards N`.
+  safety-api first slice (`7ea5821`), safe-refs first slice (`c79dbc7`), task-19's
+  `-Dev`/`VELA_NO_OPT`/`-Shards N`, safe-refs second slice (`de21926`), the
+  content-hashed build/test cache (`f777fa3`), and the toolchain size tier
+  (`01d8e3f`, `74d2b61`/`37a996e`/`92714b4`).
 - **Next, in order**: task-36 remainder (large modules/SCC, shared state,
   visibility, internal int bridge, std/tools packaging and root workspace) →
-  task-25 full memory/safe-reference model (NLL/lifetimes/returning references/
-  fields/arrays/closures/globals/reborrowing/methods/Drop/partial moves/provenance/
-  bounds/slice views, etc.; first slice merged but far from complete) → task-38
-  `std.sync`/`std.thread` rework (RAII/Drop/guard, `Mutex<T>`+poisoning,
-  Send/Sync, generic channels, typed thread spawn, M:N) → task-39 remainder
-  (runtime concat/arena, other linearisation, allocation stats/limits/OOM,
-  compiler-internal concat hotspots) → task-19 remainder (incremental compilation/
-  stdlib cache/parallel compilation; 100× rustc untested/unmet) → task-15
-  builtin/diagnostic/syntax backlog.
+  task-25 full memory/safe-reference model (NLL/explicit lifetimes/multi-input
+  disambiguation/reference fields/aggregates/closures/globals/methods returning
+  references/Drop/partial moves/provenance/bounds/slice views, etc.; first and
+  second slices merged but far from complete) → task-38 `std.sync`/`std.thread`
+  rework (RAII/Drop/guard, `Mutex<T>`+poisoning, Send/Sync, generic channels,
+  typed thread spawn, M:N) → task-39 remainder (runtime concat/arena, other
+  linearisation, allocation stats/limits/OOM, compiler-internal concat hotspots)
+  → task-19 remainder (script-source halving, small-tool static CRT floor,
+  cold-build time, incremental module/front-end caches and parallel lowering;
+  100× rustc untested/unmet) → task-15 builtin/diagnostic/syntax backlog.
 - **Ongoing**: task-36 remains **in_progress**; task-25 remains **in_progress**;
   the rest proceeds per the lead's schedule. Nothing unfinished is reported as done.
 
@@ -242,9 +303,9 @@ Current work order (2026-12-30):
 |---|---|---|
 | Python-like ease | Simple, readable, familiar convenience: `async/await`, string interpolation/concatenation, `print`, `for`, imports, destructuring, minimal ceremony; new features do not expose compiler internals. | A design requirement, not a benchmark. Keep the convenient surface; rework implementation. |
 | Runtime faster than C++ | On declared workloads, machine and optimisation level, Vela native code beats equivalent C++. Report ties/losses and variance. | **Measured 2026-12-25 (`c373a46`), no superiority claim.** With LLVM `default<O2>` enabled, Vela is ~2.08× faster than its `691819c` self on matmul but still ~15% slower than MSVC `/O2` C++ serial; sieve is at parity with unchecked C++. The C++ comparison sources were removed earlier; a fresh matched rerun is required before any current-tree claim. Raw data and limits: [baseline](PERFORMANCE_SAFETY_BASELINE.md) and `benches/results/`. |
-| Safety at least comparable to Rust | Safe Vela has no memory unsafety or silent UB: checked indexing/overflow/conversion, no null/raw addresses in safe code, no use-after-free, audited FFI. | **Target, not certified.** Bounds/overflow/narrowing tests pass; the ownership/move slice and the safe-reference first slice are merged (`&T`/`&mut T`, conservative lexical borrow checking, 5 run + 24 refuse, interpreter/LLVM parity). Still missing: NLL/lifetimes, returning references, reference fields/arrays/closures/globals, `&*r` reborrowing, method calls, `Drop`/partial moves (task-25 still in_progress, incomplete); typed raw pointers now cover all pointees but carry no provenance, and out-of-bounds/dangling/double-free are still undetected UB; `std.mem` raw-address entry points are now `unsafe def` (safe code cannot call them) but unsafe internals have no bounds checks; array/`str`/`bytes` slice views are missing (only `str`'s `s[a:b]`/`s[a:]`); `std.sync`'s `Channel` is a typed handle and codec/free/unlock/wait/join are `unsafe def`, but `Mutex`/`Condvar` remain Copy typed handles with no RAII/Drop/Send/Sync/poisoning (task-38 open); `std.thread` still has only a `(int) -> None` single-word entry. Until task-25/38 are done, do not claim memory safety, "safer than Rust" or production-ready. Measured limits: [baseline](PERFORMANCE_SAFETY_BASELINE.md). |
+| Safety at least comparable to Rust | Safe Vela has no memory unsafety or silent UB: checked indexing/overflow/conversion, no null/raw addresses in safe code, no use-after-free, audited FFI. | **Target, not certified.** Bounds/overflow/narrowing tests pass; the ownership/move slice and the safe-reference first and second slices are merged (first at `c79dbc7`: `&T`/`&mut T`, conservative lexical borrow checking; second at `de21926`: returned references with single-input lifetime elision, `&*r`/`&mut *r` reborrowing, `*r += v`, methods through references; 11 run + 42 refuse, interpreter/LLVM parity). Still missing: NLL, explicit lifetime parameters, multi-input reference disambiguation, reference fields/arrays/closures/global aggregates, methods returning references, `Drop`/partial moves (task-25 still in_progress, incomplete); typed raw pointers now cover all pointees but carry no provenance, and out-of-bounds/dangling/double-free are still undetected UB; `std.mem` raw-address entry points are now `unsafe def` (safe code cannot call them) but unsafe internals have no bounds checks; array/`str`/`bytes` slice views are missing (only `str`'s `s[a:b]`/`s[a:]`); `std.sync`'s `Channel` is a typed handle and codec/free/unlock/wait/join are `unsafe def`, but `Mutex`/`Condvar` remain Copy typed handles with no RAII/Drop/Send/Sync/poisoning (task-38 open); `std.thread` still has only a `(int) -> None` single-word entry. Safe references remain conservative; do not claim "safer than Rust". Until task-25/38 are done, do not claim memory safety or production-ready. Measured limits: [baseline](PERFORMANCE_SAFETY_BASELINE.md). |
 | High concurrency, low latency, low footprint | Many async tasks/connections over few OS threads; low p50/p99 tail latency, small per-task and idle memory. | **Target, not measured.** Current async is single-thread cooperative FIFO (typed Future/Promise, cancel, TaskGroup); `std.thread` has real OS threads but only a `(int) -> None` single-word entry and typed handles cannot safely cross threads; no Send/Sync or M:N scheduling, and tail-latency/footprint measurements are not done (task-38). |
-| Compile speed 100× faster than Rust | On matched source, toolchain and workload, Vela compilation wall time is 100× lower than rustc. | **Aspirational target; no matched rustc baseline yet, untested and unmet.** `-Dev` single-generation dev fast path (measured 163s → 82s in several runs, also 97s O2 dev/56s warm, etc.; **not an acceptance gate**); `VELA_NO_OPT=1` with `-Dev`/`-TestOnly` skips O2 (dev only; unoptimised output never for acceptance); `-Shards N` parallel tests (6 shards full 546/0 ~136–163s; serial ~496s at the old 487 suite); `-TestOnly -Fast -Filter` targeted runs are 4.5–17.3s. No incremental compilation/stdlib cache/parallel compilation (task-19 in progress). Report the real ratio if smaller. |
+| Compile speed 100× faster than Rust | On matched source, toolchain and workload, Vela compilation wall time is 100× lower than rustc. | **Aspirational target; no matched rustc baseline yet, untested and unmet.** Merged: Vela-only content-hashed build/test cache (`f777fa3`) — warm `build\build.exe -Quiet` 0.548–0.611s median 0.56s (~500×), `build.exe -TestOnly -Shards 6 -Quiet` 0.71–0.80s median 0.76s (~250×), `tests\run.ps1 -Quiet -Shards 6` median 1.10s; unchanged PowerShell stage0 `tools\build.ps1` warm full build 2.79–4.13s, median 3.1–3.6s (~80–95×, **not** 100×/2.5s; bottleneck = inflate seed 0.46s + recompiling `build.vel` with the seed ~2s + PowerShell startup/DLL copying; logic was not moved into PowerShell). The size tier is merged (default `oz`, user programs stay O2) but cold builds cost more (steady state ~428s vs ~276s at O2). `-Dev` single-generation dev fast path (measured 163s → 88s with the size tier; **not an acceptance gate**); `VELA_NO_OPT=1` with `-Dev`/`-TestOnly` skips O2 (dev only; unoptimised output never for acceptance); `-Shards N` parallel tests (6 shards full 570/0 ~136–181s cold); `-TestOnly -Fast -Filter` targeted runs are 4.5–17.3s. **Not done**: script-source halving (`tools/build.vel` 1,628 lines/59.4KB, `tests/run_tests.vel` 994/36.4KB, `tools/check-repository.vel` 524/18.1KB, `tools/vela-pkg.vel` 2,490/89.7KB; ~5,636 lines/~203KB; work continues on two separate branches), small-tool halving (static CRT floor), incremental module/front-end caches, parallel lowering/builds. Report the real ratio if smaller. |
 
 The 100× target is not a slogan. Only reproducible measurement under the protocol
 below counts.
@@ -338,7 +399,9 @@ Phase 3b + checker type-consistency fixes + vela-pkg array-buffer fix merged in
 `2d84e00`. Since then llvm-abi (`eba68d9`: typed `llvm_sys`, 9-package DAG,
 module-private raw externs), ptr-model (`c4d0c86`), task-40 (`7a21b21`), task-39
 first slice (`2581dd1`), safety-api (`7ea5821`), safe-refs first slice
-(`c79dbc7`) and task-19's `-Dev`/`VELA_NO_OPT`/`-Shards N` merged. task-36 is
+(`c79dbc7`), task-19's `-Dev`/`VELA_NO_OPT`/`-Shards N`, safe-refs second slice
+(`de21926`), the content-hashed build/test cache (`f777fa3`) and the toolchain
+size tier (`01d8e3f`, `74d2b61`/`37a996e`/`92714b4`) merged. task-36 is
 still **in_progress** and must not be marked complete; remaining work and next
 steps are in section 0, compiler evidence in
 [COMPILER_ARCHITECTURE.zh-CN.md](COMPILER_ARCHITECTURE.zh-CN.md).
@@ -354,8 +417,8 @@ steps are in section 0, compiler evidence in
   lexical-level import/pub approximation; all `VM`/`Ctx`/`LG` fields `pub` with no
   `pub(package)`; std/tools packaging and root workspace; incremental/parallel
   compilation.
-- **FFI/OS boundary**: typed `llvm_sys` is in (12 opaque handles + 125 private
-  LLVM-C externs + 125 typed wrappers; 7 `vela_*` helpers in `vela_mem.vel`;
+- **FFI/OS boundary**: typed `llvm_sys` is in (12 opaque handles + 129 private
+  LLVM-C externs + 129 typed wrappers; 7 `vela_*` helpers in `vela_mem.vel`;
   `abi_bridge.vel` the only shim-internal int<->typed conversion layer; one
   driver `_exit`); remaining FFI debt is the `llvm_shim` internal int handle
   table/state block, `abi_bridge.vel`, the 7 `vela_mem_*` int addresses, `size_t`
@@ -400,19 +463,22 @@ steps are in section 0, compiler evidence in
 
 #### P2.2 Safety and memory model
 
-- Advance task-25 (in_progress; first slice merged at `c79dbc7`, far from
-  complete): `&T`/`&mut T`, `&place`/`&mut place`, `*r` read/write, reference
-  parameters, conservative lexical borrow checking, `&T` Copy/`&mut T` move-only,
-  interpreter `interp_ref.vel` + LLVM parity and 5 run + 24 refuse already exist;
-  still missing NLL/last-use analysis, explicit lifetime parameters, returning
-  references, reference fields/structs/enums/arrays/closures/globals, `&*r`/
-  `&mut *r` reborrowing, rebinding, `*r += v`, method calls, references<->raw
+- Advance task-25 (in_progress; first and second slices merged at `c79dbc7`/
+  `de21926`, far from complete): `&T`/`&mut T`, `&place`/`&mut place`, `*r`
+  read/write, reference parameters, conservative lexical borrow checking, `&T`
+  Copy/`&mut T` move-only, interpreter `interp_ref.vel` + LLVM parity, returned
+  references with single-input lifetime elision, `&*r`/`&mut *r` reborrowing,
+  `*r += v` and methods through references already exist (11 run + 42 refuse);
+  still missing NLL/last-use analysis, explicit lifetime parameters (`'a`),
+  multi-input reference disambiguation, reference fields/structs/enums/arrays/
+  closures/global aggregates, methods returning references, references<->raw
   pointer/FFI conversions, Send/Sync/async references, `Drop`/partial moves, true
-  non-null references; borrows are root-binding granular (`&mut s.a` conflicts
-  with `&s.b`). Raw pointers (now all pointees) are not safe references and still
-  have no provenance/bounds/UB detection. Add slice views for arrays/`str`/`bytes`
-  (currently only `str`'s `s[a:b]`/`s[a:]`); `std.mem` raw-address APIs are now
-  `unsafe def`, still an unsafe boundary rather than a safe abstraction.
+  non-null references, provenance/bounds/UB detection; borrows are root-binding
+  granular (`&mut s.a` conflicts with `&s.b`). Raw pointers (now all pointees) are
+  not safe references. Add slice views for arrays/`str`/`bytes` (currently only
+  `str`'s `s[a:b]`/`s[a:]`); `std.mem` raw-address APIs are now `unsafe def`,
+  still an unsafe boundary rather than a safe abstraction. Safe references remain
+  conservative; do not claim "safer than Rust".
 - Harden the FFI boundary: capability values/handles and their lifetimes,
   module-level policy, unsafe methods, typed pointer ABI; reduce `mem`/`extern c`
   escape hatches from safe code.
@@ -464,16 +530,22 @@ steps are in section 0, compiler evidence in
 - Compile-time benchmarks vs rustc with cold/warm breakdown, compiler versions,
   flags, source lines, front-end and LLVM/LTO time. Add phase instrumentation and
   real architecture work (task-19: the `-Dev` single-generation dev fast path was
-  added — measured 163s → 82s in several runs, also 97s O2 dev/56s warm, etc.,
-  skipping stage2 IR/fixpoint/seed repack and package-build smoke, **not an
-  acceptance gate**; `VELA_NO_OPT=1` with `-Dev`/`-TestOnly` skips O2 for dev only
-  (never for acceptance; the unoptimised compiler stack-overflows on large
-  sources); `-Shards N` parallel tests give 6-shard full 546/0 in ~136–163s vs
-  serial ~496s (measured at the old 487 suite); still no incremental compilation/
-  stdlib cache/parallel compilation; incremental module/front-end cache, parallel
-  lowering where safe, removing duplicate work, faster IR pipeline, caching
-  stdlib/type info are pending). The 100× target is aspirational, untested and
-  unmet; report the real ratio if smaller.
+  added — measured 163s → 88s with the size tier; 82s, 97s O2 dev and 56s warm are
+  earlier, skipping stage2 IR/fixpoint/seed repack and package-build smoke,
+  **not an acceptance gate**; `VELA_NO_OPT=1` with `-Dev`/`-TestOnly` skips O2 for
+  dev only (never for acceptance; the unoptimised compiler stack-overflows on
+  large sources); `-Shards N` parallel tests give 6-shard full 570/0 in ~136–181s
+  cold; **the Vela-only content-hashed build/test cache is merged** (`f777fa3`):
+  warm `build\build.exe -Quiet` 0.56s, `build.exe -TestOnly -Shards 6 -Quiet`
+  0.76s, `tests\run.ps1 -Quiet -Shards 6` 1.10s; unchanged PowerShell stage0 warm
+  full build 2.79–4.13s (~80–95×, **not** 100×/2.5s); **the size tier is merged
+  but did not halve and cold builds cost more** (steady state ~428s vs ~276s at
+  O2); **script-source halving is not done** (~5,636 lines/~203KB across four
+  files; work continues on two separate branches; small-tool halving is limited
+  by the static CRT floor); incremental module/front-end cache, parallel lowering
+  where safe, removing duplicate work, faster IR pipeline, caching stdlib/type
+  info are pending). The 100× target is aspirational, untested and unmet; report
+  the real ratio if smaller.
 - Safety corpus around the new semantics, checked on interpreter and LLVM; raw
   unsafe FFI is counted separately. Report targets honestly until gates pass.
 

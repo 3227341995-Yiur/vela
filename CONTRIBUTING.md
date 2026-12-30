@@ -32,7 +32,7 @@ rebuilding. `tests\run.ps1 -Fast` skips the self-build fixpoint,
 `build\build.exe -Dev` is a single-generation dev fast path (seed inflate → build
 package tool → check compiler workspace → one self-compile → promote
 `build/vela.exe`; skips stage2 IR, fixpoint, seed repack and package-build smoke;
-measured 163s → 82s in several runs, also 97s O2 dev/56s warm, etc.).
+measured 163s → 88s with the size tier; 82s, 97s O2 dev and 56s warm are earlier).
 It is **not an acceptance gate**: full build, fixpoint, seed repack and the full
 suite remain required for acceptance.
 
@@ -42,16 +42,35 @@ Useful current switches (see `tools/build.vel` for the authoritative list):
   (`tests/run_tests.vel` takes `<shard> <count>`): test paths are hash-sharded,
   the fixpoint runs alone in the last shard, every shard has its own capture/
   summary/`.done`, and `tools/build.vel` generates the batches, launches them in
-  the background, waits and aggregates the logs. 6 shards run the full 546/0
-  suite (974 captures) in ~136–163s vs ~496s serial (the serial number was
-  measured at the old 487 suite). `-UpdateDigests` and `-Filter` stay serial.
+  the background, waits and aggregates the logs. 6 shards run the full 570/0
+  suite (1,010 captures) in ~136–181s cold vs ~496s/~500s serial (measured at the
+  old 546/487 suites). **The Vela-only content-hashed build/test cache**
+  (`f777fa3`, in `tools/build.vel`, `build/cache`, keys from 64-bit FNV double
+  hashing including `VELA_NO_OPT`/`VELA_STD`/`VELA_SELF`/the effective size tier;
+  failures are never cached; `-Filter`/`-UpdateDigests` always run) makes warm
+  runs fast: `build\build.exe -Quiet` 0.548–0.611s median 0.56s (~500×),
+  `build.exe -TestOnly -Shards 6 -Quiet` 0.71–0.80s median 0.76s (~250×),
+  `tests\run.ps1 -Quiet -Shards 6` median 1.10s; the unchanged PowerShell stage0
+  `tools\build.ps1` warm full build is 2.79–4.13s median 3.1–3.6s (~80–95×, not
+  100×/2.5s). `-UpdateDigests` and `-Filter` stay serial.
+- `VELA_NO_CACHE=1` bypasses the build/test caches. `VELA_SIZE_OPT=oz|os|off`
+  selects the toolchain size tier (default `oz`; user `vela build/run` output
+  stays `default<O2>`; `-Dev` keeps O2 for the self-compile). The tier has **not**
+  halved the binaries (compiler 8,412,672→4,976,128 B, −40.85%; seed
+  2,719,827→1,767,303 B, −35.03%) and a full steady-state size-tier build costs
+  ~428s (~498s transitional; ~276s at O2); `-Dev` is 88s. The script-source
+  halving target is **not** done (`tools/build.vel` 1,628 lines/59.4KB,
+  `tests/run_tests.vel` 994/36.4KB, `tools/check-repository.vel` 524/18.1KB,
+  `tools/vela-pkg.vel` 2,490/89.7KB; ~5,636 lines/~203KB; work continues on two
+  separate branches) and small-tool halving is limited by the static CRT floor.
 - `VELA_NO_OPT=1` in the environment with `-Dev`/`-TestOnly` skips the O2 passes
   for development only. Outputs are unoptimised and never valid for acceptance;
   the unoptimised compiler stack-overflows on large sources, so tests and
   acceptance must use the normal O2 compiler.
-- The current baseline is main `c79dbc7` (2026-12-30): 546 passed / 0 failed
-  (974 captures), fixpoint 54,242,435 bytes, checkrepo ok with 1,232 tracked
-  files; seed 2,693,851 bytes. See [docs/ROADMAP.zh-CN.md](docs/ROADMAP.zh-CN.md)
+- The current baseline is main `92714b4` (2026-12-30): 570 passed / 0 failed
+  (1,010 captures), fixpoint 54,736,467 bytes, checkrepo ok with 1,281 tracked
+  files; seed 1,767,303 bytes (inflated compiler 4,976,128 bytes). See
+  [docs/ROADMAP.zh-CN.md](docs/ROADMAP.zh-CN.md)
   section 0 for the current facts and open debt.
 
 ## Source changes
@@ -77,8 +96,10 @@ Useful current switches (see `tools/build.vel` for the authoritative list):
   retired -- do not add a C compiler seed or a C code generator back.
   The `compiler/pkgs/llvm_sys` package is the typed LLVM-C binding layer (leaf
   package, zero dependencies): `src/llvm_sys.vel` defines 12 opaque handle types,
-  125 private `unsafe extern c def` declarations (checked against the LLVM
-  23.1.1 headers) and 125 typed `pub unsafe def llvm_c_*` wrappers; the 7
+  129 private `unsafe extern c def` declarations (checked against the LLVM
+  23.1.1 headers; 125 at llvm-abi, the size tier added `LLVMGetFirstFunction`/
+  `LLVMGetNextFunction`/`LLVMCountBasicBlocks`/`LLVMGetValueName2`) and 129
+  typed `pub unsafe def llvm_c_*` wrappers; the 7
   `vela_*` raw-memory helpers live in `src/vela_mem.vel` (`vela_mem_*`, still
   int addresses). `compiler/pkgs/llvm_shim` is the hand-written Vela adapter:
   `src/llvm_shim.vel` + `src/shim_helpers.vel` hold 92 `unsafe def vshim_*`
@@ -120,8 +141,9 @@ Useful current switches (see `tools/build.vel` for the authoritative list):
   proposing a change. The check itself is Vela (`tools/check-repository.vel`,
   run by `build\check-repository.exe`); the wrapper only builds and runs it.
   For iteration, `build\build.exe -TestOnly -Shards 6 -Quiet` gives the full
-  546/0 suite in ~136–163s; it is the same suite as the serial run, with the
-  fixpoint alone in the last shard.
+  570/0 suite (1,010 captures) in ~136–181s cold (warm cached 0.71–0.80s); it is
+  the same suite as the serial run, with the fixpoint alone in the last shard.
+  `-Filter`/`-UpdateDigests` always run (never served from the cache).
 
 ## Commits
 

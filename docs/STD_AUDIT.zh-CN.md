@@ -16,18 +16,26 @@ BOM 自动识别解码；`bytes` 有仅编译路径可用的拥有型可增长 `
 时间有 UTC 公历转换与严格 YYYY-MM-DDTHH:MM:SSZ 子集；同步已有真实互斥锁、条件变量和有界
 word 通道；但线程安全类型、超时/取消、原子、其余时区、哈希、压缩、进程和通用容器仍缺失。
 
-### 状态更新（main `c79dbc7`，2026-12-30，已推送）
+### 状态更新（main `92714b4`，2026-12-30；safe-refs 第二切片 + 缓存 + size 档）
 
 本文件是 task-21 时期的标准库成熟度审计；以下更新当前基线，历史段落与数字保留：
 
 - **P0 完全自举收口已完成**：C/C++ 跟踪源 0、`runtime/` 删除、C 运行时导出 0、
-  构建/测试/检查逻辑在 Vela、唯一预编译 seed **2,693,851 字节**（SHA-256
-  `6E1EF7A5BFC45C3FDC0E32920F1D185AAE8CDF7E3D635FDD004C3291213CD5B6`；解压
-  `build/vela.exe` 8,334,848 字节，SHA-256
-  `4E0F94881B4ED32CDFA59D74AB4D3CE306143696DAD111A70163F544AF162204`）；完整
-  测试 **546 passed / 0 failed（546 checks，974 captures，含 `selfhost_fixpoint`）**、
-  fixpoint **54,242,435 bytes**、checkrepo ok（**1,232 tracked files**）。
-  2d84e00 时为 462/0（870 captures）、51,378,068、1,056 tracked（历史）。
+  构建/测试/检查逻辑在 Vela、唯一预编译 seed **1,767,303 字节**（SHA-256
+  `DE0CFCD8C6CCA5795E78EEC64481C617B48C74407267211E2D5F3FD21D217D4D`；解压
+  `build/vela.exe` 4,976,128 字节，SHA-256
+  `D2DDA0D37EBD3BACDAA2E45DDFD20D692F87B934FE41CDEC17DB76A2627E57E5`）；完整
+  测试 **570 passed / 0 failed（570 checks，1,010 captures，含 `selfhost_fixpoint`）**、
+  fixpoint **54,736,467 bytes**、checkrepo ok（**1,281 tracked files**）。
+  2d84e00 时为 462/0（870 captures）、51,378,068、1,056 tracked；
+  `c79dbc7` 时为 546/0（974 captures）、54,242,435、1,232 tracked、seed
+  2,693,851（历史）。**size 档**（`VELA_SIZE_OPT=oz|os|off`，默认 `oz`）未达
+  减半：compiler 8,412,672→4,976,128 B（−40.85%）、seed 2,719,827→1,767,303 B
+  （−35.03%），完整稳态构建约 428s；内容哈希构建/测试缓存（仅 Vela，`f777fa3`）
+  热 `build\build.exe -Quiet` 0.56s、热 `build.exe -TestOnly -Shards 6 -Quiet`
+  0.76s、`tests\run.ps1 -Quiet -Shards 6` 1.10s，经未改 PowerShell stage0 热
+  全量 2.79–4.13s（约 80–95×，未达 100×/2.5s）；**脚本源码减半未完成**（四项
+  合计约 5,636 行/203KB，工作正在两个独立分支进行）。
   **“运行时仍依赖自研 C”已不成立**；仍有 FFI/OS 边界、PowerShell stage0、
   MSVC/UCRT 库目录、预编译 seed、Windows-only ABI 等残余（见 SELFHOST_CLOSURE）。
 - **std 模块（18 个）**：bytes、collections、encoding、fmt、fs、io、iter、math、
@@ -56,19 +64,20 @@ word 通道；但线程安全类型、超时/取消、原子、其余时区、�
   **已完成（`7a21b21`）**——`docs/LANGUAGE_DESIGN_BASELINE.zh-CN.md`：11 域 241 条
   机制、P0 42/P1 140/P2 59、19 个提案；宏/注解/cfg/const eval/`import *`/
   re-export/分组导入/`pub(crate)`/模块接口/prelude/完整 trait/切片等仍是结构性
-  空白（未实现）；task-25 完整内存/安全引用模型（**in_progress，第一切片已合入
-  `c79dbc7` 但远未完整**）：已有 `&T`/`&mut T`、`&place`/`&mut place`、`*r` 读/写、
-  函数参数引用、保守词法借用检查、`&T` Copy/`&mut T` move-only、解释器
-  `interp_ref.vel` + LLVM 双路径、5 run + 24 refuse；typed raw pointers 已全
-  pointee（ptr-model）但无 provenance，越界/悬垂/双重释放仍 UB 未检测；仍缺
-  NLL/生命周期参数、返回引用、引用字段/struct/enum/数组/闭包/全局、`&*r`/
-  `&mut *r` 重借用、重新绑定、`*r += v`、方法调用、引用与 raw pointer/FFI 转换、
+  空白（未实现）；task-25 完整内存/安全引用模型（**in_progress，第一、第二切片
+  已合入 `c79dbc7`/`de21926` 但远未完整**）：已有 `&T`/`&mut T`、`&place`/
+  `&mut place`、`*r` 读/写、函数参数引用、保守词法借用检查、`&T` Copy/`&mut T`
+  move-only、解释器 `interp_ref.vel` + LLVM 双路径、返回引用+单输入生命周期
+  省略、`&*r`/`&mut *r` 重借用、`*r += v`、通过引用调方法，11 run + 42 refuse；
+  typed raw pointers 已全 pointee（ptr-model）但无 provenance，越界/悬垂/双重
+  释放仍 UB 未检测；仍缺 NLL/显式生命周期参数（`'a`）、多输入引用消歧、引用
+  字段/struct/enum/数组/闭包/全局聚合、方法返回引用、引用与 raw pointer/FFI 转换、
   Send/Sync/async 引用、`Drop`/部分移动、provenance/边界/UB 检测、数组/`str`/
   `bytes` 切片视图（只有 `str` 的 `s[a:b]`/`s[a:]`）；借用是根绑定粒度
-  （`&mut s.a` 与 `&s.b` 冲突）。task-25 完成前不得声称内存安全、比 Rust 安全或
-  生产成熟。本文件“当前真实清单”中仍写“C runtime / extern c 直接声明”的行已按
-  当时事实修正；safety-api 与 safe-refs 的更正见下方专节；更全面的缺口见
-  FEATURE_GAP_MATRIX 与 ROADMAP。
+  （`&mut s.a` 与 `&s.b` 冲突）。安全引用仍保守，**不可宣称比 Rust 安全**；
+  task-25 完成前不得声称内存安全或生产成熟。本文件“当前真实清单”中仍写
+  “C runtime / extern c 直接声明”的行已按当时事实修正；safety-api 与 safe-refs
+  的更正见下方专节；更全面的缺口见 FEATURE_GAP_MATRIX 与 ROADMAP。
 
 ### safety-api 第一切片：安全边界收紧（team/safety-api，基于 main `cb7bb13`，2026-12-30）
 
@@ -255,16 +264,17 @@ encoding 反向导入 `std.text` 会构成 import cycle。因此 encoding/str/pa
 - “并发/同步”与“平台/FFI”行中“`std.thread` 仅单字入口、typed handle 无法跨线程”
   仍成立（`spawn(entry: (int) -> None, arg: int)` 安全单字入口、`join` 为
   `unsafe def`；`Mutex`/`Condvar`/`Channel`/`Thread` 仍 Copy、无 RAII/Drop）；但
-  `Channel` 已改不透明 typed handle、任务 38 仍开放。**safe-refs 第一切片
-  （`c79dbc7`）之后**：内存模型已有 `&T`/`&mut T`、`&place`/`&mut place`、`*r`
-  读/写、函数参数引用、保守词法借用检查、`&T` Copy/`&mut T` move-only、解释器
-  `interp_ref.vel` + LLVM 双路径、5 run + 24 refuse；但 task-25 仍 **in_progress/
-  未完成**：NLL/生命周期参数、返回引用、引用字段/struct/enum/数组/闭包/全局、
-  `&*r`/`&mut *r` 重借用、重新绑定、`*r += v`、方法调用、引用与 raw pointer/FFI
-  转换、Send/Sync/async 引用、`Drop`/部分移动、provenance/边界/UB 检测、数组/
-  `str`/`bytes` 切片视图（只有 `str` 的 `s[a:b]`/`s[a:]`）仍缺；typed raw
-  pointers 已全 pointee（ptr-model）但无 provenance。安全引用不是内存安全认证，
-  不得声称比 Rust 安全。
+  `Channel` 已改不透明 typed handle、任务 38 仍开放。**safe-refs 第一、第二切片
+  （`c79dbc7`/`de21926`）之后**：内存模型已有 `&T`/`&mut T`、`&place`/`&mut
+  place`、`*r` 读/写、函数参数引用、保守词法借用检查、`&T` Copy/`&mut T`
+  move-only、解释器 `interp_ref.vel` + LLVM 双路径、返回引用+单输入生命周期
+  省略、`&*r`/`&mut *r` 重借用、`*r += v`、通过引用调方法，11 run + 42 refuse；
+  但 task-25 仍 **in_progress/未完成**：NLL/显式生命周期参数（`'a`）、多输入引用
+  消歧、引用字段/struct/enum/数组/闭包/全局聚合、方法返回引用、引用与 raw
+  pointer/FFI 转换、Send/Sync/async 引用、`Drop`/部分移动、provenance/边界/UB
+  检测、数组/`str`/`bytes` 切片视图（只有 `str` 的 `s[a:b]`/`s[a:]`）仍缺；
+  typed raw pointers 已全 pointee（ptr-model）但无 provenance。安全引用仍保守，
+  不是内存安全认证，不得声称比 Rust 安全。
 
 ## 本轮落地（字节/文本层增量与可见性收紧）
 
@@ -381,7 +391,7 @@ encoding 反向导入 `std.text` 会构成 import cycle。因此 encoding/str/pa
 ## 下一阶段顺序
 
 **历史清单（task-21 时期）仍保留在下方 2–5 项；第 1 项已完成、第 2–5 项大部分
-仍开放。** 当前（main `c79dbc7`，2026-12-30）的优先顺序：
+仍开放。** 当前（main `92714b4`，2026-12-30）的优先顺序：
 
 1. **已完成（P0 完全自举收口 + task-37 + safety-api）**：C/C++ 跟踪源 0、
    `runtime/` 删除、C 运行时导出 0；运行时语义由 Vela 源码或 LLVM 生成 `vl$*`
@@ -393,18 +403,24 @@ encoding 反向导入 `std.text` 会构成 import cycle。因此 encoding/str/pa
    unsafe 内部仍无运行期检查。
 2. **下一步（按序）**：task-36 剩余（大模块/SCC、共享状态、可见性、`llvm_shim`
    内部 int 桥、std/tools 包化与根 workspace；llvm-abi 已落 typed `llvm_sys`
-   第一切片）→ task-25 完整内存/安全引用模型（第一切片 `c79dbc7` 已合入但远未
-   完整：NLL/生命周期参数、返回引用、引用字段/数组/闭包/全局、重借用、重新
-   绑定、`*r += v`、方法调用、引用与 raw pointer/FFI 转换、Send/Sync/async
-   引用、`Drop`/部分移动、provenance/边界/UB 检测、数组/`str`/`bytes` 切片
-   视图）→ task-38 `std.sync`/`std.thread` 重做（RAII/Drop/guard、`Mutex<T>`+
-   poisoning、静态 Send/Sync、泛型通道、typed thread spawn、M:N）→ task-39
-   剩余（runtime `ll_concat_into` malloc 不释放/arena 回收、std 其他 O(n log n)
-   复制、分配统计/上限/OOM、compiler 内部拼接热点；第一切片已落）→ task-19
-   构建/测试提速（`-Dev` 多次实测 163s → 82s、`VELA_NO_OPT` 仅 dev、
-   `-Shards N` 6 shards 全量 546/0 约 136–163s；无增量编译/stdlib 缓存/并行
-   编译；100× rustc 未测未达）→ task-15 backlog。task-40 语言设计基线已完成
-   （`7a21b21`）。
+   第一切片，当前 129 个 LLVM-C extern）→ task-25 完整内存/安全引用模型（第一、
+   第二切片 `c79dbc7`/`de21926` 已合入但远未完整：NLL/显式生命周期参数（`'a`）、
+   多输入引用消歧、引用字段/聚合/闭包/全局、方法返回引用、引用与 raw pointer/FFI
+   转换、Send/Sync/async 引用、`Drop`/部分移动、provenance/边界/UB 检测、数组/
+   `str`/`bytes` 切片视图）→ task-38 `std.sync`/`std.thread` 重做（RAII/Drop/
+   guard、`Mutex<T>`+ poisoning、静态 Send/Sync、泛型通道、typed thread spawn、
+   M:N）→ task-39 剩余（runtime `ll_concat_into` malloc 不释放/arena 回收、std
+   其他 O(n log n) 复制、分配统计/上限/OOM、compiler 内部拼接热点；第一切片
+   已落）→ task-19 构建/测试提速（`-Dev` size 档实测 163s → 88s、`VELA_NO_OPT`
+   仅 dev、`-Shards N` 6 shards 全量 570/0 冷约 136–181s；内容哈希构建/测试缓存
+   `f777fa3` 已合入——热 `build\build.exe -Quiet` 0.56s、热测试
+   `build.exe -TestOnly -Shards 6 -Quiet` 0.76s、`tests\run.ps1 -Quiet -Shards 6`
+   1.10s，经未改 PowerShell stage0 热全量 2.79–4.13s 约 80–95×，未达
+   100×/2.5s；size 档 `01d8e3f` 已合入但未达减半：compiler 4,976,128 B
+   −40.85%、seed 1,767,303 B −35.03%，稳态完整构建约 428s；**脚本源码减半未
+   完成**，四项合计约 5,636 行/203KB，工作正在两个独立分支进行；小工具减半受
+   静态 CRT 地板限制；增量模块/前端缓存、并行 lowering/构建未做；100× rustc
+   未测未达）→ task-15 backlog。task-40 语言设计基线已完成（`7a21b21`）。
 3. **标准库后续**：通用哈希 Map/Set/Deque/Heap、JSON/HTTP/TLS/时区/日志/测试
    框架/随机/压缩、文件元数据/异步 IO、统一错误模型；见 FEATURE_GAP_MATRIX。
 
