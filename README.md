@@ -30,9 +30,9 @@ codec for the bootstrap seed), the pinned LLVM 23.1.1 package, and the Visual
 Studio C++ build tools for their MSVC/UCRT library directories only
 (`libcmt.lib` and friends, which `lld-link` needs to link a program). There is
 no C source in the repository: the compiler's typed LLVM-C bindings are the
-`compiler/pkgs/llvm_sys` package (12 opaque handle types, 125 private
+`compiler/pkgs/llvm_sys` package (12 opaque handle types, 129 private
 `unsafe extern c def` declarations checked against the LLVM 23.1.1 headers,
-125 typed `pub unsafe def llvm_c_*` wrappers, and the 7 `vela_*` raw-memory
+129 typed `pub unsafe def llvm_c_*` wrappers, and the 7 `vela_*` raw-memory
 helpers in `vela_mem.vel`); the `compiler/pkgs/llvm_shim` package is the Vela
 adapter (92 `unsafe def vshim_*`, with `abi_bridge.vel` the only layer that
 converts the shim's internal int handles/state block to typed handles), and the
@@ -56,9 +56,11 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1
 #   build\build.exe -Tests            build, then run the full suite
 #   build\build.exe -TestOnly         run the suite against build\vela.exe
 #   build\build.exe -Dev              single-generation dev fast path (measured 163s -> 82s; not an acceptance gate)
-#   build\build.exe -Shards N         run the whole suite in N parallel shards (6-shard full 546/0 in ~136-163s vs ~496s serial)
+#   build\build.exe -Shards N         run the whole suite in N parallel shards (6-shard full 570/0 in ~136-181s vs ~500s serial)
 #   VELA_NO_OPT=1 (env) with -Dev/-TestOnly: dev-only skip of O2 (unoptimised output never for acceptance;
 #                                     the unoptimised compiler stack-overflows on large sources)
+#   VELA_SIZE_OPT=oz|os|off (env): optimisation tier for the toolchain binaries the build compiles
+#                                     (default oz; user `vela build/run` output stays default<O2>)
 #   -Fast, -Filter text, -UpdateDigests, -Quiet, -Report path
 #   (-UpdateDigests and -Filter stay serial; sharding hashes test paths, keeps the fixpoint in the last shard)
 
@@ -86,7 +88,7 @@ stage2 IR, LLVM IR fixpoint, seed repack and package-build smoke. Measured
 `VELA_NO_OPT=1` with `-Dev`/`-TestOnly` skips O2 for dev only (outputs are
 unoptimised and never valid for acceptance; the unoptimised compiler
 stack-overflows on large sources). `-Shards N` runs the suite in N parallel
-shards (6-shard full 546/0 in ~136–163s); sharding uses path hashes, keeps the
+shards (6-shard full 570/0 in ~136–181s); sharding uses path hashes, keeps the
 fixpoint in the last shard, and `-UpdateDigests`/`-Filter` remain serial.
 **Dev modes are not an acceptance gate** — acceptance still requires the full
 build + fixpoint + seed repack + full suite with the normal O2 compiler.
@@ -106,7 +108,7 @@ compiler/
   pkgs/<pkg>/src/      Vela compiler (core, lexer, syntax, sema, interp,
                        llvm_shim — the Vela LLVM-C adapter (abi_bridge.vel is
                        its only int-handle <-> typed-handle conversion layer) —
-                       llvm_sys — 12 opaque handle types + 125 private typed
+                       llvm_sys — 12 opaque handle types + 129 private typed
                        LLVM-C externs + vela_mem.vel — llvm_backend, driver;
                        real file modules with import/pub, no concatenation)
   bootstrap/vela-seed.exe.gz

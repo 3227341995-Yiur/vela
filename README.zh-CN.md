@@ -22,9 +22,11 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1
 #   build\build.exe -Tests            构建后跑完整回归
 #   build\build.exe -TestOnly         不重建，直接用 build\vela.exe 跑回归
 #   build\build.exe -Dev              单代开发快路径（多次实测 163s → 82s；非验收门禁）
-#   build\build.exe -Shards N         全量回归分 N 个并行 shard（6 shard 全量 546/0 约 136–163s，串行约 496s）
+#   build\build.exe -Shards N         全量回归分 N 个并行 shard（6 shard 全量 570/0 约 136–181s，串行约 500s）
 #   环境 VELA_NO_OPT=1 配合 -Dev/-TestOnly：仅开发用，跳过 O2（产物未优化，不能用于验收；
 #                                      未优化编译器解析大型源会栈溢出，测试验收必须用正常 O2 编译器）
+#   环境 VELA_SIZE_OPT=oz|os|off：工具链二进制（compiler/vela、vela-pkg、build.exe、
+#                                      run_tests、check-repository）的优化档，默认 oz；用户 `vela build/run` 仍默认 O2
 #   -Fast、-Filter text、-UpdateDigests、-Quiet、-Report path
 #   （-UpdateDigests/-Filter 仍串行；shard 按 path hash 分片，fixpoint 独占最后 shard）
 
@@ -49,7 +51,7 @@ compiler/
   pkgs/<pkg>/src/      Vela 编译器（core、lexer、syntax、sema、interp、
                        llvm_shim（Vela LLVM-C 适配层，abi_bridge.vel 是内部
                        int 句柄 ↔ typed 句柄的唯一转换层）、llvm_sys（12 个
-                       opaque 句柄类型 + 125 个私有 typed LLVM-C extern +
+                       opaque 句柄类型 + 129 个私有 typed LLVM-C extern +
                        vela_mem.vel）、llvm_backend、driver；真实 import/pub，
                        无拼接）
   bootstrap/vela-seed.exe.gz
@@ -111,7 +113,7 @@ build/                 构建产物（已忽略）
 跟踪源 0、`runtime/` 删除、C 运行时导出 0、构建/测试/检查逻辑在 Vela、唯一预编译
 seed 可复现；剩余边界（FFI/OS ABI、PowerShell stage0 与 gzip 编解码、MSVC/UCRT
 库目录、预编译 seed、Windows-only/LLVM-C ABI）不是“已清除”。编译器侧 typed
-`llvm_sys` 第一切片已落（125 个 LLVM-C extern 全部 typed、独立包、模块私有
+`llvm_sys` 第一切片已落（129 个 LLVM-C extern 全部 typed、独立包、模块私有
 extern），但 `llvm_shim` 内部 int 句柄表/状态块、`abi_bridge.vel`、7 个
 `vela_mem_*` int 地址与 `std.sys` 的 47 个 extern 仍是 x64 int 指针 ABI（I-06/
 I-07 完整项未完成）。标准库现状：47 个 `unsafe extern c def` 全部集中在

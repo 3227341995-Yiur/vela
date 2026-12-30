@@ -27,6 +27,11 @@
 #                                         skip of the default<O2> module pipeline
 #                                         (measured -Dev 163s -> 82s; outputs are
 #                                         unoptimised, never use for acceptance)
+#     VELA_SIZE_OPT=oz|os|off (env)  size tier for the toolchain binaries this
+#                                         build compiles (default oz: optsize /
+#                                         minsize + internalise + globaldce +
+#                                         iroutliner; user `vela build` output
+#                                         stays default<O2>; off builds at O2)
 #     build\build.exe -Fast -Filter x -UpdateDigests -Quiet -Report p
 #
 # The native compiler is a Vela executable that carries libLLVM in process,
@@ -94,7 +99,11 @@ def size_tier() -> str {
 # being compiled (never for the emit-llvm fixpoint steps: both generations
 # must emit the ordinary default<O2> IR).
 def sized(c: str) -> str {
-    return f"{"set VELA_SIZE_OPT="}{size_tier()}{" && "}{c}"
+    mut t: str = size_tier()
+    if len(t) == 0 {
+        return c
+    }
+    return f"{"set VELA_SIZE_OPT="}{t}{" && "}{c}"
 }
 
 def qarg(cmd: str, a: str) -> str {
@@ -835,7 +844,7 @@ def main() -> None {
         c = qarg(c, "compiler\\pkgs\\driver\\src\\main.vel")
         c = qarg(c, "--pkg-context")
         c = qarg(c, "build\\cpkg\\.vela-pkg-context.txt")
-        rc = run_step(j, "self-compile (size tier)", sized(c), "", True)
+        rc = run_step(j, "self-compile-size", sized(c), "", True)
         if rc != 0 or not exists("compiler\\pkgs\\driver\\src\\main.exe") {
             fail(j, "the size-tier compiler could not rebuild itself.")
         }
