@@ -48,26 +48,28 @@ Useful current switches (see `tools/build.vel` for the authoritative list):
   (`f777fa3`, in `tools/build.vel`, `build/cache`, keys from 64-bit FNV double
   hashing including `VELA_NO_OPT`/`VELA_STD`/`VELA_SELF`/the effective size tier;
   failures are never cached; `-Filter`/`-UpdateDigests` always run) makes warm
-  runs fast: `build\build.exe -Quiet` 0.548–0.611s median 0.56s (~500×),
-  `build.exe -TestOnly -Shards 6 -Quiet` 0.71–0.80s median 0.76s (~250×),
-  `tests\run.ps1 -Quiet -Shards 6` median 1.10s; the unchanged PowerShell stage0
-  `tools\build.ps1` warm full build is 2.79–4.13s median 3.1–3.6s (~80–95×, not
-  100×/2.5s). `-UpdateDigests` and `-Filter` stay serial.
+  runs fast: warm measurements (`team/scripts-core` branch after the script
+  rewrite) are `build\build.exe -Quiet` **0.78–1.1s**, full test suite **1.0s**;
+  the unchanged PowerShell stage0 `tools\build.ps1 -Quiet` warm full build is
+  **3.3s** (not 100×/2.5s). Earlier `92714b4` measurements (0.548–0.611s median
+  0.56s, `-TestOnly -Shards 6` 0.71–0.80s, `tests\run.ps1 -Quiet -Shards 6`
+  1.10s, 2.79–4.13s) are historical. `-UpdateDigests` and `-Filter` stay serial.
 - `VELA_NO_CACHE=1` bypasses the build/test caches. `VELA_SIZE_OPT=oz|os|off`
   selects the toolchain size tier (default `oz`; user `vela build/run` output
   stays `default<O2>`; `-Dev` keeps O2 for the self-compile). The tier has **not**
   halved the binaries (compiler 8,412,672→4,976,128 B, −40.85%; seed
   2,719,827→1,767,303 B, −35.03%) and a full steady-state size-tier build costs
   ~428s (~498s transitional; ~276s at O2); `-Dev` is 88s. The script-source
-  halving target is **not** done (`tools/build.vel` 1,628 lines/59.4KB,
-  `tests/run_tests.vel` 994/36.4KB, `tools/check-repository.vel` 524/18.1KB,
-  `tools/vela-pkg.vel` 2,490/89.7KB; ~5,636 lines/~203KB; work continues on two
-  separate branches) and small-tool halving is limited by the static CRT floor.
+  halving is **done** (`88165cd`/`6590f11`; total 5,636 lines/203,676 B →
+  2,717 lines/99,734 B, 48.2% lines/49.0% bytes; not code-volume halving: pure
+  code lines 4,744→2,698 −43.1%, comments 572→19, blank 320→0, 2-space indent);
+  vela-pkg.exe is 345,600 B in the size tier; small-tool halving is limited by
+  the static CRT floor.
 - `VELA_NO_OPT=1` in the environment with `-Dev`/`-TestOnly` skips the O2 passes
   for development only. Outputs are unoptimised and never valid for acceptance;
   the unoptimised compiler stack-overflows on large sources, so tests and
   acceptance must use the normal O2 compiler.
-- The current baseline is main `92714b4` (2026-12-30): 570 passed / 0 failed
+- The current baseline is main `6590f11` (2026-12-30): 570 passed / 0 failed
   (1,010 captures), fixpoint 54,736,467 bytes, checkrepo ok with 1,281 tracked
   files; seed 1,767,303 bytes (inflated compiler 4,976,128 bytes). See
   [docs/ROADMAP.zh-CN.md](docs/ROADMAP.zh-CN.md)
@@ -141,7 +143,8 @@ Useful current switches (see `tools/build.vel` for the authoritative list):
   proposing a change. The check itself is Vela (`tools/check-repository.vel`,
   run by `build\check-repository.exe`); the wrapper only builds and runs it.
   For iteration, `build\build.exe -TestOnly -Shards 6 -Quiet` gives the full
-  570/0 suite (1,010 captures) in ~136–181s cold (warm cached 0.71–0.80s); it is
+  570/0 suite (1,010 captures) in ~136–181s cold (warm full suite ~1.0s on the
+  `team/scripts-core` branch); it is
   the same suite as the serial run, with the fixpoint alone in the last shard.
   `-Filter`/`-UpdateDigests` always run (never served from the cache).
 

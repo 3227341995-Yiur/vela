@@ -4,15 +4,16 @@
 **目标 workspace 的包/模块 DAG 与 FFI 分层是什么**；**如何分阶段迁移，以及本轮
 实际交付了哪一步、用什么证据验收**。
 
-当前基线：`main 92714b4`（2026-12-30）：在 I-06/I-07 第一切片 typed
+当前基线：`main 6590f11`（2026-12-30）：在 I-06/I-07 第一切片 typed
 `llvm_sys` 边界之后，又合入了 safety-api 第一切片（std 安全边界收紧、typed
 `Channel`、Buffer move-only）、safe-refs 第一切片（`c79dbc7`：`&T`/`&mut T`、
 保守词法借用检查）、safe-refs 第二切片（`de21926`：返回引用+单输入生命周期
 省略、`&*r`/`&mut *r` 重借用、`*r += v`、通过引用调方法）、仅 Vela 的内容哈希
-构建/测试缓存（`f777fa3`）与工具链 size 档（`01d8e3f`，`92714b4` 把生效的
-`VELA_SIZE_OPT` 档计入缓存键）；task-25 仍 in_progress/未完成。验证为
+构建/测试缓存（`f777fa3`）、工具链 size 档（`01d8e3f`，`92714b4` 把生效的
+`VELA_SIZE_OPT` 档计入缓存键）与脚本源码减半（`88165cd` 合并 `team/scripts-core`、
+`6590f11` 合并 `team/scripts-pkg`）；task-25 仍 in_progress/未完成。验证为
 **570/0（1,010 captures）、fixpoint 54,736,467、1,281 tracked files**，详见
-文末“当前基线 92714b4”附录与
+文末“当前基线 6590f11”附录与
 [ROADMAP.zh-CN.md](ROADMAP.zh-CN.md)。§1 的审计历史基线是 `63df312`（模块化
 之前）；§2 的包清单/依赖图已按本切片更新为 **9 包**。关联文档：
 [ARCHITECTURE.zh-CN.md](ARCHITECTURE.zh-CN.md)（当前树结构）·
@@ -669,7 +670,7 @@ Failed(code: int) }`、`mut sock: int = -1; sock = handle`，或
    `check-repository` 中加入"禁止包级环 + `core`/`llvm_backend` 的禁用边"的
    清单检查。
 4. **每个阶段必过**：`check compiler`、IR fixpoint（两代 `emit-llvm` 逐字节）、
-   完整套件（当前 `92714b4`：570/0，1,010 captures）、`checkrepo`、`-RegenerateSeed` 后更新 `compiler/bootstrap/README.md`
+   完整套件（当前 `6590f11`：570/0，1,010 captures）、`checkrepo`、`-RegenerateSeed` 后更新 `compiler/bootstrap/README.md`
    的 size/SHA-256；编译器源码改动必须同一提交更新 golden digest（`-UpdateDigests`
    只重写 lexer/parser 摘要）。
 
@@ -964,11 +965,11 @@ powershell -ExecutionPolicy Bypass -File tools\check-repository.ps1
 - **编译器 IR 证据（本切片当时）**：对本切片编译器自身 `emit-llvm`（52,067,667 字符）中 125 个 `declare ... @LLVM*` 逐一核对：125/125 存在（当前 `llvm_sys` 为 129 个声明），指针参数/返回值位置与 typed 签名完全一致（如 `declare ptr @LLVMContextCreate()`、`declare ptr @LLVMGetDefaultTargetTriple()`、`declare i32 @LLVMGetTargetFromTriple(ptr, ptr, ptr)`、`declare ptr @LLVMCreateTargetMachine(ptr, ptr, ptr, ptr, i32, i32, i32)`、`declare i32 @LLVMTargetMachineEmitToFile(ptr, ptr, ptr, i32, ptr)`）；旧 int 桥下的 `declare i64 @LLVMContextCreate()` 不再出现。
 - **剩余/未完成（诚实留白）**：`llvm_shim` 内部句柄表/状态块仍是 int（`abi_bridge.vel` 的 `ptr_from_int`/`ptr_to_int` 桥）；7 个 `vela_mem_*` 仍是 int 地址；driver `_exit` 仍是私有 raw extern；`llvm_sys` 无句柄所有权/生命周期类型（dispose 配对仍是 C 契约，调用方 unsafe）；`size_t`/`uint64_t` 用 `int`、`unsigned`/枚举用 `i32` 在 x64 上正确但无 `usize`/`size_t`/`intptr_t` 平台宽度类型、无 32 位/非 Windows 目标；LLVM-C 枚举/LLVM-C 结构体按值未支持；未引入 C 代码/Cargo/新包格式。`std.sys` 的 47 个 extern 仍是 x64 int 指针（I-07 另一部分）。
 
-## 附：当前基线 `92714b4`（2026-12-30）——safe-refs 第二切片、缓存与 size 档
+## 附：当前基线 `6590f11`（2026-12-30）——safe-refs 第二切片、缓存、size 档与脚本源码减半
 
 上面各附录的验证数字（480/0、487/0、517/0；以及 `c79dbc7` 的 546/0、fixpoint
 54,242,435、seed 2,693,851、125 LLVM-C 等）是相应切片当时的历史；当前联合树
-（main `92714b4`）的门禁为：**IR fixpoint 54,736,467 bytes identical**（比较
+（main `6590f11`）的门禁为：**IR fixpoint 54,736,467 bytes identical**（比较
 两代默认 O2 IR）；全量 **570 passed / 0 failed（570 checks，1,010 captures，含
 `selfhost_fixpoint`；引用用例 11 run + 42 refuse）**，真实全量两次 570/0；
 `checkrepo` ok（**1,281 tracked files**）；LLVM-C 为 **129** 个私有 extern/typed
@@ -1009,12 +1010,12 @@ inflate/repack 往返哈希一致、稳态重生成可复现。
 - **内容哈希构建/测试缓存（`f777fa3` 合入，`tools/build.vel`）**：全部用 Vela
   实现；`build/cache`；64 位 FNV 双哈希内容键，含 `VELA_NO_OPT`/`VELA_STD`/
   `VELA_SELF`/生效的 `VELA_SIZE_OPT` 档等；失败不缓存；`-Filter`/`-UpdateDigests`
-  永远真跑；`VELA_NO_CACHE=1` 绕过。热实测：`build\build.exe -Quiet`
-  0.548–0.611s 中位 0.56s（约 500×）；`build.exe -TestOnly -Shards 6 -Quiet`
-  0.71–0.80s 中位 0.76s（约 250×）；`tests\run.ps1 -Quiet -Shards 6` 中位
-  1.10s；经未改 PowerShell stage0 `tools\build.ps1` 热全量 2.79–4.13s 中位
-  3.1–3.6s（约 80–95×，**未达 100×/2.5s**，瓶颈=inflate seed 0.46s + 用 seed
-  重编译 `build.vel` 约 2s + PS 启动/复制 DLL；未把逻辑塞进 PowerShell）。
+  永远真跑；`VELA_NO_CACHE=1` 绕过。热实测（`team/scripts-core` 分支，脚本重构
+  后）：`build\build.exe -Quiet` **0.78–1.1s**、热全量测试 **1.0s**；经未改
+  PowerShell stage0 `tools\build.ps1 -Quiet` 热全量 **3.3s**（**未达 100×/2.5s**，
+  瓶颈=inflate seed 0.46s + 用 seed 重编译 `build.vel` 约 1.5–2s + 缓存命中约
+  0.8–1.1s + PS 启动/复制 DLL；未把逻辑塞进 PowerShell）。此前 `92714b4` 的
+  0.548–0.611s/0.76s/1.10s 与 2.79–4.13s 约 80–95× 为历史。
 - **工具链 size 档（`01d8e3f` 合入 `team/size`，`74d2b61`/`37a996e`；`92714b4`
   把生效的 `VELA_SIZE_OPT` 档计入构建/测试缓存键）**：`VELA_SIZE_OPT=oz|os|off`
   （默认 `oz`）；LLVM 23 无 `-Os`/`-Oz` 管线级别，改为 `default<O2>` + 每函数
@@ -1023,19 +1024,37 @@ inflate/repack 往返哈希一致、稳态重生成可复现。
   fixpoint 比较两代默认 O2 IR。**未达减半**：compiler.exe/vela.exe
   8,412,672→**4,976,128 B（−40.85%，59.15%）**；seed gz 2,719,827→**1,767,303 B
   （−35.03%，64.97%）**；build.exe 217,600→195,584（−10.1%）；vela-pkg.exe
-  586,752→418,816（−28.6%）；check-repository.exe 180,224→172,544（−4.3%）；
+  586,752→**345,600 B**（−41.1%；脚本减半使 size 档产物由 418,816 进一步降到
+  345,600，其余工具二进制不变）；check-repository.exe 180,224→172,544（−4.3%）；
   run_tests.exe 209,408→191,488（−8.6%）；vela-lexer.exe 270,848 未变。
-  size 档全量 570/0（1,010 captures）、fixpoint 54,736,467 字节一致、seed 稳态
-  重生成可复现、checkrepo ok（1,281 tracked）。代价：完整稳态构建约 **428s**
-  （过渡约 498s；原 O2 约 276s；自编译 size 档 262–311s vs O2 63–86s，主要花在
-  两遍 `iroutliner`）；`-Dev` 88s。
+  **二进制未达减半**。size 档全量 570/0（1,010 captures）、fixpoint 54,736,467
+  字节一致、seed 稳态重生成可复现、checkrepo ok（1,281 tracked）。代价：完整
+  稳态构建约 **428s**（过渡约 498s；原 O2 约 276s；自编译 size 档 262–311s vs
+  O2 63–86s，主要花在两遍 `iroutliner`）；`-Dev` 88s。
+- **脚本源码减半（`88165cd`/`6590f11`）**：`tools/build.vel` 1,628 行/59,524 B
+  → **815 行/30,072 B**（−49.9% 行/−49.5% 字节）、`tests/run_tests.vel`
+  994/36,359 B → **406/15,167 B**（−59.2%/−58.3%）、`tools/check-repository.vel`
+  524/18,127 B → **254/10,488 B**（−51.5%/−42.1%）、`tools/vela-pkg.vel`
+  2,490/89,666 B → **1,242/44,007 B**（−50.1%/−50.9%）；四项合计 5,636 行/
+  203,676 B → **2,717 行/99,734 B（保留 48.2% 行/49.0% 字节，均 ≤50%）**。
+  **不是代码量减半**：纯代码行 4,744→2,698（−43.1%），注释 572→19、空行
+  320→0、缩进压到 2 空格（偏离 4 空格 Vela 风格，已知 tradeoff）；总行数/字节
+  达标由代码行 −43.1%、注释大幅精简（572→19）与空行/缩进压缩共同构成。功能/CLI/输出/
+  退出码不变；验证（两条分支各自与合并树）：默认 size 档完整构建 fixpoint 54,736,467 字节一致、全量
+  570/0（1,010 captures）、checkrepo ok（1,281 tracked）、`vela-pkg` 新旧 exe 对
+  `tests/fixtures/pkg` 60/60 例 stdout/stderr/退出码逐字节一致（`pkg_cli` 70 项
+  断言）、`build.vel` 多过滤集输出与旧二进制一致、`-Dev`/`VELA_SIZE_OPT=off`
+  缓存键 miss/hit 正确、批处理临时文件落在 `build\_*.bat`（不再写仓库根）；自指
+  golden 仅更新 `tests/golden/digests.txt` 的 `lex run_tests`/`parse run_tests`
+  两行（263654113→332663025、176696448→170784957），其余 60 条摘要不变；缓存/
+  `-Shards`/`-UpdateDigests`/size 档行为保持。
 - **仍开放**：task-36（`in_progress`：大模块/SCC、共享状态、可见性、内部 int
   桥、std/tools 包化与根 workspace）；task-25 其余（见上）；task-38（RAII/Drop/
   guard、`Mutex<T>`+poisoning、Send/Sync、泛型通道、typed thread spawn、M:N）；
   task-39 剩余（runtime `ll_concat_into` malloc 不释放/arena 回收、其他线性化、
-  分配统计/上限/OOM、compiler 内部拼接热点）；task-19 剩余（**脚本源码减半未
-  完成**：`tools/build.vel` 1,628 行/59.4KB、`tests/run_tests.vel` 994/36.4KB、
-  `tools/check-repository.vel` 524/18.1KB、`tools/vela-pkg.vel` 2,490/89.7KB，
-  合计约 5,636 行/203KB，工作正在两个独立分支进行；小工具减半受静态 CRT 地板
-  限制；增量模块/前端缓存、并行 lowering/构建；100× rustc 未测未达）；task-40
-  剩余结构空白；task-15 backlog。硬指标均未达成/未认证。
+  分配统计/上限/OOM、compiler 内部拼接热点）；task-19 剩余（脚本源码已减半
+  `88165cd`/`6590f11`，四项 5,636 行/203,676 B → 2,717 行/99,734 B，保留 48.2%
+  行/49.0% 字节；**不是代码量减半**：纯代码行 4,744→2,698 −43.1%，注释 572→19、
+  空行 320→0、2 空格缩进；小工具减半受静态 CRT 地板限制；增量模块/前端缓存、
+  并行 lowering/构建；100× rustc 未测未达）；task-40 剩余结构空白；task-15
+  backlog。硬指标均未达成/未认证。

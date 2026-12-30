@@ -4,7 +4,7 @@
 性质。当前实现运行在 Windows 的 Win32 线程/锁 ABI 上，不应被描述为已经完成
 可移植运行时、M:N 调度或 Rust 式 `Send`/`Sync` 类型系统。
 
-**当前状态（main `92714b4`，2026-12-30）**：safety-api 第一切片
+**当前状态（main `6590f11`，2026-12-30）**：safety-api 第一切片
 （`7ea5821`，基于 `cb7bb13`）只收紧安全边界，未改编译器，未做 task-38；其后
 safe-refs 第一、第二切片（`c79dbc7`/`de21926`）合入 `&T`/`&mut T` 与保守词法
 借用检查、返回引用+单输入生命周期省略、`&*r`/`&mut *r` 重借用、`*r += v`、
@@ -14,11 +14,14 @@ safe-refs 第一、第二切片（`c79dbc7`/`de21926`）合入 `&T`/`&mut T` 与
 `'a`/引用字段聚合/切片/Drop/provenance，不可宣称比 Rust 安全）。OS 原语仍集中在
 `std.sys.windows` 的 `unsafe extern c def`，经 `std.sys` 门面调用；`std.sys`
 仍是 std 模块、Windows-only、不是独立 `vela.pkg` 包。全量门禁为 **570/0
-（1,010 captures）**；构建/测试有仅 Vela 的内容哈希缓存（`f777fa3`，热
-`build\build.exe -Quiet` 0.56s、热测试 0.76–1.10s；经未改 PowerShell stage0
-热全量 2.79–4.13s 约 80–95×，未达 100×/2.5s）；size 档 `01d8e3f` 未达减半
-（compiler 4,976,128 B −40.85%、seed 1,767,303 B −35.03%）；脚本源码减半未
-完成。见 ROADMAP 第 0 节。
+（1,010 captures）**；构建/测试有仅 Vela 的内容哈希缓存（`f777fa3`，热实测
+（`team/scripts-core` 分支）`build\build.exe -Quiet` 0.78–1.1s、热全量测试
+1.0s；经未改 PowerShell stage0 `tools\build.ps1 -Quiet` 热全量 3.3s，未达
+100×/2.5s）；size 档 `01d8e3f` 二进制未达减半（compiler 4,976,128 B −40.85%、
+seed 1,767,303 B −35.03%、vela-pkg.exe 345,600 B）；**脚本源码已减半**
+（`88165cd`/`6590f11`：四项 5,636 行/203,676 B → 2,717 行/99,734 B，48.2% 行/
+49.0% 字节；非代码量减半：纯代码行 4,744→2,698 −43.1%，注释 572→19、空行
+320→0、2 空格缩进）。见 ROADMAP 第 0 节。
 
 本切片之后：`std.mem`/`std.sys` 的裸 `int` 地址内存操作与 `std.bytes` 的借用区域
 入口都是 `unsafe def`；`std.sync.Channel` 是不透明 typed handle（字段私有，无安全
@@ -143,7 +146,7 @@ count > 0 时从 head 取值、推进 head、减少 count 并 `wake_one(not_full
   codec 往返 + lock/unlock/wake/free 在显式 unsafe 合同下完成。
 
 用例在 manifest 中登记为 `native`，不宣称解释器能执行宿主线程调用。
-当前联合树（main `92714b4`）全量 **570 passed / 0 failed（570 checks，1,010
+当前联合树（main `6590f11`）全量 **570 passed / 0 failed（570 checks，1,010
 captures；引用用例 11 run + 42 refuse）**；safety-api 切片时为 517/0（935
 captures，历史）。
 

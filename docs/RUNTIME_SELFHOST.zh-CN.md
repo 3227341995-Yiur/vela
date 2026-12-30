@@ -11,7 +11,7 @@ object。最后的 C 源 `runtime/vela_llvm_shim.c/.h` 也已删除，LLVM-C 绑
 / `LLVM-C.dll`）、UCRT/Win32 导入库、原生 bootstrap seed 与 PowerShell 构建入口。
 以下按事实划边界，不把 LLVM-C 的外部 ABI 说成 Vela。
 
-### 状态更新（main `92714b4`，2026-12-30；safe-refs 第二切片 + 缓存 + size 档）
+### 状态更新（main `6590f11`，2026-12-30；safe-refs 第二切片 + 缓存 + size 档 + 脚本源码减半）
 
 - **当前编译器布局**：编译器是 `compiler/vela.pkg` 的 **9 包、40 个库模块**
   workspace（core、lexer、syntax、sema、interp、llvm_shim、**llvm_sys**、
@@ -32,7 +32,7 @@ object。最后的 C 源 `runtime/vela_llvm_shim.c/.h` 也已删除，LLVM-C 绑
   Vela 编译器生成的 LLVM `vl$*` internal helper 承担；bootstrap seed 是 Vela
   编译器生成的原生二进制（**1,767,303 字节**，SHA-256 `DE0CFCD8...`，解压
   **4,976,128 字节**、SHA-256 `D2DDA0D3...`）。P0 完全自举收口已完成（当前
-  `92714b4`：fixpoint **54,736,467 bytes**、完整测试 **570/0（1,010 captures）**、
+  `6590f11`：fixpoint **54,736,467 bytes**、完整测试 **570/0（1,010 captures）**、
   checkrepo ok **1,281 tracked files**）。**剩余非 Vela 边界不是“无”**：
   LLVM/OS ABI、预编译 seed、PowerShell stage0/gzip 编解码、MSVC/UCRT 库目录、
   Windows-only；FFI 设计仍不成熟（typed `llvm_sys` 第一切片已落，但
@@ -48,12 +48,14 @@ object。最后的 C 源 `runtime/vela_llvm_shim.c/.h` 也已删除，LLVM-C 绑
   无 NLL/显式生命周期参数/引用字段聚合/切片/Drop/provenance）、task-38
   `std.sync`/`std.thread`、task-39 剩余（第一切片 `2581dd1` 已落 encoding/str/path
   线性化）、task-19（`-Dev`/`VELA_NO_OPT`/`-Shards N`、内容哈希构建/测试缓存
-  `f777fa3`、size 档 `01d8e3f` 已加；热 `build\build.exe -Quiet` 0.56s、热测试
-  `build.exe -TestOnly -Shards 6 -Quiet` 0.76s、`tests\run.ps1 -Quiet -Shards 6`
-  1.10s，经未改 PowerShell stage0 热全量 2.79–4.13s 约 80–95×，未达 100×/2.5s；
-  size 档未达减半——compiler 4,976,128 B −40.85%、seed 1,767,303 B −35.03%，
-  完整稳态构建约 428s；**脚本源码减半未完成**，四项合计约 5,636 行/203KB，工作
-  正在两个独立分支进行；小工具减半受静态 CRT 地板限制；无模块级增量编译/
+  `f777fa3`、size 档 `01d8e3f`、脚本源码减半 `88165cd`/`6590f11` 已加；热实测
+  （`team/scripts-core` 分支）`build\build.exe -Quiet` 0.78–1.1s、热全量测试
+  1.0s，经未改 PowerShell stage0 `tools\build.ps1 -Quiet` 热全量 3.3s，未达
+  100×/2.5s；size 档二进制未达减半——compiler 4,976,128 B −40.85%、
+  seed 1,767,303 B −35.03%、vela-pkg.exe 345,600 B，完整稳态构建约 428s；
+  **脚本源码已减半**（四项 5,636 行/203,676 B → 2,717 行/99,734 B，48.2% 行/
+  49.0% 字节；非代码量减半：纯代码行 4,744→2,698 −43.1%，注释 572→19、空行
+  320→0、2 空格缩进）；小工具减半受静态 CRT 地板限制；无模块级增量编译/
   并行编译）仍开放；task-40 语言设计基线已完成（`7a21b21`：11 域 241 条
   机制、P0 42/P1 140/P2 59、19 个提案）。task-25 完成前不得声称内存安全、
   比 Rust 安全或生产成熟。严格口径见 [SELFHOST_CLOSURE.zh-CN.md](SELFHOST_CLOSURE.zh-CN.md)。

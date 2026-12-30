@@ -10,7 +10,7 @@ handle / safe wrapper 设计、当前编译器的表达力阻塞、跨平台缺�
 改 `vela.pkg`/`vela.lock`/`vela-pkg`：`std.*` 仍按现有标准库规则解析，不引入 Cargo 命名或
 工具。
 
-### 状态更新（main `92714b4`，2026-12-30；safe-refs 第二切片 + 缓存 + size 档）
+### 状态更新（main `6590f11`，2026-12-30；safe-refs 第二切片 + 缓存 + size 档 + 脚本源码减半）
 
 task-37 已合并入 main（`765ebc9`），本文件是当时 `592cf6a` 基线的 task-37 审计记录；
 以下为当前树状态，旧段落的 460/0、51,229,561、487/0 等数字保留为当时的历史验证
@@ -72,7 +72,7 @@ task-37 已合并入 main（`765ebc9`），本文件是当时 `592cf6a` 基线�
   剩余 FFI 债：`llvm_shim` 内部 int 句柄表/状态块、`abi_bridge.vel` 的 int 桥、
   7 个 `vela_mem_*`、`std.sys` 的 47 个 x64 int 指针 extern、`usize`/`size_t`/
   `intptr_t` 等平台宽度类型与跨平台（I-06 完整内部 handle/所有权与 I-07 未完成）。
-- **当前门禁（main `92714b4`，2026-12-30；safe-refs 第二切片 + 缓存 + size 档）**：
+- **当前门禁（main `6590f11`，2026-12-30；safe-refs 第二切片 + 缓存 + size 档 + 脚本源码减半）**：
   fixpoint **54,736,467 bytes identical**（比较两代默认 O2 IR）；完整测试
   **570 passed / 0 failed**（570 checks，1,010 captures，含 `selfhost_fixpoint`；
   引用用例 11 run + 42 refuse），真实全量两次 570/0；`checkrepo` ok，
@@ -574,7 +574,7 @@ Get-ChildItem library/std/src -Recurse -Filter *.vel |
 ## 10. 相关文档
 
 - [FFI_BOUNDARY.zh-CN.md](FFI_BOUNDARY.zh-CN.md)：`unsafe` 语法/检查器、任务 13 边界；
-  已按 main `92714b4` 同步：std 的 47 个 OS/C extern 已收口到 `sys/windows.vel`，
+  已按 main `6590f11` 同步：std 的 47 个 OS/C extern 已收口到 `sys/windows.vel`，
   业务模块 0 extern；safety-api 后业务模块可在受限入口内出现 `unsafe`（裸地址/
   可伪造句柄/误用 free 入口改为 `unsafe def` 或私有字段拒绝，`Buffer` move-only、
   `Channel` 不透明 typed handle）；`std.sys` 仍是 std 模块、Windows-only；编译器
@@ -582,10 +582,10 @@ Get-ChildItem library/std/src -Recurse -Filter *.vel |
   typed 指针 + 129 个 typed 包装）+ `llvm_shim` 的 int 句柄桥 `abi_bridge.vel` +
   `vela_mem.vel` 的 7 个 `vela_*` raw-memory helper + driver 私有 `_exit`；
   I-06/I-07 剩余项已列；task-25（in_progress，第一、第二切片已落）/38/39（第一
-  切片已落，其余开放）/40（已完成）/19（构建/测试缓存与 size 档已落，未达 100×
-  且脚本源码减半未完成）指向已列。
+  切片已落，其余开放）/40（已完成）/19（构建/测试缓存、size 档与脚本源码减半
+  已落，未达 100×；脚本源码减半非代码量减半）指向已列。
 - [PACKAGES.zh-CN.md](PACKAGES.zh-CN.md)：`std.*` 查找规则、`library/std/src` 布局；
-  已按 main `92714b4` 同步编译器 9 包 workspace 与 std 收口状态，并修正包构建对
+  已按 main `6590f11` 同步编译器 9 包 workspace 与 std 收口状态，并修正包构建对
   LLVM shim 目标的旧说明。
 - [MEMORY_MODEL.zh-CN.md](MEMORY_MODEL.zh-CN.md)：typed raw pointer、`std.mem` raw API、
   `unsafe` 原语与 §7 缺口（本文件 §4.5 的边界定义沿用）。
@@ -647,7 +647,7 @@ Get-ChildItem library/std/src -Recurse -Filter *.vel |
 内存/安全引用模型（`&T`/`&mut T`、生命周期、provenance、typed free、切片）仍是
 **task-25**；`bytes.Buffer` 有 token 防别名但仍无自动 Drop。
 
-### 当前门禁（main `92714b4`，safe-refs 第二切片 + 缓存 + size 档）
+### 当前门禁（main `6590f11`，safe-refs 第二切片 + 缓存 + size 档 + 脚本源码减半）
 
 - 全量 **570 passed / 0 failed**（570 checks，1,010 captures，含 `selfhost_fixpoint`；
   引用用例 11 run + 42 refuse）；
@@ -659,13 +659,15 @@ Get-ChildItem library/std/src -Recurse -Filter *.vel |
   `D2DDA0D37EBD3BACDAA2E45DDFD20D692F87B934FE41CDEC17DB76A2627E57E5`）。
   历史：基线 517 checks + safe-refs 第一切片新增 29（5 run + 24 refuse）= 546；
   safe-refs 第二切片后为 570（11 run + 42 refuse，1,010 captures）。**safety-api
-  之后的当前边界**见本文件顶部“状态更新（main 92714b4）”与 `FFI_BOUNDARY.zh-CN.md`
-  当前状态节。size 档（默认 `oz`）**未达减半**（compiler 8,412,672→4,976,128 B
-  −40.85%、seed 2,719,827→1,767,303 B −35.03%，稳态完整构建约 428s）；内容哈希
-  构建/测试缓存（仅 Vela，`f777fa3`）热 `build\build.exe -Quiet` 0.56s、热
-  `build.exe -TestOnly -Shards 6 -Quiet` 0.76s、`tests\run.ps1 -Quiet -Shards 6`
-  1.10s，经未改 PowerShell stage0 热全量 2.79–4.13s（约 80–95×，未达 100×/2.5s）；
-  **脚本源码减半未完成**（四项合计约 5,636 行/203KB，工作正在两个独立分支进行）。
+  之后的当前边界**见本文件顶部“状态更新（main 6590f11）”与 `FFI_BOUNDARY.zh-CN.md`
+  当前状态节。size 档（默认 `oz`）**二进制未达减半**（compiler 8,412,672→
+  4,976,128 B −40.85%、seed 2,719,827→1,767,303 B −35.03%、vela-pkg.exe
+  345,600 B，稳态完整构建约 428s）；内容哈希构建/测试缓存（仅 Vela，`f777fa3`）
+  热实测（`team/scripts-core` 分支）`build\build.exe -Quiet` 0.78–1.1s、热全量
+  测试 1.0s，经未改 PowerShell stage0 `tools\build.ps1 -Quiet` 热全量 3.3s
+  （未达 100×/2.5s）；**脚本源码已减半**（`88165cd`/`6590f11`：四项 5,636 行/
+  203,676 B → 2,717 行/99,734 B，48.2% 行/49.0% 字节；非代码量减半：纯代码行
+  4,744→2,698 −43.1%，注释 572→19、空行 320→0、2 空格缩进）。
 - **安全引用第一、第二切片（`c79dbc7`/`de21926`）**：`&T`/`&mut T`、`&place`/
   `&mut place`、`*r` 读/写、函数参数引用、保守词法借用检查、`&T` Copy/`&mut T`
   move-only、解释器 `interp_ref.vel` + LLVM 双路径一致、返回引用+单输入生命周期

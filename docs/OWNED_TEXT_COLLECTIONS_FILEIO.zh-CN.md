@@ -9,7 +9,7 @@ BSS 默认 arena，同时在同一次合并里保留 move-only `token` kind、ru
 owned 文本、Codec 约束泛型集合与缓冲文件 IO。原生 bootstrap seed 已按新基线重新生成。
 这里记录的是本轮真实交付与明确限制，不是“标准库已成熟”的声明。
 
-> 状态更新（main `92714b4`，2026-12-30）：本文是 task-21 当时切片记录；其中
+> 状态更新（main `6590f11`，2026-12-30；脚本源码减半）：本文是 task-21 当时切片记录；其中
 > `runtime/vela_llvm_runtime.c` 的 C 运行时句柄表/文件实现与“C `fopen` ANSI”
 > 描述已被后续 P0 完全自举收口取代——C/C++ 跟踪源 0、`runtime/` 删除、C 运行时
 > 导出 0，当前对应语义由 LLVM 生成的 `vl$rt_*` helper 与 `std.sys`/`sys/windows.vel`
@@ -28,11 +28,14 @@ owned 文本、Codec 约束泛型集合与缓冲文件 IO。原生 bootstrap see
 > （`7a21b21`：11 域 241 条机制、P0 42/P1 140/P2 59、19 个提案）；task-19 的
 > `-Dev`/`VELA_NO_OPT`/`-Shards N`/`VELA_SIZE_OPT`/`VELA_NO_CACHE` 已加（6 shards
 > 全量 570/0 冷约 136–181s；仅 Vela 的内容哈希构建/测试缓存 `f777fa3` 已合入——
-> 热 `build\build.exe -Quiet` 0.56s、热测试 0.76–1.10s，经未改 PowerShell stage0
-> 热全量 2.79–4.13s 约 80–95×，未达 100×/2.5s；size 档 `01d8e3f` 未达减半——
-> compiler 4,976,128 B −40.85%、seed 1,767,303 B −35.03%，稳态完整构建约 428s；
-> 脚本源码减半未完成，四项合计约 5,636 行/203KB，工作正在两个独立分支进行；
-> 无模块级增量编译/并行编译；100× rustc 未测未达）。当前验证：570/0（1,010
+> 热实测（`team/scripts-core` 分支）`build\build.exe -Quiet` 0.78–1.1s、热全量
+> 测试 1.0s，经未改 PowerShell stage0 `tools\build.ps1 -Quiet` 热全量 3.3s，
+> 未达 100×/2.5s；size 档 `01d8e3f` 二进制未达减半——compiler 4,976,128 B
+> −40.85%、seed 1,767,303 B −35.03%、vela-pkg.exe 345,600 B，稳态完整构建约
+> 428s；**脚本源码已减半**（`88165cd`/`6590f11`，四项 5,636 行/203,676 B →
+> 2,717 行/99,734 B，48.2% 行/49.0% 字节；非代码量减半：纯代码行 4,744→2,698
+> −43.1%，注释 572→19、空行 320→0、2 空格缩进）；无模块级增量编译/并行编译；
+> 100× rustc 未测未达）。当前验证：570/0（1,010
 > captures）、fixpoint 54,736,467、1,281 tracked files。task-25 完成前不得声称
 > 内存安全、比 Rust 安全或生产成熟。
 

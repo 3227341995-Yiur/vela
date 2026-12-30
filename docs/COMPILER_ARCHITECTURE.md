@@ -1,14 +1,16 @@
 # Vela compiler architecture: from a spliced source to modules and packages
 
 Companion to [COMPILER_ARCHITECTURE.zh-CN.md](COMPILER_ARCHITECTURE.zh-CN.md)
-(this file is a shorter English summary). Current baseline: `main 92714b4`
+(this file is a shorter English summary). Current baseline: `main 6590f11`
 (2026-12-30): typed `llvm_sys` (I-06/I-07 first slice; now 129 LLVM-C externs),
 safety-api (stdlib unsafe boundaries and typed Channel), the safe-reference first
 and second slices (`c79dbc7`/`de21926`; task-25 still in_progress/incomplete),
 task-39's linear stdlib builders, the Vela-only content-hashed build/test cache
-(`f777fa3`) and the toolchain size tier (`01d8e3f`/`74d2b61`/`37a996e`/`92714b4`,
-not halved) are all in; full suite **570/0 (1,010 captures)**, fixpoint
-**54,736,467 bytes**, checkrepo **1,281 tracked files** — see the end of
+(`f777fa3`), the toolchain size tier (`01d8e3f`/`74d2b61`/`37a996e`/`92714b4`,
+binaries not halved) and the script-source halving (`88165cd`'s
+`team/scripts-core`, `6590f11`'s `team/scripts-pkg`; total lines/bytes halved,
+but not code-volume halving) are all in; full suite **570/0 (1,010 captures)**,
+fixpoint **54,736,467 bytes**, checkrepo **1,281 tracked files** — see the end of
 [COMPILER_ARCHITECTURE.zh-CN.md](COMPILER_ARCHITECTURE.zh-CN.md). The historical
 audit baseline in section 1 is `main 63df312` (before the split); the Phase 1–3b
 numbers (8 packages, 462/0, 51,378,068-byte fixpoint) are kept as history.
@@ -178,9 +180,10 @@ widened intra-package `pub` surfaces (`ir_builder.vel` 101, `rt_io_os.vel` 51,
   after task-37, but it is still a std module, Windows-only, not a standalone
   `vela.pkg` package), add package-graph checks and module-level incremental/
   parallel compilation (currently none beyond the build/test cache).
-- **Current verification (main `92714b4`, 2026-12-30, after safe-refs second
-  slice, the build/test cache, the size tier and its cache-key fix merged with
-  llvm-abi, safety-api, ptr-model, task-39 slice and task-40):** `vela
+- **Current verification (main `6590f11`, 2026-12-30, after safe-refs second
+  slice, the build/test cache, the size tier, script-source halving and its
+  cache-key fix merged with llvm-abi, safety-api, ptr-model, task-39 slice and
+  task-40):** `vela
   check compiler --locked` (9 packages, both bins); IR fixpoint **54,736,467
   bytes identical** (both generations' default-O2 IR); full suite **570/0 (1,010
   captures, incl. `selfhost_fixpoint`; 11 run + 42 refuse reference cases)**;
@@ -190,17 +193,29 @@ widened intra-package `pub` surfaces (`ir_builder.vel` 101, `rt_io_os.vel` 51,
   `build/vela.exe` **4,976,128 bytes** (SHA-256
   `D2DDA0D37EBD3BACDAA2E45DDFD20D692F87B934FE41CDEC17DB76A2627E57E5`),
   inflate/repack round-trip hashes match and steady-state regeneration is
-  reproducible. Size tier (default `oz`, not halved): compiler 8,412,672→
-  4,976,128 B (−40.85%), seed 2,719,827→1,767,303 B (−35.03%), build.exe
-  217,600→195,584, vela-pkg.exe 586,752→418,816, check-repository.exe
-  180,224→172,544, run_tests.exe 209,408→191,488, vela-lexer.exe 270,848
-  unchanged; steady-state full build ~428s (~498s transitional; ~276s at O2);
-  `-Dev` 88s. Warm content-hashed cache (Vela only, `build/cache`):
-  `build\build.exe -Quiet` 0.548–0.611s median 0.56s (~500×),
-  `build.exe -TestOnly -Shards 6 -Quiet` 0.71–0.80s median 0.76s (~250×),
-  `tests\run.ps1 -Quiet -Shards 6` median 1.10s; unchanged PowerShell stage0
-  `tools\build.ps1` warm full build 2.79–4.13s median 3.1–3.6s (~80–95×, not
-  100×/2.5s).
+  reproducible. Size tier (default `oz`, binaries not halved): compiler
+  8,412,672→4,976,128 B (−40.85%), seed 2,719,827→1,767,303 B (−35.03%),
+  build.exe 217,600→195,584, vela-pkg.exe 586,752→**345,600 B** (−41.1%; the
+  script halving reduced the size-tier artifact from 418,816 to 345,600, other
+  tool binaries unchanged), check-repository.exe 180,224→172,544, run_tests.exe
+  209,408→191,488, vela-lexer.exe 270,848 unchanged; steady-state full build
+  ~428s (~498s transitional; ~276s at O2); `-Dev` 88s. Warm content-hashed cache
+  (Vela only, `build/cache`; `team/scripts-core` branch after the script
+  rewrite): `build\build.exe -Quiet` **0.78–1.1s**, full test suite **1.0s**;
+  unchanged PowerShell stage0 `tools\build.ps1 -Quiet` warm full build **3.3s**
+  (not 100×/2.5s). Earlier `92714b4` measurements (0.548–0.611s median 0.56s,
+  `-TestOnly -Shards 6` 0.71–0.80s, `tests\run.ps1 -Quiet -Shards 6` 1.10s,
+  2.79–4.13s ~80–95×) are historical. Script-source halving (`88165cd`/`6590f11`):
+  `tools/build.vel` 815 lines/30,072 B, `tests/run_tests.vel` 406/15,167 B,
+  `tools/check-repository.vel` 254/10,488 B, `tools/vela-pkg.vel` 1,242/44,007 B;
+  total 5,636 lines/203,676 B → 2,717 lines/99,734 B (48.2% lines/49.0% bytes);
+  not code-volume halving (pure code lines 4,744→2,698 −43.1%; comments 572→19,
+  blank 320→0, 2-space indent). Verified: pkg old/new exe all 60/60 fixture cases
+  byte-identical (`pkg_cli` 70 assertions), multiple filter sets match the old
+  `build.vel` output, `-Dev`/`VELA_SIZE_OPT=off` cache keys miss/hit correctly,
+  batch temp files under `build\_*.bat`; self-referential golden updated only
+  `lex run_tests`/`parse run_tests` (263654113→332663025,
+  176696448→170784957), other 60 digests unchanged.
   **Historical milestones (preserved):** Phase 3b tree 462/0 (870 captures),
   fixpoint 51,378,068, seed 2,564,457, 1,056 tracked; ptr-model 480/0 (895
   captures), 52,008,016, seed 2,592,803; llvm-abi 487/0 (904 captures),
@@ -239,7 +254,7 @@ tree. Roll back source and seed together through git; do not keep
   (2,109), `resolver.vel` (2,058); the first, second and fourth are single SCC
   clusters. `shim_helpers.vel` 119 / `ir_builder.vel` 101 / `rt_io_os.vel` 51
   `pub def` show the widened intra-package `pub` surface (line counts at
-  `c79dbc7`; the Chinese appendix records the current `92714b4` baseline).
+  `c79dbc7`; the Chinese appendix records the current `6590f11` baseline).
 - The typed `llvm_sys` first slice is in (129 typed LLVM-C externs, 12 opaque
   handles, `vela_mem.vel` 7 helpers, module-private raw externs, C prototype
   naming; the size tier added `LLVMGetFirstFunction`/`LLVMGetNextFunction`/
@@ -269,12 +284,12 @@ tree. Roll back source and seed together through git; do not keep
   macros/cfg/const eval/`import *`/re-export/`pub(crate)`/module interfaces/
   full traits/slices remain unimplemented; task-19 has `-Dev`/`VELA_NO_OPT`/
   `-Shards N`, the content-hashed build/test cache and the size tier, but warm
-  full builds through the unchanged PowerShell stage0 are ~80–95× (not 100×/
+  full builds through the unchanged PowerShell stage0 take **3.3s** (not 100×/
   2.5s), cold size-tier builds cost ~428s, the size tier did not halve the
-  binaries, the script-source halving target is **not** done (`tools/build.vel`
-  1,628 lines/59.4KB, `tests/run_tests.vel` 994/36.4KB,
-  `tools/check-repository.vel` 524/18.1KB, `tools/vela-pkg.vel` 2,490/89.7KB;
-  ~5,636 lines/~203KB; work continues on two separate branches), small-tool
+  binaries, the script-source halving is **done** (`88165cd`/`6590f11`: total
+  5,636 lines/203,676 B → 2,717 lines/99,734 B, 48.2% lines/49.0% bytes; not
+  code-volume halving — pure code lines 4,744→2,698 −43.1%, comments 572→19,
+  blank 320→0, 2-space indent), small-tool
   halving is limited by the static CRT floor, and the 100× rustc target is
   untested/unmet.
 - `tests/manifest.txt` compiler-source cases depend on

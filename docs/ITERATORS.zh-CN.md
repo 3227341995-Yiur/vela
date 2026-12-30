@@ -5,7 +5,7 @@
 （以及 checker 的类型判断）里由同一组查询函数给出，见
 `compiler/pkgs/core/src/type_info.vel` 的 `iter_*`。
 
-> **状态说明（main `92714b4`，2026-12-30）**：本文是迭代器协议落地时的切片记录；
+> **状态说明（main `6590f11`，2026-12-30）**：本文是迭代器协议落地时的切片记录；
 > 协议、`for x in expr` 语义、路径 `compiler/pkgs/core/src/type_info.vel` 与
 > `library/std/src/iter/mod.vel` 仍对应当前树。当前编译器已是 9 包、40 个库模块
 > 的 workspace（570/0、1,010 captures、fixpoint 54,736,467、1,281 tracked files；

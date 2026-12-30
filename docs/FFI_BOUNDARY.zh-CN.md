@@ -5,13 +5,17 @@
 声明、没有句柄/生命周期规则；这些仍按 [FEATURE_GAP_MATRIX.zh-CN.md](FEATURE_GAP_MATRIX.zh-CN.md)
 和 [LANGUAGE_AUDIT.zh-CN.md](LANGUAGE_AUDIT.zh-CN.md) 的原文计算。
 
-## 当前状态（main `92714b4`，2026-12-30：llvm-abi 第一切片 + safety-api + safe-refs 第一/第二切片 + 缓存 + size 档）
+## 当前状态（main `6590f11`，2026-12-30：llvm-abi 第一切片 + safety-api + safe-refs 第一/第二切片 + 缓存 + size 档 + 脚本源码减半）
 
 > 本节原为 `team/llvm-abi` 时的状态段，保留其 typed `llvm_sys` 事实；其后
 > safety-api（`7ea5821`）、safe-refs 第一切片（`c79dbc7`）、safe-refs 第二切片
 > （`de21926`：返回引用+单输入生命周期省略、`&*r`/`&mut *r` 重借用、`*r += v`、
-> 通过引用调方法）、内容哈希构建/测试缓存（`f777fa3`）与 size 档（`01d8e3f`，
-> `92714b4` 把生效的 `VELA_SIZE_OPT` 档计入缓存键）已合入；std 侧与内存模型的
+> 通过引用调方法）、内容哈希构建/测试缓存（`f777fa3`）、size 档（`01d8e3f`，
+> `92714b4` 把生效的 `VELA_SIZE_OPT` 档计入缓存键）与脚本源码减半
+> （`88165cd` 合并 `team/scripts-core`、`6590f11` 合并 `team/scripts-pkg`；四项
+> 5,636 行/203,676 B → 2,717 行/99,734 B，48.2% 行/49.0% 字节；非代码量减半：
+> 纯代码行 4,744→2,698 −43.1%，注释 572→19、空行 320→0、2 空格缩进）已合入；
+> std 侧与内存模型的
 > 当前表述已并入本节（“safety-api / safe-refs 之后”与“能力边界”）及文末
 > Task 指向；完整事实以 ROADMAP 第 0 节为准。LLVM-C 为 **129** 个私有 extern
 > 与 129 个 typed 包装（llvm-abi 时 125；size 档新增 `LLVMGetFirstFunction`/
@@ -298,7 +302,7 @@ C 种子（old-emitter + `compiler/bootstrap/vela.c`）下做的；合并 main �
   返回，没有结构体按值、变参或回调。
 - 没有 `unsafe` 与 async/`?`/defer 组合的专门测试（defer 的 `return` 在块里被测了；
   `?` 在 unsafe 块里应当按类型规则工作，未单独测）。
-- **Task 指向（当前状态，main `92714b4`）**：typed `llvm_sys` 第一切片已落
+- **Task 指向（当前状态，main `6590f11`）**：typed `llvm_sys` 第一切片已落
   （129 个 LLVM-C extern 全部 typed、独立包、模块私有 extern、C 原型命名/符号
   恢复；llvm-abi 时 125，size 档新增 4 个）；剩余 FFI/OS 边界由 task-36 继续
   （`llvm_shim` 内部 int 句柄表/状态块、`abi_bridge.vel`、7 个 `vela_mem_*`
