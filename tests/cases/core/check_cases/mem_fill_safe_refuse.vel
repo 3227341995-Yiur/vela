@@ -1,0 +1,6 @@
+# `std.mem.fill` is an `unsafe def`.
+import std.mem as mem
+
+def main() -> None {
+    print(mem.fill(1, 3, 0))
+}

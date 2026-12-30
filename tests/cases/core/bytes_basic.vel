@@ -2,7 +2,9 @@ import std.bytes as bytes
 import std.mem as mem
 import std.str as str
 
-def main() -> None {
+# Raw `mem` addresses and the `bytes` region helpers are unsafe: this low-level
+# test is an `unsafe def main` whose body carries the memory obligations.
+unsafe def main() -> None {
     p: int = mem.block(32)
     if p == 0 {
         panic("buffer allocation failed")

@@ -1,0 +1,7 @@
+# Freeing a condvar has a no-live-users contract: unsafe def.
+import std.sync as sync
+
+def main() -> None {
+    cv: sync.Condvar = sync.condvar_new()
+    print(sync.condvar_free(cv))
+}

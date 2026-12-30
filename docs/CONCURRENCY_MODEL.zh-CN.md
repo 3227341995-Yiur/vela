@@ -4,73 +4,90 @@
 性质。当前实现运行在 Windows 的 Win32 线程/锁 ABI 上，不应被描述为已经完成
 可移植运行时、M:N 调度或 Rust 式 `Send`/`Sync` 类型系统。
 
-**当前状态（main `2d84e00`，2026-12-29）**：task-37 后 `std.sync`/`std.thread`
-业务模块 0 extern、无 unsafe，OS 原语集中在 `std.sys.windows`（`sys/windows.vel`
-47 个 `unsafe extern c def` 中的 thread/lock/condvar 9+3 个），经安全 typed
-`std.sys` 门面调用；`std.sys` 仍是 std 模块、Windows-only、不是独立 `vela.pkg` 包。
-当前公开 API 仍不是安全所有权模型：`std.sync.Mutex`/`Condvar` 是 **Copy typed
-handle**（字段私有）且公开 `mutex_to_word`/`mutex_from_word`、
-`condvar_to_word`/`condvar_from_word`（把句柄字带过 `(int) -> None` 线程入口的
-显式手工契约，不安全）；channel 句柄仍是模块自有堆记录的 **`int` token**；
-`std.thread.Thread` 是 Copy typed handle（无公开 word codec），`spawn` 的入口
-仍是 `(int) -> None` 单字、`arg: int`，typed handle 无法直接跨线程。无
-Send/Sync、RAII/Drop、生命周期或线性类型。**task-38 将重做
-`std.sync`/`std.thread`**（RAII/Send-Sync/泛型通道/typed thread spawn），当前
-切片不得称为成熟并发模型。
+**当前状态（safety-api 第一切片，基于 main `cb7bb13`，2026-12-30）**：本切片只
+收紧安全边界，未改编译器，未做 task-38。OS 原语仍集中在 `std.sys.windows` 的
+`unsafe extern c def`，经 `std.sys` 门面调用；`std.sys` 仍是 std 模块、
+Windows-only、不是独立 `vela.pkg` 包。
+
+本切片之后：`std.mem`/`std.sys` 的裸 `int` 地址内存操作与 `std.bytes` 的借用区域
+入口都是 `unsafe def`；`std.sync.Channel` 是不透明 typed handle（字段私有，无安全
+codec/构造，`channel_new(capacity) -> Channel`），旧 `channel_send(1, 10)` 直接
+类型错误；`channel_to_word/from_word`、`mutex_to_word/from_word`、
+`condvar_to_word/from_word`、`channel_free`、`mutex_free`、`condvar_free`、
+`mutex_unlock`、`condvar_wait`、`thread.join`、`net.shutdown` 都是 `pub unsafe def`
+并写清前置条件（见 §1、§4）。`thread.spawn` 仍是安全 `(int) -> None` 单字入口，
+worker 在 `unsafe` 块中用 codec 还原 typed 句柄。**本切片范围内，安全代码不再能
+通过裸地址、伪造句柄或误用 free 触发未检查的 UB；unsafe 内部仍无检查**（越界、
+悬垂、double free、数据竞争、错误互斥量配对仍是调用者合同）。`Mutex`/`Condvar`/
+`Channel`/`Thread` 仍是 Copy 值（复制不产生资源），无 RAII/Drop、无
+Send/Sync、无生命周期/线性类型、无泛型通道、无 typed thread spawn、无 M:N；
+**task-38 仍未完成**，当前切片不得称为成熟并发模型。
 
 ## 1. 已实现的 API
 
 `std.thread` 只负责线程生命周期：
 
-- `spawn(entry: (int) -> None, arg: int) -> Thread`：启动 OS 线程并返回命名 typed
-  句柄 `Thread`（字段私有；`thread_valid` 可判断是否有效）。一个线程入口
+- `spawn(entry: (int) -> None, arg: int) -> Thread`：安全；启动 OS 线程并返回命名
+  typed 句柄 `Thread`（字段私有；`thread_valid` 可判断是否有效）。一个线程入口
   只携带一个机器字；具名顶层函数可作为入口，捕获型 lambda 不能跨 C trampoline。
-  需要共享的数据通过 `arg` 传 `std.sync` 句柄或指向 `mem` 中记录的地址。
-  `Thread` 没有公开的 `to_word`/`from_word`，不能作为 `arg` 传给另一个线程；
-  `std.sync` 的锁/条件变量句柄需经显式 word codec 才能跨入口。
-- `join(handle: Thread) -> bool`：等待线程结束并释放 OS 句柄；成功后同一句柄
-  不再有效，重复 `join` 返回 `False`。普通线程入口没有返回值，带值的任务仍由
-  `async def`/`await` 的运行时记录承担；本切片没有把二者合并。
+  需要共享的数据通过 `arg` 传 `mem` 中记录的地址，或在无法避免时把 `unsafe` codec
+  （`channel_to_word`/`mutex_to_word`/`condvar_to_word`）产出的字传给入口，由 worker
+  在 `unsafe` 块中用对应 `*_from_word` 还原 typed 句柄。`Thread` 没有公开的
+  `to_word`/`from_word`，不能作为 `arg` 传给另一个线程。没有 `Send`/`Sync`。
+- `join(handle: Thread) -> bool`：**`unsafe def`**。等待线程结束并释放 OS 句柄；
+  第一次成功后同一句柄字被关闭。`Thread` 是 Copy，重复 join 或把副本交给另一处
+  join 是未检查的句柄消费（可能作用到 OS 已复用的 handle value）；契约是“每个
+  spawn 恰好 join 一次、单调用者、在释放它使用的资源前”。普通线程入口没有返回值，
+  带值的任务仍由 `async def`/`await` 的运行时记录承担；本切片没有把二者合并。
 - `cpus() -> int`：可用逻辑处理器数量，供线程池决定规模。
 
 互斥、条件变量和通道从线程模块拆到 `std.sync`：
 
 - `mutex_new() -> Mutex`、`mutex_valid`、`mutex_lock`、`mutex_unlock`、
-  `mutex_free`。`Mutex` 是字段私有的 Copy typed handle（包装 OS 句柄字）；无效
-  句柄加锁/解锁返回 `False`。当前 Windows 对象是 `SRWLOCK`（非递归，公开契约
-  按非递归互斥量使用）。程序负责配对加解锁，且只能在没有其他使用者时释放。
-  公开 `mutex_to_word(m) -> int` / `mutex_from_word(word) -> Mutex` 用于把句柄
-  字显式带过单字线程入口；伪造/失效字是调用者错误，不是安全边界。
+  `mutex_free`。`Mutex` 是字段私有的 Copy typed handle（包装 OS 句柄字）。安全
+  操作：`mutex_new`/`mutex_valid`/`mutex_lock`（`mutex_lock` 只会成功或安全阻塞；
+  递归加锁在非递归 `SRWLOCK` 上永久阻塞，是 safe hang 而非 UB）。**`unsafe def`**：
+  `mutex_unlock`（调用线程必须持有该锁）、`mutex_free`（无其他使用者/等待者）、
+  `mutex_to_word`/`mutex_from_word`（显式 word codec；伪造/失效字是调用者 UB）。
 - `condvar_new() -> Condvar`、`condvar_valid`、`condvar_free`、`condvar_wait`、
   `condvar_wake_one`、`condvar_wake_all`。`Condvar` 同样是 Copy typed handle；
-  `condvar_wait(cv, mutex)` 必须由持有同一互斥量的线程调用：调用期间原子释放
-  锁并阻塞，返回前重新获得锁。**它允许虚假唤醒**，因此调用者必须写成
-  `while not predicate { condvar_wait(...) }`。通知是提示，不记住条件；没有
-  超时参数。公开 `condvar_to_word`/`condvar_from_word` 作为显式 word codec。
-- `channel_new(capacity) -> int`：创建容量由调用者给出的有界通道；channel 句柄
-  是模块自有堆记录的 `int` token（0 表示容量非法或分配失败）。容量只受地址空间
-  和分配器限制，内部是堆上分配的环形缓冲区，不是固定单槽或编译期固定上限；
-  它必须能穿过单字线程入口并存入原始通道记录，因此**仍是 `int`**。每条消息是
-  一个 64 位 `int` 词；在语言有泛型之前，不把这种 word channel 伪装成泛型
-  `Channel[T]`（task-38）。
-- `channel_send` 和 `channel_recv` 阻塞；`channel_try_send` 和
-  `channel_try_recv` 不等待。结果分别是
+  `condvar_wait(cv, mutex)` 是 **`unsafe def`**：调用者必须持有 `mutex`，且 `cv`
+  必须与该 mutex 配对使用；调用期间原子释放锁并阻塞，返回前重新获得锁。**它允许
+  虚假唤醒**，因此调用者必须写成 `while not predicate { condvar_wait(...) }`。
+  通知是提示，不记住条件；没有超时参数。`condvar_free` 与
+  `condvar_to_word`/`condvar_from_word` 是 `unsafe def`；`condvar_wake_one/all`
+  在有效句柄上安全。
+- `channel_new(capacity) -> Channel`：创建容量由调用者给出的有界通道，返回不透明
+  typed `Channel { raw: int }`（字段私有）。capacity <= 0/超上限或 OS/堆分配失败
+  返回 invalid channel（raw=0，`channel_valid` 为 False；`channel_len` 为 -1）。
+  安全代码无法构造非零 raw、无法伪造；`channel_to_word(ch) -> int` /
+  `channel_from_word(word) -> Channel` 是 **`unsafe def`** word codec，只供单字
+  线程入口使用。容量只受地址空间和分配器限制，内部是堆上分配的环形缓冲区，不是
+  固定单槽或编译期固定上限。每条消息是一个 64 位 `int` 词；在语言有泛型之前，
+  不把这种 word channel 伪装成泛型 `Channel[T]`（task-38）。
+- channel 的安全操作都接受 `Channel`：`channel_send` 和 `channel_recv` 阻塞；
+  `channel_try_send` 和 `channel_try_recv` 不等待。结果分别是
   `SendResult { Sent, SendFull, SendClosed, SendInvalid }` 和
   `RecvResult { Received(value), RecvEmpty, RecvClosed, RecvInvalid }`。
-  `try` 满/空与关闭是可区分状态，不用 bool 或特殊消息值冒充。
+  `try` 满/空与关闭是可区分状态，不用 bool 或特殊消息值冒充。对 invalid channel
+  它们返回 `SendInvalid`/`RecvInvalid`/False/-1，不访问任何内存。
 - `channel_close` 幂等：拒绝后续发送，唤醒所有等待发送者使其得到
   `SendClosed`，并唤醒等待接收者；已经入队的值不会被丢弃。接收者先排空队列，
   然后得到 `RecvClosed`。
 - `channel_is_closed`、`channel_len` 用于诊断/状态检查；后者只是瞬时观察。
-  `channel_free` 释放环、两个条件变量、互斥量和状态块。
+  `channel_free(ch)` 是 **`unsafe def`**：释放环、两个条件变量、互斥量和状态块；
+  调用者必须先关闭、join 所有可能访问该 channel 的线程，且之后不再使用任何句柄
+  副本。旧 `channel_send(1, 10)` 现在被类型检查拒绝（int 不是 Channel），
+  `sync.Channel(1)` 被私有字段构造检查拒绝。
 
-所有资源都不是拥有型对象：`Mutex`/`Condvar`/`Thread` 是字段私有的 **Copy
-typed handle**，channel 仍是 **`int` token**；复制句柄不会复制资源，也没有引用
-计数、`Drop` 或线性类型。`channel_close` 不隐含释放；调用者必须先关闭、等待
-所有可能访问句柄的线程返回，再 `channel_free`。在仍有使用者时释放、加解锁不
-属于自己的锁、经 `*(_to_word/from_word)` 伪造句柄或使用失效句柄仍是调用者错误
-（use-after-free 可能崩溃）；模块注释和本文不作安全包装器的承诺。typed handle
-只是"命名 + 私有字"，不是所有权/生命周期系统（task-38 重做）。
+所有资源都不是拥有型对象：`Mutex`/`Condvar`/`Channel`/`Thread` 是字段私有的
+**Copy typed handle**（`Channel` 无安全 word codec，但复制句柄值仍不产生资源）；
+复制句柄不会复制资源，也没有引用计数、`Drop` 或线性类型。`channel_close` 不隐含
+释放；调用者必须先关闭、join 所有可能访问句柄的线程返回，再在 `unsafe` 中
+`channel_free`。在仍有使用者时释放、加解锁不属于自己的锁、经 `*(_to_word/from_word)`
+伪造句柄或使用失效句柄仍是调用者错误（use-after-free 可能崩溃）；这些操作已被
+标成 `unsafe def`，所以安全代码不能“误触”它们，但 unsafe 代码不受检查。typed
+handle 只是"命名 + 私有字"，不是所有权/生命周期系统（task-38 重做）。
 
 ## 2. 通道实现与同步规则
 
@@ -108,25 +125,34 @@ count > 0 时从 head 取值、推进 head、减少 count 并 `wake_one(not_full
   容量 32 的有界通道，先入队 6 个任务、每个工人取 2 个平方后回送；主线程
   join 全部工人后收齐 6 个结果、总和 91，覆盖线程创建/join 与通道作为任务和
   结果队列。互斥量与条件变量的行为仍由上面的原生同步用例单独覆盖。
+- `tests/cases/core/sync_typed_channel.vel`（native，safety-api 切片新增）：typed
+  `Channel` 经 `channel_to_word` 存字、worker 在 `unsafe` 块内
+  `channel_from_word` 还原并收发（41 → 42）；invalid channel（`channel_new(0)`）
+  的全部安全操作返回 `SendInvalid`/`RecvInvalid`/False/-1 且不崩溃；锁/条件变量
+  codec 往返 + lock/unlock/wake/free 在显式 unsafe 合同下完成。
 
 用例在 manifest 中登记为 `native`，不宣称解释器能执行宿主线程调用。
 
 ## 4. 尚未完成的隔离性质
 
-- **没有静态 `Send`/`Sync`。** `int` 句柄、`mem` 地址和普通 `int` 无法在
-  类型层区分；任意线程都可以收到共享地址，且 `mem.load_i64`/`store_i64`
-  可以绕开锁。本切片提供正确的显式同步原语，不提供线程安全证明。
-- **没有所有权/生命周期（task-38）。** `Mutex`/`Condvar`/`Thread` 是 Copy typed
-  handle、channel 是 `int` token；句柄可复制，`*_free` 不消费句柄；没有 RAII/
-  `Drop`、作用域任务组、取消、超时、poisoning、`detach` 或自动清理。关闭一个
-  仍被并发访问的通道、在等待者存在时释放互斥量/条件变量都是程序错误。
-- **typed handle 仍不完整（task-38）。** `Mutex`/`Condvar` 公开
-  `to_word`/`from_word`（手工跨线程契约，不安全）；channel 仍只传 `int` token；
-  `std.thread` 仍只有 `(int) -> None` 单字入口，`Thread` 无公开 codec、typed
-  handle 无法跨线程；无泛型通道、`Send`/`Sync`、RAII 或 typed thread spawn。
+- **没有静态 `Send`/`Sync`。** 句柄/普通 `int` 无法在类型层区分线程归属；
+  任意线程都可以收到 `arg: int`（worker 若用 unsafe codec/地址还原就承担合同），
+  `mem.load_i64`/`store_i64` 在 `unsafe` 内仍可绕开锁。本切片提供正确的显式同步
+  原语并让安全代码无法直接触达裸地址/伪造句柄，不提供线程安全证明。
+- **没有所有权/生命周期（task-38）。** `Mutex`/`Condvar`/`Channel`/`Thread` 是
+  Copy typed handle（`Channel` 无安全 codec）；句柄可复制，`*_free`/`join` 不消费
+  （它们已是 `unsafe def`，契约由调用者承担）；没有 RAII/`Drop`、作用域任务组、
+  取消、超时、poisoning、`detach` 或自动清理。关闭一个仍被并发访问的通道、在
+  等待者存在时释放互斥量/条件变量都是 `unsafe` 调用者的程序错误。
+- **typed handle 仍不完整（task-38）。** `Mutex`/`Condvar` 的
+  `to_word`/`from_word` 变成 `unsafe def` 但仍公开存在（手工跨线程契约）；
+  channel 现是不透明 typed `Channel`，其 `channel_to_word`/`channel_from_word`
+  也是 `unsafe def`，worker 仍需手工还原；`std.thread` 仍只有 `(int) -> None`
+  单字入口、`Thread` 无公开 codec、typed handle 无法安全跨线程；无泛型通道、
+  `Send`/`Sync`、RAII 或 typed thread spawn。
 - **通道只传一个 64 位词。** 没有泛型、关闭后发送错误载荷、选择器、异步
   `recv` 或多通道等待；需要传结构体时必须自行构造线程安全的共享记录。
-- **平台与调度。** 底层是 Win32 的 `CRITICAL_SECTION`/`CONDITION_VARIABLE`
+- **平台与调度。** 底层是 Win32 的 `SRWLOCK`/`CONDITION_VARIABLE`
   和每任务一个 OS 线程，不是跨平台封装或 M:N 调度；没有公平性、优先级继承
   或尾延迟保证。
 - **与 `async/await` 尚未统一。** 普通线程入口没有返回 `Result`；带值的异步
@@ -139,8 +165,9 @@ count > 0 时从 head 取值、推进 head、减少 count 并 `wake_one(not_full
 ## 5. 本轮最小 FFI 边界
 
 通道队列、等待谓词、循环、关闭和资源清理全部在 `library/std/src/sync/mod.vel`
-的 Vela 代码里；task-37 后该模块 0 extern、无 unsafe，经 `std.sys` 安全门面
-调用 `sys/windows.vel` 中的 OS 原语。最初的 C 侧内容只有 Win32 条件变量 OS 适配符号；task-27
+的 Vela 代码里；该模块 0 extern，经 `std.sys` 门面调用 `sys/windows.vel` 中的
+OS 原语；safety-api 切片后模块内的 raw `mem` 访问、codec/free/unlock/wait 调用
+都在 `unsafe { ... }` 块或 `unsafe def` 中（不再宣称 "无 unsafe"）。最初的 C 侧内容只有 Win32 条件变量 OS 适配符号；task-27
 （team/shos，2026-12-26）已把全部 12 个 OS 并发适配器（线程 spawn/join、锁 4、
 条件变量 5、cpu_count）从 `runtime/vela_llvm_runtime.c` 的 C 导出移走，改由 LLVM
 后端为每个模块生成 internal helper `vl$os_*`（`ll_emit_os_helpers`），`std` 仍声明

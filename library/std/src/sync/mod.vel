@@ -1,13 +1,14 @@
 # library/std/src/sync/mod.vel -- blocking synchronization built from the OS
 # mutex/condition-variable ABI.
 #
-# The ten operations below are declared `extern c` in `std.sys.windows` and no C
-# runtime export backs them: the LLVM back end lowers each one to its own
-# generated `vl$os_*` helper (task-27; SRWLOCK / CONDITION_VARIABLE / malloc-free,
-# no wrapper in C).  The helpers allocate an opaque Win32 SRWLOCK or
+# The eleven OS operations below are declared `extern c` in `std.sys.windows`
+# and no C runtime export backs them: the LLVM back end lowers each one to its
+# own generated `vl$os_*` helper (task-27; SRWLOCK / CONDITION_VARIABLE /
+# malloc-free, no wrapper in C).  The helpers allocate an opaque Win32 SRWLOCK or
 # CONDITION_VARIABLE and forward one operation to it; there is no queue or policy
-# in the runtime.  This module contains no raw `extern c` declaration and no `unsafe`
-# block: it calls the safe typed wrappers in `std.sys`.
+# in the runtime.  This module contains no raw `extern c` declaration; its raw
+# memory access and the unsafe sys calls live in `unsafe { ... }` blocks (the
+# private `ch_*` layout helpers and the public `unsafe def`s below).
 #
 # The condition-variable contract is the OS one: wait releases the lock while
 # blocked, reacquires it before returning, and may wake spuriously, so every
@@ -17,13 +18,29 @@
 #   * `Mutex` wraps an OS mutex handle and `Condvar` wraps a condition-variable
 #     handle; their fields are private, so a program holds and passes them but
 #     cannot read or forge the machine word.
-#   * A channel is a Vela heap record owned by this module, not an OS handle; its
-#     handle stays an `int` word because it must cross the runtime's one-word
-#     thread trampoline and be stored in a raw channel record.  The channel
-#     record stores the OS handles as words through `mutex_to_word` /
-#     `condvar_to_word` and turns them back with `mutex_from_word` /
-#     `condvar_from_word`; those four explicit codecs are the only place a lock
-#     or condvar word appears outside `std.sys`.
+#   * `Channel` is an opaque typed handle around a Vela heap record owned by
+#     this module.  `channel_new` is the only safe constructor; its field is
+#     private and there is no safe word codec, so safe code cannot invent a
+#     non-zero channel address.  The word codecs `channel_to_word` /
+#     `channel_from_word` (like `mutex_to_word` / `mutex_from_word` and the
+#     condvar pair) are **`unsafe def`** and exist only for the runtime's
+#     one-word thread trampoline: the caller asserts the word really came from
+#     `channel_to_word` / the matching handle and that the resource is still
+#     alive.
+#
+# Unsafe contracts (every `unsafe def` here):
+#   * `mutex_unlock(m)`: the calling thread currently holds `m`.
+#   * `condvar_wait(cv, m)`: the calling thread holds `m`, and `cv` is used with
+#     that same mutex (the Windows object contract; a wait with another lock or
+#     without holding it is UB in the OS).
+#   * `mutex_free(m)` / `condvar_free(cv)`: no other thread can still hold the
+#     lock, wait on it or use the handle.
+#   * `channel_free(ch)`: the channel has been closed and every thread that can
+#     still touch the handle has returned (normally by joining); closing alone
+#     is not enough.
+#   * `*_to_word` / `*_from_word`: the word is a handle produced by the matching
+#     `*_to_word`, still valid, of the expected kind; a random `int` produces a
+#     forged handle and using it is UB.
 #
 # Copying a handle does not create a resource and `*_free` does not refcount: the
 # program must keep a handle alive until every thread using it has returned, and
@@ -42,7 +59,7 @@ from std.sys import MutexHandle, CondvarHandle
 # is `mutex_valid`; every other operation on an invalid handle answers False.
 # The Windows object is non-reentrant and the API is used with non-recursive
 # discipline (the contract this module has always documented), so a recursive
-# lock call is a caller bug rather than a second acquisition.
+# lock call blocks forever (a safe hang, not UB) rather than acquiring twice.
 pub struct Mutex {
     inner: MutexHandle
 }
@@ -50,6 +67,13 @@ pub struct Mutex {
 # A condition variable must be paired with the mutex passed to wait.
 pub struct Condvar {
     inner: CondvarHandle
+}
+
+# A bounded word channel.  `raw` is the address of the private heap record in
+# `channel_new` (0 when creation failed); it is private and no safe codec can
+# produce another value.
+pub struct Channel {
+    raw: int
 }
 
 pub def mutex_valid(m: Mutex) -> bool {
@@ -64,18 +88,23 @@ pub def mutex_new() -> Mutex {
     return Mutex(sys.mutex_new())
 }
 
+# Safe: a valid handle either acquires the lock or blocks (recursive locking on
+# the non-reentrant SRWLOCK blocks forever); an invalid handle answers False.
+# Nothing a safe caller passes here can make the OS touch an unowned lock.
 pub def mutex_lock(m: Mutex) -> bool {
     return sys.mutex_lock(m.inner)
 }
 
-pub def mutex_unlock(m: Mutex) -> bool {
+# UNSAFE: releasing a lock the calling thread does not hold (or an already
+# freed/re-encoded handle) is UB in the OS.
+pub unsafe def mutex_unlock(m: Mutex) -> bool {
     return sys.mutex_unlock(m.inner)
 }
 
-# The caller must own the mutex and must not have another thread waiting on or
-# using the mutex.  A held mutex or live waiter is a caller bug, not a state
-# this wrapper can repair.
-pub def mutex_free(m: Mutex) -> bool {
+# UNSAFE: the caller owns the mutex and no other thread is waiting on or using
+# it.  A held mutex or live waiter is a caller bug, not a state this wrapper can
+# repair.
+pub unsafe def mutex_free(m: Mutex) -> bool {
     return sys.mutex_free(m.inner)
 }
 
@@ -83,22 +112,26 @@ pub def condvar_new() -> Condvar {
     return Condvar(sys.condvar_new())
 }
 
-pub def condvar_free(cv: Condvar) -> bool {
+# UNSAFE: no other thread is waiting on the condvar or using the handle.
+pub unsafe def condvar_free(cv: Condvar) -> bool {
     return sys.condvar_free(cv.inner)
 }
 
 # Atomically releases `m`, blocks until notified, and reacquires `m` before
-# answering True.  The caller must hold `m`.  False means the OS rejected the
-# wait or the handles were invalid; the caller should still release `m` only
-# if it believes the wait returned with it held (Windows reacquires on normal
-# and error returns, but a false result is a program error and should unwind).
-pub def condvar_wait(cv: Condvar, m: Mutex) -> bool {
+# answering True.  UNSAFE: the caller must hold `m`, and `cv` must be used with
+# that same mutex (the OS contract); a wait with a lock the caller does not hold
+# or with the wrong mutex is UB.  False means the OS rejected the wait or the
+# handles were invalid; the caller should still release `m` only if it believes
+# the wait returned with it held (Windows reacquires on normal and error returns,
+# but a false result is a program error and should unwind).
+pub unsafe def condvar_wait(cv: Condvar, m: Mutex) -> bool {
     return sys.condvar_wait(cv.inner, m.inner)
 }
 
 # Wake one waiter or all waiters.  A notification made while holding the mutex
 # is not lost for an already-waiting thread; a notification before any waiter
-# arrives is not remembered.
+# arrives is not remembered.  Waking is safe on a valid handle: a wake with no
+# waiter is a no-op and does not require holding the mutex.
 pub def condvar_wake_one(cv: Condvar) -> bool {
     return sys.condvar_wake_one(cv.inner)
 }
@@ -108,22 +141,33 @@ pub def condvar_wake_all(cv: Condvar) -> bool {
 }
 
 # Explicit handle/word codecs for the one-word thread trampoline and the raw
-# channel record (see the header).  They are not the normal handle API; passing
-# an invented word to `mutex_from_word` / `condvar_from_word` is a caller bug.
-pub def mutex_to_word(m: Mutex) -> int {
+# channel record (see the header).  They are not the normal handle API and are
+# `unsafe def`: passing an invented word to `*_from_word` forges a handle.
+pub unsafe def mutex_to_word(m: Mutex) -> int {
     return sys.mutex_to_word(m.inner)
 }
 
-pub def mutex_from_word(word: int) -> Mutex {
+pub unsafe def mutex_from_word(word: int) -> Mutex {
     return Mutex(sys.mutex_from_word(word))
 }
 
-pub def condvar_to_word(cv: Condvar) -> int {
+pub unsafe def condvar_to_word(cv: Condvar) -> int {
     return sys.condvar_to_word(cv.inner)
 }
 
-pub def condvar_from_word(word: int) -> Condvar {
+pub unsafe def condvar_from_word(word: int) -> Condvar {
     return Condvar(sys.condvar_from_word(word))
+}
+
+# A channel's raw word is only ever produced by `channel_to_word`; the codec is
+# unsafe because the word can be stored in a record or handed to a worker only
+# with the assertion that the channel outlives every user.
+pub unsafe def channel_to_word(ch: Channel) -> int {
+    return ch.raw
+}
+
+pub unsafe def channel_from_word(word: int) -> Channel {
+    return Channel(word)
 }
 
 # Outcomes name whether the operation changed the queue, would block, or the
@@ -153,131 +197,205 @@ pub enum RecvResult {
 # the mutex is held.  The immutable handles and ring pointer are written once
 # before the channel is returned to the caller.  A message is one `int` word:
 # this is an honest word channel, not a generic or type-erased container.
+#
+# The helpers below are private and safe: every caller passes `ch.raw` from a
+# `Channel` (never a safe-code-supplied `int`), so the raw offsets are an
+# internal invariant.  They isolate all `mem.*` / codec unsafety in one place.
 
 def ch_mutex(ch: int) -> Mutex {
-    return mutex_from_word(mem.load_i64(ch, 0))
+    unsafe {
+        return mutex_from_word(mem.load_i64(ch, 0))
+    }
 }
 
 def ch_not_empty(ch: int) -> Condvar {
-    return condvar_from_word(mem.load_i64(ch, 8))
+    unsafe {
+        return condvar_from_word(mem.load_i64(ch, 8))
+    }
 }
 
 def ch_not_full(ch: int) -> Condvar {
-    return condvar_from_word(mem.load_i64(ch, 16))
+    unsafe {
+        return condvar_from_word(mem.load_i64(ch, 16))
+    }
 }
 
-def ch_cells(ch: int) -> int { return mem.load_i64(ch, 24) }
-def ch_capacity(ch: int) -> int { return mem.load_i64(ch, 32) }
-def ch_head(ch: int) -> int { return mem.load_i64(ch, 40) }
-def ch_tail(ch: int) -> int { return mem.load_i64(ch, 48) }
-def ch_count(ch: int) -> int { return mem.load_i64(ch, 56) }
-def ch_closed(ch: int) -> bool { return mem.load_i64(ch, 64) != 0 }
+def ch_cells(ch: int) -> int {
+    unsafe {
+        return mem.load_i64(ch, 24)
+    }
+}
+
+def ch_capacity(ch: int) -> int {
+    unsafe {
+        return mem.load_i64(ch, 32)
+    }
+}
+
+def ch_head(ch: int) -> int {
+    unsafe {
+        return mem.load_i64(ch, 40)
+    }
+}
+
+def ch_tail(ch: int) -> int {
+    unsafe {
+        return mem.load_i64(ch, 48)
+    }
+}
+
+def ch_count(ch: int) -> int {
+    unsafe {
+        return mem.load_i64(ch, 56)
+    }
+}
+
+def ch_closed(ch: int) -> bool {
+    unsafe {
+        return mem.load_i64(ch, 64) != 0
+    }
+}
 
 def ch_push_locked(ch: int, value: int) -> None {
-    cells: int = ch_cells(ch)
-    cap: int = ch_capacity(ch)
-    tail: int = ch_tail(ch)
-    mem.store_i64(cells, tail * 8, value)
-    mut next: int = tail + 1
-    if next == cap {
-        next = 0
+    unsafe {
+        cells: int = ch_cells(ch)
+        cap: int = ch_capacity(ch)
+        tail: int = ch_tail(ch)
+        mem.store_i64(cells, tail * 8, value)
+        mut next: int = tail + 1
+        if next == cap {
+            next = 0
+        }
+        mem.store_i64(ch, 48, next)
+        mem.store_i64(ch, 56, ch_count(ch) + 1)
     }
-    mem.store_i64(ch, 48, next)
-    mem.store_i64(ch, 56, ch_count(ch) + 1)
 }
 
 def ch_pop_locked(ch: int) -> int {
-    cells: int = ch_cells(ch)
-    cap: int = ch_capacity(ch)
-    head: int = ch_head(ch)
-    value: int = mem.load_i64(cells, head * 8)
-    mut next: int = head + 1
-    if next == cap {
-        next = 0
+    unsafe {
+        cells: int = ch_cells(ch)
+        cap: int = ch_capacity(ch)
+        head: int = ch_head(ch)
+        value: int = mem.load_i64(cells, head * 8)
+        mut next: int = head + 1
+        if next == cap {
+            next = 0
+        }
+        mem.store_i64(ch, 40, next)
+        mem.store_i64(ch, 56, ch_count(ch) - 1)
+        return value
     }
-    mem.store_i64(ch, 40, next)
-    mem.store_i64(ch, 56, ch_count(ch) - 1)
-    return value
 }
 
-# Create a bounded channel with room for `capacity` messages.  Zero means the
-# capacity was invalid or one of the OS/heap resources could not be allocated;
-# no partial resource is left behind.  Capacity is bounded only by the address
-# space and by the checked multiplication used for the ring allocation.
-pub def channel_new(capacity: int) -> int {
+# Create a bounded channel with room for `capacity` messages.  An invalid
+# capacity (<= 0 or above the checked multiplication bound) or a failed
+# OS/heap allocation answers an invalid `Channel` (`channel_valid` is False,
+# raw 0); no partial resource is left behind.  Capacity is bounded only by the
+# address space and by the checked multiplication used for the ring allocation.
+pub def channel_new(capacity: int) -> Channel {
     if capacity <= 0 {
-        return 0
+        return Channel(0)
     }
     if capacity > 1152921504606846975 {
-        return 0
+        return Channel(0)
     }
     m: Mutex = mutex_new()
     if not mutex_valid(m) {
-        return 0
+        return Channel(0)
     }
     ne: Condvar = condvar_new()
     if not condvar_valid(ne) {
-        mutex_free(m)
-        return 0
+        unsafe {
+            mutex_free(m)
+        }
+        return Channel(0)
     }
     nf: Condvar = condvar_new()
     if not condvar_valid(nf) {
-        condvar_free(ne)
-        mutex_free(m)
-        return 0
+        unsafe {
+            condvar_free(ne)
+            mutex_free(m)
+        }
+        return Channel(0)
     }
-    cells: int = mem.block(capacity * 8)
-    if cells == 0 {
-        condvar_free(nf)
-        condvar_free(ne)
-        mutex_free(m)
-        return 0
+    mut cells: int = 0
+    mut raw: int = 0
+    unsafe {
+        cells = mem.block(capacity * 8)
+        if cells == 0 {
+            condvar_free(nf)
+            condvar_free(ne)
+            mutex_free(m)
+            return Channel(0)
+        }
+        raw = mem.block(72)
+        if raw == 0 {
+            mem.release(cells)
+            condvar_free(nf)
+            condvar_free(ne)
+            mutex_free(m)
+            return Channel(0)
+        }
+        mem.store_i64(raw, 0, mutex_to_word(m))
+        mem.store_i64(raw, 8, condvar_to_word(ne))
+        mem.store_i64(raw, 16, condvar_to_word(nf))
+        mem.store_i64(raw, 24, cells)
+        mem.store_i64(raw, 32, capacity)
+        mem.store_i64(raw, 40, 0)
+        mem.store_i64(raw, 48, 0)
+        mem.store_i64(raw, 56, 0)
+        mem.store_i64(raw, 64, 0)
     }
-    ch: int = mem.block(72)
-    if ch == 0 {
-        mem.release(cells)
-        condvar_free(nf)
-        condvar_free(ne)
-        mutex_free(m)
-        return 0
-    }
-    mem.store_i64(ch, 0, mutex_to_word(m))
-    mem.store_i64(ch, 8, condvar_to_word(ne))
-    mem.store_i64(ch, 16, condvar_to_word(nf))
-    mem.store_i64(ch, 24, cells)
-    mem.store_i64(ch, 32, capacity)
-    mem.store_i64(ch, 40, 0)
-    mem.store_i64(ch, 48, 0)
-    mem.store_i64(ch, 56, 0)
-    mem.store_i64(ch, 64, 0)
-    return ch
+    return Channel(raw)
+}
+
+# True for a channel returned by a successful `channel_new`; an invalid channel
+# (creation failed) answers False.  Operations on an invalid channel are safe:
+# they return `SendInvalid` / `RecvInvalid` / False / -1 without touching memory.
+pub def channel_valid(ch: Channel) -> bool {
+    return ch.raw != 0
 }
 
 # Blocking send.  It returns Sent after queuing the word, SendClosed when the
-# channel was closed before space became available, or SendInvalid for a bad
-# handle/lock.  Multiple blocked senders are safe: each rechecks capacity after
-# wakeup and only one can take the slot that a receiver released.
-pub def channel_send(ch: int, value: int) -> SendResult {
-    if ch == 0 {
+# channel was closed before space became available, or SendInvalid for an
+# invalid channel.  Multiple blocked senders are safe: each rechecks capacity
+# after wakeup and only one can take the slot that a receiver released.
+pub def channel_send(ch: Channel, value: int) -> SendResult {
+    raw: int = ch.raw
+    # `defer` is function-scoped in Vela (it is attached to every `return`), so
+    # the unlock is registered before any early return and guarded by `locked`.
+    # `ch_mutex(0)` is a safe no-op read (mem_load_i64 returns 0 for a null
+    # address) and `mutex_unlock` checks the zero handle before any OS call.
+    m: Mutex = ch_mutex(raw)
+    mut locked: bool = False
+    defer {
+        if locked {
+            unsafe {
+                mutex_unlock(m)
+            }
+        }
+    }
+    if raw == 0 {
         return SendInvalid
     }
-    m: Mutex = ch_mutex(ch)
     if not mutex_lock(m) {
         return SendInvalid
     }
-    defer {
-        mutex_unlock(m)
-    }
+    locked = True
     while True {
-        if ch_closed(ch) {
+        if ch_closed(raw) {
             return SendClosed
         }
-        if ch_count(ch) < ch_capacity(ch) {
-            ch_push_locked(ch, value)
-            condvar_wake_one(ch_not_empty(ch))
+        if ch_count(raw) < ch_capacity(raw) {
+            ch_push_locked(raw, value)
+            condvar_wake_one(ch_not_empty(raw))
             return Sent
         }
-        if not condvar_wait(ch_not_full(ch), m) {
+        mut woke: bool = False
+        unsafe {
+            woke = condvar_wait(ch_not_full(raw), m)
+        }
+        if not woke {
             return SendInvalid
         }
     }
@@ -285,52 +403,70 @@ pub def channel_send(ch: int, value: int) -> SendResult {
 
 # Non-blocking send: SendFull means the bound is reached and nothing was
 # queued; it does not wait for a receiver.
-pub def channel_try_send(ch: int, value: int) -> SendResult {
-    if ch == 0 {
+pub def channel_try_send(ch: Channel, value: int) -> SendResult {
+    raw: int = ch.raw
+    m: Mutex = ch_mutex(raw)
+    mut locked: bool = False
+    defer {
+        if locked {
+            unsafe {
+                mutex_unlock(m)
+            }
+        }
+    }
+    if raw == 0 {
         return SendInvalid
     }
-    m: Mutex = ch_mutex(ch)
     if not mutex_lock(m) {
         return SendInvalid
     }
-    defer {
-        mutex_unlock(m)
-    }
-    if ch_closed(ch) {
+    locked = True
+    if ch_closed(raw) {
         return SendClosed
     }
-    if ch_count(ch) >= ch_capacity(ch) {
+    if ch_count(raw) >= ch_capacity(raw) {
         return SendFull
     }
-    ch_push_locked(ch, value)
-    condvar_wake_one(ch_not_empty(ch))
+    ch_push_locked(raw, value)
+    condvar_wake_one(ch_not_empty(raw))
     return Sent
 }
 
 # Blocking receive.  Queued values are drained after close; only once the ring
 # is empty does a receiver answer RecvClosed.  A close therefore never drops a
 # value that was already accepted by a successful send.
-pub def channel_recv(ch: int) -> RecvResult {
-    if ch == 0 {
+pub def channel_recv(ch: Channel) -> RecvResult {
+    raw: int = ch.raw
+    m: Mutex = ch_mutex(raw)
+    mut locked: bool = False
+    defer {
+        if locked {
+            unsafe {
+                mutex_unlock(m)
+            }
+        }
+    }
+    if raw == 0 {
         return RecvInvalid
     }
-    m: Mutex = ch_mutex(ch)
     if not mutex_lock(m) {
         return RecvInvalid
     }
-    defer {
-        mutex_unlock(m)
-    }
+    locked = True
     while True {
-        if ch_count(ch) > 0 {
-            value: int = ch_pop_locked(ch)
-            condvar_wake_one(ch_not_full(ch))
+        if ch_count(raw) > 0 {
+            value: int = ch_pop_locked(raw)
+            condvar_wake_one(ch_not_full(raw))
             return Received(value)
         }
-        if ch_closed(ch) {
+        if ch_closed(raw) {
             return RecvClosed
         }
-        if not condvar_wait(ch_not_empty(ch), m) {
+        mut woke: bool = False
+        unsafe {
+            woke = condvar_wait(ch_not_empty(raw), m)
+        }
+        if not woke {
             return RecvInvalid
         }
     }
@@ -338,23 +474,30 @@ pub def channel_recv(ch: int) -> RecvResult {
 
 # Non-blocking receive: RecvEmpty means the queue is currently empty and the
 # channel is still open.
-pub def channel_try_recv(ch: int) -> RecvResult {
-    if ch == 0 {
+pub def channel_try_recv(ch: Channel) -> RecvResult {
+    raw: int = ch.raw
+    m: Mutex = ch_mutex(raw)
+    mut locked: bool = False
+    defer {
+        if locked {
+            unsafe {
+                mutex_unlock(m)
+            }
+        }
+    }
+    if raw == 0 {
         return RecvInvalid
     }
-    m: Mutex = ch_mutex(ch)
     if not mutex_lock(m) {
         return RecvInvalid
     }
-    defer {
-        mutex_unlock(m)
-    }
-    if ch_count(ch) > 0 {
-        value: int = ch_pop_locked(ch)
-        condvar_wake_one(ch_not_full(ch))
+    locked = True
+    if ch_count(raw) > 0 {
+        value: int = ch_pop_locked(raw)
+        condvar_wake_one(ch_not_full(raw))
         return Received(value)
     }
-    if ch_closed(ch) {
+    if ch_closed(raw) {
         return RecvClosed
     }
     return RecvEmpty
@@ -363,68 +506,92 @@ pub def channel_try_recv(ch: int) -> RecvResult {
 # Close is idempotent: it stops future sends, wakes every blocked sender with
 # SendClosed, and wakes every blocked receiver so it can drain or observe
 # RecvClosed.  It does not free any memory; see `channel_free`.
-pub def channel_close(ch: int) -> bool {
-    if ch == 0 {
+pub def channel_close(ch: Channel) -> bool {
+    raw: int = ch.raw
+    m: Mutex = ch_mutex(raw)
+    mut locked: bool = False
+    defer {
+        if locked {
+            unsafe {
+                mutex_unlock(m)
+            }
+        }
+    }
+    if raw == 0 {
         return False
     }
-    m: Mutex = ch_mutex(ch)
     if not mutex_lock(m) {
         return False
     }
-    defer {
-        mutex_unlock(m)
+    locked = True
+    unsafe {
+        mem.store_i64(raw, 64, 1)
     }
-    mem.store_i64(ch, 64, 1)
-    condvar_wake_all(ch_not_empty(ch))
-    condvar_wake_all(ch_not_full(ch))
+    condvar_wake_all(ch_not_empty(raw))
+    condvar_wake_all(ch_not_full(raw))
     return True
 }
 
 # True once close has been recorded.  A closed channel can still hold and drain
 # queued messages, so this is not a statement about the queue being empty.
-pub def channel_is_closed(ch: int) -> bool {
-    if ch == 0 {
+pub def channel_is_closed(ch: Channel) -> bool {
+    raw: int = ch.raw
+    m: Mutex = ch_mutex(raw)
+    mut locked: bool = False
+    defer {
+        if locked {
+            unsafe {
+                mutex_unlock(m)
+            }
+        }
+    }
+    if raw == 0 {
         return False
     }
-    m: Mutex = ch_mutex(ch)
     if not mutex_lock(m) {
         return False
     }
-    defer {
-        mutex_unlock(m)
-    }
-    return ch_closed(ch)
+    locked = True
+    return ch_closed(raw)
 }
 
-# Number of queued words, or -1 for an invalid handle.  This is a diagnostic:
+# Number of queued words, or -1 for an invalid channel.  This is a diagnostic:
 # by the time a caller can act on it another thread may have changed the count.
-pub def channel_len(ch: int) -> int {
-    if ch == 0 {
+pub def channel_len(ch: Channel) -> int {
+    raw: int = ch.raw
+    m: Mutex = ch_mutex(raw)
+    mut locked: bool = False
+    defer {
+        if locked {
+            unsafe {
+                mutex_unlock(m)
+            }
+        }
+    }
+    if raw == 0 {
         return -1
     }
-    m: Mutex = ch_mutex(ch)
     if not mutex_lock(m) {
         return -1
     }
-    defer {
-        mutex_unlock(m)
-    }
-    return ch_count(ch)
+    locked = True
+    return ch_count(raw)
 }
 
-# Free a channel.  The caller must have closed it and observed that every
+# Free a channel.  UNSAFE: the caller must have closed it and observed that every
 # thread which can still touch the handle has returned (normally by joining).
 # Closing alone is not enough.  This releases the ring, two condition
-# variables, the mutex and the state block.
-pub def channel_free(ch: int) -> bool {
-    if ch == 0 {
+# variables, the mutex and the state block; an invalid channel answers False.
+pub unsafe def channel_free(ch: Channel) -> bool {
+    raw: int = ch.raw
+    if raw == 0 {
         return False
     }
-    cells: int = ch_cells(ch)
-    m: Mutex = ch_mutex(ch)
-    ne: Condvar = ch_not_empty(ch)
-    nf: Condvar = ch_not_full(ch)
-    mem.release(ch)
+    cells: int = ch_cells(raw)
+    m: Mutex = ch_mutex(raw)
+    ne: Condvar = ch_not_empty(raw)
+    nf: Condvar = ch_not_full(raw)
+    mem.release(raw)
     mem.release(cells)
     condvar_free(nf)
     condvar_free(ne)

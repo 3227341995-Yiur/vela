@@ -1,0 +1,7 @@
+# `std.bytes.append_bytes` copies from a borrowed raw region: unsafe def.
+import std.bytes as bytes
+
+def main() -> None {
+    mut b: bytes.Buffer = bytes.buffer(0)
+    print(bytes.append_bytes(b, 1, 2))
+}

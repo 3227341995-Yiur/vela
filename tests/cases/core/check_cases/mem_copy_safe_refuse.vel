@@ -1,0 +1,6 @@
+# `std.mem.copy` is an `unsafe def`: safe code cannot copy between int addresses.
+import std.mem as mem
+
+def main() -> None {
+    print(mem.copy(1, 2, 3))
+}

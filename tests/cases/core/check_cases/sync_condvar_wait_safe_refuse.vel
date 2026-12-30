@@ -1,0 +1,8 @@
+# Waiting on a condvar without holding its mutex is UB: `condvar_wait` is unsafe def.
+import std.sync as sync
+
+def main() -> None {
+    m: sync.Mutex = sync.mutex_new()
+    cv: sync.Condvar = sync.condvar_new()
+    print(sync.condvar_wait(cv, m))
+}

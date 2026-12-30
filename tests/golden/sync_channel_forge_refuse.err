@@ -1,0 +1,2 @@
+vela: type error: cannot construct struct 'Channel' outside its declaring module: it has private fields
+  at tests/cases/core/check_cases/sync_channel_forge_refuse.vel:5

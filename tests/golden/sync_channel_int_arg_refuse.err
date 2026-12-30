@@ -1,0 +1,2 @@
+vela: type error: this argument has type int, but the parameter expects Channel$1
+  at tests/cases/core/check_cases/sync_channel_int_arg_refuse.vel:5

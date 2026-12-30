@@ -1,0 +1,18 @@
+valid True len 0
+roundtrip True 0
+queued job
+worker joined
+answer 42
+close True free True
+invalid False -1 False False
+try_send invalid
+try_recv invalid
+send invalid
+recv invalid
+free invalid False
+handles True True
+codecs True True
+lock True
+unlock True
+wake True
+free True True

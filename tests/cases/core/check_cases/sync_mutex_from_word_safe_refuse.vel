@@ -1,0 +1,7 @@
+# Inventing a Mutex from a raw word is an unsafe handle codec.
+import std.sync as sync
+
+def main() -> None {
+    m: sync.Mutex = sync.mutex_from_word(1)
+    print(sync.mutex_valid(m))
+}
