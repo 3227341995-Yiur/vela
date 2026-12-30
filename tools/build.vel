@@ -1,1628 +1,815 @@
 # tools/build.vel - Vela-native build and self-host driver.
-#
-# This file owns the toolchain build.  tools/build.ps1 is only the stage0
-# launcher: it restores build/vela.exe from the one checked-in bootstrap seed
-# and compiles this file with it.  Everything that used to be PowerShell logic
-# lives here: checking the compiler module tree, self-compilation, the LLVM IR
-# fixpoint, re-packing the seed, the package tool, the standalone lexer and the
-# test-suite driver.  The compiler is the `compiler/` package workspace
-# (`compiler/vela.pkg`, 8 packages under `compiler/pkgs/`); there is no
-# source-concatenation step.
-#
-#     build\build.exe                    full build (seed .. lexer, fixpoint)
-#     build\build.exe -RegenerateSeed    ... and re-pack the verified stage2
-#     build\build.exe -Tests             ... and run the full suite
-#     build\build.exe -TestOnly          run the suite against build/vela.exe
-#     build\build.exe -Dev               dev fast path: one self-compile only;
-#                                         skips stage2 IR, fixpoint, seed repack
-#                                         and package-build smoke (never a release
-#                                         or acceptance gate; use the full build)
-#     build\build.exe -Shards N          run the whole suite in N parallel shards
-#                                         (6-shard full 487/0 ~136s vs 496s
-#                                         serial; not used with -UpdateDigests
-#                                         or -Filter; shard 0..N-2 hash tests
-#                                         by source path, shard N-1 owns the
-#                                         selfhost fixpoint alone)
-#     VELA_NO_OPT=1 (any non-empty) with -Dev / -TestOnly: development-only
-#                                         skip of the default<O2> module pipeline
-#                                         (measured -Dev 163s -> 82s; outputs are
-#                                         unoptimised, never use for acceptance)
-#     VELA_SIZE_OPT=oz|os|off (env)  size tier for the toolchain binaries this
-#                                         build compiles (default oz: optsize /
-#                                         minsize + internalise + globaldce +
-#                                         iroutliner; user `vela build` output
-#                                         stays default<O2>; off builds at O2)
-#     build\build.exe -Fast -Filter x -UpdateDigests -Quiet -Report p
-#
-# The native compiler is a Vela executable that carries libLLVM in process,
-# writes its own COFF object and links with lld-link.  There is no C source in
-# the repository and no C compiler step: a program that carries the compiler's
-# LLVM-C bridge (now Vela, compiler/src/llvm_shim.vel) links LLVM-C.lib, and
-# every program gets the CRT and SDK libraries from the `LIB` the generated
-# link batch fills itself.  No vcvars64.bat or cl.exe is involved.
-#
-# The build scratch (TEMP/TMP for child processes) is pinned to build/tmp by
-# the batch file each step runs in, so compiler objects never land in the
-# system TEMP and directory listings stay out of the source tree.
-
-# `_exit` is the CRT's immediate process exit; the language has no `exit`
-# builtin.  Every exit path flushes through warn_str("") first.
+# Flags: -Quiet -Tests -TestOnly -RegenerateSeed -Dev -Fast -Filter -Shards -UpdateDigests -Report.
+# Env: VELA_LLVM/VELA_LLD/VELA_STD/VELA_NO_OPT/VELA_NO_CACHE/VELA_SIZE_OPT (oz|os|off).
 unsafe extern c def _exit(code: int) -> None
-
 def exit_code(code: int) -> None {
-    warn_str("")
-    unsafe {
-        _exit(code)
-    }
+  warn_str("")
+  unsafe { _exit(code) }
 }
-
-# ------------------------------------------------------------------ text tools
-
-def quoted(s: str) -> str {
-    return f"{"\""}{s}{"\""}"
-}
-
-def on_windows() -> bool {
-    return len(env("OS")) > 0
-}
-
-# `cmd.exe /c` strips the first and last quote of a command line unless the
-# line is exactly one quoted executable; wrapping the whole line in one more
-# pair keeps every quoted argument intact.
-def shell(c: str) -> str {
-    if on_windows() {
-        return f"{"\""}{c}{"\""}"
-    }
-    return c
-}
-
-def concat3(a: str, b: str, c: str) -> str {
-    return f"{a}{b}{c}"
-}
-
-# The toolchain itself (this driver, vela-pkg, the compiler and the test
-# runner) is built in the compiler's size tier: VELA_SIZE_OPT selects it for
-# one compiler invocation, so an ordinary `vela build` of a user program keeps
-# the default O2 output.  `off`/`none` builds the tools at O2 for a faster
-# dev/acceptance experiment.
+def quoted(s: str) -> str { return f"\"{s}\"" }
+def iswin() -> bool { return len(env("OS")) > 0 }
+def shell(c: str) -> str { return f"\"{c}\"" if iswin() else c }
 def size_tier() -> str {
-    mut v: str = env("VELA_SIZE_OPT")
-    if len(v) == 0 {
-        v = "oz"
-    } elif v == "off" or v == "none" or v == "0" {
-        v = ""
-    }
-    return v
+  v: str = env("VELA_SIZE_OPT")
+  return "oz" if len(v) == 0 else ("" if v == "off" or v == "none" or v == "0" else v)
 }
-
-# Prefix a compiler invocation in run_step with the size tier for the program
-# being compiled (never for the emit-llvm fixpoint steps: both generations
-# must emit the ordinary default<O2> IR).
 def sized(c: str) -> str {
-    mut t: str = size_tier()
-    if len(t) == 0 {
-        return c
-    }
-    return f"{"set VELA_SIZE_OPT="}{t}{" && "}{c}"
+  return c if len(size_tier()) == 0 else f"set VELA_SIZE_OPT={size_tier()} && {c}"
 }
-
-def qarg(cmd: str, a: str) -> str {
-    return f"{cmd}{" "}{quoted(a)}"
+def pint(s: str) -> int {
+  mut v: int = 0
+  mut i: int = 0
+  while i < len(s) {
+    c: int = bytes_at(s, i)
+    if c >= 48 and c <= 57 { v = v * 10 + (c - 48) }
+    i += 1
+  }
+  return v
 }
-
-def parse_int(s: str) -> int {
-    mut v: int = 0
-    mut i: int = 0
-    while i < len(s) {
-        c: int = bytes_at(s, i)
-        if c >= 48 {
-            if c <= 57 {
-                v = v * 10 + (c - 48)
-            }
-        }
-        i += 1
-    }
-    return v
+def sint(text: str, key: str) -> int {
+  mut i: int = 0
+  n: int = line_count(text)
+  while i < n {
+    line: str = nth_line(text, i)
+    if starts(line, key) { return pint(substr(line, len(key), len(line))) }
+    i += 1
+  }
+  return 0
 }
-
-def summary_int(text: str, key: str) -> int {
-    mut i: int = 0
-    n: int = line_count(text)
-    while i < n {
-        line: str = trim_cr(nth_line(text, i))
-        if starts_with(line, key) {
-            return parse_int(substr(line, len(key), len(line)))
-        }
-        i += 1
-    }
-    return 0
-}
-
-def bat_set(name: str, value: str) -> str {
-    return concat(concat("set ", quoted(concat(name, concat("=", value)))), "\r\n")
-}
-
-def exists(path: str) -> bool {
-    if len(path) == 0 {
-        return False
-    }
-    return len(read_text(path)) > 0
-}
-
-def mkdir(path: str) -> None {
-    run_command(shell(f"{"if not exist "}{quoted(path)}{" mkdir "}{quoted(path)}{" >nul 2>&1"}"))
-}
-
-def starts_with(s: str, p: str) -> bool {
-    if len(p) > len(s) {
-        return False
-    }
-    return substr(s, 0, len(p)) == p
-}
-
-def trim_cr(s: str) -> str {
-    n: int = len(s)
-    if n > 0 {
-        if bytes_at(s, n - 1) == 13 {
-            return substr(s, 0, n - 1)
-        }
-    }
-    return s
-}
-
-def line_count(s: str) -> int {
-    mut n: int = 0
-    mut i: int = 0
-    while i < len(s) {
-        if bytes_at(s, i) == 10 {
-            n += 1
-        }
-        i += 1
-    }
-    if len(s) > 0 {
-        if bytes_at(s, len(s) - 1) != 10 {
-            n += 1
-        }
-    }
-    return n
-}
-
-def nth_line(s: str, k: int) -> str {
-    mut start: int = 0
-    mut idx: int = 0
-    mut i: int = 0
-    while i <= len(s) {
-        mut cut: bool = i == len(s)
-        if not cut {
-            cut = bytes_at(s, i) == 10
-        }
-        if cut {
-            if idx == k {
-                return trim_cr(substr(s, start, i))
-            }
-            idx += 1
-            start = i + 1
-        }
-        i += 1
-    }
-    return ""
-}
-
+def bat_set(name: str, value: str) -> str { return f"set \"{name}={value}\"\r\n" }
+def exists(path: str) -> bool { return len(path) > 0 and len(read_text(path)) > 0 }
+def mkdir(path: str) -> None { run_command(shell(f"if not exist {quoted(path)} mkdir {quoted(path)} >nul 2>&1")) }
+def del_if(path: str) -> None { run_command(f"if exist \"{path}\" del /q \"{path}\" >nul 2>&1") }
+def rmtree(path: str) -> None { run_command(f"if exist \"{path}\" rmdir /s /q \"{path}\" >nul 2>&1") }
+def starts(s: str, p: str) -> bool { return len(p) <= len(s) and substr(s, 0, len(p)) == p }
+def ends(s: str, p: str) -> bool { return len(p) <= len(s) and substr(s, len(s) - len(p), len(s)) == p }
 def trim_left(s: str) -> str {
-    mut i: int = 0
-    while i < len(s) {
-        c: int = bytes_at(s, i)
-        if c != 32 and c != 9 {
-            break
-        }
-        i += 1
-    }
-    return substr(s, i, len(s))
+  mut i: int = 0
+  while i < len(s) and (bytes_at(s, i) == 32 or bytes_at(s, i) == 9) { i += 1 }
+  return substr(s, i, len(s))
 }
-
-# ---------------------------------------------------------------- content hash
-#
-# Cache fingerprints and artifact checks are full-content hashes computed here,
-# in Vela: 64 bits carried as two independent 32-bit FNV-1a lanes.  `bytes_at`
-# pays a bounds check per byte (measured at ~65 MB/s on the 54 MB fixpoint IR);
-# reading the same bytes eight at a time through the local string's data pointer
-# (`ptr_addr_of` on the `str` place, then typed raw-pointer loads) measured
-# ~900 MB/s with the same compiler.  Nothing outside Vela computes or decides a
-# fingerprint: the directory listing is cmd's `dir /s /b /a-d`, and its output
-# is filtered, normalised, hashed and aggregated right here.
-
+def line_count(s: str) -> int {
+  mut n: int = 0
+  mut i: int = 0
+  while i < len(s) {
+    if bytes_at(s, i) == 10 { n += 1 }
+    i += 1
+  }
+  if len(s) > 0 and bytes_at(s, len(s) - 1) != 10 { n += 1 }
+  return n
+}
+def nth_line(s: str, k: int) -> str {
+  mut start: int = 0
+  mut idx: int = 0
+  mut i: int = 0
+  while i <= len(s) {
+    if i == len(s) or bytes_at(s, i) == 10 {
+      if idx == k {
+        if i > start and bytes_at(s, i - 1) == 13 { return substr(s, start, i - 1) }
+        return substr(s, start, i)
+      }
+      idx += 1
+      start = i + 1
+    }
+    i += 1
+  }
+  return ""
+}
 struct Hash {
-    mut x: int
-    mut y: int
+  mut x: int
+  mut y: int
 }
-
-def hash_new() -> Hash {
-    return Hash(2166136261, 2166136261)
-}
-
+def hnew() -> Hash { return Hash(2166136261, 2166136261) }
 def hash_mix(mut h: Hash, lo: int, hi: int) -> None {
-    h.x = ((h.x ^ (lo & 4294967295)) * 16777619) & 4294967295
-    h.y = ((h.y ^ (hi & 4294967295)) * 16777619) & 4294967295
+  h.x = ((h.x ^ (lo & 4294967295)) * 16777619) & 4294967295
+  h.y = ((h.y ^ (hi & 4294967295)) * 16777619) & 4294967295
 }
-
-def hash_int(mut h: Hash, v: int) -> None {
-    hash_mix(h, v & 4294967295, (v >> 32) & 4294967295)
-}
-
-# Mix one string's bytes into `h`: path text, file content and option text all
-# go through here.  `ptr_addr_of(s)` on a `str` parameter is the address of the
-# 16-byte {data, length} header; field 0 is the data pointer.
-def hash_text(mut h: Hash, s: str) -> None {
-    unsafe {
-        hdr: *const int = ptr_cast(ptr_addr_of(s))
-        data: int = ptr_load(hdr)
-        n: int = len(s)
-        p64: *const int = ptr_from_int(data)
-        nw: int = n // 8
-        mut a: int = h.x
-        mut b: int = h.y
-        mut i: int = 0
-        while i < nw {
-            w: int = ptr_load(ptr_offset(p64, i))
-            lo: int = w & 4294967295
-            hi: int = (w >> 32) & 4294967295
-            a = ((a ^ lo) * 16777619) & 4294967295
-            b = ((b ^ hi) * 16777619) & 4294967295
-            i += 1
-        }
-        pb: *const u8 = ptr_from_int(data)
-        mut j: int = nw * 8
-        while j < n {
-            v: int = ptr_load(ptr_offset(pb, j))
-            a = ((a ^ v) * 16777619) & 4294967295
-            b = ((b ^ (v + 17)) * 16777619) & 4294967295
-            j += 1
-        }
-        h.x = a
-        h.y = b
+def hash_int(mut h: Hash, v: int) -> None { hash_mix(h, v & 4294967295, (v >> 32) & 4294967295) }
+def htext(mut h: Hash, s: str) -> None {
+  unsafe {
+    hdr: *const int = ptr_cast(ptr_addr_of(s))
+    data: int = ptr_load(hdr)
+    n: int = len(s)
+    p64: *const int = ptr_from_int(data)
+    nw: int = n // 8
+    m: int = 4294967295
+    mut a: int = h.x
+    mut b: int = h.y
+    mut i: int = 0
+    while i < nw {
+      w: int = ptr_load(ptr_offset(p64, i))
+      a = ((a ^ (w & m)) * 16777619) & m
+      b = ((b ^ ((w >> 32) & m)) * 16777619) & m
+      i += 1
     }
+    pb: *const u8 = ptr_from_int(data)
+    mut j: int = nw * 8
+    while j < n {
+      v: int = ptr_load(ptr_offset(pb, j))
+      a = ((a ^ v) * 16777619) & m
+      b = ((b ^ (v + 17)) * 16777619) & m
+      j += 1
+    }
+    h.x = a
+    h.y = b
+  }
 }
-
 def hex32(v: int) -> str {
-    mut out: str = ""
-    mut i: int = 0
-    while i < 8 {
-        d: int = (v >> (28 - i * 4)) & 15
-        out = concat(out, substr("0123456789abcdef", d, d + 1))
-        i += 1
-    }
-    return out
+  mut out: str = ""
+  mut i: int = 0
+  while i < 8 {
+    d: int = (v >> (28 - i * 4)) & 15
+    out = f"{out}{substr("0123456789abcdef", d, d + 1)}"
+    i += 1
+  }
+  return out
 }
-
-def hash_hex(h: Hash) -> str {
-    return concat(hex32(h.x), hex32(h.y))
+def hhex(h: Hash) -> str { return f"{hex32(h.x)}{hex32(h.y)}" }
+def hstr(s: str) -> str {
+  h: Hash = hnew()
+  htext(h, s)
+  return hhex(h)
 }
-
-def hash_of_text(s: str) -> str {
-    h: Hash = hash_new()
-    hash_text(h, s)
-    return hash_hex(h)
+def hitem(mut h: Hash, rel: str, content: str) -> None {
+  ih: Hash = hnew()
+  htext(ih, rel)
+  hash_int(ih, len(content))
+  htext(ih, content)
+  h.x = h.x ^ ih.x
+  h.y = (h.y + ih.y) & 4294967295
 }
-
-# Fold one (path, content) pair into an order-independent aggregate: the pair
-# itself is hashed sequentially into two lanes, then one lane is XORed and the
-# other summed (mod 2^32) into `h`.  `dir /s /b` order is filesystem order and
-# must not change the key, yet an added, removed, renamed or edited file must.
-def hash_item(mut h: Hash, rel: str, content: str) -> None {
-    ih: Hash = hash_new()
-    hash_text(ih, rel)
-    hash_int(ih, len(content))
-    hash_text(ih, content)
-    h.x = h.x ^ ih.x
-    h.y = (h.y + ih.y) & 4294967295
-}
-
 def lower(s: str) -> str {
-    mut out: str = ""
-    mut i: int = 0
-    while i < len(s) {
-        c: int = bytes_at(s, i)
-        if c >= 65 and c <= 90 {
-            out = concat(out, substr("abcdefghijklmnopqrstuvwxyz", c - 65, c - 64))
-        } else {
-            out = concat(out, substr(s, i, i + 1))
-        }
-        i += 1
-    }
-    return out
+  mut out: str = ""
+  mut i: int = 0
+  while i < len(s) {
+    c: int = bytes_at(s, i)
+    out = f"{out}{substr("abcdefghijklmnopqrstuvwxyz", c - 65, c - 64) if c >= 65 and c <= 90 else substr(s, i, i + 1)}"
+    i += 1
+  }
+  return out
 }
-
 def has_sub(s: str, needle: str) -> bool {
-    n: int = len(needle)
-    if n == 0 {
-        return True
-    }
-    if n > len(s) {
-        return False
-    }
-    mut i: int = 0
-    while i + n <= len(s) {
-        mut j: int = 0
-        while j < n {
-            if bytes_at(s, i + j) != bytes_at(needle, j) {
-                break
-            }
-            j += 1
-        }
-        if j == n {
-            return True
-        }
-        i += 1
-    }
-    return False
+  n: int = len(needle)
+  if n == 0 { return True }
+  mut i: int = 0
+  while i + n <= len(s) {
+    if substr(s, i, i + n) == needle { return True }
+    i += 1
+  }
+  return False
 }
-
-def ends_with(s: str, p: str) -> bool {
-    if len(p) > len(s) {
-        return False
-    }
-    return substr(s, len(s) - len(p), len(s)) == p
-}
-
 def field(line: str, k: int) -> str {
-    mut idx: int = 0
-    mut i: int = 0
-    n: int = len(line)
-    while i < n {
-        while i < n {
-            if bytes_at(line, i) != 32 {
-                break
-            }
-            i += 1
-        }
-        mut s0: int = i
-        while i < n {
-            if bytes_at(line, i) == 32 {
-                break
-            }
-            i += 1
-        }
-        if idx == k {
-            return substr(line, s0, i)
-        }
-        idx += 1
-    }
-    return ""
+  mut idx: int = 0
+  mut i: int = 0
+  n: int = len(line)
+  while i < n {
+    while i < n and bytes_at(line, i) == 32 { i += 1 }
+    s0: int = i
+    while i < n and bytes_at(line, i) != 32 { i += 1 }
+    if idx == k { return substr(line, s0, i) }
+    idx += 1
+  }
+  return ""
 }
-
-# ---------------------------------------------------------------- job and logs
-
 struct Job {
-    mut quiet: bool
-    mut report: str
-    mut tmp: str
-    mut build: str
-    mut logdir: str
-    mut llvm: str
-    mut llvm_lib: str
-    mut llvm_dll: str
-    mut lld: str
-    mut seed_pkg: str
-    mut seed_exe: str
-    mut seed_hash: str
+  mut quiet: bool
+  mut report: str
+  mut tmp: str
+  mut build: str
+  mut logdir: str
+  mut llvm_lib: str
+  mut llvm_dll: str
+  mut lld: str
+  mut seed_pkg: str
+  mut seed_exe: str
+  mut seed_hash: str
 }
-
-def append_report(mut j: Job, text: str) -> None {
-    if len(j.report) > 0 {
-        mut t: str = read_text(j.report)
-        t = f"{t}{text}{"\n"}"
-        write_text(j.report, t)
-    }
+def areport(mut j: Job, text: str) -> None {
+  if len(j.report) > 0 { write_text(j.report, f"{read_text(j.report)}{text}\n") }
 }
-
-# Progress lines: console unless -Quiet, always in the report.
 def say(mut j: Job, text: str) -> None {
-    if not j.quiet {
-        emit_str(text)
-        emit_nl()
-    }
-    append_report(j, text)
+  if not j.quiet { emit_str(f"{text}\n") }
+  areport(j, text)
 }
-
-# Failures always reach stderr, even with -Quiet.
 def alert(mut j: Job, text: str) -> None {
-    warn_str(text)
-    warn_nl()
-    append_report(j, text)
+  warn_str(f"{text}\n")
+  areport(j, text)
 }
-
 def fail(mut j: Job, msg: str) -> None {
-    say(j, "")
-    alert(j, f"{"ERROR: "}{msg}")
-    alert(j, "RESULT: failed")
-    exit_code(1)
+  say(j, "")
+  alert(j, f"ERROR: {msg}")
+  alert(j, "RESULT: failed")
+  exit_code(1)
 }
-
-def bad_usage(msg: str) -> None {
-    warn_str("build: ")
-    warn_str(msg)
-    warn_nl()
-    warn_str("usage: build.exe [-Quiet] [-Tests] [-TestOnly] [-RegenerateSeed] [-Dev] [-Fast] [-Filter text] [-Shards N] [-UpdateDigests] [-Report path]\n")
-    warn_str("  (or run tools\\build.ps1 with the same options to bootstrap from the seed)\n")
-    exit_code(2)
+def usage(msg: str) -> None {
+  warn_str(f"build: {msg}\n")
+  warn_str("usage: build.exe [-Quiet] [-Tests] [-TestOnly] [-RegenerateSeed] [-Dev] [-Fast] [-Filter text] [-Shards N] [-UpdateDigests] [-Report path]\n")
+  warn_str("  (or run tools\\build.ps1 with the same options to bootstrap from the seed)\n")
+  exit_code(2)
 }
-
-# A file name from a display name: `check compiler modules` -> `check-compiler-modules`.
 def slug(name: str) -> str {
-    mut out: str = ""
-    mut i: int = 0
-    while i < len(name) {
-        c: int = bytes_at(name, i)
-        if c == 32 {
-            out = f"{out}{"-"}"
-        } else {
-            out = f"{out}{substr(name, i, i + 1)}"
-        }
-        i += 1
-    }
-    return out
+  mut out: str = ""
+  mut i: int = 0
+  while i < len(name) {
+    out = f"{out}{"-" if bytes_at(name, i) == 32 else substr(name, i, i + 1)}"
+    i += 1
+  }
+  return out
 }
-
-# Show the last `n` lines of an output log, indented.
-def show_tail(mut j: Job, path: str, n: int) -> None {
-    text: str = read_text(path)
-    total: int = line_count(text)
-    mut k: int = 0
-    if total > n {
-        k = total - n
-    }
-    while k < total {
-        say(j, f"{"    "}{nth_line(text, k)}")
-        k += 1
-    }
+def stail(mut j: Job, path: str, n: int) -> None {
+  text: str = read_text(path)
+  total: int = line_count(text)
+  mut k: int = total - n
+  if k < 0 { k = 0 }
+  while k < total {
+    say(j, f"    {nth_line(text, k)}")
+    k += 1
+  }
 }
-
-# Lines whose first non-space text is FAIL, for the suite-failure summary.
-def show_failures(mut j: Job, path: str) -> None {
-    text: str = read_text(path)
-    total: int = line_count(text)
-    mut k: int = 0
-    while k < total {
-        line: str = nth_line(text, k)
-        if starts_with(trim_left(line), "FAIL") {
-            say(j, line)
-        }
-        k += 1
-    }
+def sfail(mut j: Job, path: str) -> None {
+  text: str = read_text(path)
+  mut k: int = 0
+  while k < line_count(text) {
+    line: str = nth_line(text, k)
+    if starts(trim_left(line), "FAIL") { say(j, line) }
+    k += 1
+  }
 }
-
-# Run one step in a batch file that pins TEMP/TMP to build/tmp, redirects its
-# output to build/logs/<slug>.log and returns the exit code.  A non-empty
-# `stdout_file` captures stdout there instead (the emit-llvm steps), with
-# stderr in build/logs/<slug>.err.  This is the single place child processes
-# are started; the old build.ps1's Invoke-Tool/Invoke-Cl are gone.
+def bat_preamble(j: Job) -> str { return f"@echo off\r\n{bat_set("TEMP", j.tmp)}{bat_set("TMP", j.tmp)}" }
 def run_step(mut j: Job, name: str, cmd: str, stdout_file: str, announce: bool) -> int {
-    s: str = slug(name)
-    log: str = f"{j.logdir}{"\\"}{s}{".log"}"
-    errlog: str = f"{j.logdir}{"\\"}{s}{".err"}"
-    mut showlog: str = log
-    mut body: str = "@echo off\r\n"
-    body = concat3(body, "set \"TEMP=", j.tmp)
-    body = concat(body, "\"\r\n")
-    body = concat3(body, "set \"TMP=", j.tmp)
-    body = concat(body, "\"\r\n")
-    body = concat(body, "set VSLANG=1033\r\n")
-    # Every compiler invocation starts without a size tier; sized() sets it
-    # again only on the steps that build a toolchain binary.
-    body = concat(body, "set VELA_SIZE_OPT=\r\n")
-    body = concat(body, cmd)
-    if len(stdout_file) > 0 {
-        body = concat3(body, " > ", quoted(stdout_file))
-        body = concat3(body, " 2> ", quoted(errlog))
-        body = concat(body, "\r\n")
-        showlog = errlog
-    } else {
-        body = concat3(body, " > ", quoted(log))
-        body = concat(body, " 2>&1\r\n")
-    }
-    body = concat(body, "set RC=%ERRORLEVEL%\r\nexit /b %RC%\r\n")
-    bat: str = f"{j.build}{"\\_"}{s}{".bat"}"
-    if not write_text(bat, body) {
-        alert(j, f"{"[fail] "}{name}{": could not write "}{bat}")
-        return 1
-    }
-    rc: int = run_command(shell(bat))
-    if rc != 0 {
-        alert(j, f"{"[fail] "}{name}{" (exit "}{to_str(rc)}{")"}")
-        show_tail(j, showlog, 25)
-    } else {
-        # `say` keeps -Quiet off the console but always records the step in the
-        # report, so a quiet build still leaves a complete transcript there.
-        if announce {
-            say(j, f"{"[ ok ] "}{name}")
-        }
-    }
-    return rc
+  s: str = slug(name)
+  log: str = f"{j.logdir}\\{s}.log"
+  errlog: str = f"{j.logdir}\\{s}.err"
+  mut showlog: str = log
+  mut body: str = f"{bat_preamble(j)}set VSLANG=1033\r\nset VELA_SIZE_OPT=\r\n{cmd}"
+  if len(stdout_file) > 0 {
+    body = f"{body} > \"{stdout_file}\" 2> \"{errlog}\"\r\n"
+    showlog = errlog
+  } else {
+    body = f"{body} > \"{log}\" 2>&1\r\n"
+  }
+  body = f"{body}set RC=%ERRORLEVEL%\r\nexit /b %RC%\r\n"
+  bat: str = f"{j.build}\\_{s}.bat"
+  if not write_text(bat, body) {
+    alert(j, f"[fail] {name}: could not write {bat}")
+    return 1
+  }
+  rc: int = run_command(shell(bat))
+  if rc != 0 {
+    alert(j, f"[fail] {name} (exit {rc})")
+    stail(j, showlog, 25)
+  } elif announce {
+    say(j, f"[ ok ] {name}")
+  }
+  return rc
 }
-
-# The gzip codec is the one thing Vela cannot do itself; tools/seed.ps1 is
-# that codec.  Everything about when and what is inflated stays here.
 def seed_codec(mut j: Job, mode: str, src: str, dst: str) -> int {
-    mut c: str = quoted("powershell.exe")
-    c = qarg(c, "-NoProfile")
-    c = qarg(c, "-ExecutionPolicy")
-    c = qarg(c, "Bypass")
-    c = qarg(c, "-File")
-    c = qarg(c, "tools\\seed.ps1")
-    c = qarg(c, mode)
-    c = qarg(c, src)
-    c = qarg(c, dst)
-    return run_step(j, f"{"seed-"}{mode}", c, "", False)
+  return run_step(j, f"seed-{mode}", f"\"powershell.exe\" \"-NoProfile\" \"-ExecutionPolicy\" \"Bypass\" \"-File\" \"tools\\seed.ps1\" \"{mode}\" \"{src}\" \"{dst}\"", "", False)
 }
-
 def inflate_seed(mut j: Job) -> bool {
-    if not exists(j.seed_pkg) {
-        alert(j, "compiler/bootstrap/vela-seed.exe.gz is missing")
-        return False
-    }
-    run_command(f"{"if exist "}{quoted(j.seed_exe)}{" del /q "}{quoted(j.seed_exe)}{" >nul 2>&1"}")
-    rc: int = seed_codec(j, "inflate", j.seed_pkg, j.seed_exe)
-    if rc != 0 or not exists(j.seed_exe) {
-        alert(j, "could not inflate compiler/bootstrap/vela-seed.exe.gz")
-        show_tail(j, f"{j.logdir}{"\\seed-inflate.log"}", 25)
-        return False
-    }
-    # Remember what the inflated seed looks like: the stage0 launcher restores
-    # this exact file into build/vela.exe on every run, so the build cache uses
-    # this hash to tell "launcher reset the seed stage" apart from "the artifact
-    # is missing or was changed", and promotes the verified compiler again.
-    j.seed_hash = hash_of_text(read_text(j.seed_exe))
-    say(j, "[ ok ] inflate native bootstrap seed (Vela/LLVM-built compiler binary)")
-    return True
-}
-
-def regen_seed(mut j: Job) -> bool {
-    rc: int = seed_codec(j, "pack", j.seed_exe, j.seed_pkg)
-    if rc != 0 or not exists(j.seed_pkg) {
-        alert(j, "could not write compiler/bootstrap/vela-seed.exe.gz")
-        show_tail(j, f"{j.logdir}{"\\seed-pack.log"}", 25)
-        return False
-    }
-    size: int = len(read_text(j.seed_pkg))
-    say(j, f"{"[ ok ] regenerated native bootstrap seed ("}{to_str(size)}{" bytes)"}")
-    return True
-}
-
-# Compare two files byte for byte.  Returns -1 when they are identical and the
-# offset of the first differing byte (or the shorter length, when the lengths
-# differ) otherwise.  Empty files never count as identical: an emit step that
-# wrote nothing must fail the fixpoint.
-def first_difference(a: str, b: str) -> int {
-    na: int = len(a)
-    nb: int = len(b)
-    if na == 0 {
-        return 0
-    }
-    if na != nb {
-        mut m: int = na
-        if nb < m {
-            m = nb
-        }
-        mut i: int = 0
-        while i < m {
-            if bytes_at(a, i) != bytes_at(b, i) {
-                return i
-            }
-            i += 1
-        }
-        return m
-    }
-    mut i: int = 0
-    while i < na {
-        if bytes_at(a, i) != bytes_at(b, i) {
-            return i
-        }
-        i += 1
-    }
-    return 0 - 1
-}
-
-# Sharded test run: generated shard batch files start N runner processes in the
-# background (each with its own capture dir/summary/.done marker), an outer
-# launcher batch polls for all .done files, then this Vela driver aggregates
-# the summaries and concatenates the shard logs into build/logs/run-tests.log.
-# Only plain/fast whole-suite runs use shards; digest recording and -Filter
-# stay sequential.  All orchestration and aggregation is Vela; cmd is only the
-# process launcher (same as every other build step).
-def run_suite_shards(mut j: Job, mode: str, shards: int, quiet: bool) -> int {
-    mut k: int = 0
-    while k < shards {
-        ws: str = concat("tests/.work/shard_", concat(to_str(k), "/"))
-        sp: str = concat("tests/.work/shard-", concat(to_str(k), ".summary"))
-        dpw: str = concat("tests\\.work\\shard-", concat(to_str(k), ".done"))
-        lg: str = concat(concat(j.logdir, "\\"), concat("run-tests-shard-", concat(to_str(k), ".log")))
-        mut body: str = "@echo off\r\n"
-        body = concat(body, bat_set("TEMP", j.tmp))
-        body = concat(body, bat_set("TMP", j.tmp))
-        body = concat(body, "set VSLANG=1033\r\n")
-        body = concat(body, "set VELA_SIZE_OPT=\r\n")
-        body = concat(body, bat_set("VELA_TEST_WORK", ws))
-        body = concat(body, bat_set("VELA_TEST_SUMMARY", sp))
-        body = concat(body, "tests\\run_tests.exe ")
-        body = concat(body, mode)
-        body = concat(body, " ")
-        body = concat(body, to_str(k))
-        body = concat(body, " ")
-        body = concat(body, to_str(shards))
-        body = concat(body, " > ")
-        body = concat(body, quoted(lg))
-        body = concat(body, " 2>&1\r\n")
-        body = concat(body, "echo done > ")
-        body = concat(body, quoted(dpw))
-        body = concat(body, "\r\n")
-        body = concat(body, "exit /b 0\r\n")
-        bat: str = concat(concat(j.build, "\\_run-tests-shard_"), concat(to_str(k), ".bat"))
-        if not write_text(bat, body) {
-            alert(j, "[fail] run tests: could not write the shard batch")
-            return 1
-        }
-        k += 1
-    }
-    mut launcher: str = "@echo off\r\n"
-    launcher = concat(launcher, bat_set("TEMP", j.tmp))
-    launcher = concat(launcher, bat_set("TMP", j.tmp))
-    launcher = concat(launcher, "del /q \"tests\\.work\\shard-*.summary\" >nul 2>&1\r\n")
-    launcher = concat(launcher, "del /q \"tests\\.work\\shard-*.done\" >nul 2>&1\r\n")
-    launcher = concat(launcher, "del /q \"build\\logs\\run-tests-shard-*.log\" >nul 2>&1\r\n")
-    k = 0
-    while k < shards {
-        launcher = concat(launcher, "start \"\" /b cmd /c ")
-        launcher = concat(launcher, concat(concat("build\\_run-tests-shard_", to_str(k)), ".bat\r\n"))
-        k += 1
-    }
-    launcher = concat(launcher, "set /a waited=0\r\n:wait\r\n")
-    mut chain: str = ""
-    k = 0
-    while k < shards {
-        chain = concat(chain, "if exist ")
-        chain = concat(chain, quoted(concat("tests\\.work\\shard-", concat(to_str(k), ".done"))))
-        chain = concat(chain, " ")
-        k += 1
-    }
-    launcher = concat(launcher, chain)
-    launcher = concat(launcher, "goto finished\r\n")
-    launcher = concat(launcher, "set /a waited+=1\r\nif %waited% GEQ 1800 goto finished\r\nping -n 2 127.0.0.1 >nul\r\ngoto wait\r\n:finished\r\nexit /b 0\r\n")
-    lbat: str = concat(j.build, "\\_run-tests-shards.bat")
-    if not write_text(lbat, launcher) {
-        alert(j, "[fail] run tests: could not write the shard launcher")
-        return 1
-    }
-    run_command(shell(lbat))
-
-    mut npass: int = 0
-    mut nfail: int = 0
-    mut nchecks: int = 0
-    mut ncaps: int = 0
-    mut missing: bool = False
-    mut combined: str = ""
-    k = 0
-    while k < shards {
-        sp: str = concat("tests\\.work\\shard-", concat(to_str(k), ".summary"))
-        dpw: str = concat("tests\\.work\\shard-", concat(to_str(k), ".done"))
-        lg: str = concat(concat(j.logdir, "\\"), concat("run-tests-shard-", concat(to_str(k), ".log")))
-        if not exists(dpw) or not exists(sp) {
-            missing = True
-        } else {
-            st: str = read_text(sp)
-            npass += summary_int(st, "PASS ")
-            nfail += summary_int(st, "FAIL ")
-            nchecks += summary_int(st, "CHECKS ")
-            ncaps += summary_int(st, "CAPTURES ")
-        }
-        if exists(lg) {
-            combined = concat(combined, read_text(lg))
-        }
-        k += 1
-    }
-    combined = concat(combined, "\n")
-    combined = concat(combined, to_str(npass))
-    combined = concat(combined, " passed, ")
-    combined = concat(combined, to_str(nfail))
-    combined = concat(combined, " failed  (of ")
-    combined = concat(combined, to_str(nchecks))
-    combined = concat(combined, " checks, ")
-    combined = concat(combined, to_str(ncaps))
-    combined = concat(combined, " captures)\n")
-    write_text(concat(j.logdir, "\\run-tests.log"), combined)
-    run_command("del /q \"tests\\.work\\shard-*.summary\" >nul 2>&1")
-    run_command("del /q \"tests\\.work\\shard-*.done\" >nul 2>&1")
-    run_command("del /q \"build\\logs\\run-tests-shard-*.log\" >nul 2>&1")
-    if missing {
-        return 1
-    }
-    if nfail > 0 {
-        return 1
-    }
-    return 0
-}
-
-# The test suite, driven by the Vela runner tests/run_tests.vel.  This is what
-# tests/run.ps1 used to do (prepare directories, build the runner, map the
-# switches to a mode, run it, report); build.exe -TestOnly exposes the same
-# path without a rebuild.  Returns the runner's exit code.
-def run_suite(mut j: Job, update_digests: bool, fast: bool, filter: str, quiet: bool, shards: int) -> int {
-    mkdir("tests\\.work")
-    mkdir("tests\\.work\\tmp")
-    if not exists(j.seed_exe) {
-        alert(j, "tests: build/vela.exe is missing; run tools/build.ps1 first.")
-        return 1
-    }
-    mut mode: str = "all"
-    if len(filter) > 0 {
-        mode = filter
-    } elif fast {
-        mode = "fast"
-    }
-    # Only a whole-suite success is cacheable: a filtered run, a digest record
-    # pass, or VELA_NO_CACHE=1 always executes for real.
-    mut cacheable: bool = False
-    if not update_digests and len(filter) == 0 {
-        if mode == "all" or mode == "fast" {
-            cacheable = True
-        }
-    }
-    mut bypass: bool = len(env("VELA_NO_CACHE")) > 0
-    mut tkey: str = ""
-    if cacheable and not bypass {
-        tkey = tests_key(mode, shards, env("VELA_SELF"), j.lld)
-        if len(tkey) > 0 {
-            if test_cache_hit(j, tkey, mode, shards, quiet) {
-                return 0
-            }
-        }
-    }
-    run_command(f"{"if exist "}{quoted("tests\\run_tests.exe")}{" del /q "}{quoted("tests\\run_tests.exe")}{" >nul 2>&1"}")
-    mut c: str = quoted(j.seed_exe)
-    c = qarg(c, "build")
-    c = qarg(c, "tests\\run_tests.vel")
-    mut rc: int = run_step(j, "build test runner", sized(c), "", False)
-    if rc != 0 or not exists("tests\\run_tests.exe") {
-        alert(j, "tests: could not build tests/run_tests.vel")
-        show_tail(j, f"{j.logdir}{"\\build-test-runner.log"}", 25)
-        return 1
-    }
-    if update_digests {
-        mut d: str = quoted("tests\\run_tests.exe")
-        d = qarg(d, "digests")
-        rc = run_step(j, "record digests", d, "", False)
-        if rc != 0 or not exists("tests\\golden\\digests.txt") {
-            alert(j, "tests: digest-only pass failed to write tests/golden/digests.txt")
-            show_tail(j, f"{j.logdir}{"\\record-digests.log"}", 25)
-            return 1
-        }
-        if not quiet {
-            say(j, "tests: regenerated only lexer/parser digest locks; no output/error golden was touched.")
-        }
-    }
-    if shards > 1 and not update_digests and len(filter) == 0 {
-        rc = run_suite_shards(j, mode, shards, quiet)
-    } else {
-        mut r: str = quoted("tests\\run_tests.exe")
-        r = qarg(r, mode)
-        rc = run_step(j, "run tests", r, "", False)
-    }
-    if rc == 0 {
-        if cacheable and not bypass and len(tkey) > 0 {
-            sm: SuiteSummary = parse_suite_summary(read_text(f"{j.logdir}{"\\run-tests.log"}"))
-            if sm.ok and sm.nfail == 0 {
-                write_test_cache(tkey, mode, shards, sm)
-            }
-        }
-        if not quiet {
-            emit_str("[ ok ] tests\n")
-        }
-        append_report(j, "[ ok ] tests")
-    } else {
-        if cacheable and len(tkey) > 0 {
-            mut cpt: str = f"{"build\\cache\\tests-"}{tkey}{".txt"}"
-            mut cpl: str = f"{"build\\cache\\tests-"}{tkey}{".log"}"
-            run_command(f"{"del /q "}{quoted(cpt)}{" >nul 2>&1"}")
-            run_command(f"{"del /q "}{quoted(cpl)}{" >nul 2>&1"}")
-        }
-        alert(j, f"{"[fail] tests (exit "}{to_str(rc)}{")"}")
-    }
-    show_tail(j, f"{j.logdir}{"\\run-tests.log"}", 12)
-    if rc != 0 {
-        say(j, "")
-        say(j, "--- failures ---")
-        show_failures(j, f"{j.logdir}{"\\run-tests.log"}")
-    }
-    return rc
-}
-
-# ------------------------------------------------------------ cache fingerprints
-
-# The repository root as cmd sees it; `dir /s /b /a-d` prints absolute paths and
-# the listing is normalised back to relative ones so a key does not depend on
-# where the checkout lives.
-def repo_root() -> str {
-    p: str = "build\\tmp\\cache-cwd.txt"
-    run_command(shell(concat("cd > ", quoted(p))))
-    t: str = read_text(p)
-    if len(t) == 0 {
-        return ""
-    }
-    return trim_cr(nth_line(t, 0))
-}
-
-def make_listing(roots: str, out: str) -> bool {
-    run_command(shell(concat(concat("dir /s /b /a-d ", roots), concat(" > ", concat(quoted(out), " 2>nul")))))
-    return len(read_text(out)) > 0
-}
-
-# Generated / ignored files that may sit under the scanned source trees after a
-# build or a test run must not move the key: test cases drop their .exe beside
-# the source, pkg builds write under tests/.work, the runner writes run_tests.c,
-# self-host builds leave main.exe under compiler/, and benches write under
-# benches/build.
-def listing_skip(rel: str) -> bool {
-    p: str = lower(rel)
-    if starts_with(p, "tests\\.work\\") or starts_with(p, "tests\\obj\\") {
-        return True
-    }
-    if has_sub(p, "\\build\\") or has_sub(p, "\\obj\\") or has_sub(p, "\\.work\\") {
-        return True
-    }
-    if p == "tests\\run_tests.c" {
-        return True
-    }
-    if ends_with(p, ".exe") or ends_with(p, ".dll") or ends_with(p, ".obj") or ends_with(p, ".o") or ends_with(p, ".lib") or ends_with(p, ".pdb") or ends_with(p, ".ilk") or ends_with(p, ".exp") or ends_with(p, ".a") or ends_with(p, ".so") or ends_with(p, ".dylib") {
-        return True
-    }
-    mut k: int = len(p) - 1
-    while k >= 0 {
-        if bytes_at(p, k) == 92 {
-            break
-        }
-        k -= 1
-    }
-    base: str = substr(p, k + 1, len(p))
-    if starts_with(base, "_cap_") or starts_with(base, "_rec") or starts_with(base, "io_scratch") or base == ".vela_listing.txt" {
-        return True
-    }
+  if not exists(j.seed_pkg) {
+    alert(j, "compiler/bootstrap/vela-seed.exe.gz is missing")
     return False
+  }
+  del_if(j.seed_exe)
+  if seed_codec(j, "inflate", j.seed_pkg, j.seed_exe) != 0 or not exists(j.seed_exe) {
+    alert(j, "could not inflate compiler/bootstrap/vela-seed.exe.gz")
+    stail(j, f"{j.logdir}\\seed-inflate.log", 25)
+    return False
+  }
+  j.seed_hash = hstr(read_text(j.seed_exe))
+  say(j, "[ ok ] inflate native bootstrap seed (Vela/LLVM-built compiler binary)")
+  return True
 }
-
-def hash_listing(mut h: Hash, root: str, listfile: str) -> int {
-    text: str = read_text(listfile)
-    n: int = line_count(text)
-    mut prefix: str = ""
-    if len(root) > 0 {
-        prefix = concat(root, "\\")
-    }
-    mut i: int = 0
-    mut count: int = 0
-    while i < n {
-        line: str = nth_line(text, i)
-        i += 1
-        if len(line) > 0 {
-            mut rel: str = line
-            if len(prefix) > 0 {
-                if starts_with(line, prefix) {
-                    rel = substr(line, len(prefix), len(line))
-                }
-            }
-            if len(rel) > 0 {
-                if not listing_skip(rel) {
-                    hash_item(h, rel, read_text(line))
-                    count += 1
-                }
-            }
-        }
-    }
-    return count
+def regen_seed(mut j: Job) -> bool {
+  if seed_codec(j, "pack", j.seed_exe, j.seed_pkg) != 0 or not exists(j.seed_pkg) {
+    alert(j, "could not write compiler/bootstrap/vela-seed.exe.gz")
+    stail(j, f"{j.logdir}\\seed-pack.log", 25)
+    return False
+  }
+  say(j, f"[ ok ] regenerated native bootstrap seed ({len(read_text(j.seed_pkg))} bytes)")
+  return True
 }
-
+def fdelta(a: str, b: str) -> int {
+  if len(a) == 0 { return 0 }
+  na: int = len(a)
+  nb: int = len(b)
+  mut m: int = na if na < nb else nb
+  mut i: int = 0
+  while i < m {
+    if bytes_at(a, i) != bytes_at(b, i) { return i }
+    i += 1
+  }
+  return m if na != nb else -1
+}
+def rshards(mut j: Job, mode: str, shards: int, quiet: bool) -> int {
+  mut k: int = 0
+  while k < shards {
+    ws: str = f"tests/.work/shard_{k}/"
+    sp: str = f"tests/.work/shard-{k}.summary"
+    dpw: str = f"tests\\.work\\shard-{k}.done"
+    lg: str = f"{j.logdir}\\run-tests-shard-{k}.log"
+    body: str = f"{bat_preamble(j)}set VSLANG=1033\r\nset VELA_SIZE_OPT=\r\n{bat_set("VELA_TEST_WORK", ws)}{bat_set("VELA_TEST_SUMMARY", sp)}tests\\run_tests.exe {mode} {k} {shards} > {quoted(lg)} 2>&1\r\necho done > {quoted(dpw)}\r\nexit /b 0\r\n"
+    if not write_text(f"{j.build}\\_run-tests-shard_{k}.bat", body) {
+      alert(j, "[fail] run tests: could not write the shard batch")
+      return 1
+    }
+    k += 1
+  }
+  mut launcher: str = f"{bat_preamble(j)}del /q \"tests\\.work\\shard-*.summary\" >nul 2>&1\r\ndel /q \"tests\\.work\\shard-*.done\" >nul 2>&1\r\ndel /q \"build\\logs\\run-tests-shard-*.log\" >nul 2>&1\r\n"
+  mut chain: str = ""
+  k = 0
+  while k < shards {
+    launcher = f"{launcher}start \"\" /b cmd /c build\\_run-tests-shard_{k}.bat\r\n"
+    chain = f"{chain}if exist \"tests\\.work\\shard-{k}.done\" "
+    k += 1
+  }
+  launcher = f"{launcher}set /a waited=0\r\n:wait\r\n{chain}goto finished\r\nset /a waited+=1\r\nif %waited% GEQ 1800 goto finished\r\nping -n 2 127.0.0.1 >nul\r\ngoto wait\r\n:finished\r\nexit /b 0\r\n"
+  if not write_text(f"{j.build}\\_run-tests-shards.bat", launcher) {
+    alert(j, "[fail] run tests: could not write the shard launcher")
+    return 1
+  }
+  run_command(shell(f"{j.build}\\_run-tests-shards.bat"))
+  mut npass: int = 0
+  mut nfail: int = 0
+  mut nchecks: int = 0
+  mut ncaps: int = 0
+  mut missing: bool = False
+  mut combined: str = ""
+  k = 0
+  while k < shards {
+    sp: str = f"tests\\.work\\shard-{k}.summary"
+    dpw: str = f"tests\\.work\\shard-{k}.done"
+    lg: str = f"{j.logdir}\\run-tests-shard-{k}.log"
+    if not exists(dpw) or not exists(sp) {
+      missing = True
+    } else {
+      st: str = read_text(sp)
+      npass += sint(st, "PASS ")
+      nfail += sint(st, "FAIL ")
+      nchecks += sint(st, "CHECKS ")
+      ncaps += sint(st, "CAPTURES ")
+    }
+    if exists(lg) { combined = f"{combined}{read_text(lg)}" }
+    k += 1
+  }
+  combined = f"{combined}\n{npass} passed, {nfail} failed  (of {nchecks} checks, {ncaps} captures)\n"
+  write_text(f"{j.logdir}\\run-tests.log", combined)
+  run_command("del /q \"tests\\.work\\shard-*.summary\" >nul 2>&1")
+  run_command("del /q \"tests\\.work\\shard-*.done\" >nul 2>&1")
+  run_command("del /q \"build\\logs\\run-tests-shard-*.log\" >nul 2>&1")
+  if missing { return 1 }
+  if nfail > 0 { return 1 }
+  return 0
+}
+def run_suite(mut j: Job, update_digests: bool, fast: bool, filter: str, quiet: bool, shards: int) -> int {
+  mkdir("tests\\.work")
+  mkdir("tests\\.work\\tmp")
+  if not exists(j.seed_exe) {
+    alert(j, "tests: build/vela.exe is missing; run tools/build.ps1 first.")
+    return 1
+  }
+  mut mode: str = "all"
+  if len(filter) > 0 { mode = filter } elif fast { mode = "fast" }
+  cacheable: bool = not update_digests and len(filter) == 0 and (mode == "all" or mode == "fast")
+  bypass: bool = len(env("VELA_NO_CACHE")) > 0
+  mut tkey: str = ""
+  if cacheable and not bypass {
+    tkey = tests_key(mode, shards, env("VELA_SELF"), j.lld)
+    if len(tkey) > 0 and tchit(j, tkey, mode, shards, quiet) { return 0 }
+  }
+  del_if("tests\\run_tests.exe")
+  mut rc: int = run_step(j, "build test runner", sized(f"\"{j.seed_exe}\" \"build\" \"tests\\run_tests.vel\""), "", False)
+  if rc != 0 or not exists("tests\\run_tests.exe") {
+    alert(j, "tests: could not build tests/run_tests.vel")
+    stail(j, f"{j.logdir}\\build-test-runner.log", 25)
+    return 1
+  }
+  if update_digests {
+    rc = run_step(j, "record digests", "\"tests\\run_tests.exe\" \"digests\"", "", False)
+    if rc != 0 or not exists("tests\\golden\\digests.txt") {
+      alert(j, "tests: digest-only pass failed to write tests/golden/digests.txt")
+      stail(j, f"{j.logdir}\\record-digests.log", 25)
+      return 1
+    }
+    if not quiet { say(j, "tests: regenerated only lexer/parser digest locks; no output/error golden was touched.") }
+  }
+  if shards > 1 and not update_digests and len(filter) == 0 {
+    rc = rshards(j, mode, shards, quiet)
+  } else {
+    rc = run_step(j, "run tests", f"\"tests\\run_tests.exe\" \"{mode}\"", "", False)
+  }
+  if rc == 0 {
+    if cacheable and not bypass and len(tkey) > 0 {
+      sm: SuiteSummary = psuite(read_text(f"{j.logdir}\\run-tests.log"))
+      if sm.ok and sm.nfail == 0 { wtc(tkey, mode, shards, sm) }
+    }
+    if not quiet { emit_str("[ ok ] tests\n") }
+    areport(j, "[ ok ] tests")
+  } else {
+    if cacheable and len(tkey) > 0 {
+      run_command(f"del /q \"build\\cache\\tests-{tkey}.txt\" >nul 2>&1")
+      run_command(f"del /q \"build\\cache\\tests-{tkey}.log\" >nul 2>&1")
+    }
+    alert(j, f"[fail] tests (exit {rc})")
+  }
+  stail(j, f"{j.logdir}\\run-tests.log", 12)
+  if rc != 0 {
+    say(j, "")
+    say(j, "--- failures ---")
+    sfail(j, f"{j.logdir}\\run-tests.log")
+  }
+  return rc
+}
+def repo_root() -> str {
+  p: str = "build\\tmp\\cache-cwd.txt"
+  run_command(shell(f"cd > \"{p}\""))
+  t: str = read_text(p)
+  return "" if len(t) == 0 else nth_line(t, 0)
+}
+def mklist(roots: str, out: str) -> bool {
+  run_command(shell(f"dir /s /b /a-d {roots} > \"{out}\" 2>nul"))
+  return len(read_text(out)) > 0
+}
+def lskip(rel: str) -> bool {
+  p: str = lower(rel)
+  if starts(p, "tests\\.work\\") or starts(p, "tests\\obj\\") or has_sub(p, "\\build\\") or has_sub(p, "\\obj\\") or has_sub(p, "\\.work\\") or p == "tests\\run_tests.c" { return True }
+  if ends(p, ".exe") or ends(p, ".dll") or ends(p, ".obj") or ends(p, ".o") or ends(p, ".lib") or ends(p, ".pdb") or ends(p, ".ilk") or ends(p, ".exp") or ends(p, ".a") or ends(p, ".so") or ends(p, ".dylib") { return True }
+  mut k: int = len(p) - 1
+  while k >= 0 and bytes_at(p, k) != 92 { k -= 1 }
+  base: str = substr(p, k + 1, len(p))
+  return starts(base, "_cap_") or starts(base, "_rec") or starts(base, "io_scratch") or base == ".vela_listing.txt"
+}
+def hlist(mut h: Hash, root: str, listfile: str) -> int {
+  text: str = read_text(listfile)
+  mut count: int = 0
+  mut i: int = 0
+  while i < line_count(text) {
+    line: str = nth_line(text, i)
+    i += 1
+    rel: str = substr(line, len(root) + 1, len(line)) if len(root) > 0 and starts(line, f"{root}\\") else line
+    if len(rel) > 0 and not lskip(rel) {
+      hitem(h, rel, read_text(line))
+      count += 1
+    }
+  }
+  return count
+}
 def hash_env(mut h: Hash, name: str) -> None {
-    hash_text(h, name)
-    hash_text(h, env(name))
+  htext(h, name)
+  htext(h, env(name))
 }
-
-# The tools scripts are inputs of both caches: the self-contained build.vel,
-# the package tool source the build compiles, the stage0 launcher that fixes
-# what a `tools\build.ps1` invocation does, and the gzip codec.
-def hash_tools(mut h: Hash) -> None {
-    hash_text(h, "tools")
-    hash_item(h, "tools\\build.vel", read_text("tools\\build.vel"))
-    hash_item(h, "tools\\vela-pkg.vel", read_text("tools\\vela-pkg.vel"))
-    hash_item(h, "tools\\build.ps1", read_text("tools\\build.ps1"))
-    hash_item(h, "tools\\seed.ps1", read_text("tools\\seed.ps1"))
+def htools(mut h: Hash) -> None {
+  htext(h, "tools")
+  hitem(h, "tools\\build.vel", read_text("tools\\build.vel"))
+  hitem(h, "tools\\vela-pkg.vel", read_text("tools\\vela-pkg.vel"))
+  hitem(h, "tools\\build.ps1", read_text("tools\\build.ps1"))
+  hitem(h, "tools\\seed.ps1", read_text("tools\\seed.ps1"))
 }
-
-def hash_required(mut h: Hash, rel: str) -> bool {
-    content: str = read_text(rel)
-    hash_text(h, rel)
-    if len(content) == 0 {
-        hash_text(h, "missing")
-        return False
-    }
-    hash_int(h, len(content))
-    hash_text(h, content)
-    return True
+def hreq(mut h: Hash, rel: str) -> bool {
+  content: str = read_text(rel)
+  htext(h, rel)
+  if len(content) == 0 {
+    htext(h, "missing")
+    return False
+  }
+  hash_int(h, len(content))
+  htext(h, content)
+  return True
 }
-
-# Everything that changes what `build.exe` (dev or full) produces: compiler
-# sources/packages/lock/seed, the tools, the LLVM-C.dll content, the resolved
-# LLVM/LLD locations and the environment options the compiler reads.  Mode
-# (-Dev) is part of the key because a dev build stops before the IR fixpoint,
-# the seed repack and the package build.
 def build_key(dev: bool, llvm: str, lld: str) -> str {
-    h: Hash = hash_new()
-    hash_text(h, "vela-build-cache-v1")
-    if dev {
-        hash_text(h, "mode=dev")
-    } else {
-        hash_text(h, "mode=full")
-    }
-    hash_env(h, "VELA_NO_OPT")
-    hash_env(h, "VELA_STD")
-    # The effective size tier ("" defaults to oz) changes the generated
-    # toolchain binaries; "off"/"oz"/"os" must not share a cache entry.
-    hash_text(h, "size-opt")
-    hash_text(h, size_tier())
-    hash_tools(h)
-    root: str = repo_root()
-    make_listing("compiler", "build\\tmp\\cache-build-files.txt")
-    hash_text(h, "compiler")
-    hash_int(h, hash_listing(h, root, "build\\tmp\\cache-build-files.txt"))
-    # Identify the toolchain by content, not by the spelling of its path: the
-    # stage0 launcher sets VELA_LLVM/VELA_LLD to absolute paths while a direct
-    # build.exe uses the ../llvm default, and both choose the same binaries.
-    hash_text(h, "llvm-c")
-    hash_text(h, read_text(concat(llvm, "\\bin\\LLVM-C.dll")))
-    hash_text(h, "llvm-c-lib")
-    hash_text(h, read_text(concat(llvm, "\\lib\\LLVM-C.lib")))
-    hash_text(h, "lld-link")
-    hash_text(h, read_text(lld))
-    return hash_hex(h)
+  h: Hash = hnew()
+  htext(h, "vela-build-cache-v1")
+  htext(h, "mode=dev" if dev else "mode=full")
+  hash_env(h, "VELA_NO_OPT")
+  hash_env(h, "VELA_STD")
+  htext(h, "size-opt")
+  htext(h, size_tier())
+  htools(h)
+  lp: str = "build\\tmp\\cache-build-files.txt"
+  root: str = repo_root()
+  mklist("compiler", lp)
+  htext(h, "compiler")
+  hash_int(h, hlist(h, root, lp))
+  htext(h, "llvm-c")
+  htext(h, read_text(f"{llvm}\\bin\\LLVM-C.dll"))
+  htext(h, "llvm-c-lib")
+  htext(h, read_text(f"{llvm}\\lib\\LLVM-C.lib"))
+  htext(h, "lld-link")
+  htext(h, read_text(lld))
+  return hhex(h)
 }
-
-# The test cache key covers every input the suite reads: compiler binary and
-# package tool, LLVM-C.dll, package context, the runner source, the whole
-# manifest/cases/golden/fixtures/bench tree, library/std, examples, benches,
-# compiler sources, tools, mode, shard count and the environment the compiler
-# and runner consult.  Missing build inputs make the key empty: the run then
-# executes for real (and fails the same way it always did).
 def tests_key(mode: str, shards: int, sel: str, lld: str) -> str {
-    h: Hash = hash_new()
-    hash_text(h, "vela-test-cache-v1")
-    hash_text(h, mode)
-    hash_int(h, shards)
-    hash_env(h, "VELA_NO_OPT")
-    hash_env(h, "VELA_STD")
-    hash_env(h, "VELA_SELF")
-    hash_text(h, "size-opt")
-    hash_text(h, size_tier())
-    hash_tools(h)
-    root: str = repo_root()
-    make_listing("compiler tests library examples benches", "build\\tmp\\cache-tests-files.txt")
-    hash_text(h, "tree")
-    hash_int(h, hash_listing(h, root, "build\\tmp\\cache-tests-files.txt"))
-    # The linker the compiler under test resolves (VELA_LLD else LLVM's bin) is
-    # identified by content for the same path-spelling reason as build_key.
-    hash_text(h, "lld-link")
-    hash_text(h, read_text(lld))
-    mut ok: bool = True
-    if not hash_required(h, "build\\vela.exe") {
-        ok = False
-    }
-    if not hash_required(h, "build\\vela-pkg.exe") {
-        ok = False
-    }
-    if not hash_required(h, "build\\LLVM-C.dll") {
-        ok = False
-    }
-    if not hash_required(h, "build\\compiler-pkg-context.txt") {
-        ok = False
-    }
-    if len(sel) > 0 {
-        if not hash_required(h, sel) {
-            ok = False
-        }
-    }
-    if not ok {
-        return ""
-    }
-    return hash_hex(h)
+  h: Hash = hnew()
+  htext(h, "vela-test-cache-v1")
+  htext(h, mode)
+  hash_int(h, shards)
+  hash_env(h, "VELA_NO_OPT")
+  hash_env(h, "VELA_STD")
+  hash_env(h, "VELA_SELF")
+  htext(h, "size-opt")
+  htext(h, size_tier())
+  htools(h)
+  lp: str = "build\\tmp\\cache-tests-files.txt"
+  root: str = repo_root()
+  mklist("compiler tests library examples benches", lp)
+  htext(h, "tree")
+  hash_int(h, hlist(h, root, lp))
+  htext(h, "lld-link")
+  htext(h, read_text(lld))
+  mut ok: bool = hreq(h, "build\\vela.exe")
+  if not hreq(h, "build\\vela-pkg.exe") { ok = False }
+  if not hreq(h, "build\\LLVM-C.dll") { ok = False }
+  if not hreq(h, "build\\compiler-pkg-context.txt") { ok = False }
+  if len(sel) > 0 and not hreq(h, sel) { ok = False }
+  return hhex(h) if ok else ""
 }
-
-# ---------------------------------------------------------------- cache records
-#
-# A build cache record is canonical text: header (version, fingerprint, mode,
-# status, inflated-seed hash) followed by one `artifact <path> <hash> <size>`
-# line per output the build produces.  A hit is exactly "the freshly recomputed
-# record equals the stored one", so a missing, truncated, changed or corrupt
-# artifact or record can only miss.  The one exception is the stage0 launcher's
-# reset of build/vela.exe to the inflated seed: when `build/compiler.exe` is
-# still the verified compiler and its content hashes to the recorded compiler
-# artifact, the launcher's seed image is replaced by a copy of that compiler
-# (the build ends by promoting compiler.exe to vela.exe anyway), and validation
-# continues against the promoted file.  A deleted build/vela.exe is a miss.
-
-def artifact_line(rel: str, seed_hash: str) -> str {
-    mut content: str = read_text(rel)
-    if len(content) == 0 {
-        return f"{"artifact "}{rel}{" missing\n"}"
+def aline(rel: str, seed_hash: str) -> str {
+  mut content: str = read_text(rel)
+  if len(content) == 0 { return f"artifact {rel} missing\n" }
+  if rel == "build\\vela.exe" and len(seed_hash) > 0 and hstr(content) == seed_hash {
+    comp: str = read_text("build\\compiler.exe")
+    if len(comp) > 0 and hstr(comp) != seed_hash {
+      run_command(f"copy /y \"build\\compiler.exe\" \"{rel}\" >nul")
+      content = read_text(rel)
     }
-    if rel == "build\\vela.exe" {
-        if len(seed_hash) > 0 {
-            if hash_of_text(content) == seed_hash {
-                comp: str = read_text("build\\compiler.exe")
-                if len(comp) > 0 {
-                    if hash_of_text(comp) != seed_hash {
-                        run_command(f"{"copy /y "}{quoted("build\\compiler.exe")}{" "}{quoted(rel)}{" >nul"}")
-                        content = read_text(rel)
-                    }
-                }
-            }
-        }
-    }
-    return f"{"artifact "}{rel}{" "}{hash_of_text(content)}{" "}{to_str(len(content))}{"\n"}"
+  }
+  return f"artifact {rel} {hstr(content)} {len(content)}\n"
 }
-
-def artifact_block(dev: bool, seed_hash: str) -> str {
-    mut block: str = artifact_line("build\\vela.exe", seed_hash)
-    block = concat(block, artifact_line("build\\compiler.exe", seed_hash))
-    block = concat(block, artifact_line("build\\vela-pkg.exe", seed_hash))
-    block = concat(block, artifact_line("build\\compiler-pkg-context.txt", seed_hash))
-    block = concat(block, artifact_line("build\\LLVM-C.dll", seed_hash))
-    if not dev {
-        block = concat(block, artifact_line("build\\vela-lexer.exe", seed_hash))
-        block = concat(block, artifact_line("build\\fixpoint-bootstrap.ll", seed_hash))
-        block = concat(block, artifact_line("build\\fixpoint-stage2.ll", seed_hash))
-        block = concat(block, artifact_line("build\\cpkg\\.vela-pkg-context.txt", seed_hash))
-        block = concat(block, artifact_line("build\\pkgbuild\\.vela-pkg-context.txt", seed_hash))
-        block = concat(block, artifact_line("build\\pkgbuild\\driver\\vela.exe", seed_hash))
-        block = concat(block, artifact_line("build\\pkgbuild\\lexer\\vela-lexer.exe", seed_hash))
-    }
-    return block
+def ablock(dev: bool, seed_hash: str) -> str {
+  names: Array[str, 12] = ["build\\vela.exe", "build\\compiler.exe", "build\\vela-pkg.exe", "build\\compiler-pkg-context.txt", "build\\LLVM-C.dll", "build\\vela-lexer.exe", "build\\fixpoint-bootstrap.ll", "build\\fixpoint-stage2.ll", "build\\cpkg\\.vela-pkg-context.txt", "build\\pkgbuild\\.vela-pkg-context.txt", "build\\pkgbuild\\driver\\vela.exe", "build\\pkgbuild\\lexer\\vela-lexer.exe"]
+  mut n: int = 5
+  if not dev { n = 12 }
+  mut block: str = ""
+  mut i: int = 0
+  while i < n {
+    block = f"{block}{aline(names[i], seed_hash)}"
+    i += 1
+  }
+  return block
 }
-
-def build_record_text(dev: bool, key: str, seed_hash: str) -> str {
-    mut mode: str = "full"
-    if dev {
-        mode = "dev"
-    }
-    mut t: str = "version 1\n"
-    t = concat(t, f"{"key "}{key}{"\n"}")
-    t = concat(t, f"{"mode "}{mode}{"\n"}")
-    t = concat(t, "status ok\n")
-    t = concat(t, f"{"seedhash "}{seed_hash}{"\n"}")
-    t = concat(t, artifact_block(dev, seed_hash))
-    return t
+def brec(dev: bool, key: str, seed_hash: str) -> str {
+  return f"version 1\nkey {key}\nmode {"dev" if dev else "full"}\nstatus ok\nseedhash {seed_hash}\n{ablock(dev, seed_hash)}"
 }
-
-def try_build_cache(mut j: Job, dev: bool, key: str) -> bool {
-    recpath: str = f"{"build\\cache\\build-"}{key}{".txt"}"
-    old: str = read_text(recpath)
-    if len(old) == 0 {
-        return False
-    }
-    mut seed_hash: str = ""
-    n: int = line_count(old)
-    mut i: int = 0
-    while i < n {
-        line: str = nth_line(old, i)
-        i += 1
-        if starts_with(line, "seedhash ") {
-            seed_hash = substr(line, 9, len(line))
-        }
-    }
-    if len(seed_hash) == 0 {
-        return False
-    }
-    want: str = build_record_text(dev, key, seed_hash)
-    if old != want {
-        return False
-    }
-    mut nart: int = 12
-    if dev {
-        nart = 5
-    }
-    if dev {
-        say(j, f"{"[cached] dev toolchain build: inputs unchanged; "}{to_str(nart)}{" artifacts verified (fingerprint "}{key}{")"}")
-    } else {
-        say(j, f"{"[cached] toolchain build: inputs unchanged; "}{to_str(nart)}{" artifacts verified (fingerprint "}{key}{")"}")
-    }
-    return True
+def tbc(mut j: Job, dev: bool, key: str) -> bool {
+  old: str = read_text(f"build\\cache\\build-{key}.txt")
+  if len(old) == 0 { return False }
+  line: str = nth_line(old, 4)
+  if not starts(line, "seedhash ") { return False }
+  seed_hash: str = substr(line, 9, len(line))
+  if len(seed_hash) == 0 { return False }
+  if old != brec(dev, key, seed_hash) { return False }
+  nart: int = 5 if dev else 12
+  kind: str = "dev toolchain build" if dev else "toolchain build"
+  say(j, f"[cached] {kind}: inputs unchanged; {nart} artifacts verified (fingerprint {key})")
+  return True
 }
-
-def write_build_cache(dev: bool, key: str, seed_hash: str) -> bool {
-    if len(key) == 0 or len(seed_hash) == 0 {
-        return False
-    }
-    rec: str = build_record_text(dev, key, seed_hash)
-    if has_sub(rec, " missing\n") {
-        return False
-    }
-    mkdir("build\\cache")
-    return write_text(f"{"build\\cache\\build-"}{key}{".txt"}", rec)
+def wbc(dev: bool, key: str, seed_hash: str) -> bool {
+  if len(key) == 0 or len(seed_hash) == 0 { return False }
+  rec: str = brec(dev, key, seed_hash)
+  if has_sub(rec, " missing\n") { return False }
+  mkdir("build\\cache")
+  return write_text(f"build\\cache\\build-{key}.txt", rec)
 }
-
-# A test cache record is canonical text too: header + counts + the cached log
-# file name.  The log is the real run's build/logs/run-tests.log, verbatim, so
-# the cached tail (and any parser reading it) sees the same final summary.
-
 struct SuiteSummary {
-    mut ok: bool
-    mut npass: int
-    mut nfail: int
-    mut nchecks: int
-    mut ncaps: int
+  mut ok: bool
+  mut npass: int
+  mut nfail: int
+  mut nchecks: int
+  mut ncaps: int
 }
-
-def parse_suite_summary(text: str) -> SuiteSummary {
-    mut sm: SuiteSummary = SuiteSummary(False, 0, 0, 0, 0)
-    n: int = line_count(text)
-    mut i: int = 0
-    while i < n {
-        line: str = trim_left(nth_line(text, i))
-        i += 1
-        if field(line, 1) == "passed," and field(line, 3) == "failed" {
-            sm.npass = parse_int(field(line, 0))
-            sm.nfail = parse_int(field(line, 2))
-            sm.nchecks = parse_int(field(line, 5))
-            sm.ncaps = parse_int(field(line, 7))
-            sm.ok = True
-        }
+def psuite(text: str) -> SuiteSummary {
+  mut sm: SuiteSummary = SuiteSummary(False, 0, 0, 0, 0)
+  mut i: int = 0
+  while i < line_count(text) {
+    line: str = trim_left(nth_line(text, i))
+    i += 1
+    if field(line, 1) == "passed," and field(line, 3) == "failed" {
+      sm.npass = pint(field(line, 0))
+      sm.nfail = pint(field(line, 2))
+      sm.nchecks = pint(field(line, 5))
+      sm.ncaps = pint(field(line, 7))
+      sm.ok = True
     }
-    return sm
+  }
+  return sm
 }
-
-# Read the counts back out of a cache record (`pass N`, `fail N`, `checks N`,
-# `captures N` lines); the record's canonical text is then compared as a whole.
-def parse_record_summary(text: str) -> SuiteSummary {
-    mut sm: SuiteSummary = SuiteSummary(False, 0, 0, 0, 0)
-    n: int = line_count(text)
-    mut i: int = 0
-    mut seen: int = 0
-    while i < n {
-        line: str = nth_line(text, i)
-        i += 1
-        k: str = field(line, 0)
-        if k == "pass" {
-            sm.npass = parse_int(field(line, 1))
-            seen += 1
-        } elif k == "fail" {
-            sm.nfail = parse_int(field(line, 1))
-            seen += 1
-        } elif k == "checks" {
-            sm.nchecks = parse_int(field(line, 1))
-            seen += 1
-        } elif k == "captures" {
-            sm.ncaps = parse_int(field(line, 1))
-            seen += 1
-        }
-    }
-    if seen == 4 {
-        sm.ok = True
-    }
-    return sm
+def trec(key: str, mode: str, shards: int, sm: SuiteSummary) -> str {
+  return f"version 1\nkey {key}\nmode {mode}\nshards {shards}\nstatus ok\npass {sm.npass}\nfail {sm.nfail}\nchecks {sm.nchecks}\ncaptures {sm.ncaps}\nlog tests-{key}.log\n"
 }
-
-def test_record_text(key: str, mode: str, shards: int, sm: SuiteSummary) -> str {
-    mut t: str = "version 1\n"
-    t = concat(t, f"{"key "}{key}{"\n"}")
-    t = concat(t, f"{"mode "}{mode}{"\n"}")
-    t = concat(t, f"{"shards "}{to_str(shards)}{"\n"}")
-    t = concat(t, "status ok\n")
-    t = concat(t, f"{"pass "}{to_str(sm.npass)}{"\n"}")
-    t = concat(t, f"{"fail "}{to_str(sm.nfail)}{"\n"}")
-    t = concat(t, f"{"checks "}{to_str(sm.nchecks)}{"\n"}")
-    t = concat(t, f"{"captures "}{to_str(sm.ncaps)}{"\n"}")
-    t = concat(t, f"{"log tests-"}{key}{".log\n"}")
-    return t
+def tchit(mut j: Job, key: str, mode: str, shards: int, quiet: bool) -> bool {
+  old: str = read_text(f"build\\cache\\tests-{key}.txt")
+  if len(old) == 0 { return False }
+  logtext: str = read_text(f"build\\cache\\tests-{key}.log")
+  if len(logtext) == 0 { return False }
+  sm: SuiteSummary = psuite(logtext)
+  if not sm.ok or sm.nfail > 0 { return False }
+  if old != trec(key, mode, shards, sm) { return False }
+  mkdir(j.logdir)
+  if not write_text(f"{j.logdir}\\run-tests.log", logtext) { return False }
+  say(j, f"[cached] test suite: inputs unchanged; {sm.npass} passed, {sm.nfail} failed  (of {sm.nchecks} checks, {sm.ncaps} captures)")
+  if not quiet { emit_str("[ ok ] tests\n") }
+  areport(j, "[ ok ] tests")
+  stail(j, f"{j.logdir}\\run-tests.log", 12)
+  return True
 }
-
-def test_cache_hit(mut j: Job, key: str, mode: str, shards: int, quiet: bool) -> bool {
-    recpath: str = f"{"build\\cache\\tests-"}{key}{".txt"}"
-    old: str = read_text(recpath)
-    if len(old) == 0 {
-        return False
+def wtc(key: str, mode: str, shards: int, sm: SuiteSummary) -> None {
+  if len(key) > 0 and sm.ok and sm.nfail == 0 {
+    logtext: str = read_text("build\\logs\\run-tests.log")
+    if len(logtext) > 0 {
+      mkdir("build\\cache")
+      if write_text(f"build\\cache\\tests-{key}.log", logtext) {
+        write_text(f"build\\cache\\tests-{key}.txt", trec(key, mode, shards, sm))
+      }
     }
-    sm: SuiteSummary = parse_record_summary(old)
-    if not sm.ok or sm.nfail > 0 {
-        return False
-    }
-    if old != test_record_text(key, mode, shards, sm) {
-        return False
-    }
-    logpath: str = f"{"build\\cache\\tests-"}{key}{".log"}"
-    logtext: str = read_text(logpath)
-    if len(logtext) == 0 {
-        return False
-    }
-    sm2: SuiteSummary = parse_suite_summary(logtext)
-    if not sm2.ok {
-        return False
-    }
-    if sm2.npass != sm.npass or sm2.nfail != sm.nfail or sm2.nchecks != sm.nchecks or sm2.ncaps != sm.ncaps {
-        return False
-    }
-    mkdir(j.logdir)
-    if not write_text(f"{j.logdir}{"\\run-tests.log"}", logtext) {
-        return False
-    }
-    say(j, f"{"[cached] test suite: inputs unchanged; "}{to_str(sm.npass)}{" passed, "}{to_str(sm.nfail)}{" failed  (of "}{to_str(sm.nchecks)}{" checks, "}{to_str(sm.ncaps)}{" captures)"}")
-    if not quiet {
-        emit_str("[ ok ] tests\n")
-    }
-    append_report(j, "[ ok ] tests")
-    show_tail(j, f"{j.logdir}{"\\run-tests.log"}", 12)
-    return True
+  }
 }
-
-def write_test_cache(key: str, mode: str, shards: int, sm: SuiteSummary) -> None {
-    if len(key) == 0 or not sm.ok or sm.nfail > 0 {
-        return
-    }
-    logtext: str = read_text(f"{"build\\logs"}{"\\run-tests.log"}")
-    if len(logtext) == 0 {
-        return
-    }
-    mkdir("build\\cache")
-    logpath: str = f"{"build\\cache\\tests-"}{key}{".log"}"
-    if not write_text(logpath, logtext) {
-        return
-    }
-    write_text(f"{"build\\cache\\tests-"}{key}{".txt"}", test_record_text(key, mode, shards, sm))
+def copy_to(a: str, b: str) -> bool {
+  run_command(f"copy /y \"{a}\" \"{b}\" >nul")
+  return exists(b)
 }
-
-# ---------------------------------------------------------------------- main
-
+def move_to(a: str, b: str) -> bool {
+  run_command(f"move /y \"{a}\" \"{b}\" >nul")
+  return exists(b)
+}
+def vcmd(exe: str, verb: str, target: str, ctx: str) -> str {
+  return f"\"{exe}\" \"{verb}\" \"{target}\" \"--pkg-context\" \"{ctx}\""
+}
+def pcmd(exe: str, verb: str, dir: str) -> str {
+  return f"\"{exe}\" \"{verb}\" \"compiler\" \"--target-dir\" \"{dir}\" \"--locked\""
+}
+def promote(mut j: Job) -> None {
+  copy_to("build\\compiler.exe", j.seed_exe)
+  if not exists(j.seed_exe) { fail(j, "could not promote build/compiler.exe to build/vela.exe.") }
+}
+def tafter(mut j: Job, update_digests: bool, fast: bool, filter: str, quiet: bool, shards: int, label: str) -> None {
+  say(j, label)
+  rc: int = run_suite(j, update_digests, fast, filter, quiet, shards)
+  if rc != 0 { fail(j, f"tests/run_tests.vel failed (exit {rc})") }
+}
 def main() -> None {
-    mut quiet: bool = False
-    mut want_tests: bool = False
-    mut test_only: bool = False
-    mut regen: bool = False
-    mut dev: bool = False
-    mut fast: bool = False
-    mut update_digests: bool = False
-    mut filter: str = ""
-    mut shards: int = 1
-    mut report: str = ""
-    mut i: int = 1
-    while i < argc() {
-        a: str = arg(i)
-        if a == "-Quiet" {
-            quiet = True
-        } elif a == "-Tests" {
-            want_tests = True
-        } elif a == "-TestOnly" {
-            test_only = True
-        } elif a == "-RegenerateSeed" {
-            regen = True
-        } elif a == "-Dev" {
-            dev = True
-        } elif a == "-Fast" {
-            fast = True
-        } elif a == "-UpdateDigests" {
-            update_digests = True
-        } elif a == "-Filter" {
-            i += 1
-            if i >= argc() {
-                bad_usage("-Filter needs a text argument")
-            }
-            filter = arg(i)
-        } elif a == "-Shards" {
-            i += 1
-            if i >= argc() {
-                bad_usage("-Shards needs a number")
-            }
-            shards = parse_int(arg(i))
-            if shards < 1 {
-                bad_usage("-Shards must be >= 1")
-            }
-        } elif a == "-Report" {
-            i += 1
-            if i >= argc() {
-                bad_usage("-Report needs a path argument")
-            }
-            report = arg(i)
-        } elif a == "-Help" or a == "--help" or a == "-h" {
-            emit_str("build.exe [-Quiet] [-Tests] [-TestOnly] [-RegenerateSeed] [-Dev] [-Fast] [-Filter text] [-Shards N] [-UpdateDigests] [-Report path]\n")
-            exit_code(0)
-        } else {
-            bad_usage(f"{"unknown argument: "}{a}")
-        }
-        i += 1
-    }
-
-    # The driver works from the repository root: every path below is relative
-    # to it, exactly as the old script's Set-Location made it.
-    if not exists("compiler\\vela.pkg") or not exists("tests\\manifest.txt") {
-        warn_str("build: run this from the repository root (or use tools\\build.ps1, which sets it)\n")
-        exit_code(2)
-    }
-    if len(report) == 0 {
-        report = "build\\vela-build-report.txt"
-    }
-    mkdir("build")
-    mkdir("build\\logs")
-    mkdir("build\\tmp")
-    mkdir("tests\\.work")
-    mkdir("tests\\.work\\tmp")
-
-    mut llvm: str = env("VELA_LLVM")
-    if len(llvm) == 0 {
-        llvm = "..\\llvm\\clang+llvm-23.1.1-x86_64-pc-windows-msvc"
-    }
-    mut ldll: str = env("VELA_LLD")
-    mut lld: str = ""
-    if len(ldll) > 0 {
-        lld = ldll
+  mut quiet: bool = False
+  mut want_tests: bool = False
+  mut test_only: bool = False
+  mut regen: bool = False
+  mut dev: bool = False
+  mut fast: bool = False
+  mut update_digests: bool = False
+  mut filter: str = ""
+  mut shards: int = 1
+  mut report: str = ""
+  mut i: int = 1
+  while i < argc() {
+    a: str = arg(i)
+    if a == "-Quiet" { quiet = True }
+    elif a == "-Tests" { want_tests = True }
+    elif a == "-TestOnly" { test_only = True }
+    elif a == "-RegenerateSeed" { regen = True }
+    elif a == "-Dev" { dev = True }
+    elif a == "-Fast" { fast = True }
+    elif a == "-UpdateDigests" { update_digests = True }
+    elif a == "-Filter" {
+      i += 1
+      if i >= argc() { usage("-Filter needs a text argument") }
+      filter = arg(i)
+    } elif a == "-Shards" {
+      i += 1
+      if i >= argc() { usage("-Shards needs a number") }
+      shards = pint(arg(i))
+      if shards < 1 { usage("-Shards must be >= 1") }
+    } elif a == "-Report" {
+      i += 1
+      if i >= argc() { usage("-Report needs a path argument") }
+      report = arg(i)
+    } elif a == "-Help" or a == "--help" or a == "-h" {
+      emit_str("build.exe [-Quiet] [-Tests] [-TestOnly] [-RegenerateSeed] [-Dev] [-Fast] [-Filter text] [-Shards N] [-UpdateDigests] [-Report path]\n")
+      exit_code(0)
     } else {
-        lld = f"{llvm}{"\\bin\\lld-link.exe"}"
+      usage(f"unknown argument: {a}")
     }
-    mut j: Job = Job(quiet, report, "build\\tmp", "build", "build\\logs", llvm,
-        f"{llvm}{"\\lib\\LLVM-C.lib"}", f"{llvm}{"\\bin\\LLVM-C.dll"}", lld,
-        "compiler\\bootstrap\\vela-seed.exe.gz", "build\\vela.exe", "")
-    write_text(report, "")
-
-    if test_only {
-        say(j, "Vela test suite")
-        say(j, "  repository : .")
-        mut rc: int = run_suite(j, update_digests, fast, filter, quiet, shards)
-        if rc == 0 {
-            say(j, "RESULT: ok")
-            exit_code(0)
-        }
-        say(j, "RESULT: failed")
-        exit_code(rc)
-    }
-
-    say(j, "Vela toolchain build")
+    i += 1
+  }
+  if not exists("compiler\\vela.pkg") or not exists("tests\\manifest.txt") {
+    warn_str("build: run this from the repository root (or use tools\\build.ps1, which sets it)\n")
+    exit_code(2)
+  }
+  if len(report) == 0 { report = "build\\vela-build-report.txt" }
+  mkdir("build")
+  mkdir("build\\logs")
+  mkdir("build\\tmp")
+  mkdir("tests\\.work")
+  mkdir("tests\\.work\\tmp")
+  mut llvm: str = env("VELA_LLVM")
+  if len(llvm) == 0 { llvm = "..\\llvm\\clang+llvm-23.1.1-x86_64-pc-windows-msvc" }
+  mut lld: str = env("VELA_LLD")
+  if len(lld) == 0 { lld = f"{llvm}\\bin\\lld-link.exe" }
+  mut j: Job = Job(quiet, report, "build\\tmp", "build", "build\\logs",
+    f"{llvm}\\lib\\LLVM-C.lib", f"{llvm}\\bin\\LLVM-C.dll", lld,
+    "compiler\\bootstrap\\vela-seed.exe.gz", "build\\vela.exe", "")
+  se: str = j.seed_exe
+  ce: str = "build\\compiler.exe"
+  mv: str = "compiler\\pkgs\\driver\\src\\main.vel"
+  mex: str = "compiler\\pkgs\\driver\\src\\main.exe"
+  ctx: str = "build\\cpkg\\.vela-pkg-context.txt"
+  resdev: str = "RESULT: ok (dev: one self-compile; fixpoint/seed/package-build skipped)"
+  write_text(report, "")
+  if test_only {
+    say(j, "Vela test suite")
     say(j, "  repository : .")
-    say(j, f"{"  LLVM       : "}{llvm}")
-
-    # The LLVM files the build itself uses (the compiler finds the same tree
-    # from its own location; VELA_LLVM/VELA_LLD still override both).
-    if not exists(lld) {
-        fail(j, f"{"LLVM dependency missing: "}{lld}{"\nRun tools\\fetch-llvm.ps1 or set VELA_LLVM."}")
+    rc: int = run_suite(j, update_digests, fast, filter, quiet, shards)
+    if rc == 0 {
+      say(j, "RESULT: ok")
+      exit_code(0)
     }
-    if not exists(j.llvm_lib) or not exists(j.llvm_dll) {
-        fail(j, f"{"LLVM dependency missing under "}{llvm}{"\nRun tools\\fetch-llvm.ps1 or set VELA_LLVM."}")
+    say(j, "RESULT: failed")
+    exit_code(rc)
+  }
+  say(j, "Vela toolchain build")
+  say(j, "  repository : .")
+  say(j, f"  LLVM       : {llvm}")
+  if not exists(lld) { fail(j, f"LLVM dependency missing: {lld}\nRun tools\\fetch-llvm.ps1 or set VELA_LLVM.") }
+  if not exists(j.llvm_lib) or not exists(j.llvm_dll) { fail(j, f"LLVM dependency missing under {llvm}\nRun tools\\fetch-llvm.ps1 or set VELA_LLVM.") }
+  if not copy_to(j.llvm_dll, "build\\LLVM-C.dll") { fail(j, "could not copy LLVM-C.dll into build/.") }
+  bypass: bool = len(env("VELA_NO_CACHE")) > 0
+  mut key: str = ""
+  if not regen and not bypass {
+    key = build_key(dev, llvm, lld)
+    if tbc(j, dev, key) {
+      if want_tests { tafter(j, update_digests, fast, filter, quiet, shards, "Vela test suite") }
+      say(j, resdev if dev else "RESULT: ok")
+      exit_code(0)
     }
-
-    run_command(f"{"copy /y "}{quoted(j.llvm_dll)}{" "}{quoted("build\\LLVM-C.dll")}{" >nul"}")
-    if not exists("build\\LLVM-C.dll") {
-        fail(j, "could not copy LLVM-C.dll into build/.")
-    }
-
-    # Build cache: a full-content fingerprint of every input plus the canonical
-    # artifact record decides whether this run is a cache hit.  A hit verifies
-    # every produced file (and promotes compiler.exe back if the stage0
-    # launcher reset build/vela.exe to the inflated seed), skips the seed
-    # inflate, self-compile, fixpoint and package build, and exits 0 with the
-    # same `RESULT:` line.  -RegenerateSeed and VELA_NO_CACHE=1 always execute
-    # the real build; a successful -RegenerateSeed records a fresh entry under
-    # the key of the newly packed seed.
-    mut bypass: bool = len(env("VELA_NO_CACHE")) > 0
-    mut build_cache_key: str = ""
-    if not regen and not bypass {
-        build_cache_key = build_key(dev, llvm, lld)
-        if try_build_cache(j, dev, build_cache_key) {
-            if want_tests {
-                say(j, "Vela test suite")
-                mut trc: int = run_suite(j, update_digests, fast, filter, quiet, shards)
-                if trc != 0 {
-                    fail(j, f"{"tests/run_tests.vel failed (exit "}{to_str(trc)}{")"}")
-                }
-            }
-            if dev {
-                say(j, "RESULT: ok (dev: one self-compile; fixpoint/seed/package-build skipped)")
-            } else {
-                say(j, "RESULT: ok")
-            }
-            exit_code(0)
-        }
-    }
-
-    if not inflate_seed(j) {
-        fail(j, "the native bootstrap seed could not be restored.")
-    }
-
-    # The package tool is the compiler's own front end for package commands;
-    # build it first so the workspace check/build below can go through it.
-    run_command(f"{"if exist "}{quoted("tools\\vela-pkg.exe")}{" del /q "}{quoted("tools\\vela-pkg.exe")}{" >nul 2>&1"}")
-    mut c: str = qarg(quoted(j.seed_exe), "build")
-    c = qarg(c, "tools\\vela-pkg.vel")
-    mut rc: int = run_step(j, "build package tool", sized(c), "", True)
-    if rc != 0 or not exists("tools\\vela-pkg.exe") {
-        fail(j, "could not build tools/vela-pkg.vel.")
-    }
-    run_command(f"{"if exist "}{quoted("build\\vela-pkg.exe")}{" del /q "}{quoted("build\\vela-pkg.exe")}{" >nul 2>&1"}")
-    run_command(f"{"move /y "}{quoted("tools\\vela-pkg.exe")}{" "}{quoted("build\\vela-pkg.exe")}{" >nul"}")
-    if not exists("build\\vela-pkg.exe") {
-        fail(j, "could not move vela-pkg.exe into build/.")
-    }
-
-    # The compiler is the workspace `compiler/` (8 packages under
-    # `compiler/pkgs/<package>/src`, see compiler/vela.pkg).  `vela check
-    # compiler` goes through `vela-pkg`: it resolves the workspace/material,
-    # checks every lib/bin target with `--pkg-context`, and writes the context
-    # `build/cpkg/.vela-pkg-context.txt` used below.  The lock is verified.
-    run_command(f"{"if exist "}{quoted("build\\cpkg")}{" rmdir /s /q "}{quoted("build\\cpkg")}{" >nul 2>&1"}")
-    c = qarg(quoted(j.seed_exe), "check")
-    c = qarg(c, "compiler")
-    c = qarg(c, "--target-dir")
-    c = qarg(c, "build\\cpkg")
-    c = qarg(c, "--locked")
-    rc = run_step(j, "check compiler workspace", c, "", True)
-    if rc != 0 or not exists("build\\cpkg\\.vela-pkg-context.txt") {
-        fail(j, "the bootstrap compiler rejected the compiler package workspace.")
-    }
-    run_command(f"{"copy /y "}{quoted("build\\cpkg\\.vela-pkg-context.txt")}{" "}{quoted("build\\compiler-pkg-context.txt")}{" >nul"}")
-    if not exists("build\\compiler-pkg-context.txt") {
-        fail(j, "could not copy the compiler package context for the tests.")
-    }
-
-    # A build of a package entry writes the executable beside its source; move
-    # it out of the source tree into build/.
-    run_command(f"{"if exist "}{quoted("compiler\\pkgs\\driver\\src\\main.exe")}{" del /q "}{quoted("compiler\\pkgs\\driver\\src\\main.exe")}{" >nul 2>&1"}")
-    c = qarg(quoted(j.seed_exe), "build")
-    c = qarg(c, "compiler\\pkgs\\driver\\src\\main.vel")
-    c = qarg(c, "--pkg-context")
-    c = qarg(c, "build\\cpkg\\.vela-pkg-context.txt")
-    if dev {
-        rc = run_step(j, "self-compile", c, "", True)
-    } else {
-        rc = run_step(j, "self-compile", sized(c), "", True)
-    }
-    if rc != 0 or not exists("compiler\\pkgs\\driver\\src\\main.exe") {
-        fail(j, "the compiler could not rebuild itself.")
-    }
-    run_command(f"{"move /y "}{quoted("compiler\\pkgs\\driver\\src\\main.exe")}{" "}{quoted("build\\compiler.exe")}{" >nul"}")
-    if not exists("build\\compiler.exe") {
-        fail(j, "could not move the built compiler entry into build/compiler.exe.")
-    }
-
-    # Development fast path: the compiler just built by the bootstrap seed is
-    # promoted to build/vela.exe and the driver stops before emitting the second
-    # generation's IR, the fixpoint, the seed repack and the package-build smoke.
-    # This is for edit/iterate loops only: it is NOT an acceptance gate (the full
-    # build still verifies fixpoint + seed + package build).
-    if dev {
-        run_command(f"{"copy /y "}{quoted("build\\compiler.exe")}{" "}{quoted(j.seed_exe)}{" >nul"}")
-        if not exists(j.seed_exe) {
-            fail(j, "could not promote build/compiler.exe to build/vela.exe.")
-        }
-        if not bypass {
-            if len(build_cache_key) == 0 {
-                build_cache_key = build_key(dev, llvm, lld)
-            }
-            write_build_cache(dev, build_cache_key, j.seed_hash)
-        }
-        if want_tests {
-            say(j, "Vela test suite (dev)")
-            rc = run_suite(j, update_digests, fast, filter, quiet, shards)
-            if rc != 0 {
-                fail(j, f"{"tests/run_tests.vel failed (exit "}{to_str(rc)}{")"}")
-            }
-        }
-        say(j, "RESULT: ok (dev: one self-compile; fixpoint/seed/package-build skipped)")
-        exit_code(0)
-    }
-
-    # Bootstrap second generation.  In the steady state the seed already
-    # understands the size tier and the compiler the seed just built is
-    # byte-identical to it.  After a seed that predates the size tier (or a
-    # compiler source change) the freshly built compiler recompiles itself in
-    # the size tier; that second generation is then what the fixpoint checks,
-    # what is promoted to build/vela.exe and what -RegenerateSeed packs.
-    gen_a: str = read_text(j.seed_exe)
-    gen_b: str = read_text("build\\compiler.exe")
-    if first_difference(gen_a, gen_b) >= 0 {
-        run_command(f"{"if exist "}{quoted("compiler\\pkgs\\driver\\src\\main.exe")}{" del /q "}{quoted("compiler\\pkgs\\driver\\src\\main.exe")}{" >nul 2>&1"}")
-        c = qarg(quoted("build\\compiler.exe"), "build")
-        c = qarg(c, "compiler\\pkgs\\driver\\src\\main.vel")
-        c = qarg(c, "--pkg-context")
-        c = qarg(c, "build\\cpkg\\.vela-pkg-context.txt")
-        rc = run_step(j, "self-compile-size", sized(c), "", True)
-        if rc != 0 or not exists("compiler\\pkgs\\driver\\src\\main.exe") {
-            fail(j, "the size-tier compiler could not rebuild itself.")
-        }
-        run_command(f"{"move /y "}{quoted("compiler\\pkgs\\driver\\src\\main.exe")}{" "}{quoted("build\\compiler.exe")}{" >nul"}")
-        if not exists("build\\compiler.exe") {
-            fail(j, "could not move the size-tier compiler into build/compiler.exe.")
-        }
-    }
-
-    # Fixpoint: both generations must emit byte-identical LLVM IR for the same
-    # source.  The seed emits first; the freshly built compiler must reproduce
-    # that text exactly.  Both emits run without the size tier: the fixpoint
-    # compares the ordinary default<O2> IR.
-    c = qarg(quoted(j.seed_exe), "emit-llvm")
-    c = qarg(c, "compiler\\pkgs\\driver\\src\\main.vel")
-    c = qarg(c, "--pkg-context")
-    c = qarg(c, "build\\cpkg\\.vela-pkg-context.txt")
-    rc = run_step(j, "emit bootstrap IR", c, "build\\fixpoint-bootstrap.ll", True)
-    if rc != 0 {
-        fail(j, "the bootstrap compiler could not emit LLVM IR.")
-    }
-    c = qarg(quoted("build\\compiler.exe"), "emit-llvm")
-    c = qarg(c, "compiler\\pkgs\\driver\\src\\main.vel")
-    c = qarg(c, "--pkg-context")
-    c = qarg(c, "build\\cpkg\\.vela-pkg-context.txt")
-    rc = run_step(j, "emit stage2 IR", c, "build\\fixpoint-stage2.ll", True)
-    if rc != 0 {
-        fail(j, "the second-generation compiler could not emit LLVM IR.")
-    }
-    ir_a: str = read_text("build\\fixpoint-bootstrap.ll")
-    ir_b: str = read_text("build\\fixpoint-stage2.ll")
-    diff: int = first_difference(ir_a, ir_b)
-    if diff >= 0 {
-        fail(j, f"{"LLVM IR fixpoint failed: first difference at byte "}{to_str(diff)}{" (bootstrap "}{to_str(len(ir_a))}{" bytes, stage2 "}{to_str(len(ir_b))}{" bytes)."}")
-    }
-    say(j, f"{"[ ok ] LLVM IR fixpoint ("}{to_str(len(ir_a))}{" bytes identical)"}")
-
-    # Promote the self-hosted compiler: the second generation built from Vela
-    # sources becomes build/vela.exe.
-    run_command(f"{"copy /y "}{quoted("build\\compiler.exe")}{" "}{quoted(j.seed_exe)}{" >nul"}")
-    if not exists(j.seed_exe) {
-        fail(j, "could not promote build/compiler.exe to build/vela.exe.")
-    }
-    if regen {
-        # Re-pack the verified second generation as the next bootstrap seed.
-        # The fixpoint above is what makes this safe: generation 2 emitted the
-        # same IR as the seed that built it, so it is a checked compiler for
-        # the next source.
-        if not regen_seed(j) {
-            fail(j, "could not regenerate the native bootstrap seed.")
-        }
-    }
-
-    # Package-build path: the promoted compiler builds the whole workspace
-    # through `vela-pkg` (`--out`, no `.ll` text) into build/pkgbuild.  This
-    # exercises the package `--out` link path end to end (LLVM-C.lib detection
-    # from the loaded source) and produces the compiler and lexer bins.
-    run_command(f"{"if exist "}{quoted("build\\pkgbuild")}{" rmdir /s /q "}{quoted("build\\pkgbuild")}{" >nul 2>&1"}")
-    c = qarg(quoted(j.seed_exe), "build")
-    c = qarg(c, "compiler")
-    c = qarg(c, "--target-dir")
-    c = qarg(c, "build\\pkgbuild")
-    c = qarg(c, "--locked")
-    rc = run_step(j, "package build compiler", c, "", True)
-    if rc != 0 or not exists("build\\pkgbuild\\driver\\vela.exe") {
-        fail(j, "the package build of the compiler workspace failed.")
-    }
-    if exists("build\\pkgbuild\\lexer\\vela-lexer.exe") {
-        run_command(f"{"copy /y "}{quoted("build\\pkgbuild\\lexer\\vela-lexer.exe")}{" "}{quoted("build\\vela-lexer.exe")}{" >nul"}")
-        if not exists("build\\vela-lexer.exe") {
-            say(j, "[warn] standalone lexer was not copied (not fatal)")
-        }
-    } else {
-        say(j, "[warn] standalone lexer was not built (not fatal)")
-    }
-
-    # Record the build result only after every step succeeded.  A regenerated
-    # seed becomes the next input, so the record is written under the
-    # recomputed key; its inflated image is build/compiler.exe (the stage2
-    # binary that was just packed).  A missing expected artifact writes
-    # `missing` and write_build_cache refuses to store such a record.
+  }
+  if not inflate_seed(j) { fail(j, "the native bootstrap seed could not be restored.") }
+  del_if("tools\\vela-pkg.exe")
+  mut rc: int = run_step(j, "build package tool", sized(f"\"{se}\" \"build\" \"tools\\vela-pkg.vel\""), "", True)
+  if rc != 0 or not exists("tools\\vela-pkg.exe") { fail(j, "could not build tools/vela-pkg.vel.") }
+  del_if("build\\vela-pkg.exe")
+  if not move_to("tools\\vela-pkg.exe", "build\\vela-pkg.exe") { fail(j, "could not move vela-pkg.exe into build/.") }
+  rmtree("build\\cpkg")
+  rc = run_step(j, "check compiler workspace", pcmd(se, "check", "build\\cpkg"), "", True)
+  if rc != 0 or not exists(ctx) { fail(j, "the bootstrap compiler rejected the compiler package workspace.") }
+  if not copy_to(ctx, "build\\compiler-pkg-context.txt") { fail(j, "could not copy the compiler package context for the tests.") }
+  del_if(mex)
+  mut c: str = vcmd(se, "build", mv, ctx)
+  if dev {
+    rc = run_step(j, "self-compile", c, "", True)
+  } else {
+    rc = run_step(j, "self-compile", sized(c), "", True)
+  }
+  if rc != 0 or not exists(mex) { fail(j, "the compiler could not rebuild itself.") }
+  if not move_to(mex, ce) { fail(j, "could not move the built compiler entry into build/compiler.exe.") }
+  if dev {
+    promote(j)
     if not bypass {
-        if regen {
-            j.seed_hash = hash_of_text(read_text("build\\compiler.exe"))
-            build_cache_key = build_key(dev, llvm, lld)
-        } elif len(build_cache_key) == 0 {
-            build_cache_key = build_key(dev, llvm, lld)
-        }
-        write_build_cache(dev, build_cache_key, j.seed_hash)
+      if len(key) == 0 { key = build_key(dev, llvm, lld) }
+      wbc(dev, key, j.seed_hash)
     }
-
-    if want_tests {
-        say(j, "Vela test suite")
-        rc = run_suite(j, update_digests, fast, filter, quiet, shards)
-        if rc != 0 {
-            fail(j, f"{"tests/run_tests.vel failed (exit "}{to_str(rc)}{")"}")
-        }
-    }
-
-    say(j, "RESULT: ok")
+    if want_tests { tafter(j, update_digests, fast, filter, quiet, shards, "Vela test suite (dev)") }
+    say(j, resdev)
     exit_code(0)
+  }
+  gen_a: str = read_text(se)
+  gen_b: str = read_text(ce)
+  if fdelta(gen_a, gen_b) >= 0 {
+    del_if(mex)
+    rc = run_step(j, "self-compile-size", sized(vcmd(ce, "build", mv, ctx)), "", True)
+    if rc != 0 or not exists(mex) { fail(j, "the size-tier compiler could not rebuild itself.") }
+    if not move_to(mex, ce) { fail(j, "could not move the size-tier compiler into build/compiler.exe.") }
+  }
+  rc = run_step(j, "emit bootstrap IR", vcmd(se, "emit-llvm", mv, ctx), "build\\fixpoint-bootstrap.ll", True)
+  if rc != 0 { fail(j, "the bootstrap compiler could not emit LLVM IR.") }
+  rc = run_step(j, "emit stage2 IR", vcmd(ce, "emit-llvm", mv, ctx), "build\\fixpoint-stage2.ll", True)
+  if rc != 0 { fail(j, "the second-generation compiler could not emit LLVM IR.") }
+  ir_a: str = read_text("build\\fixpoint-bootstrap.ll")
+  ir_b: str = read_text("build\\fixpoint-stage2.ll")
+  diff: int = fdelta(ir_a, ir_b)
+  if diff >= 0 { fail(j, f"LLVM IR fixpoint failed: first difference at byte {diff} (bootstrap {len(ir_a)} bytes, stage2 {len(ir_b)} bytes).") }
+  say(j, f"[ ok ] LLVM IR fixpoint ({len(ir_a)} bytes identical)")
+  promote(j)
+  if regen {
+    if not regen_seed(j) { fail(j, "could not regenerate the native bootstrap seed.") }
+  }
+  rmtree("build\\pkgbuild")
+  rc = run_step(j, "package build compiler", pcmd(se, "build", "build\\pkgbuild"), "", True)
+  if rc != 0 or not exists("build\\pkgbuild\\driver\\vela.exe") { fail(j, "the package build of the compiler workspace failed.") }
+  if exists("build\\pkgbuild\\lexer\\vela-lexer.exe") {
+    if not copy_to("build\\pkgbuild\\lexer\\vela-lexer.exe", "build\\vela-lexer.exe") {
+      say(j, "[warn] standalone lexer was not copied (not fatal)")
+    }
+  } else {
+    say(j, "[warn] standalone lexer was not built (not fatal)")
+  }
+  if not bypass {
+    if regen {
+      j.seed_hash = hstr(read_text(ce))
+      key = build_key(dev, llvm, lld)
+    } elif len(key) == 0 {
+      key = build_key(dev, llvm, lld)
+    }
+    wbc(dev, key, j.seed_hash)
+  }
+  if want_tests { tafter(j, update_digests, fast, filter, quiet, shards, "Vela test suite") }
+  say(j, "RESULT: ok")
+  exit_code(0)
 }
