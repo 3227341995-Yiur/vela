@@ -1,0 +1,6 @@
+# `std.mem.store_i64` is an `unsafe def`: safe code cannot write through an int address.
+import std.mem as mem
+
+def main() -> None {
+    print(mem.store_i64(1, 0, 7))
+}

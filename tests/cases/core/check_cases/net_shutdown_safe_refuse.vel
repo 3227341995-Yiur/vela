@@ -1,0 +1,13 @@
+# Releasing the startup context frees its WSADATA block: unsafe def.
+import std.net as net
+
+def main() -> None {
+    match net.startup() {
+        net.Started(ctx) {
+            print(net.shutdown(ctx))
+        }
+        net.StartupFailed(code) {
+            print(code)
+        }
+    }
+}

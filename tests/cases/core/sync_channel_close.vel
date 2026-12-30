@@ -8,6 +8,12 @@
 # mutex/condvar gate until all four have entered, gives them 50 ms to block on
 # the full channel, and closes it.  Every sender must return SendClosed and
 # join; a missing wake_all/wake_one would leave one of them asleep.
+#
+# The channel is a typed `sync.Channel`; its word crosses the one-word thread
+# trampoline through the unsafe `channel_to_word` / `channel_from_word` codec,
+# and the lock/condvar codecs, `mutex_unlock`, `condvar_wait`, `*_free` and raw
+# `mem` access are unsafe operations carried by this native test's entry and the
+# worker's `unsafe` block.
 
 import std.thread as thread
 import std.sync as sync
@@ -17,36 +23,38 @@ import std.mem as mem
 # sender rec: +0 channel   +8 gate block   +16 result code
 # gate block: +0 mutex     +8 ready condvar +16 senders past the gate
 def close_sender(rec: int) -> None {
-    ch: int = mem.load_i64(rec, 0)
-    gate: int = mem.load_i64(rec, 8)
-    gm: sync.Mutex = sync.mutex_from_word(mem.load_i64(gate, 0))
-    gcv: sync.Condvar = sync.condvar_from_word(mem.load_i64(gate, 8))
-    sync.mutex_lock(gm)
-    mem.store_i64(gate, 16, mem.load_i64(gate, 16) + 1)
-    sync.condvar_wake_one(gcv)
-    sync.mutex_unlock(gm)
+    unsafe {
+        ch: sync.Channel = sync.channel_from_word(mem.load_i64(rec, 0))
+        gate: int = mem.load_i64(rec, 8)
+        gm: sync.Mutex = sync.mutex_from_word(mem.load_i64(gate, 0))
+        gcv: sync.Condvar = sync.condvar_from_word(mem.load_i64(gate, 8))
+        sync.mutex_lock(gm)
+        mem.store_i64(gate, 16, mem.load_i64(gate, 16) + 1)
+        sync.condvar_wake_one(gcv)
+        sync.mutex_unlock(gm)
 
-    result: sync.SendResult = sync.channel_send(ch, 9001)
-    mut code: int = 0
-    match result {
-        sync.Sent {
-            code = 1
+        result: sync.SendResult = sync.channel_send(ch, 9001)
+        mut code: int = 0
+        match result {
+            sync.Sent {
+                code = 1
+            }
+            sync.SendFull {
+                code = 3
+            }
+            sync.SendClosed {
+                code = 2
+            }
+            sync.SendInvalid {
+                code = 4
+            }
         }
-        sync.SendFull {
-            code = 3
-        }
-        sync.SendClosed {
-            code = 2
-        }
-        sync.SendInvalid {
-            code = 4
-        }
+        mem.store_i64(rec, 16, code)
     }
-    mem.store_i64(rec, 16, code)
 }
 
-def main() -> None {
-    ch: int = sync.channel_new(2)
+unsafe def main() -> None {
+    ch: sync.Channel = sync.channel_new(2)
 
     match sync.channel_try_recv(ch) {
         sync.RecvEmpty {
@@ -142,7 +150,7 @@ def main() -> None {
     sync.channel_free(ch)
 
     # --- close wakes senders blocked behind a full slot -------------------
-    full: int = sync.channel_new(1)
+    full: sync.Channel = sync.channel_new(1)
     match sync.channel_send(full, 777) {
         sync.Sent {
             print("filled one")
@@ -163,7 +171,7 @@ def main() -> None {
     mut i: int = 0
     while i < 4 {
         recs[i] = mem.block(24)
-        mem.store_i64(recs[i], 0, full)
+        mem.store_i64(recs[i], 0, sync.channel_to_word(full))
         mem.store_i64(recs[i], 8, gate)
         mem.store_i64(recs[i], 16, 0)
         hs[i] = thread.spawn(close_sender, recs[i])

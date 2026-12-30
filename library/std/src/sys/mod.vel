@@ -24,6 +24,15 @@
 #     `join` release their OS resource exactly where the old std functions did;
 #     allocation blocks (`mem_alloc`) are released on every failure path.
 #
+# Raw-address memory operations (`mem_alloc`, `mem_release`, `mem_load_i64`,
+# `mem_store_i64`, `mem_load_byte`, `mem_store_byte`, `mem_copy`, `mem_fill`) and
+# the handle codecs/free/wait/unlock wrappers are **`unsafe def`**: they take or
+# manufacture an `int` that the type system cannot tie to a live block, a lock
+# owner or a resource.  Safe code cannot reach them; the `unsafe { ... }` blocks
+# inside this module are the wrappers' own boundary (e.g. the internal network
+# helpers that pass a just-allocated block to Winsock).  The typed allocate/null
+# wrappers stay safe because producing a `*mut T` is not itself UB.
+#
 # Honest limits: typed handles are Copy newtypes, not linear/affine types.
 # Copying `MutexHandle`/`SocketHandle` does not create a second resource, the language has
 # no lifetime, `Send`/`Sync` or move-only rule here, and no wrapper tracks
@@ -34,8 +43,8 @@
 # condvar pair) exist only because the thread trampoline and `std.sync`'s raw
 # channel record carry one machine word; they are explicit codecs, not the
 # normal handle API.  `std.mem`'s public API is itself the raw-address floor
-# and is documented as the one place where an `int` address is the value;
-# the memory wrappers below therefore take addresses as `int` on purpose.
+# and is documented as one place where an `int` address is the value; it is now
+# `unsafe`-gated, and the memory wrappers below take addresses as `int` on purpose.
 #
 # Platform: Windows x64 only, via `std.sys.windows`.  There is no Unix/macOS
 # implementation and no target selection yet; see the audit doc, section 5.
@@ -165,13 +174,15 @@ def bytes_text(address: int, count: int) -> str {
 }
 
 def bytes_text_small(address: int, count: int) -> str {
-    mut out: str = ""
-    mut i: int = 0
-    while i < count {
-        out = f"{out}{str.byte_of(mem_load_byte(address, i))}"
-        i += 1
+    unsafe {
+        mut out: str = ""
+        mut i: int = 0
+        while i < count {
+            out = f"{out}{str.byte_of(mem_load_byte(address, i))}"
+            i += 1
+        }
+        return out
     }
-    return out
 }
 
 def bytes_text_split(address: int, offset: int, count: int) -> str {
@@ -207,7 +218,7 @@ def has_nul(text: str) -> bool {
 # cannot wrap behind the block, and the address arithmetic `p + offset` is
 # done once, in one module.
 
-pub def mem_alloc(n: int) -> int {
+pub unsafe def mem_alloc(n: int) -> int {
     if n <= 0 {
         return 0
     }
@@ -216,7 +227,7 @@ pub def mem_alloc(n: int) -> int {
     }
 }
 
-pub def mem_release(p: int) -> bool {
+pub unsafe def mem_release(p: int) -> bool {
     if p == 0 {
         return True
     }
@@ -225,7 +236,7 @@ pub def mem_release(p: int) -> bool {
     }
 }
 
-pub def mem_load_i64(p: int, offset: int) -> int {
+pub unsafe def mem_load_i64(p: int, offset: int) -> int {
     if p == 0 or offset < 0 {
         return 0
     }
@@ -234,7 +245,7 @@ pub def mem_load_i64(p: int, offset: int) -> int {
     }
 }
 
-pub def mem_store_i64(p: int, offset: int, v: int) -> bool {
+pub unsafe def mem_store_i64(p: int, offset: int, v: int) -> bool {
     if p == 0 or offset < 0 {
         return False
     }
@@ -243,7 +254,7 @@ pub def mem_store_i64(p: int, offset: int, v: int) -> bool {
     }
 }
 
-pub def mem_load_byte(p: int, offset: int) -> int {
+pub unsafe def mem_load_byte(p: int, offset: int) -> int {
     if p == 0 or offset < 0 {
         return 0
     }
@@ -252,7 +263,7 @@ pub def mem_load_byte(p: int, offset: int) -> int {
     }
 }
 
-pub def mem_store_byte(p: int, offset: int, v: int) -> bool {
+pub unsafe def mem_store_byte(p: int, offset: int, v: int) -> bool {
     if p == 0 or offset < 0 {
         return False
     }
@@ -262,7 +273,7 @@ pub def mem_store_byte(p: int, offset: int, v: int) -> bool {
 }
 
 # Copies `n` bytes from `src` to `dst`; the destination, or 0 when it could not.
-pub def mem_copy(dst: int, src: int, n: int) -> int {
+pub unsafe def mem_copy(dst: int, src: int, n: int) -> int {
     if dst == 0 or src == 0 or n <= 0 {
         return 0
     }
@@ -273,7 +284,7 @@ pub def mem_copy(dst: int, src: int, n: int) -> int {
 
 # Fills `n` bytes with one value, one store at a time (same loop as std.mem's
 # old fill; null/non-positive inputs answer False).
-pub def mem_fill(p: int, n: int, v: int) -> bool {
+pub unsafe def mem_fill(p: int, n: int, v: int) -> bool {
     if p == 0 or n <= 0 {
         return False
     }
@@ -384,7 +395,7 @@ pub def mutex_lock(m: MutexHandle) -> bool {
     }
 }
 
-pub def mutex_unlock(m: MutexHandle) -> bool {
+pub unsafe def mutex_unlock(m: MutexHandle) -> bool {
     if m.raw == 0 {
         return False
     }
@@ -393,7 +404,7 @@ pub def mutex_unlock(m: MutexHandle) -> bool {
     }
 }
 
-pub def mutex_free(m: MutexHandle) -> bool {
+pub unsafe def mutex_free(m: MutexHandle) -> bool {
     if m.raw == 0 {
         return False
     }
@@ -408,7 +419,7 @@ pub def condvar_new() -> CondvarHandle {
     }
 }
 
-pub def condvar_free(cv: CondvarHandle) -> bool {
+pub unsafe def condvar_free(cv: CondvarHandle) -> bool {
     if cv.raw == 0 {
         return False
     }
@@ -417,7 +428,7 @@ pub def condvar_free(cv: CondvarHandle) -> bool {
     }
 }
 
-pub def condvar_wait(cv: CondvarHandle, m: MutexHandle) -> bool {
+pub unsafe def condvar_wait(cv: CondvarHandle, m: MutexHandle) -> bool {
     if cv.raw == 0 or m.raw == 0 {
         return False
     }
@@ -447,19 +458,19 @@ pub def condvar_wake_all(cv: CondvarHandle) -> bool {
 # Explicit codecs for the one-word thread trampoline and std.sync's raw channel
 # record.  They are the only place a typed lock/condvar handle becomes an int;
 # a caller that round-trips through memory must not invent a word itself.
-pub def mutex_to_word(m: MutexHandle) -> int {
+pub unsafe def mutex_to_word(m: MutexHandle) -> int {
     return m.raw
 }
 
-pub def mutex_from_word(word: int) -> MutexHandle {
+pub unsafe def mutex_from_word(word: int) -> MutexHandle {
     return MutexHandle(word)
 }
 
-pub def condvar_to_word(cv: CondvarHandle) -> int {
+pub unsafe def condvar_to_word(cv: CondvarHandle) -> int {
     return cv.raw
 }
 
-pub def condvar_from_word(word: int) -> CondvarHandle {
+pub unsafe def condvar_from_word(word: int) -> CondvarHandle {
     return CondvarHandle(word)
 }
 
@@ -478,7 +489,11 @@ pub def thread_spawn(entry: (int) -> None, arg: int) -> ThreadHandle {
     }
 }
 
-pub def thread_join(handle: ThreadHandle) -> bool {
+# UNSAFE: joining consumes the OS handle (the first successful join closes it).
+# Joining a copy of the handle again, or joining concurrently from two places,
+# can wait on or close a handle value the OS has since reused.  An invalid or
+# already-consumed handle still answers False without touching the OS.
+pub unsafe def thread_join(handle: ThreadHandle) -> bool {
     if handle.raw == 0 {
         return False
     }
@@ -556,63 +571,73 @@ def make_udp_socket() -> int {
 # The address text is a C string, so a NUL inside it is refused rather than
 # truncated.  Ports and the null block were checked by the caller.
 def prepare_addr(p: int, address: str, port: int) -> bool {
-    if p == 0 or port < 0 or port > 65535 {
-        return False
-    }
-    if has_nul(address) {
-        return False
-    }
-    if not mem_fill(p, 16, 0) {
-        return False
-    }
-    if not mem_store_byte(p, 0, 2) {
-        return False
-    }
-    if not mem_store_byte(p, 1, 0) {
-        return False
-    }
-    if not mem_store_byte(p, 2, (port >> 8) & 255) {
-        return False
-    }
-    if not mem_store_byte(p, 3, port & 255) {
-        return False
-    }
-    mut ok: i32 = 0
     unsafe {
-        ok = win.win_inet_pton(2, address, p + 4)
+        if p == 0 or port < 0 or port > 65535 {
+            return False
+        }
+        if has_nul(address) {
+            return False
+        }
+        if not mem_fill(p, 16, 0) {
+            return False
+        }
+        if not mem_store_byte(p, 0, 2) {
+            return False
+        }
+        if not mem_store_byte(p, 1, 0) {
+            return False
+        }
+        if not mem_store_byte(p, 2, (port >> 8) & 255) {
+            return False
+        }
+        if not mem_store_byte(p, 3, port & 255) {
+            return False
+        }
+        mut ok: i32 = 0
+        unsafe {
+            ok = win.win_inet_pton(2, address, p + 4)
+        }
+        return ok == 1
     }
-    return ok == 1
 }
 
 # WSAStartup(0x0202) once; the returned block is the WSADATA storage and the
 # context every later call is given back on shutdown.  On failure the block is
 # released and the Winsock error code is returned; allocation failure is -1.
 pub def startup() -> StartupOutcome {
-    data: int = mem_alloc(512)
-    if data == 0 {
-        return StartupOutcome(False, no_startup(), -1)
-    }
-    mut rc: i32 = 0
     unsafe {
-        rc = win.win_wsa_startup(514, data)
+        data: int = mem_alloc(512)
+        if data == 0 {
+            return StartupOutcome(False, no_startup(), -1)
+        }
+        mut rc: i32 = 0
+        unsafe {
+            rc = win.win_wsa_startup(514, data)
+        }
+        if rc != 0 {
+            mem_release(data)
+            return StartupOutcome(False, no_startup(), rc)
+        }
+        return StartupOutcome(True, StartupHandle(data), 0)
     }
-    if rc != 0 {
-        mem_release(data)
-        return StartupOutcome(False, no_startup(), rc)
-    }
-    return StartupOutcome(True, StartupHandle(data), 0)
 }
 
-pub def shutdown(context: StartupHandle) -> int {
-    if context.raw == 0 {
-        return -1
-    }
-    mut rc: i32 = 0
+# UNSAFE: releases the WSADATA block owned by the context.  Call once per
+# successful `startup`, after every socket user has stopped; a second call
+# frees an already-freed block.  An invalid/zero handle still answers -1
+# without touching the OS.
+pub unsafe def shutdown(context: StartupHandle) -> int {
     unsafe {
-        rc = win.win_wsa_cleanup()
+        if context.raw == 0 {
+            return -1
+        }
+        mut rc: i32 = 0
+        unsafe {
+            rc = win.win_wsa_cleanup()
+        }
+        mem_release(context.raw)
+        return to_int(rc)
     }
-    mem_release(context.raw)
-    return to_int(rc)
 }
 
 # Bind and listen on a numeric IPv4 address.  Port 0 asks the OS for an
@@ -620,84 +645,88 @@ pub def shutdown(context: StartupHandle) -> int {
 # its own address block, closes a socket it opened, and returns the Winsock
 # error code; an invalid argument is 10022, allocation failure is -1.
 pub def tcp_listen(address: str, port: int, backlog: int) -> SocketOutcome {
-    if port < 0 or port > 65535 or backlog < 1 or backlog > 2147483647 {
-        return SocketOutcome(False, no_socket(), 10022)
-    }
-    if has_nul(address) {
-        return SocketOutcome(False, no_socket(), 10022)
-    }
-    addr: int = mem_alloc(16)
-    if addr == 0 {
-        return SocketOutcome(False, no_socket(), -1)
-    }
-    if not prepare_addr(addr, address, port) {
-        mem_release(addr)
-        return SocketOutcome(False, no_socket(), 10022)
-    }
-    s: int = make_socket()
-    if s == -1 {
-        err: i32 = last_error_i32()
-        mem_release(addr)
-        return SocketOutcome(False, no_socket(), err)
-    }
-    mut b32: i32 = backlog
-    mut rc: i32 = 0
     unsafe {
-        rc = win.win_bind(s, addr, 16)
-    }
-    if rc != 0 {
-        err: i32 = last_error_i32()
-        close_socket(SocketHandle(s))
+        if port < 0 or port > 65535 or backlog < 1 or backlog > 2147483647 {
+            return SocketOutcome(False, no_socket(), 10022)
+        }
+        if has_nul(address) {
+            return SocketOutcome(False, no_socket(), 10022)
+        }
+        addr: int = mem_alloc(16)
+        if addr == 0 {
+            return SocketOutcome(False, no_socket(), -1)
+        }
+        if not prepare_addr(addr, address, port) {
+            mem_release(addr)
+            return SocketOutcome(False, no_socket(), 10022)
+        }
+        s: int = make_socket()
+        if s == -1 {
+            err: i32 = last_error_i32()
+            mem_release(addr)
+            return SocketOutcome(False, no_socket(), err)
+        }
+        mut b32: i32 = backlog
+        mut rc: i32 = 0
+        unsafe {
+            rc = win.win_bind(s, addr, 16)
+        }
+        if rc != 0 {
+            err: i32 = last_error_i32()
+            close_socket(SocketHandle(s))
+            mem_release(addr)
+            return SocketOutcome(False, no_socket(), err)
+        }
+        unsafe {
+            rc = win.win_listen(s, b32)
+        }
+        if rc != 0 {
+            err: i32 = last_error_i32()
+            close_socket(SocketHandle(s))
+            mem_release(addr)
+            return SocketOutcome(False, no_socket(), err)
+        }
         mem_release(addr)
-        return SocketOutcome(False, no_socket(), err)
+        return SocketOutcome(True, SocketHandle(s), 0)
     }
-    unsafe {
-        rc = win.win_listen(s, b32)
-    }
-    if rc != 0 {
-        err: i32 = last_error_i32()
-        close_socket(SocketHandle(s))
-        mem_release(addr)
-        return SocketOutcome(False, no_socket(), err)
-    }
-    mem_release(addr)
-    return SocketOutcome(True, SocketHandle(s), 0)
 }
 
 # Blocking TCP connect to a numeric IPv4 address.
 pub def tcp_connect(address: str, port: int) -> SocketOutcome {
-    if port < 0 or port > 65535 {
-        return SocketOutcome(False, no_socket(), 10022)
-    }
-    if has_nul(address) {
-        return SocketOutcome(False, no_socket(), 10022)
-    }
-    addr: int = mem_alloc(16)
-    if addr == 0 {
-        return SocketOutcome(False, no_socket(), -1)
-    }
-    if not prepare_addr(addr, address, port) {
-        mem_release(addr)
-        return SocketOutcome(False, no_socket(), 10022)
-    }
-    s: int = make_socket()
-    if s == -1 {
-        err: i32 = last_error_i32()
-        mem_release(addr)
-        return SocketOutcome(False, no_socket(), err)
-    }
-    mut rc: i32 = 0
     unsafe {
-        rc = win.win_connect(s, addr, 16)
-    }
-    if rc != 0 {
-        err: i32 = last_error_i32()
-        close_socket(SocketHandle(s))
+        if port < 0 or port > 65535 {
+            return SocketOutcome(False, no_socket(), 10022)
+        }
+        if has_nul(address) {
+            return SocketOutcome(False, no_socket(), 10022)
+        }
+        addr: int = mem_alloc(16)
+        if addr == 0 {
+            return SocketOutcome(False, no_socket(), -1)
+        }
+        if not prepare_addr(addr, address, port) {
+            mem_release(addr)
+            return SocketOutcome(False, no_socket(), 10022)
+        }
+        s: int = make_socket()
+        if s == -1 {
+            err: i32 = last_error_i32()
+            mem_release(addr)
+            return SocketOutcome(False, no_socket(), err)
+        }
+        mut rc: i32 = 0
+        unsafe {
+            rc = win.win_connect(s, addr, 16)
+        }
+        if rc != 0 {
+            err: i32 = last_error_i32()
+            close_socket(SocketHandle(s))
+            mem_release(addr)
+            return SocketOutcome(False, no_socket(), err)
+        }
         mem_release(addr)
-        return SocketOutcome(False, no_socket(), err)
+        return SocketOutcome(True, SocketHandle(s), 0)
     }
-    mem_release(addr)
-    return SocketOutcome(True, SocketHandle(s), 0)
 }
 
 # Accept one connection.  The typed handle is passed to Winsock as its machine
@@ -717,39 +746,41 @@ pub def tcp_accept(listener: SocketHandle) -> SocketOutcome {
 
 # The local port of a bound socket, or -1 when getsockname fails.
 pub def local_port(s: SocketHandle) -> int {
-    if s.raw == -1 {
-        return -1
-    }
-    addr: int = mem_alloc(16)
-    lenp: int = mem_alloc(8)
-    if addr == 0 or lenp == 0 {
-        if addr != 0 {
-            mem_release(addr)
-        }
-        if lenp != 0 {
-            mem_release(lenp)
-        }
-        return -1
-    }
-    if not mem_store_i64(lenp, 0, 16) {
-        mem_release(addr)
-        mem_release(lenp)
-        return -1
-    }
-    mut rc: i32 = 0
     unsafe {
-        rc = win.win_getsockname(s.raw, addr, lenp)
-    }
-    if rc != 0 {
+        if s.raw == -1 {
+            return -1
+        }
+        addr: int = mem_alloc(16)
+        lenp: int = mem_alloc(8)
+        if addr == 0 or lenp == 0 {
+            if addr != 0 {
+                mem_release(addr)
+            }
+            if lenp != 0 {
+                mem_release(lenp)
+            }
+            return -1
+        }
+        if not mem_store_i64(lenp, 0, 16) {
+            mem_release(addr)
+            mem_release(lenp)
+            return -1
+        }
+        mut rc: i32 = 0
+        unsafe {
+            rc = win.win_getsockname(s.raw, addr, lenp)
+        }
+        if rc != 0 {
+            mem_release(addr)
+            mem_release(lenp)
+            return -1
+        }
+        hi: int = mem_load_byte(addr, 2)
+        lo: int = mem_load_byte(addr, 3)
         mem_release(addr)
         mem_release(lenp)
-        return -1
+        return (hi << 8) | lo
     }
-    hi: int = mem_load_byte(addr, 2)
-    lo: int = mem_load_byte(addr, 3)
-    mem_release(addr)
-    mem_release(lenp)
-    return (hi << 8) | lo
 }
 
 # Sends at most `len(text)` bytes; a short write is reported as `Sent(count)`.
@@ -774,107 +805,115 @@ pub def send_text(s: SocketHandle, text: str) -> SendOutcome {
 # closed (PeerClosed); a negative recv result is a Winsock error, not empty
 # text.  The block is released on every path.
 pub def recv_text(s: SocketHandle, capacity: int) -> RecvOutcome {
-    if s.raw == -1 or capacity <= 0 or capacity > 2147483647 {
-        return RecvOutcome(False, False, "", 10022)
-    }
-    buf: int = mem_alloc(capacity)
-    if buf == 0 {
-        return RecvOutcome(False, False, "", -1)
-    }
-    mut cap32: i32 = capacity
-    mut got: i32 = 0
     unsafe {
-        got = win.win_recv(s.raw, buf, cap32, 0)
-    }
-    if got < 0 {
-        err: i32 = last_error_i32()
+        if s.raw == -1 or capacity <= 0 or capacity > 2147483647 {
+            return RecvOutcome(False, False, "", 10022)
+        }
+        buf: int = mem_alloc(capacity)
+        if buf == 0 {
+            return RecvOutcome(False, False, "", -1)
+        }
+        mut cap32: i32 = capacity
+        mut got: i32 = 0
+        unsafe {
+            got = win.win_recv(s.raw, buf, cap32, 0)
+        }
+        if got < 0 {
+            err: i32 = last_error_i32()
+            mem_release(buf)
+            return RecvOutcome(False, False, "", err)
+        }
+        if got == 0 {
+            mem_release(buf)
+            return RecvOutcome(True, True, "", 0)
+        }
+        n: int = to_int(got)
+        text: str = bytes_text(buf, n)
         mem_release(buf)
-        return RecvOutcome(False, False, "", err)
+        return RecvOutcome(True, False, text, 0)
     }
-    if got == 0 {
-        mem_release(buf)
-        return RecvOutcome(True, True, "", 0)
-    }
-    n: int = to_int(got)
-    text: str = bytes_text(buf, n)
-    mem_release(buf)
-    return RecvOutcome(True, False, text, 0)
 }
 
 # Bind a UDP socket to a numeric IPv4 address.  Port 0 asks for an ephemeral
 # port; `local_port(socket)` reads it back.
 pub def udp_bind(address: str, port: int) -> SocketOutcome {
-    if port < 0 or port > 65535 {
-        return SocketOutcome(False, no_socket(), 10022)
-    }
-    if has_nul(address) {
-        return SocketOutcome(False, no_socket(), 10022)
-    }
-    addr: int = mem_alloc(16)
-    if addr == 0 {
-        return SocketOutcome(False, no_socket(), -1)
-    }
-    if not prepare_addr(addr, address, port) {
-        mem_release(addr)
-        return SocketOutcome(False, no_socket(), 10022)
-    }
-    s: int = make_udp_socket()
-    if s == -1 {
-        err: i32 = last_error_i32()
-        mem_release(addr)
-        return SocketOutcome(False, no_socket(), err)
-    }
-    mut rc: i32 = 0
     unsafe {
-        rc = win.win_bind(s, addr, 16)
-    }
-    if rc != 0 {
-        err: i32 = last_error_i32()
-        close_socket(SocketHandle(s))
+        if port < 0 or port > 65535 {
+            return SocketOutcome(False, no_socket(), 10022)
+        }
+        if has_nul(address) {
+            return SocketOutcome(False, no_socket(), 10022)
+        }
+        addr: int = mem_alloc(16)
+        if addr == 0 {
+            return SocketOutcome(False, no_socket(), -1)
+        }
+        if not prepare_addr(addr, address, port) {
+            mem_release(addr)
+            return SocketOutcome(False, no_socket(), 10022)
+        }
+        s: int = make_udp_socket()
+        if s == -1 {
+            err: i32 = last_error_i32()
+            mem_release(addr)
+            return SocketOutcome(False, no_socket(), err)
+        }
+        mut rc: i32 = 0
+        unsafe {
+            rc = win.win_bind(s, addr, 16)
+        }
+        if rc != 0 {
+            err: i32 = last_error_i32()
+            close_socket(SocketHandle(s))
+            mem_release(addr)
+            return SocketOutcome(False, no_socket(), err)
+        }
         mem_release(addr)
-        return SocketOutcome(False, no_socket(), err)
+        return SocketOutcome(True, SocketHandle(s), 0)
     }
-    mem_release(addr)
-    return SocketOutcome(True, SocketHandle(s), 0)
 }
 
 pub def udp_send_to(s: SocketHandle, text: str, address: str, port: int) -> SendOutcome {
-    total: int = len(text)
-    if s.raw == -1 or port < 0 or port > 65535 or total > 2147483647 {
-        return SendOutcome(False, 0, 10022)
-    }
-    if has_nul(address) {
-        return SendOutcome(False, 0, 10022)
-    }
-    addr: int = mem_alloc(16)
-    if addr == 0 {
-        return SendOutcome(False, 0, -1)
-    }
-    if not prepare_addr(addr, address, port) {
-        mem_release(addr)
-        return SendOutcome(False, 0, 10022)
-    }
-    mut n32: i32 = total
-    mut to_len: i32 = 16
-    mut rc: i32 = 0
     unsafe {
-        rc = win.win_sendto(s.raw, text, n32, 0, addr, to_len)
-    }
-    if rc < 0 {
-        err: i32 = last_error_i32()
+        total: int = len(text)
+        if s.raw == -1 or port < 0 or port > 65535 or total > 2147483647 {
+            return SendOutcome(False, 0, 10022)
+        }
+        if has_nul(address) {
+            return SendOutcome(False, 0, 10022)
+        }
+        addr: int = mem_alloc(16)
+        if addr == 0 {
+            return SendOutcome(False, 0, -1)
+        }
+        if not prepare_addr(addr, address, port) {
+            mem_release(addr)
+            return SendOutcome(False, 0, 10022)
+        }
+        mut n32: i32 = total
+        mut to_len: i32 = 16
+        mut rc: i32 = 0
+        unsafe {
+            rc = win.win_sendto(s.raw, text, n32, 0, addr, to_len)
+        }
+        if rc < 0 {
+            err: i32 = last_error_i32()
+            mem_release(addr)
+            return SendOutcome(False, 0, err)
+        }
         mem_release(addr)
-        return SendOutcome(False, 0, err)
+        return SendOutcome(True, to_int(rc), 0)
     }
-    mem_release(addr)
-    return SendOutcome(True, to_int(rc), 0)
 }
 
 def ipv4_text(p: int) -> str {
-    a: str = to_str(mem_load_byte(p, 0))
-    b: str = to_str(mem_load_byte(p, 1))
-    c: str = to_str(mem_load_byte(p, 2))
-    d: str = to_str(mem_load_byte(p, 3))
-    return f"{a}.{b}.{c}.{d}"
+    unsafe {
+        a: str = to_str(mem_load_byte(p, 0))
+        b: str = to_str(mem_load_byte(p, 1))
+        c: str = to_str(mem_load_byte(p, 2))
+        d: str = to_str(mem_load_byte(p, 3))
+        return f"{a}.{b}.{c}.{d}"
+    }
 }
 
 # Receives one UDP datagram and reports the sender's dotted IPv4 and port, so a
@@ -882,78 +921,82 @@ def ipv4_text(p: int) -> str {
 # datagram is valid and returns UdpReceived("", host, port); only a negative
 # recvfrom result is an error.  Every temporary block is released on every path.
 pub def udp_recv_from(s: SocketHandle, capacity: int) -> UdpRecvOutcome {
-    if s.raw == -1 or capacity <= 0 or capacity > 2147483647 {
-        return UdpRecvOutcome(False, "", "", 0, 10022)
-    }
-    buf: int = mem_alloc(capacity)
-    from: int = mem_alloc(16)
-    lenp: int = mem_alloc(8)
-    if buf == 0 or from == 0 or lenp == 0 {
-        if buf != 0 {
-            mem_release(buf)
-        }
-        if from != 0 {
-            mem_release(from)
-        }
-        if lenp != 0 {
-            mem_release(lenp)
-        }
-        return UdpRecvOutcome(False, "", "", 0, -1)
-    }
-    if not mem_store_i64(lenp, 0, 16) {
-        mem_release(buf)
-        mem_release(from)
-        mem_release(lenp)
-        return UdpRecvOutcome(False, "", "", 0, -1)
-    }
-    mut cap32: i32 = capacity
-    mut got: i32 = 0
     unsafe {
-        got = win.win_recvfrom(s.raw, buf, cap32, 0, from, lenp)
-    }
-    if got < 0 {
-        err: i32 = last_error_i32()
+        if s.raw == -1 or capacity <= 0 or capacity > 2147483647 {
+            return UdpRecvOutcome(False, "", "", 0, 10022)
+        }
+        buf: int = mem_alloc(capacity)
+        from: int = mem_alloc(16)
+        lenp: int = mem_alloc(8)
+        if buf == 0 or from == 0 or lenp == 0 {
+            if buf != 0 {
+                mem_release(buf)
+            }
+            if from != 0 {
+                mem_release(from)
+            }
+            if lenp != 0 {
+                mem_release(lenp)
+            }
+            return UdpRecvOutcome(False, "", "", 0, -1)
+        }
+        if not mem_store_i64(lenp, 0, 16) {
+            mem_release(buf)
+            mem_release(from)
+            mem_release(lenp)
+            return UdpRecvOutcome(False, "", "", 0, -1)
+        }
+        mut cap32: i32 = capacity
+        mut got: i32 = 0
+        unsafe {
+            got = win.win_recvfrom(s.raw, buf, cap32, 0, from, lenp)
+        }
+        if got < 0 {
+            err: i32 = last_error_i32()
+            mem_release(buf)
+            mem_release(from)
+            mem_release(lenp)
+            return UdpRecvOutcome(False, "", "", 0, err)
+        }
+        n: int = to_int(got)
+        text: str = bytes_text(buf, n)
+        host: str = ipv4_text(from + 4)
+        port: int = (mem_load_byte(from, 2) << 8) | mem_load_byte(from, 3)
         mem_release(buf)
         mem_release(from)
         mem_release(lenp)
-        return UdpRecvOutcome(False, "", "", 0, err)
+        return UdpRecvOutcome(True, text, host, port, 0)
     }
-    n: int = to_int(got)
-    text: str = bytes_text(buf, n)
-    host: str = ipv4_text(from + 4)
-    port: int = (mem_load_byte(from, 2) << 8) | mem_load_byte(from, 3)
-    mem_release(buf)
-    mem_release(from)
-    mem_release(lenp)
-    return UdpRecvOutcome(True, text, host, port, 0)
 }
 
 # The option value is a DWORD of milliseconds; `optname` is SO_RCVTIMEO or
 # SO_SNDTIMEO.  This is a per-socket timeout, not a cancellation token and not
 # a connect timeout; 0 disables it.
 def set_timeout_option(s: SocketHandle, ms: int, optname: i32) -> TimeoutOutcome {
-    if s.raw == -1 or ms < 0 or ms > 2147483647 {
-        return TimeoutOutcome(False, 10022)
-    }
-    value: int = mem_alloc(8)
-    if value == 0 {
-        return TimeoutOutcome(False, -1)
-    }
-    if not mem_store_i64(value, 0, ms) {
-        mem_release(value)
-        return TimeoutOutcome(False, -1)
-    }
-    mut rc: i32 = 0
     unsafe {
-        rc = win.win_setsockopt(s.raw, 65535, optname, value, 4)
-    }
-    if rc != 0 {
-        err: i32 = last_error_i32()
+        if s.raw == -1 or ms < 0 or ms > 2147483647 {
+            return TimeoutOutcome(False, 10022)
+        }
+        value: int = mem_alloc(8)
+        if value == 0 {
+            return TimeoutOutcome(False, -1)
+        }
+        if not mem_store_i64(value, 0, ms) {
+            mem_release(value)
+            return TimeoutOutcome(False, -1)
+        }
+        mut rc: i32 = 0
+        unsafe {
+            rc = win.win_setsockopt(s.raw, 65535, optname, value, 4)
+        }
+        if rc != 0 {
+            err: i32 = last_error_i32()
+            mem_release(value)
+            return TimeoutOutcome(False, err)
+        }
         mem_release(value)
-        return TimeoutOutcome(False, err)
+        return TimeoutOutcome(True, 0)
     }
-    mem_release(value)
-    return TimeoutOutcome(True, 0)
 }
 
 pub def set_recv_timeout(s: SocketHandle, milliseconds: int) -> TimeoutOutcome {
@@ -982,71 +1025,73 @@ pub def close_socket(s: SocketHandle) -> int {
 # The hints/result blocks and the returned ADDRINFOA are released on every path
 # that owns them (the heap block on all paths; ADDRINFOA via freeaddrinfo).
 pub def resolve_ipv4(name: str) -> ResolveOutcome {
-    if has_nul(name) {
-        return ResolveOutcome(False, "", 10022)
-    }
-    hints: int = mem_alloc(48)
-    resultp: int = mem_alloc(8)
-    if hints == 0 or resultp == 0 {
-        if hints != 0 {
-            mem_release(hints)
-        }
-        if resultp != 0 {
-            mem_release(resultp)
-        }
-        return ResolveOutcome(False, "", -1)
-    }
-    if not mem_fill(hints, 48, 0) {
-        mem_release(hints)
-        mem_release(resultp)
-        return ResolveOutcome(False, "", -1)
-    }
-    # little-endian pair (ai_flags=0, ai_family=AF_INET=2), then
-    # (ai_socktype=SOCK_STREAM=1, ai_protocol=IPPROTO_TCP=6)
-    if not mem_store_i64(hints, 0, 8589934592) {
-        mem_release(hints)
-        mem_release(resultp)
-        return ResolveOutcome(False, "", -1)
-    }
-    if not mem_store_i64(hints, 8, 25769803777) {
-        mem_release(hints)
-        mem_release(resultp)
-        return ResolveOutcome(False, "", -1)
-    }
-    if not mem_store_i64(resultp, 0, 0) {
-        mem_release(hints)
-        mem_release(resultp)
-        return ResolveOutcome(False, "", -1)
-    }
-    mut rc: i32 = 0
     unsafe {
-        rc = win.win_getaddrinfo(name, 0, hints, resultp)
-    }
-    if rc != 0 {
-        mem_release(hints)
-        mem_release(resultp)
-        return ResolveOutcome(False, "", rc)
-    }
-    ai: int = mem_load_i64(resultp, 0)
-    if ai == 0 {
-        mem_release(hints)
-        mem_release(resultp)
-        return ResolveOutcome(False, "", -1)
-    }
-    addr: int = mem_load_i64(ai, 32)
-    if addr == 0 {
+        if has_nul(name) {
+            return ResolveOutcome(False, "", 10022)
+        }
+        hints: int = mem_alloc(48)
+        resultp: int = mem_alloc(8)
+        if hints == 0 or resultp == 0 {
+            if hints != 0 {
+                mem_release(hints)
+            }
+            if resultp != 0 {
+                mem_release(resultp)
+            }
+            return ResolveOutcome(False, "", -1)
+        }
+        if not mem_fill(hints, 48, 0) {
+            mem_release(hints)
+            mem_release(resultp)
+            return ResolveOutcome(False, "", -1)
+        }
+        # little-endian pair (ai_flags=0, ai_family=AF_INET=2), then
+        # (ai_socktype=SOCK_STREAM=1, ai_protocol=IPPROTO_TCP=6)
+        if not mem_store_i64(hints, 0, 8589934592) {
+            mem_release(hints)
+            mem_release(resultp)
+            return ResolveOutcome(False, "", -1)
+        }
+        if not mem_store_i64(hints, 8, 25769803777) {
+            mem_release(hints)
+            mem_release(resultp)
+            return ResolveOutcome(False, "", -1)
+        }
+        if not mem_store_i64(resultp, 0, 0) {
+            mem_release(hints)
+            mem_release(resultp)
+            return ResolveOutcome(False, "", -1)
+        }
+        mut rc: i32 = 0
+        unsafe {
+            rc = win.win_getaddrinfo(name, 0, hints, resultp)
+        }
+        if rc != 0 {
+            mem_release(hints)
+            mem_release(resultp)
+            return ResolveOutcome(False, "", rc)
+        }
+        ai: int = mem_load_i64(resultp, 0)
+        if ai == 0 {
+            mem_release(hints)
+            mem_release(resultp)
+            return ResolveOutcome(False, "", -1)
+        }
+        addr: int = mem_load_i64(ai, 32)
+        if addr == 0 {
+            unsafe {
+                win.win_freeaddrinfo(ai)
+            }
+            mem_release(hints)
+            mem_release(resultp)
+            return ResolveOutcome(False, "", -1)
+        }
+        host: str = ipv4_text(addr + 4)
         unsafe {
             win.win_freeaddrinfo(ai)
         }
         mem_release(hints)
         mem_release(resultp)
-        return ResolveOutcome(False, "", -1)
+        return ResolveOutcome(True, host, 0)
     }
-    host: str = ipv4_text(addr + 4)
-    unsafe {
-        win.win_freeaddrinfo(ai)
-    }
-    mem_release(hints)
-    mem_release(resultp)
-    return ResolveOutcome(True, host, 0)
 }

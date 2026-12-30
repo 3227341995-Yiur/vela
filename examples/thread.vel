@@ -4,39 +4,46 @@
 # A thread entry is a top-level function `(int) -> None` reached through the
 # runtime's C trampoline, so it carries one int.  Here that int is the channel
 # handle.  Capturing lambdas cannot cross this C boundary.  Thread handles are
-# the named `thread.Thread` type; the channel handle stays an int word because
-# the trampoline carries one word.  There are no static Send/Sync or lifetime
-# checks: join every
-# worker before closing and freeing the channel.
+# the named `thread.Thread` type.  `sync.Channel` is a typed handle; the
+# trampoline still carries one word, so the channel word crosses it only through
+# the explicit `unsafe` codec `channel_to_word` / `channel_from_word` (the
+# worker reconstructs the typed handle inside its `unsafe` block) and
+# `channel_free` is an `unsafe def`.  There are no static Send/Sync or lifetime
+# checks: join every worker before closing and freeing the channel.
 import std.iter as iter
 import std.sync as sync
 import std.thread as thread
 
-# Each worker takes two jobs, squares them and sends each answer back.
-def worker(queue: int) -> None {
-    mut taken: int = 0
-    while taken < 2 {
-        job: sync.RecvResult = sync.channel_recv(queue)
-        match job {
-            sync.Received(value) {
-                sent: sync.SendResult = sync.channel_send(queue, value * value)
-                match sent {
-                    sync.Sent {
+# Each worker takes two jobs, squares them and sends each answer back.  Its
+# argument is the channel word; turning it back into a `sync.Channel` is the
+# unsafe codec contract (the word was produced by `channel_to_word`).
+def worker(queue_word: int) -> None {
+    unsafe {
+        queue: sync.Channel = sync.channel_from_word(queue_word)
+        mut taken: int = 0
+        while taken < 2 {
+            job: sync.RecvResult = sync.channel_recv(queue)
+            match job {
+                sync.Received(value) {
+                    sent: sync.SendResult = sync.channel_send(queue, value * value)
+                    match sent {
+                        sync.Sent {
+                        }
+                        else {
+                            print("worker could not send a result")
+                        }
                     }
-                    else {
-                        print("worker could not send a result")
-                    }
+                    taken += 1
                 }
-                taken += 1
-            }
-            else {
-                taken = 2
+                else {
+                    taken = 2
+                }
             }
         }
     }
 }
 
-def send(queue: int, value: int) -> bool {
+def send(queue: sync.Channel, value: int) -> bool {
     r: sync.SendResult = sync.channel_send(queue, value)
     match r {
         sync.Sent {
@@ -51,7 +58,7 @@ def send(queue: int, value: int) -> bool {
 def main() -> None {
     # Capacity 32 holds all six jobs and all six results, so no worker ever
     # blocks on a full queue and the total does not depend on scheduling order.
-    queue: int = sync.channel_new(32)
+    queue: sync.Channel = sync.channel_new(32)
     mut queued: int = 0
     for n in iter.span(1, 7, 1) {
         if send(queue, n) {
@@ -61,12 +68,20 @@ def main() -> None {
 
     mut handles: Array[thread.Thread, 3]
     for i in range(0, 3) {
-        handles[i] = thread.spawn(worker, queue)
+        mut word: int = 0
+        unsafe {
+            word = sync.channel_to_word(queue)
+        }
+        handles[i] = thread.spawn(worker, word)
     }
 
     mut joined: int = 0
     for handle in handles {
-        if thread.join(handle) {
+        mut ok: bool = False
+        unsafe {
+            ok = thread.join(handle)
+        }
+        if ok {
             joined += 1
         }
     }
@@ -90,5 +105,7 @@ def main() -> None {
     print(f"results {results}, sum {total}")
 
     sync.channel_close(queue)
-    sync.channel_free(queue)
+    unsafe {
+        sync.channel_free(queue)
+    }
 }

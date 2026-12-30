@@ -6,8 +6,11 @@
 #
 # A thread is handed a function value `(int) -> None` and one word of `arg`.
 # That single word is all the runtime trampoline carries: a worker that shares
-# state receives a `std.sync` handle (a bounded channel, mutex or condition
-# variable), a word-encoded handle, or the address of a record in `mem`.  A
+# state receives the address of a record in `mem`, or — inside an explicit
+# `unsafe { ... }` block — a word produced by an `unsafe` codec
+# (`sync.channel_to_word` / `channel_from_word`, `mutex_to_word` /
+# `mutex_from_word`, `condvar_to_word` / `condvar_from_word`).  Forging such a
+# word is undefined behaviour; safe code cannot call the codecs at all.  A
 # named top-level function works as the entry; a capturing lambda cannot cross
 # the C trampoline (its direct entry word is zero, see docs/LAMBDAS.md).
 #
@@ -43,17 +46,24 @@ pub def thread_valid(handle: Thread) -> bool {
 
 # Start `entry` on a new thread with `arg`.  The value handed across is one
 # `int` because that is what the runtime trampoline carries; a program that
-# needs more puts it behind an address (or uses the explicit handle word codecs
-# in `std.sync` for a lock/condvar handle).  A caller of `spawn` writes ordinary
-# code; the one raw call this wrapper is made of stays inside `std.sys`'s
-# boundary.
+# needs more puts it behind an address, or uses the explicit `unsafe` handle
+# word codecs in `std.sync` (channels, locks and condition variables) and
+# reconstructs the typed handle inside the worker's `unsafe` block.  `spawn`
+# itself stays safe: an arbitrary `int` is just an `int` to a safe entry
+# function; it becomes a pointer or handle only inside `unsafe` code that must
+# uphold the codec/address contract.  Nothing here is a typed thread spawn or
+# a `Send`/`Sync` bound (task-38).
 pub def spawn(entry: (int) -> None, arg: int) -> Thread {
     return Thread(sys.thread_spawn(entry, arg))
 }
 
-# Wait for and release `handle`.  True means the worker was joined; False means
-# the OS wait failed or the handle was already consumed or invalid.
-pub def join(handle: Thread) -> bool {
+# Wait for and release `handle`.  UNSAFE: the first successful join closes the
+# OS handle, and `Thread` is Copy, so joining a second copy (or two threads
+# joining one handle) is a double-consumption that can act on a handle value the
+# OS has reused.  Join each spawned thread exactly once, from one caller, before
+# freeing anything it uses.  True means the worker was joined; False means the
+# OS wait failed or the handle was already consumed or invalid.
+pub unsafe def join(handle: Thread) -> bool {
     return sys.thread_join(handle.inner)
 }
 

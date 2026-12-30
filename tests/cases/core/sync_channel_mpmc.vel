@@ -5,53 +5,61 @@
 # empty edges are exercised repeatedly under real contention.  Main joins every
 # producer before closing; close then wakes the consumers after they drain the
 # last queued words.  Exactly 600 words must be accepted, received and summed.
+#
+# The channel is a typed `sync.Channel`; the worker record carries its word via
+# the unsafe `channel_to_word` codec and each worker reconstructs the typed
+# handle with `channel_from_word` inside its `unsafe` block.
 
 import std.thread as thread
 import std.sync as sync
 import std.mem as mem
 
 def mpmc_producer(rec: int) -> None {
-    ch: int = mem.load_i64(rec, 0)
-    id: int = mem.load_i64(rec, 8)
-    mut sent: int = 0
-    mut i: int = 0
-    while i < 200 {
-        result: sync.SendResult = sync.channel_send(ch, id * 1000 + i)
-        match result {
-            sync.Sent {
-                sent += 1
+    unsafe {
+        ch: sync.Channel = sync.channel_from_word(mem.load_i64(rec, 0))
+        id: int = mem.load_i64(rec, 8)
+        mut sent: int = 0
+        mut i: int = 0
+        while i < 200 {
+            result: sync.SendResult = sync.channel_send(ch, id * 1000 + i)
+            match result {
+                sync.Sent {
+                    sent += 1
+                }
+                else {
+                }
             }
-            else {
-            }
+            i += 1
         }
-        i += 1
+        mem.store_i64(rec, 16, sent)
     }
-    mem.store_i64(rec, 16, sent)
 }
 
 def mpmc_consumer(rec: int) -> None {
-    ch: int = mem.load_i64(rec, 0)
-    mut sum: int = 0
-    mut count: int = 0
-    mut running: bool = True
-    while running {
-        result: sync.RecvResult = sync.channel_recv(ch)
-        match result {
-            sync.Received(value) {
-                sum += value
-                count += 1
-            }
-            else {
-                running = False
+    unsafe {
+        ch: sync.Channel = sync.channel_from_word(mem.load_i64(rec, 0))
+        mut sum: int = 0
+        mut count: int = 0
+        mut running: bool = True
+        while running {
+            result: sync.RecvResult = sync.channel_recv(ch)
+            match result {
+                sync.Received(value) {
+                    sum += value
+                    count += 1
+                }
+                else {
+                    running = False
+                }
             }
         }
+        mem.store_i64(rec, 8, sum)
+        mem.store_i64(rec, 16, count)
     }
-    mem.store_i64(rec, 8, sum)
-    mem.store_i64(rec, 16, count)
 }
 
-def main() -> None {
-    ch: int = sync.channel_new(3)
+unsafe def main() -> None {
+    ch: sync.Channel = sync.channel_new(3)
     mut precs: Array[int, 3]
     mut phs: Array[thread.Thread, 3]
     mut crecs: Array[int, 3]
@@ -60,7 +68,7 @@ def main() -> None {
     mut i: int = 0
     while i < 3 {
         crecs[i] = mem.block(24)
-        mem.store_i64(crecs[i], 0, ch)
+        mem.store_i64(crecs[i], 0, sync.channel_to_word(ch))
         mem.store_i64(crecs[i], 8, 0)
         mem.store_i64(crecs[i], 16, 0)
         chs[i] = thread.spawn(mpmc_consumer, crecs[i])
@@ -70,7 +78,7 @@ def main() -> None {
     mut j: int = 0
     while j < 3 {
         precs[j] = mem.block(24)
-        mem.store_i64(precs[j], 0, ch)
+        mem.store_i64(precs[j], 0, sync.channel_to_word(ch))
         mem.store_i64(precs[j], 8, j)
         mem.store_i64(precs[j], 16, 0)
         phs[j] = thread.spawn(mpmc_producer, precs[j])

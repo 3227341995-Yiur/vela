@@ -1,0 +1,7 @@
+# Inventing a Condvar from a raw word is an unsafe handle codec.
+import std.sync as sync
+
+def main() -> None {
+    cv: sync.Condvar = sync.condvar_from_word(1)
+    print(sync.condvar_valid(cv))
+}

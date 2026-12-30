@@ -6,7 +6,9 @@
 #
 #   * A **borrowed region** (`address` + `capacity` from `mem.block`): `text_at`,
 #     `store_text`, `load_u8` and `store_u8` turn it into text or copy text into it.  The
-#     region is borrowed: the caller keeps ownership and releases it.
+#     region is borrowed: the caller keeps ownership and releases it.  Every one of
+#     these entry points is an **`unsafe def`**: its `int` address is not a pointer
+#     type, so the caller must prove the region is live for the whole access.
 #   * `Buffer`: an **owned** growable byte buffer for programs compiled to native code.
 #     It allocates through `mem.block`, grows by doubling with a floor of 8 bytes, and
 #     materialises text with `text_at`.  A `Buffer` owns its block until `release` or
@@ -27,7 +29,11 @@ def text_at_small(address: int, count: int) -> str {
     mut out: str = ""
     mut i: int = 0
     while i < count {
-        out = f"{out}{str.byte_of(mem.load_byte(address, i))}"
+        mut b: int = 0
+        unsafe {
+            b = mem.load_byte(address, i)
+        }
+        out = f"{out}{str.byte_of(b)}"
         i += 1
     }
     return out
@@ -49,7 +55,9 @@ def text_at_split(address: int, offset: int, count: int) -> str {
 # the empty string, matching the other no-result boundaries.  Materialising is
 # O(n log n) bytes copied: the region is split in half until the leaves reach
 # 16 bytes, so no growing prefix is re-copied for every chunk.
-pub def text_at(address: int, count: int) -> str {
+# UNSAFE: the caller must ensure `address` starts a live allocation of at least
+# `count` readable bytes.
+pub unsafe def text_at(address: int, count: int) -> str {
     if address == 0 or count <= 0 {
         return ""
     }
@@ -60,7 +68,7 @@ pub def text_at(address: int, count: int) -> str {
 # value is the bytes written.  All returns are >= 0; a null address is checked
 # before the loop.  A destination offset is an address operation the caller
 # makes explicitly (`address + n`), not a second ambiguous offset argument.
-pub def store_text(address: int, text: str, capacity: int) -> int {
+pub unsafe def store_text(address: int, text: str, capacity: int) -> int {
     if address == 0 or capacity <= 0 or len(text) == 0 {
         return 0
     }
@@ -84,11 +92,11 @@ pub def count(text: str) -> int {
 
 # Borrowed-region indexed access, kept here so callers that already hold a
 # `bytes` region do not need to import the lower-level `mem` module too.
-pub def load_u8(address: int, index: int) -> int {
+pub unsafe def load_u8(address: int, index: int) -> int {
     return mem.load_byte(address, index)
 }
 
-pub def store_u8(address: int, index: int, value: int) -> bool {
+pub unsafe def store_u8(address: int, index: int, value: int) -> bool {
     return mem.store_byte(address, index, value)
 }
 
@@ -101,16 +109,17 @@ pub def store_u8(address: int, index: int, value: int) -> bool {
 #
 # OWNERSHIP: a Buffer is the single owner of its `storage` block.  `release` and `finish`
 # free the block and reset the fields; `text` copies the bytes out and leaves the buffer
-# usable.  Vela structs copy by value on assignment and the language has no move or
-# destructor yet, so copying a Buffer value copies the raw address too: two copies then
-# alias one block and only one of them may be released.  Pass a Buffer as `mut self` or
-# through a `mut` parameter instead of copying it.  This mirrors the handle discipline of
-# `std.thread` and `std.net`, and it is stated here rather than hidden behind a GC-shaped
-# API that does not exist.
+# usable.  A private `token` field makes Buffer non-Copy: assigning it moves the binding
+# (a later use of the moved-from name is refused as use-after-move), and passing it to a
+# `mut` parameter borrows it.  That closes the old "copy the struct, double-free the raw
+# block through two aliases" hole.  There is still no automatic destructor, so a buffer
+# that is never finished or released leaks until process exit; `finish`/`release` remain
+# explicit and must be called once.
 pub struct Buffer {
     storage: int
     size: int
     cap: int
+    _owned: token
 
     pub def length(self: Buffer) -> int {
         return self.size
@@ -143,18 +152,29 @@ pub struct Buffer {
             return True
         }
         target: int = grow_target(self.cap, need)
-        fresh: int = mem.block(target)
+        mut fresh: int = 0
+        unsafe {
+            fresh = mem.block(target)
+        }
         if fresh == 0 {
             return False
         }
         if self.size > 0 {
-            if mem.copy(fresh, self.storage, self.size) == 0 {
-                mem.release(fresh)
+            mut copied: int = 0
+            unsafe {
+                copied = mem.copy(fresh, self.storage, self.size)
+            }
+            if copied == 0 {
+                unsafe {
+                    mem.release(fresh)
+                }
                 return False
             }
         }
         if self.storage != 0 {
-            mem.release(self.storage)
+            unsafe {
+                mem.release(self.storage)
+            }
         }
         self.storage = fresh
         self.cap = target
@@ -169,7 +189,11 @@ pub struct Buffer {
         if not self.reserve(1) {
             return False
         }
-        if not mem.store_byte(self.storage, self.size, byte) {
+        mut stored: bool = False
+        unsafe {
+            stored = mem.store_byte(self.storage, self.size, byte)
+        }
+        if not stored {
             return False
         }
         self.size += 1
@@ -188,7 +212,11 @@ pub struct Buffer {
         }
         mut i: int = 0
         while i < n {
-            if not mem.store_byte(self.storage, self.size + i, bytes_at(text, i)) {
+            mut stored: bool = False
+            unsafe {
+                stored = mem.store_byte(self.storage, self.size + i, bytes_at(text, i))
+            }
+            if not stored {
                 return False
             }
             i += 1
@@ -197,46 +225,16 @@ pub struct Buffer {
         return True
     }
 
-    # Append `count` bytes from a borrowed region.  A zero count is a no-op success.
-    # The source may not overlap this buffer's own owned block (the append could
-    # reallocate and free that block); such a call answers False without writing.
-    pub def append_bytes(mut self: Buffer, address: int, count: int) -> bool {
-        if count < 0 {
-            return False
-        }
-        if count == 0 {
-            return True
-        }
-        if address == 0 {
-            return False
-        }
-        if self.storage != 0 {
-            if address >= self.storage {
-                if address < self.storage + self.cap {
-                    return False
-                }
-            } else {
-                if count > self.storage - address {
-                    return False
-                }
-            }
-        }
-        if not self.reserve(count) {
-            return False
-        }
-        if mem.copy(self.storage + self.size, address, count) == 0 {
-            return False
-        }
-        self.size += count
-        return True
-    }
-
     # The byte at `index`, or -1 when the index is outside [0, length).
     pub def byte_at(self: Buffer, index: int) -> int {
         if index < 0 or index >= self.size {
             return -1
         }
-        return mem.load_byte(self.storage, index)
+        mut value: int = 0
+        unsafe {
+            value = mem.load_byte(self.storage, index)
+        }
+        return value
     }
 
     # Replace the byte at `index`; False for an out-of-range index or byte.
@@ -247,7 +245,11 @@ pub struct Buffer {
         if index < 0 or index >= self.size {
             return False
         }
-        return mem.store_byte(self.storage, index, byte)
+        mut stored: bool = False
+        unsafe {
+            stored = mem.store_byte(self.storage, index, byte)
+        }
+        return stored
     }
 
     # Forget the bytes while keeping the allocated capacity for reuse.
@@ -269,13 +271,20 @@ pub struct Buffer {
     # Copy the current bytes out as a `str` (a byte-preserving copy, not a UTF-8
     # validation) and leave the buffer, and its storage, usable.
     pub def text(self: Buffer) -> str {
-        return text_at(self.storage, self.size)
+        mut out: str = ""
+        unsafe {
+            out = text_at(self.storage, self.size)
+        }
+        return out
     }
 
     # Materialise the bytes as a `str`, then release the storage and reset to empty.
     # This is the consuming form for a builder: `finish` is the last call on it.
     pub def finish(mut self: Buffer) -> str {
-        out: str = text_at(self.storage, self.size)
+        mut out: str = ""
+        unsafe {
+            out = text_at(self.storage, self.size)
+        }
         self.release()
         return out
     }
@@ -289,7 +298,9 @@ pub struct Buffer {
             self.cap = 0
             return False
         }
-        mem.release(self.storage)
+        unsafe {
+            mem.release(self.storage)
+        }
         self.storage = 0
         self.size = 0
         self.cap = 0
@@ -321,11 +332,54 @@ def grow_target(current: int, need: int) -> int {
 # allocation failure by returning False.
 pub def buffer(capacity: int) -> Buffer {
     if capacity <= 0 or capacity > 1073741824 {
-        return Buffer(0, 0, 0)
+        return Buffer(0, 0, 0, token_new())
     }
-    p: int = mem.block(capacity)
+    mut p: int = 0
+    unsafe {
+        p = mem.block(capacity)
+    }
     if p == 0 {
-        return Buffer(0, 0, 0)
+        return Buffer(0, 0, 0, token_new())
     }
-    return Buffer(p, 0, capacity)
+    return Buffer(p, 0, capacity, token_new())
+}
+
+# Append `count` bytes from a borrowed region.  A zero count is a no-op success.
+# The source may not overlap this buffer's own owned block (the append could
+# reallocate and free that block); such a call answers False without writing.
+#
+# UNSAFE: `address` must start a live allocation of at least `count` readable
+# bytes.  It is a top-level `unsafe def` rather than a method because methods
+# cannot be `unsafe def` in this compiler (a method is reached through a receiver
+# and is not checked as a direct call); `mut b` writes back to the caller's
+# binding exactly like the old `mut self` receiver.
+pub unsafe def append_bytes(mut b: Buffer, address: int, count: int) -> bool {
+    if count < 0 {
+        return False
+    }
+    if count == 0 {
+        return True
+    }
+    if address == 0 {
+        return False
+    }
+    if b.storage != 0 {
+        if address >= b.storage {
+            if address < b.storage + b.cap {
+                return False
+            }
+        } else {
+            if count > b.storage - address {
+                return False
+            }
+        }
+    }
+    if not b.reserve(count) {
+        return False
+    }
+    if mem.copy(b.storage + b.size, address, count) == 0 {
+        return False
+    }
+    b.size += count
+    return True
 }

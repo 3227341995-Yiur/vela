@@ -1,0 +1,7 @@
+# The underlying sys wrapper is unsafe too: no safe bypass through `std.sys`.
+import std.sys as sys
+
+def main() -> None {
+    h: sys.MutexHandle = sys.mutex_new()
+    print(sys.mutex_unlock(h))
+}

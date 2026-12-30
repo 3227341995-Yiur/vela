@@ -61,6 +61,59 @@ task-37 已合并入 main（`765ebc9`），本文件是当时 `592cf6a` 基线�
   `2D72623B3B18056F0268934BBA0AF81544985F585CD55E35D13A6167654C959A`），
   inflate/repack 往返哈希一致；详见 `docs/COMPILER_ARCHITECTURE.zh-CN.md` 末节。）
 
+### safety-api 第一切片（branch `team/safety-api`，基于 main `cb7bb13`，2026-12-30）
+
+本轮只诚实收紧安全边界：让安全代码不能通过裸地址/可伪造句柄 API 触发未检查的
+UB，并用正反用例固定住。它**不是** task-38 的 RAII/Send-Sync/泛型通道/typed
+thread spawn 重做，unsafe 内部仍没有运行时检查。未改 `compiler/**`、`tools/**`、
+`compiler/bootstrap`；只改 `library/std/src/**`、`tests/**`、`examples/**` 与本组
+文档。
+
+§0–§9 是 task-37 的历史审计；其中“业务模块 0 unsafe”“`std.mem` 是安全 raw-address
+API”“channel 是 `int` token”“公开安全 `to_word/from_word`”等句子已被本切片取代，
+以下面的更新与 §4.5、§4.6、§11 为准。
+
+- **`std.mem`**：`block`/`release`/`load_i64`/`store_i64`/`load_byte`/`store_byte`/
+  `copy`/`fill` 改为 `pub unsafe def`（函数体仍只调 `std.sys` 的包装，模块 0
+  `extern c`）。typed `alloc_int/alloc_u8/alloc_i32/alloc_float`、`null_*` 保持安全：
+  产出指针值本身不产生 UB，load/store/offset/ptr_to_int/ptr_free 仍需 `unsafe`。
+- **`std.sys`**：8 个 `mem_*` 裸地址包装同步改为 `pub unsafe def`，安全代码不能绕过
+  `std.mem` 直接调 `std.sys.mem_load_i64(1, 0)`；sys 内部使用它们的网络/同步辅助
+  函数在自身包装体内的 `unsafe { ... }` 块中调用。`sys.shutdown`（释放 WSADATA
+  堆块、第二次调用即 double free）也改为 `pub unsafe def`。
+- **`std.sys` 句柄边界**：`mutex_unlock`/`mutex_free`/`condvar_free`/`condvar_wait`、
+  `mutex_to_word`/`mutex_from_word`/`condvar_to_word`/`condvar_from_word` 和
+  `thread_join` 改为 `pub unsafe def`。`mutex_lock`（只会成功或安全阻塞）、
+  `condvar_wake_one/all`、`thread_spawn`、typed alloc/null 仍安全。
+- **`std.bytes`**：借用区域入口 `text_at`/`store_text`/`load_u8`/`store_u8` 与
+  `append_bytes` 改为 `unsafe def`；`append_bytes` 从 `Buffer` 方法改为顶层
+  `bytes.append_bytes(b, address, count)`（本编译器方法不能是 `unsafe def`）。
+  `Buffer` 增加私有 `token` 字段成为 move-only，旧“复制 struct 后双释放”的安全
+  代码路径被所有权检查拒绝；`Buffer` 方法仍在内部 `unsafe { }` 中访问自己的块。
+- **`std.sync`**：channel 句柄从 `int` token 改为不透明 typed `Channel { raw: int }`
+  （字段私有、无安全构造/word codec）：`channel_new(capacity) -> Channel`，所有
+  `channel_*` 接受 `Channel`，invalid（raw 0）返回
+  `SendInvalid`/`RecvInvalid`/False/-1 且不解引用；`channel_to_word`/
+  `channel_from_word`、`channel_free`、`mutex_unlock`、`condvar_wait`、
+  `mutex_free`、`condvar_free` 和四个锁/条件变量 codec 均为 `pub unsafe def` 并
+  写清前置条件。`channel_valid` 为安全谓词。
+- **`std.thread`**：`join` 改为 `unsafe def`（第一次成功 join 关闭 OS 句柄；`Thread`
+  是 Copy，重复 join/复制副本是未检查的句柄消费）；`spawn(entry: (int) -> None,
+  arg: int)` 仍是安全单字入口，worker 在 `unsafe` 块中用 codec 还原 typed 句柄。
+  `Thread` 仍 Copy typed handle、无公开 word codec、无 Send/Sync。
+- **`std.net`**：`shutdown` 改为 `unsafe def`（释放 WSADATA 块，一次 `startup` 只
+  能 shutdown 一次）；`close_socket` 保持安全（重复 close 由 Winsock 报错，非堆 UB）。
+- **一个实测的既有语义/实现要点**：本仓库 `defer` 是函数级（parser 把函数体内
+  `defer` 挂到每个 `return`，不是执行到才注册）。`std.sync` 因此把 channel 解锁
+  注册在函数开头并用 `locked` 布尔守卫；否则 invalid/锁失败提前返回会在未初始化
+  `m` 上执行 unlock（旧 `int` 句柄 `ch==0` 路径即潜伏此问题）。`sync_typed_channel`
+  实测 invalid Channel 的安全语义。
+
+门禁结果（本分支最终全量见 §11）：新增原生正例 `sync_typed_channel`、`ok`
+`mem_typed_alloc_safe`、28 个 refuse 用例（mem 8 个裸地址入口与 sys 绕过、bytes
+2 个借用入口与 Buffer 复制、sync 四个 codec、channel codec/free/构造/int 实参、
+mutex/condvar free/unlock/wait、net.shutdown、thread.join）。
+
 ## 0. 一句话结论
 
 - **迁移前**：业务模块 `net` 18、`mem` 15、`sync` 9、`thread` 3、`fs` 2，共 **47** 个
@@ -261,8 +314,9 @@ Winsock 的 `SOCKET`、`WSADATA`/`sockaddr_in`/`ADDRINFOA` 布局和常量都只
   `net.Socket`/`sync.Mutex` 等命名类型（测试/示例已经这样使用）。
 - 由于当前 LLVM 后端的限制（§6.1），业务模块必须用 `from std.sys import SocketHandle, ...`
   引入这些类型（不能写 `sys.SocketHandle`）；这是语法层的真实约束，不是设计上的偏好。
-- `std.mem` 的公开 API **继续是 raw-address API**（见 §4.5）；不强行改成 typed handle，
-  因为它的职责就是制造/消费裸地址。`std.sync` 的 channel 句柄也继续是 `int`（§4.6）。
+- `std.mem` 的公开 API 仍是 raw-address（见 §4.5），但已整体改为 `unsafe def`；
+  `std.sync` 的 channel 现在是不透明 typed `Channel`（§4.6）。这是 safety-api
+  第一切片的状态；完整所有权/RAII/Send-Sync 仍属 task-38。
 
 ### 4.3 safe wrapper 负责什么
 
@@ -299,35 +353,44 @@ bridge 调用。包装负责：
   超时；`accept`/`connect` 无取消；线程/通道语义与旧实现相同。
 - 不把 `run_command`/`read_text`/`write_text`/`env`/`now` 等语言 builtin 纳入 FFI 边界。
 
-### 4.5 `std.mem` 为什么保持 raw-address 公共 API（边界定义）
+### 4.5 `std.mem` 的 raw-address API（safety-api 切片：unsafe 门禁）
 
-`std.mem` 本身是 Vela 的 raw-memory 底层：公开 `block/load_i64/store_i64/load_byte/
-store_byte/copy/fill` 的参数与返回值就是裸地址 `int`（`tests` 与其它 std 模块大量使用
-`mem.block` 作为 socket/record 存储），把它强行换成 typed handle 会破坏它的公开契约，
-除非同时设计完整的内存所有权/provenance 系统（当前语言没有）。因此：
+`std.mem` 仍是 Vela 的 raw-memory 底层：`block/release/load_i64/store_i64/load_byte/
+store_byte/copy/fill` 的参数与返回值就是裸地址 `int`。它们现在**全部是
+`pub unsafe def`**：安全代码不能调用，检查器拒绝并提示需要 `unsafe { ... }` 或
+`unsafe def`；调用者进入 unsafe 即承担合同——地址来自活着的分配、offset/size 在块内、
+只释放一次、无并发 free/use、不与相关线程生命周期冲突。`std.sys` 的对应 `mem_*`
+同为 `unsafe def`，所以不能绕过 `std.mem` 从安全代码调用 `sys.mem_load_i64(1, 0)`。
 
-- `std.mem` 是**唯一把裸地址作为主要公开值**的 std 模块，这是显式边界定义（`std.sync`
-  的 channel 仍是一个 `int` token，原因见 §4.6；它和这里的裸地址 API 是两类不同例外）；
-- 它的实现仍不包含任何 `unsafe extern c def`/`unsafe`；调用转给 `std.sys` 的
-  `mem_*`/`ptr_*` 安全包装（由 sys 负责 null/长度/负偏移检查并包住 `unsafe`）；
-- typed pointer 入口 `alloc_int/u8/i32/float`/`null_*` 在 `std.sys` 返回真正的
-  `*mut T`/`*const T`；`ptr_load/store/...` 原语仍只在 `unsafe` 中可用（语言既有规则）；
-- 仍然没有 provenance/边界/typed free；这些在 `docs/MEMORY_MODEL.zh-CN.md` §7 中已列
-  为未解决，不在本轮伪装完成。
+- 实现仍不包含 `unsafe extern c def`（`std.mem` 0 extern）；函数体只调 `std.sys`
+  包装，null/长度/负偏移检查仍在 `std.sys`，`unsafe` 上下文由 `std.mem` 的
+  `unsafe def` 提供。
+- typed pointer 入口 `alloc_int/u8/i32/float`/`null_*` 在 `std.sys`/`std.mem` 仍安全：
+  返回 `*mut T`/`*const T` 本身不产生 UB；`ptr_load/store/offset/ptr_to_int/
+  ptr_free` 等原语仍只在 `unsafe` 中可用。
+- 仍然没有 provenance/边界/typed free，unsafe 也不是运行时检查；`docs/MEMORY_MODEL.zh-CN.md`
+  §7 的未解决项没有变化。
 
-### 4.6 一字 trampoline codec 与 channel 句柄
+### 4.6 一字 trampoline codec 与 channel 句柄（safety-api 切片）
 
-- 运行时线程入口 `(int) -> None` 只传一个机器字；worker 要共享 `Mutex`/`Condvar` 时，
-  必须把 typed 句柄存进共享 record 再在 worker 内恢复。`sync` 暴露/使用
-  `mutex_to_word`/`mutex_from_word`、`condvar_to_word`/`condvar_from_word`；`sys` 提供
-  同名函数。它们是显式、命名、集中审计的 codec（不是普通 API），直接把 `Mutex`/`Condvar`
-  的私有字变成 `int` 只发生在 `std.sys` 内；业务层的 channel record 只在
-  `ch_mutex`/`ch_not_empty`/`ch_not_full` 和 `channel_new` 存取处使用。
-- `thread.Thread` 可直接放进 `Array[thread.Thread, N]`，不需要 codec；测试/示例已改为
-  这样。
-- `channel` 的 `int` 句柄是 `std.sync` 自己 `mem.block` 出来的堆记录地址，不是 OS FFI
-  句柄；它仍是 `int` 因为 trampoline 只带一个字、channel record 是裸内存。它的内部 OS
-  句柄（mutex/condvar）已经是 typed handle。这是本轮的已知剩余，而不是“int 句柄都还在”。
+- 运行时线程入口 `(int) -> None` 只传一个机器字；`mutex_to_word/from_word`、
+  `condvar_to_word/from_word` 以及 channel 的 `channel_to_word/from_word` 全部是
+  `pub unsafe def`（`std.sys` 的四个锁 codec 同为 unsafe def）。它们只能由显式
+  unsafe 的调用者用于把“仍活着、由对应 `*_to_word` 产出”的句柄带过入口；伪造字/
+  悬垂字是调用者 UB。
+- `sync.Channel { raw: int }` 字段私有、无安全构造或安全 word codec；`channel_new`
+  是唯一安全构造，失败返回 invalid（raw=0，`channel_valid` 为 False）。所有
+  `channel_send/try_send/recv/try_recv/close/is_closed/len` 接受 `Channel`，对 invalid
+  返回 `SendInvalid`/`RecvInvalid`/False/-1，不访问内存；`channel_free` 为 unsafe def
+  （调用者保证已关闭且无并发用户）。旧 `channel_send(1, 10)` 现在直接类型错误
+  （`int` 不是 `Channel`），`sync.Channel(1)` 被私有字段构造检查拒绝。
+- `thread.Thread` 可直接放进 `Array[thread.Thread, N]`，不需要 codec；测试/示例仍是
+  这样。`Thread` 没有公开 word codec，`thread.spawn` 仍只接受 `(int) -> None` 与
+  `arg: int`：worker 用 `unsafe` codec 还原 typed 句柄，或接收 `mem` 记录地址。
+- channel 的堆记录仍是 `std.sync` 自己 `mem.block` 出来的 72 字节手工偏移布局，
+  内部访问集中在 `sync/mod.vel` 的私有 `ch_*` 辅助与 `unsafe { }` 块，消息仍是一个
+  64 位 `int` 词（不是泛型 `Channel[T]`）。RAII/Drop、`Send`/`Sync`、泛型通道、
+  typed thread spawn、M:N 仍是 task-38。
 
 ## 5. 行为保持的证据面
 
@@ -435,8 +498,9 @@ store_byte/copy/fill` 的参数与返回值就是裸地址 `int`（`tests` 与�
   仍需后续 FFI 类型系统支持才更安全。
 - **错误/所有权检测**：没有 handle 已关闭标志、重复关闭检测、`Mutex`/`Condvar` 配对检查、
   `StartupHandle` 使用次数检查、`channel` 释放后检测；这些都在 §4.4 声明为调用者契约。
-- `std.mem` 的公开 raw-address API 仍允许越界/悬垂（§4.5），typed pointer 也仍无 provenance
-  与边界检查；不是“内存安全”的声称。
+- `std.mem`/`std.bytes` 的 raw-address API 现在是 `unsafe def`，安全代码不能调用；
+  unsafe 内仍允许越界/悬垂/双重释放且无 provenance/边界检查，typed pointer 也仍无
+  provenance 与边界检查；不是“内存安全”的声称。
 
 ## 9. 验证与证据
 
@@ -500,3 +564,55 @@ Get-ChildItem library/std/src -Recurse -Filter *.vel |
 - [STD_AUDIT.zh-CN.md](STD_AUDIT.zh-CN.md)、[LANGUAGE_AUDIT.zh-CN.md](LANGUAGE_AUDIT.zh-CN.md)、
   [FEATURE_GAP_MATRIX.zh-CN.md](FEATURE_GAP_MATRIX.zh-CN.md)：FFI/系统层成熟度与缺口的
   上位记录；本文件只补 task-37 的 sys/PAL 切片，不把其声明的未成熟项写成已完成。
+
+## 11. safety-api 第一切片验证（branch `team/safety-api`，基于 main `cb7bb13`）
+
+工作树：`C:\Users\Administrator\Downloads\vela-team-safety`；行尾/编码按仓库
+`.gitattributes`（`* -text`）原样保留。
+
+- **全量**：`build\build.exe -TestOnly -Shards 6 -Quiet` → **517 passed, 0 failed
+  （517 checks, 935 captures）**；`selfhost_fixpoint` 通过（两代 LLVM IR 逐字节
+  一致）。基线 487 checks + 本切片新增 30（28 refuse + `sync_typed_channel` +
+  `mem_typed_alloc_safe`）= 517。编译器源未改，seed 未重打。
+- **定向**（`build\build.exe -TestOnly -Fast -Filter ...`）：`sync_` 27/0、
+  `net_` 6/0、`bytes_` 5/0、`mem_` 11/0、`ptr_` 26/0、`unsafe` 10/0、
+  `_safe_refuse` 28/0、`thread` 2/0、`builder_demo` 1/0、
+  `std_private_ctor` 1/0。
+- **新增正例**：`tests/cases/core/sync_typed_channel.vel`（native；golden
+  `tests/golden/sync_typed_channel.out`）覆盖 typed `Channel` 经 unsafe codec
+  跨线程（41→42）、invalid channel 的全部安全操作、锁/条件变量 codec 往返与
+  lock/unlock/wake/free；`tests/cases/core/mem_typed_alloc_safe.vel`（`ok`）固定
+  typed alloc/null 仍可从安全函数使用。
+- **新增 refuse（28 个，`tests/manifest.txt` + `tests/golden/*.err`）**：
+  `mem_block_safe_refuse`、`mem_load_i64_safe_refuse`、`mem_store_i64_safe_refuse`、
+  `mem_load_byte_safe_refuse`、`mem_store_byte_safe_refuse`、`mem_copy_safe_refuse`、
+  `mem_fill_safe_refuse`、`mem_release_safe_refuse`（8 个裸地址入口）、
+  `mem_sys_raw_safe_refuse`（std.sys 绕过）、`bytes_text_at_safe_refuse`、
+  `bytes_append_safe_refuse`、`bytes_buffer_copy_refuse`（Buffer 复制/moved value）、
+  `sync_mutex_to_word_safe_refuse`、`sync_mutex_from_word_safe_refuse`、
+  `sync_condvar_to_word_safe_refuse`、`sync_condvar_from_word_safe_refuse`、
+  `sync_channel_to_word_safe_refuse`、`sync_channel_from_word_safe_refuse`、
+  `sync_channel_free_safe_refuse`、`sync_mutex_free_safe_refuse`、
+  `sync_condvar_free_safe_refuse`、`sync_mutex_unlock_safe_refuse`、
+  `sync_condvar_wait_safe_refuse`、`sync_channel_int_arg_refuse`（旧 int 句柄实参
+  类型错）、`sync_channel_forge_refuse`（私有 Channel 构造拒绝）、
+  `net_shutdown_safe_refuse`、`thread_join_safe_refuse`、
+  `sys_mutex_unlock_safe_refuse`（std.sys 绕过）。
+- **迁移的既有用例/示例**（输出/既有 golden 未变）：`bytes_basic`、`bytes_buffer`、
+  `sync_channel_close`、`sync_channel_mpmc`、`sync_condvar`、`net_dns_local`、
+  `net_tcp_loopback`、`net_tcp_timeout`、`net_udp_loopback`、`examples/mem.vel`、
+  `examples/thread.vel`；`std_private_ctor` 因 `Buffer` 新增私有 token 字段而把
+  构造参数数从 3 改为 4（诊断文本/golden 不变）。
+- **checkrepo**：`tools\check-repository.ps1` 输出 `RESULT: ok`（tracked files 数
+  随本切片新增的 59 个文件增加；以提交前实际输出为准）。
+
+**仍安全可触达的 UB 审计（本切片范围）**：`std.mem`/`std.sys.mem_*`/`std.bytes`
+裸地址、`std.sync` 伪造 channel/lock codec、invalid channel、free/unlock/wait/join
+的误用均已改成 `unsafe def` 或类型/私有字段拒绝；审计未发现仍可从安全代码直接
+触达的裸地址解引用、可伪造句柄消费或释放 API 的 UB。**unsafe 内部仍无运行期
+检查**（越界、悬垂、double free、数据竞争、错配的 mutex/condvar 仍是调用者合同）。
+剩余缺口：RAII/Drop（`Mutex`/`Condvar`/`Channel`/`Thread` 仍 Copy、free/join 不消费
+句柄）、`Send`/`Sync`、泛型 `Sender[T]`/`Receiver[T]`、typed thread spawn、
+`Mutex<T>`+guard/poisoning、M:N 调度——全部仍是 **task-38** 未完成项；完整
+内存/指针模型（`&T`/`&mut T`、生命周期、provenance、typed free、切片）仍是
+**task-25**；`bytes.Buffer` 有 token 防别名但仍无自动 Drop。

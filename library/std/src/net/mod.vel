@@ -1,4 +1,4 @@
-﻿# library/std/src/net/mod.vel -- the first network layer, exposed on top of the
+# library/std/src/net/mod.vel -- the first network layer, exposed on top of the
 # platform boundary in `std.sys`.
 #
 # This module is Vela and contains no raw `extern c` declaration and no `unsafe`
@@ -106,7 +106,10 @@ pub def startup() -> StartupResult {
     return StartupFailed(r.code)
 }
 
-pub def shutdown(context: Startup) -> int {
+# UNSAFE: releases the startup context's WSADATA block.  Call once per
+# successful `startup` after all socket users have finished; a second call is a
+# double free.  An invalid context answers -1 without touching memory.
+pub unsafe def shutdown(context: Startup) -> int {
     return sys.shutdown(context.inner)
 }
 

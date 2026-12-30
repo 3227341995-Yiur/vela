@@ -1,0 +1,7 @@
+# Reconstructing a Channel from an arbitrary word is an unsafe codec.
+import std.sync as sync
+
+def main() -> None {
+    ch: sync.Channel = sync.channel_from_word(1)
+    print(sync.channel_valid(ch))
+}

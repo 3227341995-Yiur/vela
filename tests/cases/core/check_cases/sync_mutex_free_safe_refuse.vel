@@ -1,0 +1,7 @@
+# Freeing a mutex has a no-live-users contract: unsafe def.
+import std.sync as sync
+
+def main() -> None {
+    m: sync.Mutex = sync.mutex_new()
+    print(sync.mutex_free(m))
+}

@@ -1,20 +1,27 @@
-﻿# library/std/src/mem/mod.vel -- memory a program owns: allocate it, read and write words in it, free it.
+# library/std/src/mem/mod.vel -- memory a program owns: allocate it, read and write words in it, free it.
 #
-# This module is the raw-address floor of Vela's standard library: its public API
-# takes and answers `int` addresses on purpose (a socket buffer, a file format and
-# a C library's callback argument all hand a program a raw region), and it is the
-# one documented exception to the typed-handle rule of the sys boundary.  The
-# machine-word/pointer details still do not live here: the raw `extern c` declaration
+# This module is the raw-address floor of Vela's standard library: its API takes
+# and answers `int` addresses on purpose (a socket buffer, a file format and a C
+# library's callback argument all hand a program a raw region).  The raw-address
+# operations are **`unsafe def`**: an `int` is not a pointer type, nothing in the
+# type system records the block's base, length, alignment or liveness, so a wrong
+# address, size, offset or a second release is undefined behaviour that no safe
+# call may reach.  Safe code cannot call `block`, `release`, `load_i64`,
+# `store_i64`, `load_byte`, `store_byte`, `copy` or `fill`; it needs an `unsafe
+# { ... }` block or an `unsafe def` and must uphold the contract stated here.
+#
+# The machine-word/pointer details still do not live here: the raw `extern c`
 # declarations and the `unsafe { ... }` blocks are in `std.sys`; every function
-# below is a safe forwarder to a `std.sys` wrapper that checks null pointers,
-# non-positive sizes and negative offsets and owns the extern call.  See
-# docs/FFI_SYS_BOUNDARY.zh-CN.md (sections 3 and 4) for that boundary definition.
+# below is an `unsafe def` forwarding to a `std.sys` wrapper that checks null
+# pointers, non-positive sizes and negative offsets and owns the extern call.
+# See docs/FFI_SYS_BOUNDARY.zh-CN.md (sections 3 and 4) for that boundary
+# definition.
 #
-# It is also the one module where a wrong index is a segmentation fault rather
-# than a refusal -- the language cannot see the size of a `malloc` block -- so
-# every function here answers 0/False instead of crashing *when it can tell*: a
-# null pointer, a zero length, or a negative count are checked, an out-of-range
-# index is not and cannot be.
+# `unsafe` does not make these operations checked: a null pointer, a zero
+# length, or a negative count are refused before memory is touched, but an
+# out-of-range index, a dangling address or a second release are not and cannot
+# be seen by this module.  The caller of an `unsafe def` owns those obligations;
+# see docs/MEMORY_MODEL.zh-CN.md.
 #
 # The four runtime calls underneath used to take and answer `int`; they are now
 # compiler-generated helpers (`std.sys.windows` names them) because a Vela
@@ -26,39 +33,39 @@ import std.sys as sys
 
 # A block of `n` bytes, or 0 when the host refuses.  0 is the only failure this can
 # report, so a caller checks it once instead of trusting an exception that does not exist.
-pub def block(n: int) -> int {
+pub unsafe def block(n: int) -> int {
     return sys.mem_alloc(n)
 }
 
-pub def release(p: int) -> bool {
+pub unsafe def release(p: int) -> bool {
     return sys.mem_release(p)
 }
 
-pub def load_i64(p: int, offset: int) -> int {
+pub unsafe def load_i64(p: int, offset: int) -> int {
     return sys.mem_load_i64(p, offset)
 }
 
 # True when the word was written.
-pub def store_i64(p: int, offset: int, v: int) -> bool {
+pub unsafe def store_i64(p: int, offset: int, v: int) -> bool {
     return sys.mem_store_i64(p, offset, v)
 }
 
-pub def load_byte(p: int, offset: int) -> int {
+pub unsafe def load_byte(p: int, offset: int) -> int {
     return sys.mem_load_byte(p, offset)
 }
 
-pub def store_byte(p: int, offset: int, v: int) -> bool {
+pub unsafe def store_byte(p: int, offset: int, v: int) -> bool {
     return sys.mem_store_byte(p, offset, v)
 }
 
 # Copies `n` bytes from `src` to `dst`; the destination, or 0 when it could not.
-pub def copy(dst: int, src: int, n: int) -> int {
+pub unsafe def copy(dst: int, src: int, n: int) -> int {
     return sys.mem_copy(dst, src, n)
 }
 
 # Fills `n` bytes with one value, one store at a time: a `memset` wrapper would be one
 # more symbol for a loop this short, and the loop is what a reader can check.
-pub def fill(p: int, n: int, v: int) -> bool {
+pub unsafe def fill(p: int, n: int, v: int) -> bool {
     return sys.mem_fill(p, n, v)
 }
 

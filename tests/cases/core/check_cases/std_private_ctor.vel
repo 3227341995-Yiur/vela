@@ -1,6 +1,6 @@
 import std.bytes as bytes
 
 def main() -> None {
-    b: bytes.Buffer = bytes.Buffer(0, 0, 0)
+    b: bytes.Buffer = bytes.Buffer(0, 0, 0, token_new())
     print(b.length())
 }
