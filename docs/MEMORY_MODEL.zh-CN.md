@@ -338,7 +338,7 @@ llvm-sys typed ABI 之后）；`std.sync`/`std.thread` 的伪安全句柄由 tas
    `mem.load_i64` 绕过 typed pointer 门禁）；std.sync/std.thread 假安全（task-38）、
    runtime `concat` malloc 不释放/arena 回收（task-39）、完整语言设计（task-40）仍未完成。
 
-## 12. 安全引用 `&T` / `&mut T` 与借用检查（task-25 第二切片，team/safe-refs）
+## 12. 安全引用 `&T` / `&mut T` 与借用检查（task-25，team/safe-refs / team/safe-refs2）
 
 安全 Vela 现在有 `&T` / `&mut T` 类型、前缀借用 `&place` / `&mut place`、解引用
 `*r`（读）、`*r = v`（写，仅 `&mut T`）以及 `(*r).field` / `(*r)[i]`；函数参数
@@ -379,15 +379,17 @@ llvm-sys typed ABI 之后）；`std.sync`/`std.thread` 的伪安全句柄由 tas
   保留聚合结果槽、`*r = v` 用 `ll_ptr_store_pk`、`ll_aug` 的 deref 目标；
   `ll_ptr_addr_of` 的 `k==64` 支路取源引用指针值；方法调用对引用接收者按
   pointee 结构查找方法、`mut self` 经 `(*r)` 时直接传源引用指针。
-- 测试：`tests/cases/core/ref_*.vel`（10 个 `run`：shared read、&mut 写回、
+- 测试：`tests/cases/core/ref_*.vel`（11 个 `run`：shared read、&mut 写回、
   字段、数组元素、跨函数传递、返回共享引用、返回可变引用、重借用/复合赋值/
-  方法调用、返回重借用、返回字段引用）与 `tests/cases/core/check_cases/ref_*.vel`
-  （39 个 `refuse`，覆盖共享/可变冲突、借用期间读写移动 owner、非 mut 取
+  方法调用、返回重借用、返回字段引用、循环中的引用）与
+  `tests/cases/core/check_cases/ref_*.vel`
+  （42 个 `refuse`，覆盖共享/可变冲突、借用期间读写移动 owner、非 mut 取
   `&mut`、通过 `&T` 写、从引用移出、引用字段/数组、临时借用、`&mut` 移动后
   再用、`&T`/`&mut T` 不匹配、闭包捕获、引用存入 struct、整体数组赋值、
   返回引用的来源/歧义/无引用参数/方法返回、按值参数/局部返回、写/移动被返回
   引用借用的 owner、重借用冲突、共享引用调用 `mut self`、复合赋值共享引用、
-  引用结果传给 int 等）。
+  引用结果传给 int、元素借用后移动整个 owner、闭包在 owner 被借用时捕获、
+  移动引用后重借用等）。
 
 **支持范围（被接受程序的性质）**
 - 引用只能由局部或参数 place（变量、struct 字段、数组元素及其嵌套）经
@@ -429,12 +431,14 @@ llvm-sys typed ABI 之后）；`std.sync`/`std.thread` 的伪安全句柄由 tas
    `unsafe` raw pointer 的 UB 合同不变（`std.mem` 裸 `int` 地址 API 已由
    safety-api 合并 `7ea5821` 收紧为 `unsafe def`）。
 
-**验证（合并 main `7ea5821` 后的联合树，2026-12-30）**：正常完整构建
-`tools\build.ps1 -Quiet`：`RESULT: ok`，LLVM IR fixpoint **54,242,435 字节一致**；
-`-UpdateDigests` 重录 62 条 digest 后全量 `-TestOnly -Shards 6`：**546 passed /
-0 failed（546 checks，974 captures，含 `selfhost_fixpoint`）**；checkrepo ok
-（**1,232 tracked files**）；seed 由已验证 stage2 重打成 **2,693,851 字节**
-（SHA-256 `6E1EF7A5BFC45C3FDC0E32920F1D185AAE8CDF7E3D635FDD004C3291213CD5B6`），
-解压 `build/vela.exe` **8,334,848 字节**（SHA-256
-`4E0F94881B4ED32CDFA59D74AB4D3CE306143696DAD111A70163F544AF162204`），
+**验证（phase-2：基线 main `c79dbc7` 的 `team/safe-refs2` 分支，2026-12-30）**：
+正常完整构建 `tools\build.ps1 -Quiet`：`RESULT: ok`，LLVM IR fixpoint
+**54,725,197 字节一致**（fixpoint-bootstrap.ll 与 fixpoint-stage2.ll 相同）；
+`-UpdateDigests` 重录 62 条 digest（编译器源文件本身参与 lex/parse digest 锁定）
+后全量 `-TestOnly -Shards 6`：**570 passed / 0 failed（570 checks，1,010
+captures，含 `selfhost_fixpoint`）**；checkrepo ok（**1,281 tracked files**）；
+seed 由已验证 stage2 重打成 **2,719,827 字节**
+（SHA-256 `3C5480613F6E1B68A979A3D127BA53E167DB9DCF2CF8C19B3E33A63E0F7951FC`），
+解压 `build/vela.exe` **8,411,136 字节**（SHA-256
+`AEC0EF94B0C97215BC61498F88146003C72707254A482A9588F6237DA69373B6`），
 inflate/repack 往返哈希一致。

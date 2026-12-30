@@ -7,8 +7,8 @@
 实现，测试在
 `tests/cases/core/own_*.vel` 与 `tests/cases/core/check_cases/own_*.vel`。
 
-这不是完整的借用检查器。第 4 节描述 `&T` / `&mut T` 安全引用与借用检查的
-第一切片；第 7 节列出明确没有做的部分。
+这不是完整的借用检查器。第 4 节描述 `&T` / `&mut T` 安全引用与借用检查
+（第一切片 + 返回引用/重借用/方法调用扩展）；第 7 节列出明确没有做的部分。
 
 ## 1. Copy 分类
 
@@ -90,7 +90,7 @@ vela: safety error: cannot borrow 'a' as mutable because it is also borrowed by 
 路径。本切片只保证上列两条：非 Copy 参数不能被移出；单次直接调用的非 Copy
 实参别名检查。它不是完整的借用检查器（见第 6 节）。
 
-## 4. 安全引用 `&T` / `&mut T` 与借用检查（team/safe-refs 第一切片）
+## 4. 安全引用 `&T` / `&mut T` 与借用检查（team/safe-refs + team/safe-refs2）
 
 本切片新增安全引用类型、取借用（`&place` / `&mut place`）与解引用
 （`*r` / `*r = v` / `(*r).field` / `(*r)[i]`）表达式，以及一个保守但健全的
