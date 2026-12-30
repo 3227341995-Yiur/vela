@@ -398,7 +398,7 @@ def main() -> None {
 
     # LLVM-C ABI boundary (I-06/I-07 first slice).  `llvm_sys` is the only
     # compiler package with raw LLVM-C `unsafe extern c def` declarations: its
-    # `llvm_sys.vel` module holds the 125 LLVM-C entry points, `vela_mem.vel`
+    # `llvm_sys.vel` module holds the 129 LLVM-C entry points, `vela_mem.vel`
     # holds the 7 `vela_*` raw-memory helpers apart, and every raw declaration
     # is private.  The driver's single `_exit` (the process exit call) is the one
     # permitted non-LLVM raw extern outside llvm_sys.  `llvm_shim` depends on
@@ -428,8 +428,8 @@ def main() -> None {
                     } elif not starts_with(rel3, "compiler/pkgs/llvm_sys/src/") {
                         bad = bump(bad, f"{rel3}{": raw `unsafe extern c def` outside llvm_sys ("}{to_str(nraw)}{")"}")
                     } elif rel3 == "compiler/pkgs/llvm_sys/src/llvm_sys.vel" {
-                        if nraw != 125 {
-                            bad = bump(bad, f"{rel3}{": expected 125 private LLVM-C declarations, found "}{to_str(nraw)}")
+                        if nraw != 129 {
+                            bad = bump(bad, f"{rel3}{": expected 129 private LLVM-C declarations, found "}{to_str(nraw)}")
                         }
                         if count_prefix(txt, "unsafe extern c def vela_") > 0 {
                             bad = bump(bad, "compiler/pkgs/llvm_sys/src/llvm_sys.vel must not hold the vela_* raw-memory helpers (they live in vela_mem.vel)")

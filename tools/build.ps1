@@ -44,8 +44,14 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $vela)) { Write-Host 't
 
 $built = Join-Path $root 'tools\build.exe'
 Remove-Item -LiteralPath $built -Force -ErrorAction SilentlyContinue
+# tools/build.exe is a shipped toolchain binary: compile it in the compiler's
+# size tier (default oz); `vela build` of an ordinary program stays default<O2>.
+$prevSizeOpt = $env:VELA_SIZE_OPT
+if (-not $env:VELA_SIZE_OPT) { $env:VELA_SIZE_OPT = 'oz' }
 & $vela build 'tools\build.vel'
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $built)) { Write-Host 'tools/build.ps1: could not build tools/build.vel.'; exit 1 }
+$buildRc = $LASTEXITCODE
+if ($null -ne $prevSizeOpt) { $env:VELA_SIZE_OPT = $prevSizeOpt } else { Remove-Item Env:VELA_SIZE_OPT -ErrorAction SilentlyContinue }
+if ($buildRc -ne 0 -or -not (Test-Path -LiteralPath $built)) { Write-Host 'tools/build.ps1: could not build tools/build.vel.'; exit 1 }
 $driver = Join-Path $buildDir 'build.exe'
 Move-Item -LiteralPath $built -Destination $driver -Force
 & $driver @args

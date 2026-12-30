@@ -10,8 +10,8 @@ features as implemented. The next language surface is in [REDESIGN.md](REDESIGN.
    binary seed -- a Vela compiler executable this repository's LLVM backend
    built from Vela sources (`compiler/bootstrap/vela-seed.exe.gz`). There is no
    C source: the typed LLVM-C bindings are the `compiler/pkgs/llvm_sys` leaf
-   package (12 opaque handle types, 125 private LLVM-C `unsafe extern c def`
-   declarations plus 125 typed wrappers, 7 `vela_*` raw-memory helpers in
+   package (12 opaque handle types, 129 private LLVM-C `unsafe extern c def`
+   declarations plus 129 typed wrappers, 7 `vela_*` raw-memory helpers in
    `vela_mem.vel`); `llvm_shim` is the Vela adapter whose `abi_bridge.vel` is the
    only int-handle <-> typed-handle conversion layer (`llvm_c.vel` is deleted);
    the driver has one more private `_exit` extern; all runtime semantics are
@@ -39,8 +39,8 @@ compiler/pkgs/           core (state, support, modreg, tables, type_info),
                          checker root, check_own, check_async, check_helpers,
                          check_ptr), interp (interpreter root, interp_exec,
                          interp_values, interp_tables, interp_ref),
-                         llvm_sys (llvm_sys: 12 opaque handle types + 125 private
-                         typed LLVM-C externs + 125 typed llvm_c_* wrappers;
+                         llvm_sys (llvm_sys: 12 opaque handle types + 129 private
+                         typed LLVM-C externs + 129 typed llvm_c_* wrappers;
                          vela_mem: 7 vela_* raw-memory helpers),
                          llvm_shim (llvm_shim root, shim_helpers,
                          abi_bridge: the only int-handle/state-block <-> typed
@@ -110,7 +110,7 @@ end restores the C symbol); the previous `tools/link-compiler.vel` splice has
 been deleted. Modules are still compiled as a whole program (all imported modules
 merged and renamed); there is no per-package object file or incremental build.
 The audit, the target DAG, the FFI split (`llvm_sys` is the typed LLVM-C binding
-package with 125 private typed externs and `vela_mem.vel`'s 7 `vela_*` helpers;
+package with 129 private typed externs and `vela_mem.vel`'s 7 `vela_*` helpers;
 `llvm_shim` is the Vela adapter whose `abi_bridge.vel` is the only int<->typed
 conversion layer; the driver has one private `_exit`; std's 47 OS/C externs were
 converged by task-37 into `library/std/src/sys/windows.vel` behind `std.sys`, and
@@ -201,8 +201,8 @@ that decided `LLVM-C.lib`); the checked-in seed is the fixed compiler, and the
 bootstrap order is recorded in COMPILER_ARCHITECTURE §3.5.
 
 There is no C source in the repository: the compiler's typed LLVM-C bindings are
-the `compiler/pkgs/llvm_sys` package (125 private typed externs, 12 opaque handle
-types, 125 wrappers, 7 `vela_*` helpers in `vela_mem.vel`); `llvm_shim` is the
+the `compiler/pkgs/llvm_sys` package (129 private typed externs, 12 opaque handle
+types, 129 wrappers, 7 `vela_*` helpers in `vela_mem.vel`); `llvm_shim` is the
 Vela adapter whose `abi_bridge.vel` is the only int<->typed conversion layer
 (`llvm_c.vel` is deleted); the driver keeps one private `_exit`. Linking and ordinary
 `vela build` runs use no C compiler: the generated link batch fills `LIB` from

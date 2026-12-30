@@ -8,10 +8,10 @@ nothing else compiled by anything but the repository itself.
 |---|---|
 | file | `compiler/bootstrap/vela-seed.exe.gz` |
 | format | raw gzip stream of one Windows x64 PE executable, no tar wrapper |
-| compressed size | 2,693,851 bytes |
-| sha256 (gzip file) | `6E1EF7A5BFC45C3FDC0E32920F1D185AAE8CDF7E3D635FDD004C3291213CD5B6` |
-| inflated size | 8,334,848 bytes |
-| sha256 (inflated `build/vela.exe`) | `4E0F94881B4ED32CDFA59D74AB4D3CE306143696DAD111A70163F544AF162204` |
+| compressed size | 1,767,303 bytes |
+| sha256 (gzip file) | `DE0CFCD8C6CCA5795E78EEC64481C617B48C74407267211E2D5F3FD21D217D4D` |
+| inflated size | 4,976,128 bytes |
+| sha256 (inflated `build/vela.exe`) | `D2DDA0D37EBD3BACDAA2E45DDFD20D692F87B934FE41CDEC17DB76A2627E57E5` |
 
 ## What it is
 
@@ -20,8 +20,8 @@ from the Vela compiler package workspace (`compiler/vela.pkg`, 9 packages under
 `compiler/pkgs/<name>/src`: core, lexer, syntax, sema, interp, llvm_shim,
 llvm_sys, llvm_backend, driver), gzip-compressed so the checked-in asset stays
 small. There is no C source in the repository: the typed LLVM-C bindings are the
-`compiler/pkgs/llvm_sys` package (12 opaque handle types, 125 private typed
-LLVM-C externs, 125 typed wrappers, 7 `vela_*` helpers in `vela_mem.vel`), and
+`compiler/pkgs/llvm_sys` package (12 opaque handle types, 129 private typed
+LLVM-C externs, 129 typed wrappers, 7 `vela_*` helpers in `vela_mem.vel`), and
 `compiler/pkgs/llvm_shim` is the Vela adapter whose `abi_bridge.vel` converts
 the internal int handles/state block to typed handles; no C code generator or C
 compiler is involved. At run time the compiler loads `LLVM-C.dll` from the
@@ -33,14 +33,26 @@ next. Nothing else in the tree is prebuilt.
 
 ## How it was produced
 
-From the current `c79dbc7` tree (2026-12-30: typed `llvm_sys`, safety-api,
-safe-refs first slice, ptr-model, task-39 linear stdlib builders and the
-`-Dev`/`VELA_NO_OPT`/`-Shards N` tooling merged), the build ran with the
-previous seed, verified the LLVM IR fixpoint (**54,242,435 bytes identical**;
-full suite 546/0, 974 captures) and the verified stage2 was packed with the
-canonical codec. Historical: the Phase 3b tree seed was produced with fixpoint
-51,378,068 and full suite 462/0; the llvm-abi intermediate seed with 52,067,667
-and 487/0.
+From the current tree (2026-12-30: `de21926` safe-refs phase 2 merged, plus the
+toolchain size tier), the build ran with the previous seed, verified the LLVM
+IR fixpoint (**54,736,467 bytes identical**; full suite 570/0, 1010 captures)
+and the verified size-tier stage2 was packed with the canonical codec.
+Historical: the `c79dbc7` tree seed was produced with fixpoint 54,242,435 and
+full suite 546/0; the Phase 3b tree seed with 51,378,068 and 462/0; the
+llvm-abi intermediate seed with 52,067,667 and 487/0.
+
+The toolchain binaries are built in the compiler's size tier
+(`VELA_SIZE_OPT=oz` by default, selected by `tools/build.vel` per compiler
+invocation and by the thin `.ps1` wrappers for `tools/build.vel` and
+`tools/check-repository.vel`).  LLVM 23 removed `-Os`/`-Oz` as pipeline levels,
+so the tier is `default<O2>` with the `optsize`/`minsize` attribute on every
+function definition, internal linkage for every function except `main`,
+`globaldce`, and two `iroutliner` passes; it shrinks the compiler from
+8,412,672 to 4,976,128 bytes and the seed from 2,719,827 to 1,767,303 bytes.
+Every program a user builds with `vela build`/`vela run` keeps the unchanged
+`default<O2>` pipeline and the same output; `VELA_NO_OPT` and `-Dev` keep their
+existing dev-only meaning, and `VELA_SIZE_OPT=off` builds the tools at O2 for a
+faster toolchain build.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -RegenerateSeed
@@ -56,9 +68,13 @@ The Vela build driver (`tools/build.vel`, compiled to `build/build.exe`):
    `build/cpkg/.vela-pkg-context.txt` (a copy becomes
    `build/compiler-pkg-context.txt` for the tests);
 4. self-compiles `compiler/pkgs/driver/src/main.vel` with the seed and that
-   package context → `driver/src/main.exe`, moved to `build/compiler.exe`;
+   package context in the size tier → `driver/src/main.exe`, moved to
+   `build/compiler.exe`; when the seed predates the size tier (or the compiler
+   source changed) that compiler recompiles itself in the size tier so the
+   verified second generation is the size-tier binary;
 5. emits LLVM IR for the same package entry (same context) from both
-   generations and compares it byte for byte (the IR fixpoint);
+   generations, without the size tier (the ordinary `default<O2>` IR), and
+   compares it byte for byte (the IR fixpoint);
 6. promotes the second generation to `build/vela.exe` and, with
    `-RegenerateSeed`, gzip-compresses it back to this file;
 7. smoke-builds the whole workspace with the promoted compiler through
