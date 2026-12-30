@@ -1,7 +1,7 @@
 # Vela architecture
 
 This document describes the tree as it exists now. Current baseline: main
-`92714b4` (2026-12-30). It does not preserve old plans or present proposed
+`6590f11` (2026-12-30). It does not preserve old plans or present proposed
 features as implemented. The next language surface is in [REDESIGN.md](REDESIGN.md).
 
 ## Invariants
@@ -229,19 +229,23 @@ acceptance; the unoptimised compiler stack-overflows on large sources).
 `globaldce`, two `iroutliner` passes; user `vela build/run` output stays
 `default<O2>`; `-Dev` keeps O2 for the self-compile; the fixpoint compares both
 generations' default-O2 IR). The tier has **not** halved the binaries: compiler
-8,412,672→4,976,128 bytes (−40.85%), seed 2,719,827→1,767,303 bytes (−35.03%),
-and a full steady-state size-tier build costs ~428s (~498s transitional; ~276s at
-O2); `-Dev` 88s. `-Shards N` runs the full suite in N parallel shards (6-shard
+8,412,672→4,976,128 bytes (−40.85%), seed 2,719,827→1,767,303 bytes (−35.03%);
+vela-pkg.exe 586,752→345,600 bytes (−41.1%; the script halving reduced the
+size-tier artifact from 418,816 to 345,600, other tool binaries unchanged); and a
+full steady-state size-tier build costs ~428s (~498s transitional; ~276s at O2);
+`-Dev` 88s. `-Shards N` runs the full suite in N parallel shards (6-shard
 full 570/0 ~136–181s cold vs ~496s/~500s serial measured at the old 546/487
 suites) and **the Vela-only content-hashed build/test cache** (in `tools/build.vel`
 since `f777fa3`, `build/cache`, 64-bit FNV double-hash keys including
 `VELA_NO_OPT`/`VELA_STD`/`VELA_SELF`/the effective size tier, failures not cached,
-`-Filter`/`-UpdateDigests` always run, `VELA_NO_CACHE=1` bypass) cuts warm builds:
-`build\build.exe -Quiet` 0.548–0.611s median 0.56s (~500×), `build.exe -TestOnly
--Shards 6 -Quiet` 0.71–0.80s median 0.76s (~250×), `tests\run.ps1 -Quiet
--Shards 6` median 1.10s, and the unchanged PowerShell stage0 `tools\build.ps1`
-warm full build 2.79–4.13s median 3.1–3.6s (~80–95×, **not** 100×/2.5s).
-`-UpdateDigests`/`-Filter` stay serial. The current baseline is main `92714b4`:
+`-Filter`/`-UpdateDigests` always run, `VELA_NO_CACHE=1` bypass). Warm
+measurements (`team/scripts-core` branch, after the script rewrite):
+`build\build.exe -Quiet` **0.78–1.1s**, full test suite **1.0s**, and the
+unchanged PowerShell stage0 `tools\build.ps1 -Quiet` warm full build **3.3s**
+(**not** 100×/2.5s); earlier `92714b4` measurements (0.548–0.611s median 0.56s,
+`-TestOnly -Shards 6` 0.71–0.80s median 0.76s, `tests\run.ps1 -Quiet -Shards 6`
+1.10s, 2.79–4.13s median 3.1–3.6s ~80–95×) are historical.
+`-UpdateDigests`/`-Filter` stay serial. The current baseline is main `6590f11`:
 full suite **570/0 (1,010 captures)**, IR fixpoint **54,736,467 bytes identical**,
 checkrepo ok with **1,281 tracked files**, seed **1,767,303 bytes** (SHA-256
 `DE0CFCD8...`), inflated `build/vela.exe` **4,976,128 bytes** (SHA-256
@@ -249,11 +253,19 @@ checkrepo ok with **1,281 tracked files**, seed **1,767,303 bytes** (SHA-256
 faster builds than rustc, high concurrency with low latency/footprint) remain
 unmet/unverified; remaining boundaries (LLVM-C/OS ABI, precompiled seed stage0,
 PowerShell stage0/gzip, MSVC/UCRT libraries, internal int bridges, `std.sys` x64
-int-pointer externs) are not cleared. Not done: script-source halving
-(`tools/build.vel` 1,628 lines/59.4KB, `tests/run_tests.vel` 994/36.4KB,
-`tools/check-repository.vel` 524/18.1KB, `tools/vela-pkg.vel` 2,490/89.7KB; ~5,636
-lines/~203KB; work continues on two separate branches) and small-tool halving
-(static CRT floor).
+int-pointer externs) are not cleared. Script-source halving is **done**
+(`88165cd` merged `team/scripts-core`, `6590f11` merged `team/scripts-pkg`):
+`tools/build.vel` 815 lines/30,072 B (was 1,628/59,524 B), `tests/run_tests.vel`
+406/15,167 B (was 994/36,359 B), `tools/check-repository.vel` 254/10,488 B (was
+524/18,127 B), `tools/vela-pkg.vel` 1,242/44,007 B (was 2,490/89,666 B); total
+5,636 lines/203,676 B → 2,717 lines/99,734 B (48.2% lines/49.0% bytes). **Not
+code-volume halving**: pure code lines 4,744→2,698 (−43.1%), comments 572→19,
+blank lines 320→0, indentation compressed to 2 spaces (known tradeoff); pkg
+old/new exe all 60/60 fixture cases byte-identical (`pkg_cli` 70 assertions),
+fixpoint 54,736,467, 570/0, checkrepo 1,281 tracked, and the self-referential
+golden updated only `lex run_tests`/`parse run_tests` (263654113→332663025,
+176696448→170784957). Small-tool halving is still limited by the static CRT
+floor.
 
 ## Iteration
 

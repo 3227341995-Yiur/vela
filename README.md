@@ -6,16 +6,19 @@ in Vela. Its **only native code generator is LLVM**; a shared-front-end interpre
 is used for direct execution and differential tests.
 
 > **Status: prototype / breaking redesign in progress.** Current baseline: main
-> `92714b4` (2026-12-30). The P0 complete self-hosting closure (0 tracked C/C++
+> `6590f11` (2026-12-30). The P0 complete self-hosting closure (0 tracked C/C++
 > sources, `runtime/` deleted, 0 C runtime exports, Vela build/test/check tools,
 > one reproducible seed) and the Rust-style directory layout are done; the
 > compiler is a `compiler/vela.pkg` workspace of 9 packages and 40 library
 > modules (IR fixpoint 54,736,467 bytes, full suite 570/0 with 1,010 captures,
 > checkrepo ok with 1,281 tracked files). Toolchain binaries are built in the
 > default `oz` size tier (compiler 4,976,128 bytes, seed 1,767,303 bytes; not
-> halved — −40.85% compiler / −35.03% seed) and build/test have content-hashed
-> Vela caches (warm `build.exe -Quiet` ~0.56s, full suite 570/0 with 1,010
-> captures). The implementation is **not production-mature**: task-36 is still
+> halved — −40.85% compiler / −35.03% seed; vela-pkg.exe 345,600 bytes) and
+> build/test have content-hashed Vela caches (warm `build.exe -Quiet`
+> ~0.78–1.1s on the scripts-core branch, full test suite 1.0s, full suite 570/0
+> with 1,010 captures). Script-source total lines/bytes are halved (5,636
+> lines/203,676 B → 2,717 lines/99,734 B) — not code-volume halving (pure code
+> lines 4,744→2,698, −43.1%). The implementation is **not production-mature**: task-36 is still
 > in_progress; task-25 (full memory/borrow model) is in_progress with the first
 > and second safe-reference slices merged (returned references with single-input
 > lifetime elision, reborrow, compound assignment, methods through references)
@@ -103,9 +106,8 @@ the toolchain optimisation tier (default `oz`: `default<O2>` plus
 "halve the binaries/scripts" target: compiler 8,412,672 → 4,976,128 bytes
 (−40.85%), seed 2,719,827 → 1,767,303 bytes (−35.03%). `VELA_NO_CACHE=1`
 bypasses the content-hashed build/test caches under `build/cache`.
-`-Shards N` runs the suite in N parallel shards (6-shard full 570/0; warm cached
-`build.exe -TestOnly -Shards 6 -Quiet` 0.71–0.80s, median 0.76s; cold ~136–181s
-vs ~500s serial); sharding uses path hashes, keeps the fixpoint in the last
+`-Shards N` runs the suite in N parallel shards (6-shard full 570/0; cold
+~136–181s vs ~500s serial); sharding uses path hashes, keeps the fixpoint in the last
 shard, and `-UpdateDigests`/`-Filter` remain serial.
 **Dev modes are not an acceptance gate** — acceptance still requires the full
 build + fixpoint + seed repack + full suite with the normal O2 compiler.
@@ -115,14 +117,16 @@ cache lives under `build/cache`, keys content with 64-bit FNV hashes (a double
 hash), includes `VELA_NO_OPT`/`VELA_STD`/`VELA_SELF`/the effective
 `VELA_SIZE_OPT` tier and other inputs in its key, never caches a failure, and
 always runs `-Filter`/`-UpdateDigests`. It is written in Vela only (no other
-language). Warm measurements on the cache branch (parallel load varies):
-`build\build.exe -Quiet` 0.548–0.611s, median 0.56s (~500×);
-`build.exe -TestOnly -Shards 6 -Quiet` 0.71–0.80s, median 0.76s (~250×);
-`tests\run.ps1 -Quiet -Shards 6` median 1.10s; the unchanged PowerShell stage0
-`tools\build.ps1` warm full build 2.79–4.13s, median 3.1–3.6s (~80–95×, **not**
-the 100×/2.5s target — the bottleneck is inflating the seed 0.46s, recompiling
-`build.vel` with the seed ~2s, and PowerShell startup/DLL copying; build logic
-was not moved into PowerShell). Cold/full builds cost more with the size tier:
+language). Warm measurements (`team/scripts-core` branch, after the script
+rewrite; parallel load varies): `build\build.exe -Quiet` **0.78–1.1s**, full
+test suite **1.0s**; the unchanged PowerShell stage0 `tools\build.ps1 -Quiet`
+warm full build **3.3s** (**not** the 100×/2.5s target — the bottleneck is
+inflating the seed 0.46s, recompiling `build.vel` with the seed ~1.5–2s, cache
+hit ~0.8–1.1s, and PowerShell startup/DLL copying; build logic was not moved
+into PowerShell). Earlier `92714b4` measurements (`build.exe -Quiet`
+0.548–0.611s median 0.56s, `-TestOnly -Shards 6` 0.71–0.80s median 0.76s,
+`tests\run.ps1 -Quiet -Shards 6` median 1.10s, stage0 2.79–4.13s median
+3.1–3.6s) are historical. Cold/full builds cost more with the size tier:
 about 428s steady state (~498s transitional; ~276s at O2) and 88s for `-Dev`.
 
 Build and test scratch lives under ignored repo-local temp directories
@@ -228,16 +232,21 @@ aggregates/closures/globals or methods returning references, no array/`str`/
 borrows stay root-binding granular and typed raw pointers still carry no
 provenance (task-25 in_progress, far from complete). Do not claim memory safety
 or "safer than Rust" until task-25 is done. Build/test speed (task-19): the
-Vela-only content-hashed build/test cache is in, but warm full builds are
-~0.56s (driver) and ~3.1–3.6s through the unchanged PowerShell stage0 (~80–95×,
-below the 100× target); cold size-tier builds cost ~428s. The script-source
-halving target is **not** reached: `tools/build.vel` 1,628 lines/59.4KB,
-`tests/run_tests.vel` 994/36.4KB, `tools/check-repository.vel` 524/18.1KB,
-`tools/vela-pkg.vel` 2,490/89.7KB (total ~5,636 lines/~203KB), with work
-continuing on separate branches; small-tool halving is limited by the static
-CRT floor. The toolchain size tier (`VELA_SIZE_OPT=oz|os|off`, default `oz`)
-shrinks the compiler to 4,976,128 bytes and the seed to 1,767,303 bytes, but
-did **not** halve them; hard targets remain unmet and uncertified.
+Vela-only content-hashed build/test cache is in; warm measurements on the
+`team/scripts-core` branch are `build\build.exe -Quiet` **0.78–1.1s**, full test
+suite **1.0s**, and **3.3s** through the unchanged PowerShell stage0 (below the
+100×/2.5s target); cold size-tier builds cost ~428s. Script-source halving is
+**done** (`88165cd`/`6590f11`): `tools/build.vel` 815 lines/30,072 B,
+`tests/run_tests.vel` 406/15,167 B, `tools/check-repository.vel` 254/10,488 B,
+`tools/vela-pkg.vel` 1,242/44,007 B (total 2,717 lines/99,734 B; 5,636
+lines/203,676 B before; 48.2% lines/49.0% bytes) — **not code-volume halving**
+(pure code lines 4,744→2,698, −43.1%; comments 572→19, blank 320→0, 2-space
+indent). Pkg old/new exe match on all 60/60 fixture cases (`pkg_cli` 70
+assertions), fixpoint 54,736,467, 570/0, checkrepo 1,281 tracked; small-tool
+halving is limited by the static CRT floor. The toolchain size tier
+(`VELA_SIZE_OPT=oz|os|off`, default `oz`) shrinks the compiler to 4,976,128
+bytes, the seed to 1,767,303 bytes and vela-pkg.exe to 345,600 bytes, but
+did **not** halve the binaries; hard targets remain unmet and uncertified.
 
 ## Documentation
 

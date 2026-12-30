@@ -5,7 +5,7 @@
 "泛型与约束"一节的剩余条目仍按审计原文计算，本文只覆盖已经能用、能编译、
 能跑、能被测试钉住的部分。
 
-> 实现位置说明（main `92714b4`，2026-12-30）：本文 "compiler/src" 路径是
+> 实现位置说明（main `6590f11`，2026-12-30）：本文 "compiler/src" 路径是
 > 切片落地时的历史记录；当前编译器为 `compiler/vela.pkg` 的 **9 包、40 个库
 > 模块** workspace（core、lexer、syntax、sema、interp、llvm_shim、llvm_sys、
 > llvm_backend、driver；当前验证 570/0（1,010 captures）、fixpoint 54,736,467、

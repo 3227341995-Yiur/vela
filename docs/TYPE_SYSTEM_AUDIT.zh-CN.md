@@ -7,7 +7,7 @@ closures、Result/错误传播、模式完备性、所有权/生命周期等**�
 [GENERICS.zh-CN.md](GENERICS.zh-CN.md)）；该节保留原审计目标，并标明仍未
 覆盖的部分（泛型 enum、类型实参推断、trait 对象等）。
 
-**状态更新（main `92714b4`，2026-12-30；safe-refs 第二切片 + 缓存 + size 档）**：
+**状态更新（main `6590f11`，2026-12-30；safe-refs 第二切片 + 缓存 + size 档 + 脚本源码减半）**：
 本文是类型系统审计，保留
 缺口清单；其“当前表面/仍未实现”中与安全引用、typed raw pointers、std 安全边界
 冲突的句子已按当前事实更新：ownership/move 第一切片之后，safe-refs 第一切片
@@ -27,10 +27,14 @@ task-38（RAII/Drop/guard、`Mutex<T>`+poisoning、Send/Sync、泛型
 通道、typed thread spawn、M:N）未完成；task-39 第一切片已落、其余开放；task-40
 完整语言设计基线已完成（`7a21b21`：11 域 241 条机制、P0 42/P1 140/P2 59、19 个
 提案）。task-19 进行中（`-Dev`/`VELA_NO_OPT`/`-Shards N`、内容哈希构建/测试缓存
-`f777fa3`、size 档 `01d8e3f` 已合入；热构建 0.56s、热测试 0.76–1.10s，经未改
-PowerShell stage0 热全量 2.79–4.13s 约 80–95×，未达 100×/2.5s；size 档未达
-减半、完整稳态构建约 428s；脚本源码减半未完成，四项合计约 5,636 行/203KB，
-工作正在两个独立分支进行）。仍不得声称内存安全、比 Rust 安全或生产成熟。
+`f777fa3`、size 档 `01d8e3f`、脚本源码减半 `88165cd`/`6590f11` 已合入；热实测
+（`team/scripts-core` 分支）`build\build.exe -Quiet` 0.78–1.1s、热全量测试
+1.0s，经未改 PowerShell stage0 `tools\build.ps1 -Quiet` 热全量 3.3s，未达
+100×/2.5s；size 档二进制未达减半（compiler 4,976,128 B −40.85%、
+seed 1,767,303 B −35.03%、vela-pkg.exe 345,600 B）、完整稳态构建约 428s；
+脚本源码已减半但非代码量减半：四项 5,636 行/203,676 B → 2,717 行/99,734 B
+（48.2% 行/49.0% 字节），纯代码行 4,744→2,698 −43.1%，注释 572→19、空行
+320→0、2 空格缩进）。仍不得声称内存安全、比 Rust 安全或生产成熟。
 
 ## 1. 当前表面
 

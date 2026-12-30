@@ -8,7 +8,7 @@ LLVM 编译路径同时实现**并通过 compiled+interpreted parity 测试。�
 `async lambda` 仍是第 4/6 节明确记录的受限 gap（checker 拒绝/无语法），不被本阶段
 冒充完成；C runtime 债务见第 5 节。
 
-**状态更新（main `92714b4`，2026-12-30；safe-refs 第二切片 + 缓存 + size 档）**：
+**状态更新（main `6590f11`，2026-12-30；safe-refs 第二切片 + 缓存 + size 档 + 脚本源码减半）**：
 异步核心/取消/TaskGroup 结论不变；
 第 5 节提到的 C runtime 已在 P0 完全自举收口中删除（C/C++ 跟踪源 0、`runtime/`
 删除、C 运行时导出 0；async/Promise 执行器与 `vl$*` helper 由 Vela 源码/LLVM
@@ -28,11 +28,14 @@ M:N 仍由 task-38 重做（未完成）。safe-refs 第一、第二切片（`c7
 转换，不改变 async 结论。长期运行记录回收/GC、task-local 取消等仍缺；
 task-25（完整内存/安全引用模型）仍 in_progress/未完成（无 NLL/显式 `'a`/引用
 字段聚合/切片/Drop/provenance，不可宣称比 Rust 安全）。task-25 完成前不得声称
-内存安全或生产成熟。构建/测试有仅 Vela 的内容哈希缓存（`f777fa3`，热
-`build\build.exe -Quiet` 0.56s、热测试 0.76–1.10s；经未改 PowerShell stage0
-热全量 2.79–4.13s 约 80–95×，未达 100×/2.5s）；size 档 `01d8e3f` 未达减半
-（compiler 4,976,128 B −40.85%、seed 1,767,303 B −35.03%）；脚本源码减半未
-完成。详见 ROADMAP 与 FEATURE_GAP_MATRIX。
+内存安全或生产成熟。构建/测试有仅 Vela 的内容哈希缓存（`f777fa3`，热实测
+（`team/scripts-core` 分支）`build\build.exe -Quiet` 0.78–1.1s、热全量测试
+1.0s；经未改 PowerShell stage0 `tools\build.ps1 -Quiet` 热全量 3.3s，未达
+100×/2.5s）；size 档 `01d8e3f` 二进制未达减半（compiler 4,976,128 B −40.85%、
+seed 1,767,303 B −35.03%、vela-pkg.exe 345,600 B）；**脚本源码已减半**
+（`88165cd`/`6590f11`：四项 5,636 行/203,676 B → 2,717 行/99,734 B，48.2% 行/
+49.0% 字节；非代码量减半：纯代码行 4,744→2,698 −43.1%，注释 572→19、空行
+320→0、2 空格缩进）。详见 ROADMAP 与 FEATURE_GAP_MATRIX。
 
 ## 0. 用户速查：`async def` / `await` / `block_on`
 

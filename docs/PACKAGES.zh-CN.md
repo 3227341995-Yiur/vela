@@ -3,18 +3,20 @@
 本文记录 **当前分支已经实现并有测试覆盖** 的包/工作区架构，不把目标写成现状。
 实现分两层：
 
-状态基线：main `92714b4`（2026-12-30）。编译器是 `compiler/vela.pkg` 的
+状态基线：main `6590f11`（2026-12-30）。编译器是 `compiler/vela.pkg` 的
 **9 包** workspace（core、lexer、syntax、sema、interp、llvm_shim、**llvm_sys**、
 llvm_backend、driver；40 个库模块 / 42 个 `.vel` 含 2 个 bin、真实 import/pub、
 无拼接；`llvm_sys` 为 llvm-abi 新增的 typed LLVM-C 叶子包，当前 129 个 LLVM-C
 extern/typed 包装）；fixpoint
 **54,736,467 bytes**、全量 **570 passed / 0 failed（570 checks，1,010 captures）**、
 checkrepo ok、**1,281 tracked files**；seed 1,767,303 字节/解压 4,976,128 字节
-（size 档，**未达减半**）；仅 Vela 的内容哈希构建/测试缓存 `f777fa3` 已合入
-（热 `build\build.exe -Quiet` 0.56s、热测试 0.76–1.10s；经未改 PowerShell stage0
-热全量 2.79–4.13s 约 80–95×，未达 100×/2.5s）；size 档 `01d8e3f` 已合入但未达
-减半；**脚本源码减半未完成**（四项合计约 5,636 行/203KB，工作正在两个独立分支
-进行）。标准库与工具链仍需包化，根仓库仍无
+（size 档，**二进制未达减半**；vela-pkg.exe 345,600 B）；仅 Vela 的内容哈希
+构建/测试缓存 `f777fa3` 已合入（热实测（`team/scripts-core` 分支）
+`build\build.exe -Quiet` 0.78–1.1s、热全量测试 1.0s；经未改 PowerShell stage0
+`tools\build.ps1 -Quiet` 热全量 3.3s，未达 100×/2.5s）；size 档 `01d8e3f` 已合入
+但二进制未达减半；**脚本源码已减半**（`88165cd`/`6590f11`：四项 5,636 行/203,676 B
+→ 2,717 行/99,734 B，48.2% 行/49.0% 字节；非代码量减半：纯代码行 4,744→2,698
+−43.1%，注释 572→19、空行 320→0、2 空格缩进）。标准库与工具链仍需包化，根仓库仍无
 `vela.pkg`；Vela 保留自有包管理器/清单/锁格式（`vela-pkg`、`vela.pkg`、
 `vela.lock`、`[dependency.<name>]`、`packages/`；禁止 vela.toml/Cargo.toml/
 `[dependencies]`/`crates`）。
