@@ -1643,6 +1643,13 @@ pub def ll_closure_make(mut lg: LG, direct: int, closure: int, env: int) -> int 
 # tests and dead panic paths while keeping every check that can still fail;
 # without it every native program runs the unoptimised translation.
 pub def ll_optimize(lg: LG) -> None {
+    # Development-only escape hatch: VELA_NO_OPT=1 skips the O2 pipeline so
+    # edit/iterate builds and targeted tests do not pay LLVM optimisation on
+    # every emitted module.  Acceptance builds and full-suite gates MUST run
+    # without this variable (the compiler's normal output is default<O2>).
+    if len(env("VELA_NO_OPT")) > 0 {
+        return
+    }
     unsafe {
         ll_ckst(lg, "optimising the module with LLVM -O2", vshim_optimize_module(lg.sh, lg.m))
     }

@@ -17,6 +17,10 @@
 #                                         skips stage2 IR, fixpoint, seed repack
 #                                         and package-build smoke (never a release
 #                                         or acceptance gate; use the full build)
+#     VELA_NO_OPT=1 (any non-empty) with -Dev / -TestOnly: development-only
+#                                         skip of the default<O2> module pipeline
+#                                         (measured -Dev 163s -> 82s; outputs are
+#                                         unoptimised, never use for acceptance)
 #     build\build.exe -Fast -Filter x -UpdateDigests -Quiet -Report p
 #
 # The native compiler is a Vela executable that carries libLLVM in process,
