@@ -523,3 +523,17 @@ refuse        own_string_copy                         tests/cases/core/check_cas
 refuse        std_private_owned                       tests/cases/core/check_cases/std_private_owned.vel
 refuse        list_refuse_no_codec                    tests/cases/core/check_cases/list_refuse_no_codec.vel
 run           runtime_handle_growth                  tests/cases/core/runtime_handle_growth.vel
+
+# --- typed llvm_sys / opaque handle ABI (I-06/I-07 first slice) ---
+# An empty struct is a distinct opaque pointee type; handles cross a real C
+# boundary as `*mut`/`*const` pointers (never `int`), with `*mut T -> *const T`
+# allowed and a different opaque type / `*const -> *mut` refused.  The raw
+# `unsafe extern c def` in the helper module is private; only the wrapper is
+# importable.
+native        typed_ffi_opaque                        tests/cases/core/typed_ffi_opaque.vel
+refuse        opaque_ptr_mismatch_refuse              tests/cases/core/check_cases/opaque_ptr_mismatch_refuse.vel
+refuse        opaque_ptr_const_mut_refuse             tests/cases/core/check_cases/opaque_ptr_const_mut_refuse.vel
+refuse        opaque_ptr_assign_refuse                tests/cases/core/check_cases/opaque_ptr_assign_refuse.vel
+native        raw_extern_public_ok                    tests/cases/core/modules/raw_extern_public_ok.vel
+refuse        raw_extern_private                      tests/cases/core/modules/raw_extern_private.vel
+refuse        raw_extern_bare_refuse                  tests/cases/core/modules/raw_extern_bare_refuse.vel

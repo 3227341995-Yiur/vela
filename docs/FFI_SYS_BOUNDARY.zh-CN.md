@@ -32,18 +32,34 @@ task-37 已合并入 main（`765ebc9`），本文件是当时 `592cf6a` 基线�
   malloc 不释放 → task-39；完整语言设计基线（宏/注解/元编程/条件编译/
   `import *`/re-export/`pub(crate)`/模块接口/泛型 trait 完整形态/切片等）→
   task-40。
-- **编译器侧（当前）**：`compiler/pkgs/llvm_shim` 已拆为 3 模块（`llvm_shim.vel`
-  1,793 行、`shim_helpers.vel` 1,654 行、`llvm_c.vel` 661 行）；`llvm_c.vel`
-  130 个 `unsafe extern c def` = 123 个 LLVM-C + 7 个 `vela_*` 原始内存 helper，
-  + 130 个 `llvm_c_*` 薄包装；92 个 `unsafe def vshim_*`（87 个 `pub`）；driver
-  另有 1 个 `_exit` extern。x64 `int` 指针 ABI、显式 `sh` 状态句柄、无 typed
-  能力封装仍是 FFI 债；typed `llvm-sys` 未做（task-36 仍 in_progress，下一步
-  llvm-sys typed ABI）。
+- **编译器侧（当前，I-06/I-07 第一切片，`team/llvm-abi`）**：`compiler/pkgs/llvm_sys`
+  （新包，零依赖）`src/llvm_sys.vel`：12 个 opaque 句柄类型 + 125 个**私有**
+  `unsafe extern c def`（LLVM 23.1.1 头文件逐项核对；旧文档 130/123 有误）+ 125 个
+  typed `pub unsafe def llvm_c_*` 包装（句柄/指针/C 字符串/out 参数全部 typed：
+  `*mut T`/`*const T`/`*const u8`/`*mut u8`/`*mut *mut T`）；`src/vela_mem.vel`
+  单独放 7 个 `vela_*` 原始内存 helper（`vela_mem_*` 包装，仍是 int 地址，非
+  LLVM-C）。`compiler/pkgs/llvm_shim`（依赖 `llvm_sys`）：`llvm_shim.vel` +
+  `shim_helpers.vel`（92 个 `unsafe def vshim_*`，87 个 `pub`）+ `abi_bridge.vel`
+  （内部 int 句柄 ↔ typed 句柄的唯一转换层，`sh_llvm_c_*` 125 个 + `sh_out_int`）；
+  driver 另有 1 个私有 `_exit` extern。`llvm_shim`/`llvm_backend`/其它包 0 个 raw
+  extern；`llvm_backend` 不依赖/不导入 `llvm_sys`（DAG：`llvm_backend -> llvm_shim
+  -> llvm_sys`）。多文件程序中非 `pub` raw extern 按模块私有
+  （`name$<file>`，后端发符号时擦除后缀），不能被其它模块 import 或裸名调用。
+  剩余 FFI 债：`llvm_shim` 内部 int 句柄表/状态块、`abi_bridge.vel` 的 int 桥、
+  7 个 `vela_mem_*`、`std.sys` 的 47 个 x64 int 指针 extern、`usize`/`size_t`/
+  `intptr_t` 等平台宽度类型与跨平台（I-06 完整内部 handle/所有权与 I-07 未完成）。
 - **当前门禁**：main `2d84e00` 的 fixpoint **51,378,068 bytes identical**；完整测试
   **462 passed / 0 failed**（462 checks，870 captures，含 `selfhost_fixpoint`）；
   `checkrepo` ok，**1,056 tracked files**；seed 2,564,457 字节
   （SHA-256 `397823F3...`），解压 7,933,440 字节（SHA-256 `CF9F1F5C...`）。
   docs 已同步（本文件、FFI_BOUNDARY、PACKAGES、ROADMAP、FEATURE_GAP_MATRIX）。
+  （以上是 task-37/2d84e00 的旧门禁数字；本切片 `team/llvm-abi` 实测：fixpoint
+  **52,066,736 bytes identical**；全量 **487 passed / 0 failed**（487 checks，
+  904 captures）；`checkrepo` ok（**1,114 tracked files**）；seed **2,592,925 字节**
+  （SHA-256 `7E411F64B3E9E40603A1BD2DFF65B3277AEFBF961A68B39072598746C7FEABD5`），
+  解压 `build/vela.exe` **8,009,216 字节**（SHA-256
+  `875B02EF23BFF762401DDA9BAABE3C397A7D6AB90AFD19E7E1D9DFBAA085A4A9`），
+  inflate/repack 往返哈希一致；详见 `docs/COMPILER_ARCHITECTURE.zh-CN.md` 末节。）
 
 ## 0. 一句话结论
 
@@ -388,14 +404,17 @@ store_byte/copy/fill` 的参数与返回值就是裸地址 `int`（`tests` 与�
 
 ## 8. 仍未解决 / 不在本轮范围
 
-- **llvm_shim 的 LLVM-C FFI**（当前 `llvm_c.vel` 130 个 `unsafe extern c` 声明：
-  123 个 LLVM-C + 7 个 `vela_*` 原始内存 helper；x64 `int` 承载 C 指针/句柄）
-  仍属于编译器侧 FFI 设计；本轮 task-37 没有改 `compiler/**`，没有把 `vshim_*`
-  迁入 `std.sys`，也没有把 LLVM-C 句柄 typed 化。当前树中 `llvm_shim` 已拆为
-  3 模块（`llvm_shim.vel` 1,793 + `shim_helpers.vel` 1,654 + `llvm_c.vel` 661 行；
-  92 个 `vshim_*`，87 个 `pub`；driver `_exit` 1 个），typed `llvm-sys` 仍未做
-  （task-36 剩余 / 下一步 llvm-sys typed ABI）。`FFI_BOUNDARY.zh-CN.md` 已同步
-  当前状态。
+- **llvm_shim 的 LLVM-C FFI**：本轮 task-37 没有改 `compiler/**`，没有把 `vshim_*`
+  迁入 `std.sys`；那是后续 `llvm-abi` 切片的工作：**第一切片已把 LLVM-C 声明
+  typed 化并独立成 `llvm_sys` 包**（12 个 opaque 句柄类型、125 个私有 `unsafe
+  extern c def`——旧文档 130/123 有误——句柄/指针/字符串/out 参数全部 typed、
+  125 个 typed 包装；7 个 `vela_*` 原始内存 helper 隔到 `vela_mem.vel`）。
+  `llvm_shim` 仍是内部 int 句柄/状态块，经 `abi_bridge.vel` 桥接 typed 句柄；
+  `llvm_backend` 不依赖 `llvm_sys`；`llvm_shim`/`llvm_backend` 0 个 raw extern。
+  **未完成**：`llvm_shim` 内部 handle 全部 typed、所有权/生命周期类型化、删除
+  `abi_bridge.vel` 与 int 桥（含 7 个 `vela_mem_*`、`std.sys` 的 int 指针 extern）、
+  `usize`/`size_t`/`intptr_t` 平台宽度类型、32 位/跨平台 ABI（I-06/I-07 剩余）。
+  `FFI_BOUNDARY.zh-CN.md` 已同步当前状态。
 - **`run_command`/`shell`、`read_text`/`write_text`、`env`、`now`** 等是编译器/运行时
   builtin，不在 47 个 `extern c` 之列；仍未纳入 unsafe 能力边界（`ffi_boundary` 的既有
   缺口）。`std.fs.listing` 走 `io.shell` 即依赖此。
@@ -465,10 +484,12 @@ Get-ChildItem library/std/src -Recurse -Filter *.vel |
 ## 10. 相关文档
 
 - [FFI_BOUNDARY.zh-CN.md](FFI_BOUNDARY.zh-CN.md)：`unsafe` 语法/检查器、任务 13 边界；
-  已按 main `2d84e00` 同步：std 的 47 个 OS/C extern 已收口到 `sys/windows.vel`，
-  业务模块 0 extern、无 unsafe；`std.sys` 仍是 std 模块、Windows-only；编译器侧
-  当前为 `llvm_c.vel` 130 个 extern（123 个 LLVM-C + 7 个 `vela_*`）+ driver
-  `_exit`，typed `llvm-sys` 未做；task-25/38/39/40 指向已列。
+  已按 `team/llvm-abi`（基于 main `c4d0c86`）同步：std 的 47 个 OS/C extern 已收口到
+  `sys/windows.vel`，业务模块 0 extern、无 unsafe；`std.sys` 仍是 std 模块、
+  Windows-only；编译器侧为独立 `llvm_sys` 包（12 个 opaque 句柄类型 + 125 个私有
+  LLVM-C extern 全部 typed 指针 + 125 个 typed 包装）+ `llvm_shim` 的 int 句柄桥
+  `abi_bridge.vel` + `vela_mem.vel` 的 7 个 `vela_*` raw-memory helper + driver
+  私有 `_exit`；I-06/I-07 剩余项已列；task-25/38/39/40 指向已列。
 - [PACKAGES.zh-CN.md](PACKAGES.zh-CN.md)：`std.*` 查找规则、`library/std/src` 布局；
   已按 main `2d84e00` 同步 std 收口状态与 `sys` 模块，并修正包构建对 LLVM shim
   目标的旧说明。

@@ -4,8 +4,9 @@
 **目标 workspace 的包/模块 DAG 与 FFI 分层是什么**；**如何分阶段迁移，以及本轮
 实际交付了哪一步、用什么证据验收**。
 
-当前基线：`main 2d84e00`（2026-12-29，Phase 3b 最终树）；§1 的审计历史基线是
-`63df312`（模块化之前）。关联文档：
+当前基线：`team/llvm-abi`（基于 `main c4d0c86`，2026-12-30，I-06/I-07 第一切片
+typed `llvm_sys` 边界）；§1 的审计历史基线是 `63df312`（模块化之前）；§2 的
+包清单/依赖图已按本切片更新为 **9 包**。关联文档：
 [ARCHITECTURE.zh-CN.md](ARCHITECTURE.zh-CN.md)（当前树结构）·
 [PACKAGES.zh-CN.md](PACKAGES.zh-CN.md)（包/工作区/锁）·
 [SELFHOST_CLOSURE.zh-CN.md](SELFHOST_CLOSURE.zh-CN.md)（自举收口）·
@@ -14,16 +15,37 @@
 **结论先行**：编译器源码已不再是"按依赖顺序拼接的 13 个无 import 文件"。
 原先的 `compiler/src` 模块树（file = module、默认私有 + 显式 `pub`、
 `from ... import ...`，循环 import 在加载期被拒绝）已收敛为
-`compiler/vela.pkg` workspace：8 个包（`compiler/pkgs/<pkg>/src/`），每包有
+`compiler/vela.pkg` workspace：**9 个包**（`compiler/pkgs/<pkg>/src/`），每包有
 `vela.pkg`，依赖图无环，由 Vela 自己的包工具消费 `--pkg-context` 构建。
-LLVM-C 桥是独立包 `llvm_shim`（`llvm_c.vel` 里 130 个 `unsafe extern c def`：
-123 个 LLVM-C + 7 个 `vela_*` 原始内存 helper；+ 130 个 `llvm_c_*` 包装；
-另有 92 个 Vela `unsafe def vshim_*`，其中 87 个 `pub` 被 llvm_backend 使用；
-driver 另有 1 个 `_exit` extern），是编译器侧唯一的 FFI 边界；std 的 47 个
+LLVM-C ABI 是独立包 **`llvm_sys`**（`llvm_sys/src/llvm_sys.vel`）：
+**12 个 opaque 句柄类型**（`LLVMContext`、`LLVMModule`、`LLVMType`、`LLVMValue`、
+`LLVMBasicBlock`、`LLVMBuilder`、`LLVMTarget`、`LLVMTargetMachine`、
+`LLVMTargetData`、`LLVMAttribute`、`LLVMPassBuilderOptions`、`LLVMError`，均为
+空 marker struct），**125 个私有 `unsafe extern c def`**（不是旧文档写的 130/
+123：按 LLVM 23.1.1 头文件逐项核对为 125 个 LLVM-C 入口；指针/句柄全部是
+`*mut T`/`*const T`，`const char*` 为 `*const u8`、`char*` 为 `*mut u8`、
+`T**` 为 `*mut *mut T`，`size_t`/`uint64_t` 为 `int`（x64），`unsigned`/C 枚举/
+`LLVMBool` 为 `i32`）+ **125 个 typed `pub unsafe def llvm_c_*` 包装**。
+7 个 `vela_*` 原始内存 helper 不与 LLVM-C 混放：它们在
+`llvm_sys/src/vela_mem.vel`，导出 `vela_mem_*` 包装（仍是 int 地址）。
+`llvm_shim` 依赖 `llvm_sys`，其内部 int 句柄表与 typed 句柄的唯一转换层是
+`llvm_shim/src/abi_bridge.vel`（`sh_llvm_c_*`：int 句柄 -> `*mut T` 等，
+`ptr_from_int`/`ptr_to_int` 仅在此处）；`llvm_backend` 不直接依赖/导入
+`llvm_sys`，DAG 为 `llvm_backend → llvm_shim → llvm_sys`（`llvm_sys` 是叶子，
+不需要 `core`）。`llvm_shim` 另有 92 个 Vela `unsafe def vshim_*`，其中 87 个
+`pub` 被 llvm_backend 使用；driver 另有 1 个 `_exit` extern（私有，多文件程序中
+按模块作用域改名、后端擦除 `$<file>` 后缀恢复 C 符号）。多文件程序里
+`unsafe extern c def` 现在与其它顶层声明一样按模块私有（`name$<file>`）：
+非 `pub` 的 raw 声明不能被其它模块 import 或按裸名调用，模块只能通过 `pub`
+Vela 包装暴露 C；这是本切片对加载器/后端的语言级补齐，并有正反测试。
+std 的 47 个
 OS/C extern 已由 task-37（合并 `765ebc9`）全部收口到
 `library/std/src/sys/windows.vel`，业务模块只调用安全、typed 的 `std.sys` API
 （见 §2.5 与 `docs/FFI_SYS_BOUNDARY.zh-CN.md`）。没有引入任何 C 源码，也没有恢复
 任何运行时 C。
+
+> 历史注：§1/§4 等小节保留迁移当时的基线数字（8 包、130 个 extern 等）作为
+> 审计记录；当前状态以本页 §2.1/§2.2、§2.7 与本节为准。
 
 ---
 
@@ -198,7 +220,7 @@ struct，`vm_new()` 必须逐字段数零）、`Ctx`（parser 游标）、`LG`�
 
 ## 2. 目标：workspace 包 DAG 与模块边界
 
-### 2.1 包清单（`compiler/vela.pkg` 的 8 个成员）
+### 2.1 包清单（`compiler/vela.pkg` 的 9 个成员）
 
 workspace 根是 `compiler/vela.pkg`（虚拟工作区，`members` 按目录列出）；
 每个成员有 `vela.pkg` 和 `src/`。**包的 lib 目标路径不必叫 `lib.vel`**，直接
@@ -212,28 +234,30 @@ workspace 根是 `compiler/vela.pkg`（虚拟工作区，`members` 按目录列�
 | `syntax` | `src/parser.vel` | — | `parse_grammar.vel`（递归下降文法簇）、`parse_base.vel`（token 谓词/类型/节点 helper） | token + `Ctx` → AST 节点（`nd`）/类型记录（`ty`）/浮点表；入口 `parse_module`（根），`new_node`/`ty_add`（`parse_base`，generics 使用） | `core`、`lexer` |
 | `sema` | `src/resolver.vel` | — | `generics.vel`、`checker.vel`（根：`ck_module`/`ck_expr`/`ck_stmt`…）、`check_own.vel`、`check_async.vel`、`check_helpers.vel`（`ck_fits_kind` 等 kind/比较/diag helper） | 泛型单态化 → 名字解析/表构建 → 类型/所有权/FFI 检查与诊断；公共入口 `gen_expand`、`resolve_module`、`ck_module` | `core`、`lexer`、`syntax` |
 | `interp` | `src/interpreter.vel`（根：`run_main`/`dbg_exit`/`dbg_session`/`af_run_main`） | — | `interp_exec.vel`（执行/调用/async 回调簇）、`interp_values.vel`（值/数组/内置/步骤）、`interp_tables.vel`（常量/偏移） | 类型检查后的程序 → 解释执行；含 debugger、async/task 执行器；入口 `run_main`、`dbg_exit` | `core`、`sema` |
-| `llvm_shim` | `src/llvm_shim.vel`（构建/查询类 `vshim_*`，含 `vshim_open`/`vshim_build_*`/`vshim_emit_object_buf`） | — | `llvm_c.vel`（**唯一** 130 个 `unsafe extern c def`：123 个 LLVM-C + 7 个 `vela_*` 原始内存 helper；+ 130 个 `pub unsafe def llvm_c_*` 薄包装）、`shim_helpers.vel`（状态/缓冲/错误/字符串 helper + 46 个 `vshim_*` 定义；`sh` 状态块地址作为首参） | **llvm-sys 层**：92 个 Vela `unsafe def vshim_*`（87 个 `pub` 被 llvm_backend 使用；46 个 `pub` 在根、41 个 `pub` + 5 个内部在 shim_helpers） | 无 |
+| `llvm_sys` | `src/llvm_sys.vel` | — | `vela_mem.vel`（7 个 `vela_*` 私有 `unsafe extern c def` + `vela_mem_*` 包装；**不是** LLVM-C） | **typed LLVM-C ABI 层**：12 个 opaque 句柄类型（空 marker struct）+ 125 个私有 `unsafe extern c def` + 125 个 typed `pub unsafe def llvm_c_*` 包装；按 LLVM 23.1.1 头文件逐项核对，句柄/字符串/out 参数全为 typed 指针；不依赖 `core` | 无 |
+| `llvm_shim` | `src/llvm_shim.vel`（构建/查询类 `vshim_*`，含 `vshim_open`/`vshim_build_*`/`vshim_emit_object_buf`） | — | `abi_bridge.vel`（**唯一** int 句柄 ↔ typed 句柄转换层：`sh_llvm_c_*` 125 个一调用转发 + `sh_out_int`；`ptr_from_int`/`ptr_to_int` 只在这里）、`shim_helpers.vel`（状态/缓冲/错误/字符串 helper + 46 个 `vshim_*` 定义；`sh` 状态块地址作为首参） | **llvm-sys 适配层**：92 个 Vela `unsafe def vshim_*`（87 个 `pub` 被 llvm_backend 使用；46 个 `pub` 在根、41 个 `pub` + 5 个内部在 shim_helpers）；内部句柄表/状态块仍是 int，不是 typed 句柄重构 | `llvm_sys` |
 | `llvm_backend` | `src/llvm_backend.vel` | — | `lg.vel`、`lower_expr.vel`、`lower_stmt.vel`、`emit_misc.vel`、`emit_async.vel`、`rt_async.vel`、`rt_support.vel`、`rt_helpers.vel`、`rt_io_os.vel`、`ir_builder.vel`（§2.6） | 已检查程序 → LLVM IR / COFF 对象（`ll_emit_ir`、`ll_emit_object`）；生成 `vl$*` 运行时 helper（mem/ptr/host/io/os/arena/rt/async）与 `vshim_*` 调用 | `core`、`llvm_shim` |
 | `driver` | `src/driver.vel` | `vela`（`src/main.vel`） | `dump.vel`、`pkgctx.vel` | CLI 与模块装载/登记（`Load`、`rename_*`、`bind_alias`、`module_path`、`package context`）；构建/链接驱动（`lld-link`+LLVM-C.lib） | `core`、`lexer`、`syntax`、`sema`、`interp`、`llvm_backend` |
 
 ### 2.2 包级 DAG
 
 ```text
-          core (state, support, modreg, tables, type_info)        lexer (+bin vela-lexer)        llvm_shim (LLVM-C)
-             ^        ^          ^          ^                          ^                              ^
-             |        |          |          |                          |                              |
-             |        |          |          +------- syntax <----------+                              |
-             |        |          |                       ^                                            |
-             |        |          |                       |                                            |
-             |        |          +------------------- sema (generics, resolver, checker)             |
-             |        |                                  ^              |                             |
-             |        |                                  |              v                             |
-             |        +------------------------------+ interp           |                             |
-             |                                       |                 |                             |
-             +------------------------------- llvm_backend ------------+-----------------------------+
-                                                     ^
-                                                     |
-                                                  driver (driver, dump, pkgctx; bin vela)
+core (state, support, modreg, tables, type_info)      lexer (+bin vela-lexer)
+  ^ ^ ^ ^         ^
+  | | | |         |
+  | | | +--> syntax <--+          syntax -> core, lexer
+  | | +--> sema         |         sema -> core, lexer, syntax
+  | |        ^          |
+  | +--> interp         |         interp -> core, sema
+  +----> llvm_backend   |         llvm_backend -> core, llvm_shim
+              ^         |
+              |         |
+          llvm_shim     |         llvm_shim -> llvm_sys
+              ^         |
+              |         |
+          llvm_sys      |         llvm_sys -> (none; no core needed)
+                        |
+                     driver       driver -> core, lexer, syntax, sema, interp, llvm_backend
 ```
 
 边（由各包 `vela.pkg` 的 `[dependency.<name>]` 显式声明，全部是直接依赖）：
@@ -241,7 +265,8 @@ workspace 根是 `compiler/vela.pkg`（虚拟工作区，`members` 按目录列�
 ```text
 core         -> (none)
 lexer        -> (none)
-llvm_shim    -> (none)
+llvm_sys     -> (none)
+llvm_shim    -> llvm_sys
 syntax       -> core, lexer
 sema         -> core, lexer, syntax
 interp       -> core, sema
@@ -249,13 +274,16 @@ llvm_backend -> core, llvm_shim
 driver       -> core, lexer, syntax, sema, interp, llvm_backend
 ```
 
-无环；`core`、`lexer`、`llvm_shim` 是叶子。只有 `driver` 知道所有阶段；
-`llvm_backend` 不再依赖 `sema`/`interp`/`driver`（`trap`/`fail`/`is_array`/
-`find_*`/`join`/`type_*` 都已归位到 `core` 或 `llvm_shim`）。
+无环；`core`、`lexer`、`llvm_sys` 是叶子。只有 `driver` 知道所有阶段；
+`llvm_backend` 不依赖 `sema`/`interp`/`driver`，也**不依赖/不导入** `llvm_sys`
+（它只调用 `llvm_shim` 的 `vshim_*`；`llvm_sys` 只经 `llvm_shim` 的
+`abi_bridge.vel` 被消费）。LLVM-C 的外部声明只存在于 `llvm_sys`；
+`llvm_shim` / `llvm_backend` / 其它包都没有 `unsafe extern c def`
+（`check-repository` 门禁，§3.3）。
 `tests/cases/pkg/pkg_cli.vel` 与 `tests/fixtures/pkg/**` 继续使用同一套
 `vela-pkg`/`vela.pkg`/`vela.lock` 规则；没有引入 Cargo 命名或 manifest 格式。
 
-### 2.3 为什么是 8 个包，而不是 17 个或 3 个
+### 2.3 为什么是 9 个包，而不是 17 个或 3 个
 
 - **不为包数而包**：`state`、`support`、`modreg`、`tables`、`type_info` 都只依赖
   `state`（或彼此单向），拆成 5 个包只会制造 5 个 `vela.pkg` 与锁条目，而它们
@@ -272,7 +300,10 @@ driver       -> core, lexer, syntax, sema, interp, llvm_backend
   - `sema`：独立的 `vela check` 目标（每个包 lib 都被包工具 `--lib-root` 检查）。
   - `interp` 与 `llvm_backend`：共享 `sema` 之后的同一 IR 级数据，但互不依赖；
     可分别做差分测试（`run` 模式同时跑两者）。
-  - `llvm_shim`：只暴露 LLVM-C ABI；不依赖编译器任何语义，可单独审阅 FFI 边界。
+  - `llvm_sys`：只承载 typed LLVM-C ABI（opaque 句柄、指针、字符串、out 参数），
+    零依赖、无 Vela 语义，可单独逐项对照 LLVM-C 头文件审阅。
+  - `llvm_shim`：Vela 的 `vshim_*` 语义层 + 显式 int 句柄桥（`abi_bridge.vel`）；
+    它依赖 `llvm_sys`，但不依赖编译器任何语义；内部句柄表仍是 int，见 §2.5。
   - `driver`：集成层；任何对全部阶段的编排只应出现在这里。
 
 ### 2.4 包内多模块的分层规则
@@ -290,15 +321,33 @@ driver       -> core, lexer, syntax, sema, interp, llvm_backend
 
 ### 2.5 FFI 分层：`llvm-sys` 与 `sys`
 
-- **LLVM 绑定（`llvm_shim` 包）**：130 个 `unsafe extern c def`（123 个 LLVM-C
-  入口 + 7 个 `vela_*` 原始内存 helper）集中在叶子模块 `llvm_c.vel`，每个配一个
-  同签名的 `pub unsafe def llvm_c_*` 薄包装（Vela 的 extern 声明不能跨模块
-  import，所以 shim 其余模块只调用包装）；92 个 Vela `unsafe def vshim_*(sh: int,
-  ...)` 分布在 `llvm_shim.vel`（46 个 `pub`）与 `shim_helpers.vel`（41 个 `pub` +
-  5 个内部 helper），状态块地址 `sh` 由 `LG.sh` 显式传递。87 个 `pub vshim_*`
-  是唯一被 `llvm_backend` 调用的面（1,433 次引用）。这相当于 rustc 的
-  `llvm-sys` 绑定层：C ABI 细节只出现在这个包里，上层不直接写 `LLVM*`。它没有
-  C 源：`extern c` 声明由 Vela 自己承载，链接时向 `LLVM-C.lib` 解析。
+- **LLVM 绑定（`llvm_sys` + `llvm_shim` 两个包）**：`llvm_sys` 是独立的 typed
+  LLVM-C ABI 包（`src/llvm_sys.vel`）：12 个 opaque 句柄类型（空 marker struct，
+  都是 `*mut T` 的 pointee）、125 个**私有** `unsafe extern c def`（按 LLVM
+  23.1.1 头文件逐项核对：指针/句柄为 `*mut T`/`*const T`，`const char*` 为
+  `*const u8`，`char*` 为 `*mut u8`，`T**` 为 `*mut *mut T`，`size_t`/`uint64_t`
+  为 `int`（x64），`unsigned`/C 枚举/`LLVMBool` 为 `i32`，`double` 为 `float`）、
+  125 个 typed `pub unsafe def llvm_c_*` 薄包装。7 个 `vela_*` 原始内存 helper
+  不是 LLVM-C：它们在 `src/vela_mem.vel`（私有声明 + `vela_mem_*` 包装，仍是
+  int 地址）。`llvm_shim` 依赖 `llvm_sys`，从 `abi_bridge.vel` 导入
+  `sh_llvm_c_*`：这是 shim 内部 int 句柄/状态块（`sh: int`、`(module id << 32) |
+  slot` 句柄表都在 `mem` arena 里）与 typed 句柄之间的**唯一**转换层
+  （`ptr_from_int`/`ptr_to_int` 集中在此，带注释）；92 个 Vela `unsafe def
+  vshim_*(sh: int, ...)` 分布在 `llvm_shim.vel`（46 个 `pub`）与
+  `shim_helpers.vel`（41 个 `pub` + 5 个内部 helper），87 个 `pub vshim_*` 是
+  唯一被 `llvm_backend` 调用的面（1,433 次引用）。`llvm_backend` 不直接依赖/
+  导入 `llvm_sys`。这相当于 rustc 的 `llvm-sys` 绑定层，但拆成"typed ABI 包 +
+  Vela 适配层"两步；它没有 C 源，`extern c` 声明由 Vela 自己承载，链接时向
+  `LLVM-C.lib` 解析；`llvm_shim`、`llvm_backend` 及其它包不再有 `unsafe extern c
+  def`。
+  - **typed 化的真实范围**：外部 LLVM-C 声明与 `llvm_sys` 包装的指针/句柄/字符串/
+    out 参数已全部 typed（`llvm_backend`/`llvm_shim` 生成的 IR 里 `LLVM*` 声明
+    为 `ptr` 参数/返回值，不再是 `i64`）；`llvm_shim` 的**内部**句柄表、状态块
+    字段、`sh`/`module` 句柄字仍是 `int`，经 `abi_bridge.vel` 转换。因此 I-06 的
+    "内部 handle 全面 typed / 所有权类型系统化"与 I-07 的"删掉 x64 int 桥"（含
+    7 个 `vela_*` 原始内存 helper、`std.sys` 的 47 个 extern、`usize/size_t` 等
+    平台宽度类型、跨平台）**尚未完成**，见 `docs/FFI_BOUNDARY.zh-CN.md` 与
+    `docs/FFI_SYS_BOUNDARY.zh-CN.md`。
 - **编译器自己的 host 边界**：`driver.vel` 只有 1 个 `unsafe extern c def
   _exit`；核心编译路径没有其他 C 调用（运行期语义由 LLVM IR 生成）。
 - **stdlib 的 OS/C 边界（task-37 已收口，合并 `765ebc9`）**：47 个
@@ -872,3 +921,17 @@ powershell -ExecutionPolicy Bypass -File tools\check-repository.ps1
   （stage2 重打并 inflate/repack 往返哈希核对）。docs/MEMORY_MODEL.zh-CN.md 记录当前事实、
   合同与未完成项（provenance/边界检测、安全引用/借用/生命周期、切片、volatile/atomics、
   Send/Sync、std.mem 裸 int 地址 API 等仍开放）。
+
+## 附：typed `llvm_sys` ABI（I-06/I-07 第一切片，`team/llvm-abi`，基于 main `c4d0c86`）
+
+- **新包** `compiler/pkgs/llvm_sys`（`vela.pkg`、`src/llvm_sys.vel`、`src/vela_mem.vel`；无依赖、不依赖 `core`）：
+  - `llvm_sys.vel`：**12 个 opaque 句柄类型**（空 marker struct：`LLVMContext`、`LLVMModule`、`LLVMType`、`LLVMValue`、`LLVMBasicBlock`、`LLVMBuilder`、`LLVMTarget`、`LLVMTargetMachine`、`LLVMTargetData`、`LLVMAttribute`、`LLVMPassBuilderOptions`、`LLVMError`）；**125 个私有 `unsafe extern c def`**（按 LLVM 23.1.1 `llvm-c/{Core,Target,TargetMachine,Analysis,Error,Types}.h` 与 `llvm-c/Transforms/PassBuilder.h` 逐项核对；旧文档 130/123 计数有误；5 个 `LLVMInitializeX86*` 来自 `Target.h` 的 `LLVM_TARGET(X86)` 宏展开）；**125 个 typed `pub unsafe def llvm_c_*` 包装**。
+  - 指针/句柄类型：`LLVMContextRef` → `*mut LLVMContext` 等；`const char*` → `*const u8`；`char*` → `*mut u8`；`T**` → `*mut *mut T`；句柄数组/参数数组 → `*mut *mut T` + 计数；`size_t*` → `*mut int`。标量：`unsigned`/C 枚举/`LLVMBool` → `i32`；`size_t`/`uint64_t`/`unsigned long long` → `int`（x64）；`double` → `float`。
+  - `vela_mem.vel`：7 个 `vela_*` 原始内存 helper（`vela_alloc` 等，私有 `unsafe extern c def` + `vela_mem_*` 包装；非 LLVM-C，仍是 int 地址）。
+  - 包 DAG：`llvm_backend → llvm_shim → llvm_sys`；`llvm_backend` 不依赖/导入 `llvm_sys`；`llvm_shim/vela.pkg` 新增 `[dependency.llvm_sys] path = "../llvm_sys"`；`compiler/vela.pkg` members 增加 `pkgs/llvm_sys`；`compiler/vela.lock` 由 `vela-pkg lock compiler` 重生成（9 包）。
+- **`llvm_shim` 适配**：`llvm_shim/src/llvm_c.vel` 删除；`abi_bridge.vel`（新）是 shim 内部 int 句柄/状态块 ↔ typed 句柄的唯一转换层：125 个 `sh_llvm_c_*` 一调用转发 + `sh_out_int`；`ptr_from_int`/`ptr_to_int` 只在此文件（7 个 `h_*` helper + `sh_out_int`）；`llvm_shim.vel`/`shim_helpers.vel` 的 288 个调用点改为 `sh_llvm_c_*`/`vela_mem_*`；`vela_*` 调用改为 `vela_mem_*`。内部 int 句柄表/状态块**未重构**。
+- **语言级补齐（多文件 extern 作用域）**：`driver.vel` 的模块作用域改名 pass 现在也把 extern c 声明改名成 `name$<file>`；`llvm_backend/src/rt_support.vel::ll_fn_name` 对 extern 擦除 `$...` 后缀恢复 C 符号名；`check_async.vel::ck_c_name` + `check_own.vel::ck_extern_conflicts` 按 C 符号名比较原型和拼写诊断。结果：非 `pub` raw extern 不能被其它模块 `from M import`（`cannot import private function ...`）也不能裸名调用（`undeclared name ...`）；`pub` Vela 包装仍可正常导入/调用。
+- **测试/门禁**：新增 7 个 manifest 用例（`typed_ffi_opaque` native：真实 C `getenv`/`strchr`/`strlen`/`strtoul` 返回/接收 `*mut`/`*const` 不透明句柄、`*mut → *const`、C `char **` out 参数；`opaque_ptr_mismatch_refuse`、`opaque_ptr_const_mut_refuse`、`opaque_ptr_assign_refuse` 负例；`raw_extern_public_ok` native、`raw_extern_private`、`raw_extern_bare_refuse` 隔离正反例）+ 各自 golden。`check-repository.vel` 新增 ABI 门禁：`llvm_sys` 以外（除 driver 单个 `_exit`）不得有 `unsafe extern c def`；raw 声明必须私有；`llvm_sys.vel` 必须恰有 125 个 LLVM-C 声明且不含 `vela_*`，`vela_mem.vel` 恰有 7 个 `vela_*` 且不含 LLVM-C；`llvm_sys`/`llvm_shim` 中 `ptr_from_int(`/`ptr_to_int(` 只允许在 `abi_bridge.vel`；`llvm_backend` 不得依赖/导入 `llvm_sys`；`compiler/vela.pkg` 必须含 `pkgs/llvm_sys`、`llvm_shim/vela.pkg` 必须含 `[dependency.llvm_sys]`。
+- **验证（本切片实测）**：`tools\build.ps1 -Dev -Quiet` 通过（多次迭代）；正常全量 `tools\build.ps1 -Quiet`：**IR fixpoint 52,066,736 bytes identical**，`package build compiler` 通过；`build\build.exe -TestOnly -UpdateDigests -Quiet` 重录 lex/parse digests 后全量 **487 passed / 0 failed（487 checks，904 captures）**（基线 480/895 + 7 个新用例/9 captures）；`checkrepo` ok（**1,114 tracked files**）；seed 由已验证 stage2 用 `tools\seed.ps1 pack` 重打：**2,592,925 字节**（SHA-256 `7E411F64B3E9E40603A1BD2DFF65B3277AEFBF961A68B39072598746C7FEABD5`），解压 `build/vela.exe` **8,009,216 字节**（SHA-256 `875B02EF23BFF762401DDA9BAABE3C397A7D6AB90AFD19E7E1D9DFBAA085A4A9`），inflate/repack 往返哈希一致。
+- **编译器 IR 证据**：对本切片编译器自身 `emit-llvm`（52,066,736 字符）中 125 个 `declare ... @LLVM*` 逐一核对：125/125 存在，指针参数/返回值位置与 typed 签名完全一致（如 `declare ptr @LLVMContextCreate()`、`declare ptr @LLVMGetDefaultTargetTriple()`、`declare i32 @LLVMGetTargetFromTriple(ptr, ptr, ptr)`、`declare ptr @LLVMCreateTargetMachine(ptr, ptr, ptr, ptr, i32, i32, i32)`、`declare i32 @LLVMTargetMachineEmitToFile(ptr, ptr, ptr, i32, ptr)`）；旧 int 桥下的 `declare i64 @LLVMContextCreate()` 不再出现。
+- **剩余/未完成（诚实留白）**：`llvm_shim` 内部句柄表/状态块仍是 int（`abi_bridge.vel` 的 `ptr_from_int`/`ptr_to_int` 桥）；7 个 `vela_mem_*` 仍是 int 地址；driver `_exit` 仍是私有 raw extern；`llvm_sys` 无句柄所有权/生命周期类型（dispose 配对仍是 C 契约，调用方 unsafe）；`size_t`/`uint64_t` 用 `int`、`unsigned`/枚举用 `i32` 在 x64 上正确但无 `usize`/`size_t`/`intptr_t` 平台宽度类型、无 32 位/非 Windows 目标；LLVM-C 枚举/LLVM-C 结构体按值未支持；未引入 C 代码/Cargo/新包格式。`std.sys` 的 47 个 extern 仍是 x64 int 指针（I-07 另一部分）。

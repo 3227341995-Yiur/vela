@@ -1,0 +1,11 @@
+# Two opaque handle types are two types: a *mut HandleB cannot be passed to a
+# C function that declares *mut HandleA.
+struct HandleA {}
+struct HandleB {}
+
+unsafe extern c def take_handle_a(h: *mut HandleA) -> None
+
+unsafe def main() -> None {
+    b: *mut HandleB = ptr_null()
+    take_handle_a(b)
+}

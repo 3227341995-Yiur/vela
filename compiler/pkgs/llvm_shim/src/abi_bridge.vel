@@ -1,0 +1,565 @@
+# ============================================================================
+# compiler/pkgs/llvm_shim/src/abi_bridge.vel -- the shim's int-handle bridge.
+#
+# `llvm_shim` keeps its state block, module registry and handle table in int
+# words (`sh: int`, entries in the `mem` arena, handles that are
+# `(module id << 32) | slot`). Those words cannot become typed pointers without
+# replacing the table itself, which is an I-06 follow-up. `llvm_sys`, on the
+# other hand, is typed: every LLVM-C handle is `*mut LLVMContext`,
+# `*mut LLVMValue`, ... and every C string is `*const u8` / `*mut u8`.
+#
+# This module is the ONE place in `llvm_shim` where the two representations
+# meet. The helpers below are the whole conversion surface:
+#   h_mut[T]        int word -> *mut T         (ptr_from_int)
+#   h_out[T]        int word -> *mut *mut T    (ptr_from_int)
+#   h_int[T]        *mut T   -> int word       (ptr_to_int)
+#   h_const_bytes   int word -> *const u8      (ptr_from_int)
+#   h_mut_bytes     int word -> *mut u8        (ptr_from_int)
+#   h_out_bytes     int word -> *mut *mut u8   (ptr_from_int)
+#   h_out_int       int word -> *mut int       (ptr_from_int)
+# and `sh_out_int` turns the address of a shim-local int out variable into the
+# int word the bridge passes for C `T **` / `size_t *` parameters (ptr_to_int).
+# Every `sh_llvm_c_*` function is a straight one-call forward to the typed
+# `llvm_sys.llvm_c_*` wrapper of the same LLVM-C function. They return and
+# take int words because that is the shim's internal currency; no semantics
+# are decided here and no LLVM-C declaration lives here. Removing the int
+# handle table removes this module.
+# ============================================================================
+
+from llvm_sys import LLVMAttribute, LLVMBasicBlock, LLVMBuilder, LLVMContext, LLVMError, LLVMModule, LLVMPassBuilderOptions, LLVMTarget, LLVMTargetData, LLVMTargetMachine, LLVMType, LLVMValue, llvm_c_abialignmentoftype, llvm_c_abisizeoftype, llvm_c_addattributeatindex, llvm_c_addfunction, llvm_c_addglobal, llvm_c_appendbasicblockincontext, llvm_c_arraytype2, llvm_c_buildadd, llvm_c_buildalloca, llvm_c_buildand, llvm_c_buildashr, llvm_c_buildbitcast, llvm_c_buildbr, llvm_c_buildcall2, llvm_c_buildcondbr, llvm_c_buildfadd, llvm_c_buildfcmp, llvm_c_buildfdiv, llvm_c_buildfmul, llvm_c_buildfpext, llvm_c_buildfptosi, llvm_c_buildfptrunc, llvm_c_buildfsub, llvm_c_buildgep2, llvm_c_buildicmp, llvm_c_buildinttoptr, llvm_c_buildload2, llvm_c_buildmul, llvm_c_buildor, llvm_c_buildptrtoint, llvm_c_buildret, llvm_c_buildretvoid, llvm_c_buildsdiv, llvm_c_buildselect, llvm_c_buildsext, llvm_c_buildshl, llvm_c_buildsitofp, llvm_c_buildsrem, llvm_c_buildstore, llvm_c_buildstructgep2, llvm_c_buildsub, llvm_c_buildtrunc, llvm_c_buildxor, llvm_c_buildzext, llvm_c_constint, llvm_c_constnull, llvm_c_constreal, llvm_c_conststringincontext2, llvm_c_contextcreate, llvm_c_contextdispose, llvm_c_countparams, llvm_c_countparamtypes, llvm_c_countstructelementtypes, llvm_c_createbuilderincontext, llvm_c_createenumattribute, llvm_c_createpassbuilderoptions, llvm_c_createtargetdatalayout, llvm_c_createtargetmachine, llvm_c_createtypeattribute, llvm_c_disposebuilder, llvm_c_disposeerrormessage, llvm_c_disposemessage, llvm_c_disposemodule, llvm_c_disposepassbuilderoptions, llvm_c_disposetargetdata, llvm_c_disposetargetmachine, llvm_c_doubletypeincontext, llvm_c_floattypeincontext, llvm_c_functiontype, llvm_c_getasstring, llvm_c_getbasicblockparent, llvm_c_getbasicblockterminator, llvm_c_getdefaulttargettriple, llvm_c_getentrybasicblock, llvm_c_getenumattributekindforname, llvm_c_geterrormessage, llvm_c_getfirstinstruction, llvm_c_getinitializer, llvm_c_getinsertblock, llvm_c_getinttypewidth, llvm_c_getmodulecontext, llvm_c_getmoduledatalayout, llvm_c_getnamedfunction, llvm_c_getnamedglobal, llvm_c_getparam, llvm_c_getparamtypes, llvm_c_getreturntype, llvm_c_gettargetfromtriple, llvm_c_gettypekind, llvm_c_getvaluekind, llvm_c_globalgetvaluetype, llvm_c_initializex86asmparser, llvm_c_initializex86asmprinter, llvm_c_initializex86target, llvm_c_initializex86targetinfo, llvm_c_initializex86targetmc, llvm_c_int1typeincontext, llvm_c_int32typeincontext, llvm_c_int64typeincontext, llvm_c_int8typeincontext, llvm_c_isconstantstring, llvm_c_isfunctionvararg, llvm_c_isopaquestruct, llvm_c_modulecreatewithnameincontext, llvm_c_offsetofelement, llvm_c_pointertypeincontext, llvm_c_positionbuilderatend, llvm_c_positionbuilderbefore, llvm_c_printmoduletostring, llvm_c_printtypetostring, llvm_c_runpasses, llvm_c_setalignment, llvm_c_setglobalconstant, llvm_c_setinitializer, llvm_c_setlinkage, llvm_c_setmoduledatalayout, llvm_c_settarget, llvm_c_setunnamedaddress, llvm_c_structcreatenamed, llvm_c_structsetbody, llvm_c_structtypeincontext, llvm_c_targetmachineemittofile, llvm_c_typeof, llvm_c_verifymodule, llvm_c_voidtypeincontext
+
+# ------------------------------------------- int word <-> typed handle bridges
+unsafe def h_mut[T](w: int) -> *mut T {
+    return ptr_from_int(w)
+}
+
+unsafe def h_out[T](w: int) -> *mut *mut T {
+    return ptr_from_int(w)
+}
+
+unsafe def h_int[T](p: *mut T) -> int {
+    return ptr_to_int(p)
+}
+
+unsafe def h_const_bytes(w: int) -> *const u8 {
+    return ptr_from_int(w)
+}
+
+unsafe def h_mut_bytes(w: int) -> *mut u8 {
+    return ptr_from_int(w)
+}
+
+unsafe def h_out_bytes(w: int) -> *mut *mut u8 {
+    return ptr_from_int(w)
+}
+
+unsafe def h_out_int(w: int) -> *mut int {
+    return ptr_from_int(w)
+}
+
+# The address of a shim-local int out variable, for the C `T **` / `size_t *`
+# parameters whose bridge parameter is still an int word.
+pub unsafe def sh_out_int(p: *mut int) -> int {
+    return ptr_to_int(p)
+}
+
+pub unsafe def sh_llvm_c_initializex86targetinfo() -> None {
+    llvm_c_initializex86targetinfo()
+}
+
+pub unsafe def sh_llvm_c_initializex86target() -> None {
+    llvm_c_initializex86target()
+}
+
+pub unsafe def sh_llvm_c_initializex86targetmc() -> None {
+    llvm_c_initializex86targetmc()
+}
+
+pub unsafe def sh_llvm_c_initializex86asmprinter() -> None {
+    llvm_c_initializex86asmprinter()
+}
+
+pub unsafe def sh_llvm_c_initializex86asmparser() -> None {
+    llvm_c_initializex86asmparser()
+}
+
+pub unsafe def sh_llvm_c_getdefaulttargettriple() -> int {
+    return ptr_to_int(llvm_c_getdefaulttargettriple())
+}
+
+pub unsafe def sh_llvm_c_gettargetfromtriple(triple: int, target: int, err: int) -> int {
+    return llvm_c_gettargetfromtriple(h_const_bytes(triple), h_out[LLVMTarget](target), h_out_bytes(err))
+}
+
+pub unsafe def sh_llvm_c_createtargetmachine(target: int, triple: int, cpu: int, features: int, level: int, reloc: int, model: int) -> int {
+    return h_int[LLVMTargetMachine](llvm_c_createtargetmachine(h_mut[LLVMTarget](target), h_const_bytes(triple), h_const_bytes(cpu), h_const_bytes(features), level, reloc, model))
+}
+
+pub unsafe def sh_llvm_c_disposetargetmachine(tm: int) -> None {
+    llvm_c_disposetargetmachine(h_mut[LLVMTargetMachine](tm))
+}
+
+pub unsafe def sh_llvm_c_createtargetdatalayout(tm: int) -> int {
+    return h_int[LLVMTargetData](llvm_c_createtargetdatalayout(h_mut[LLVMTargetMachine](tm)))
+}
+
+pub unsafe def sh_llvm_c_disposetargetdata(td: int) -> None {
+    llvm_c_disposetargetdata(h_mut[LLVMTargetData](td))
+}
+
+pub unsafe def sh_llvm_c_settarget(mod: int, triple: int) -> None {
+    llvm_c_settarget(h_mut[LLVMModule](mod), h_const_bytes(triple))
+}
+
+pub unsafe def sh_llvm_c_setmoduledatalayout(mod: int, td: int) -> None {
+    llvm_c_setmoduledatalayout(h_mut[LLVMModule](mod), h_mut[LLVMTargetData](td))
+}
+
+pub unsafe def sh_llvm_c_getmoduledatalayout(mod: int) -> int {
+    return h_int[LLVMTargetData](llvm_c_getmoduledatalayout(h_mut[LLVMModule](mod)))
+}
+
+pub unsafe def sh_llvm_c_abisizeoftype(td: int, ty: int) -> int {
+    return llvm_c_abisizeoftype(h_mut[LLVMTargetData](td), h_mut[LLVMType](ty))
+}
+
+pub unsafe def sh_llvm_c_abialignmentoftype(td: int, ty: int) -> int {
+    return llvm_c_abialignmentoftype(h_mut[LLVMTargetData](td), h_mut[LLVMType](ty))
+}
+
+pub unsafe def sh_llvm_c_offsetofelement(td: int, ty: int, elem: int) -> int {
+    return llvm_c_offsetofelement(h_mut[LLVMTargetData](td), h_mut[LLVMType](ty), elem)
+}
+
+pub unsafe def sh_llvm_c_contextcreate() -> int {
+    return h_int[LLVMContext](llvm_c_contextcreate())
+}
+
+pub unsafe def sh_llvm_c_contextdispose(ctx: int) -> None {
+    llvm_c_contextdispose(h_mut[LLVMContext](ctx))
+}
+
+pub unsafe def sh_llvm_c_modulecreatewithnameincontext(name: int, ctx: int) -> int {
+    return h_int[LLVMModule](llvm_c_modulecreatewithnameincontext(h_const_bytes(name), h_mut[LLVMContext](ctx)))
+}
+
+pub unsafe def sh_llvm_c_disposemodule(mod: int) -> None {
+    llvm_c_disposemodule(h_mut[LLVMModule](mod))
+}
+
+pub unsafe def sh_llvm_c_createbuilderincontext(ctx: int) -> int {
+    return h_int[LLVMBuilder](llvm_c_createbuilderincontext(h_mut[LLVMContext](ctx)))
+}
+
+pub unsafe def sh_llvm_c_disposebuilder(b: int) -> None {
+    llvm_c_disposebuilder(h_mut[LLVMBuilder](b))
+}
+
+pub unsafe def sh_llvm_c_getmodulecontext(mod: int) -> int {
+    return h_int[LLVMContext](llvm_c_getmodulecontext(h_mut[LLVMModule](mod)))
+}
+
+pub unsafe def sh_llvm_c_voidtypeincontext(ctx: int) -> int {
+    return h_int[LLVMType](llvm_c_voidtypeincontext(h_mut[LLVMContext](ctx)))
+}
+
+pub unsafe def sh_llvm_c_int1typeincontext(ctx: int) -> int {
+    return h_int[LLVMType](llvm_c_int1typeincontext(h_mut[LLVMContext](ctx)))
+}
+
+pub unsafe def sh_llvm_c_int8typeincontext(ctx: int) -> int {
+    return h_int[LLVMType](llvm_c_int8typeincontext(h_mut[LLVMContext](ctx)))
+}
+
+pub unsafe def sh_llvm_c_int32typeincontext(ctx: int) -> int {
+    return h_int[LLVMType](llvm_c_int32typeincontext(h_mut[LLVMContext](ctx)))
+}
+
+pub unsafe def sh_llvm_c_int64typeincontext(ctx: int) -> int {
+    return h_int[LLVMType](llvm_c_int64typeincontext(h_mut[LLVMContext](ctx)))
+}
+
+pub unsafe def sh_llvm_c_floattypeincontext(ctx: int) -> int {
+    return h_int[LLVMType](llvm_c_floattypeincontext(h_mut[LLVMContext](ctx)))
+}
+
+pub unsafe def sh_llvm_c_doubletypeincontext(ctx: int) -> int {
+    return h_int[LLVMType](llvm_c_doubletypeincontext(h_mut[LLVMContext](ctx)))
+}
+
+pub unsafe def sh_llvm_c_pointertypeincontext(ctx: int, addrspace: int) -> int {
+    return h_int[LLVMType](llvm_c_pointertypeincontext(h_mut[LLVMContext](ctx), addrspace))
+}
+
+pub unsafe def sh_llvm_c_structtypeincontext(ctx: int, elems: int, count: int, packed: int) -> int {
+    return h_int[LLVMType](llvm_c_structtypeincontext(h_mut[LLVMContext](ctx), h_out[LLVMType](elems), count, packed))
+}
+
+pub unsafe def sh_llvm_c_structcreatenamed(ctx: int, name: int) -> int {
+    return h_int[LLVMType](llvm_c_structcreatenamed(h_mut[LLVMContext](ctx), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_structsetbody(ty: int, fields: int, count: int, packed: int) -> None {
+    llvm_c_structsetbody(h_mut[LLVMType](ty), h_out[LLVMType](fields), count, packed)
+}
+
+pub unsafe def sh_llvm_c_arraytype2(elem: int, count: int) -> int {
+    return h_int[LLVMType](llvm_c_arraytype2(h_mut[LLVMType](elem), count))
+}
+
+pub unsafe def sh_llvm_c_functiontype(ret: int, params: int, count: int, vararg: int) -> int {
+    return h_int[LLVMType](llvm_c_functiontype(h_mut[LLVMType](ret), h_out[LLVMType](params), count, vararg))
+}
+
+pub unsafe def sh_llvm_c_gettypekind(ty: int) -> int {
+    return llvm_c_gettypekind(h_mut[LLVMType](ty))
+}
+
+pub unsafe def sh_llvm_c_getinttypewidth(ty: int) -> int {
+    return llvm_c_getinttypewidth(h_mut[LLVMType](ty))
+}
+
+pub unsafe def sh_llvm_c_getreturntype(ty: int) -> int {
+    return h_int[LLVMType](llvm_c_getreturntype(h_mut[LLVMType](ty)))
+}
+
+pub unsafe def sh_llvm_c_isfunctionvararg(ty: int) -> int {
+    return llvm_c_isfunctionvararg(h_mut[LLVMType](ty))
+}
+
+pub unsafe def sh_llvm_c_countparamtypes(ty: int) -> int {
+    return llvm_c_countparamtypes(h_mut[LLVMType](ty))
+}
+
+pub unsafe def sh_llvm_c_getparamtypes(ty: int, out: int) -> None {
+    llvm_c_getparamtypes(h_mut[LLVMType](ty), h_out[LLVMType](out))
+}
+
+pub unsafe def sh_llvm_c_isopaquestruct(ty: int) -> int {
+    return llvm_c_isopaquestruct(h_mut[LLVMType](ty))
+}
+
+pub unsafe def sh_llvm_c_countstructelementtypes(ty: int) -> int {
+    return llvm_c_countstructelementtypes(h_mut[LLVMType](ty))
+}
+
+pub unsafe def sh_llvm_c_getvaluekind(v: int) -> int {
+    return llvm_c_getvaluekind(h_mut[LLVMValue](v))
+}
+
+pub unsafe def sh_llvm_c_globalgetvaluetype(fn: int) -> int {
+    return h_int[LLVMType](llvm_c_globalgetvaluetype(h_mut[LLVMValue](fn)))
+}
+
+pub unsafe def sh_llvm_c_typeof(v: int) -> int {
+    return h_int[LLVMType](llvm_c_typeof(h_mut[LLVMValue](v)))
+}
+
+pub unsafe def sh_llvm_c_countparams(fn: int) -> int {
+    return llvm_c_countparams(h_mut[LLVMValue](fn))
+}
+
+pub unsafe def sh_llvm_c_getparam(fn: int, index: int) -> int {
+    return h_int[LLVMValue](llvm_c_getparam(h_mut[LLVMValue](fn), index))
+}
+
+pub unsafe def sh_llvm_c_getnamedfunction(mod: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_getnamedfunction(h_mut[LLVMModule](mod), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_addfunction(mod: int, name: int, ty: int) -> int {
+    return h_int[LLVMValue](llvm_c_addfunction(h_mut[LLVMModule](mod), h_const_bytes(name), h_mut[LLVMType](ty)))
+}
+
+pub unsafe def sh_llvm_c_getnamedglobal(mod: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_getnamedglobal(h_mut[LLVMModule](mod), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_addglobal(mod: int, ty: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_addglobal(h_mut[LLVMModule](mod), h_mut[LLVMType](ty), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_setinitializer(g: int, val: int) -> None {
+    llvm_c_setinitializer(h_mut[LLVMValue](g), h_mut[LLVMValue](val))
+}
+
+pub unsafe def sh_llvm_c_getinitializer(g: int) -> int {
+    return h_int[LLVMValue](llvm_c_getinitializer(h_mut[LLVMValue](g)))
+}
+
+pub unsafe def sh_llvm_c_setglobalconstant(g: int, flag: int) -> None {
+    llvm_c_setglobalconstant(h_mut[LLVMValue](g), flag)
+}
+
+pub unsafe def sh_llvm_c_setlinkage(g: int, link: int) -> None {
+    llvm_c_setlinkage(h_mut[LLVMValue](g), link)
+}
+
+pub unsafe def sh_llvm_c_setunnamedaddress(g: int, addr: int) -> None {
+    llvm_c_setunnamedaddress(h_mut[LLVMValue](g), addr)
+}
+
+pub unsafe def sh_llvm_c_isconstantstring(g: int) -> int {
+    return llvm_c_isconstantstring(h_mut[LLVMValue](g))
+}
+
+pub unsafe def sh_llvm_c_getasstring(g: int, out: int) -> int {
+    return ptr_to_int(llvm_c_getasstring(h_mut[LLVMValue](g), h_out_int(out)))
+}
+
+pub unsafe def sh_llvm_c_constint(ty: int, val: int, signext: int) -> int {
+    return h_int[LLVMValue](llvm_c_constint(h_mut[LLVMType](ty), val, signext))
+}
+
+pub unsafe def sh_llvm_c_constreal(ty: int, val: float) -> int {
+    return h_int[LLVMValue](llvm_c_constreal(h_mut[LLVMType](ty), val))
+}
+
+pub unsafe def sh_llvm_c_constnull(ty: int) -> int {
+    return h_int[LLVMValue](llvm_c_constnull(h_mut[LLVMType](ty)))
+}
+
+pub unsafe def sh_llvm_c_conststringincontext2(ctx: int, str: int, len: int, dontnull: int) -> int {
+    return h_int[LLVMValue](llvm_c_conststringincontext2(h_mut[LLVMContext](ctx), h_const_bytes(str), len, dontnull))
+}
+
+pub unsafe def sh_llvm_c_getenumattributekindforname(name: int, len: int) -> int {
+    return llvm_c_getenumattributekindforname(h_const_bytes(name), len)
+}
+
+pub unsafe def sh_llvm_c_createtypeattribute(ctx: int, kind: int, ty: int) -> int {
+    return h_int[LLVMAttribute](llvm_c_createtypeattribute(h_mut[LLVMContext](ctx), kind, h_mut[LLVMType](ty)))
+}
+
+pub unsafe def sh_llvm_c_createenumattribute(ctx: int, kind: int, val: int) -> int {
+    return h_int[LLVMAttribute](llvm_c_createenumattribute(h_mut[LLVMContext](ctx), kind, val))
+}
+
+pub unsafe def sh_llvm_c_addattributeatindex(fn: int, idx: int, attr: int) -> None {
+    llvm_c_addattributeatindex(h_mut[LLVMValue](fn), idx, h_mut[LLVMAttribute](attr))
+}
+
+pub unsafe def sh_llvm_c_appendbasicblockincontext(ctx: int, fn: int, name: int) -> int {
+    return h_int[LLVMBasicBlock](llvm_c_appendbasicblockincontext(h_mut[LLVMContext](ctx), h_mut[LLVMValue](fn), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_getinsertblock(b: int) -> int {
+    return h_int[LLVMBasicBlock](llvm_c_getinsertblock(h_mut[LLVMBuilder](b)))
+}
+
+pub unsafe def sh_llvm_c_getbasicblockterminator(bb: int) -> int {
+    return h_int[LLVMValue](llvm_c_getbasicblockterminator(h_mut[LLVMBasicBlock](bb)))
+}
+
+pub unsafe def sh_llvm_c_getbasicblockparent(bb: int) -> int {
+    return h_int[LLVMValue](llvm_c_getbasicblockparent(h_mut[LLVMBasicBlock](bb)))
+}
+
+pub unsafe def sh_llvm_c_getentrybasicblock(fn: int) -> int {
+    return h_int[LLVMBasicBlock](llvm_c_getentrybasicblock(h_mut[LLVMValue](fn)))
+}
+
+pub unsafe def sh_llvm_c_getfirstinstruction(bb: int) -> int {
+    return h_int[LLVMValue](llvm_c_getfirstinstruction(h_mut[LLVMBasicBlock](bb)))
+}
+
+pub unsafe def sh_llvm_c_positionbuilderatend(b: int, bb: int) -> None {
+    llvm_c_positionbuilderatend(h_mut[LLVMBuilder](b), h_mut[LLVMBasicBlock](bb))
+}
+
+pub unsafe def sh_llvm_c_positionbuilderbefore(b: int, inst: int) -> None {
+    llvm_c_positionbuilderbefore(h_mut[LLVMBuilder](b), h_mut[LLVMValue](inst))
+}
+
+pub unsafe def sh_llvm_c_buildbr(b: int, dest: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildbr(h_mut[LLVMBuilder](b), h_mut[LLVMBasicBlock](dest)))
+}
+
+pub unsafe def sh_llvm_c_buildcondbr(b: int, cond: int, t: int, f: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildcondbr(h_mut[LLVMBuilder](b), h_mut[LLVMValue](cond), h_mut[LLVMBasicBlock](t), h_mut[LLVMBasicBlock](f)))
+}
+
+pub unsafe def sh_llvm_c_buildret(b: int, v: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildret(h_mut[LLVMBuilder](b), h_mut[LLVMValue](v)))
+}
+
+pub unsafe def sh_llvm_c_buildretvoid(b: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildretvoid(h_mut[LLVMBuilder](b)))
+}
+
+pub unsafe def sh_llvm_c_buildalloca(b: int, ty: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildalloca(h_mut[LLVMBuilder](b), h_mut[LLVMType](ty), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildload2(b: int, ty: int, ptr: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildload2(h_mut[LLVMBuilder](b), h_mut[LLVMType](ty), h_mut[LLVMValue](ptr), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildstore(b: int, v: int, ptr: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildstore(h_mut[LLVMBuilder](b), h_mut[LLVMValue](v), h_mut[LLVMValue](ptr)))
+}
+
+pub unsafe def sh_llvm_c_setalignment(v: int, align: int) -> None {
+    llvm_c_setalignment(h_mut[LLVMValue](v), align)
+}
+
+pub unsafe def sh_llvm_c_buildadd(b: int, l: int, r: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildadd(h_mut[LLVMBuilder](b), h_mut[LLVMValue](l), h_mut[LLVMValue](r), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildsub(b: int, l: int, r: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildsub(h_mut[LLVMBuilder](b), h_mut[LLVMValue](l), h_mut[LLVMValue](r), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildmul(b: int, l: int, r: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildmul(h_mut[LLVMBuilder](b), h_mut[LLVMValue](l), h_mut[LLVMValue](r), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildshl(b: int, l: int, r: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildshl(h_mut[LLVMBuilder](b), h_mut[LLVMValue](l), h_mut[LLVMValue](r), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildashr(b: int, l: int, r: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildashr(h_mut[LLVMBuilder](b), h_mut[LLVMValue](l), h_mut[LLVMValue](r), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildsdiv(b: int, l: int, r: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildsdiv(h_mut[LLVMBuilder](b), h_mut[LLVMValue](l), h_mut[LLVMValue](r), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildsrem(b: int, l: int, r: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildsrem(h_mut[LLVMBuilder](b), h_mut[LLVMValue](l), h_mut[LLVMValue](r), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildand(b: int, l: int, r: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildand(h_mut[LLVMBuilder](b), h_mut[LLVMValue](l), h_mut[LLVMValue](r), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildor(b: int, l: int, r: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildor(h_mut[LLVMBuilder](b), h_mut[LLVMValue](l), h_mut[LLVMValue](r), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildxor(b: int, l: int, r: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildxor(h_mut[LLVMBuilder](b), h_mut[LLVMValue](l), h_mut[LLVMValue](r), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildfadd(b: int, l: int, r: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildfadd(h_mut[LLVMBuilder](b), h_mut[LLVMValue](l), h_mut[LLVMValue](r), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildfsub(b: int, l: int, r: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildfsub(h_mut[LLVMBuilder](b), h_mut[LLVMValue](l), h_mut[LLVMValue](r), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildfmul(b: int, l: int, r: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildfmul(h_mut[LLVMBuilder](b), h_mut[LLVMValue](l), h_mut[LLVMValue](r), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildfdiv(b: int, l: int, r: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildfdiv(h_mut[LLVMBuilder](b), h_mut[LLVMValue](l), h_mut[LLVMValue](r), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildsitofp(b: int, v: int, ty: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildsitofp(h_mut[LLVMBuilder](b), h_mut[LLVMValue](v), h_mut[LLVMType](ty), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildfptosi(b: int, v: int, ty: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildfptosi(h_mut[LLVMBuilder](b), h_mut[LLVMValue](v), h_mut[LLVMType](ty), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildzext(b: int, v: int, ty: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildzext(h_mut[LLVMBuilder](b), h_mut[LLVMValue](v), h_mut[LLVMType](ty), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildsext(b: int, v: int, ty: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildsext(h_mut[LLVMBuilder](b), h_mut[LLVMValue](v), h_mut[LLVMType](ty), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildtrunc(b: int, v: int, ty: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildtrunc(h_mut[LLVMBuilder](b), h_mut[LLVMValue](v), h_mut[LLVMType](ty), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildfptrunc(b: int, v: int, ty: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildfptrunc(h_mut[LLVMBuilder](b), h_mut[LLVMValue](v), h_mut[LLVMType](ty), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildfpext(b: int, v: int, ty: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildfpext(h_mut[LLVMBuilder](b), h_mut[LLVMValue](v), h_mut[LLVMType](ty), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildptrtoint(b: int, v: int, ty: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildptrtoint(h_mut[LLVMBuilder](b), h_mut[LLVMValue](v), h_mut[LLVMType](ty), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildinttoptr(b: int, v: int, ty: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildinttoptr(h_mut[LLVMBuilder](b), h_mut[LLVMValue](v), h_mut[LLVMType](ty), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildbitcast(b: int, v: int, ty: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildbitcast(h_mut[LLVMBuilder](b), h_mut[LLVMValue](v), h_mut[LLVMType](ty), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildicmp(b: int, pred: int, l: int, r: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildicmp(h_mut[LLVMBuilder](b), pred, h_mut[LLVMValue](l), h_mut[LLVMValue](r), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildfcmp(b: int, pred: int, l: int, r: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildfcmp(h_mut[LLVMBuilder](b), pred, h_mut[LLVMValue](l), h_mut[LLVMValue](r), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildselect(b: int, c: int, t: int, f: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildselect(h_mut[LLVMBuilder](b), h_mut[LLVMValue](c), h_mut[LLVMValue](t), h_mut[LLVMValue](f), h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildgep2(b: int, ty: int, ptr: int, indices: int, n: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildgep2(h_mut[LLVMBuilder](b), h_mut[LLVMType](ty), h_mut[LLVMValue](ptr), h_out[LLVMValue](indices), n, h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildstructgep2(b: int, ty: int, ptr: int, idx: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildstructgep2(h_mut[LLVMBuilder](b), h_mut[LLVMType](ty), h_mut[LLVMValue](ptr), idx, h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_buildcall2(b: int, fnty: int, fn: int, args: int, nargs: int, name: int) -> int {
+    return h_int[LLVMValue](llvm_c_buildcall2(h_mut[LLVMBuilder](b), h_mut[LLVMType](fnty), h_mut[LLVMValue](fn), h_out[LLVMValue](args), nargs, h_const_bytes(name)))
+}
+
+pub unsafe def sh_llvm_c_printmoduletostring(mod: int) -> int {
+    return ptr_to_int(llvm_c_printmoduletostring(h_mut[LLVMModule](mod)))
+}
+
+pub unsafe def sh_llvm_c_printtypetostring(ty: int) -> int {
+    return ptr_to_int(llvm_c_printtypetostring(h_mut[LLVMType](ty)))
+}
+
+pub unsafe def sh_llvm_c_disposemessage(p: int) -> None {
+    llvm_c_disposemessage(h_mut_bytes(p))
+}
+
+pub unsafe def sh_llvm_c_geterrormessage(err: int) -> int {
+    return ptr_to_int(llvm_c_geterrormessage(h_mut[LLVMError](err)))
+}
+
+pub unsafe def sh_llvm_c_disposeerrormessage(p: int) -> None {
+    llvm_c_disposeerrormessage(h_mut_bytes(p))
+}
+
+pub unsafe def sh_llvm_c_verifymodule(mod: int, action: int, outmsg: int) -> int {
+    return llvm_c_verifymodule(h_mut[LLVMModule](mod), action, h_out_bytes(outmsg))
+}
+
+pub unsafe def sh_llvm_c_createpassbuilderoptions() -> int {
+    return h_int[LLVMPassBuilderOptions](llvm_c_createpassbuilderoptions())
+}
+
+pub unsafe def sh_llvm_c_disposepassbuilderoptions(o: int) -> None {
+    llvm_c_disposepassbuilderoptions(h_mut[LLVMPassBuilderOptions](o))
+}
+
+pub unsafe def sh_llvm_c_runpasses(mod: int, passes: int, tm: int, o: int) -> int {
+    return h_int[LLVMError](llvm_c_runpasses(h_mut[LLVMModule](mod), h_const_bytes(passes), h_mut[LLVMTargetMachine](tm), h_mut[LLVMPassBuilderOptions](o)))
+}
+
+pub unsafe def sh_llvm_c_targetmachineemittofile(tm: int, mod: int, filename: int, filetype: int, err: int) -> int {
+    return llvm_c_targetmachineemittofile(h_mut[LLVMTargetMachine](tm), h_mut[LLVMModule](mod), h_const_bytes(filename), filetype, h_out_bytes(err))
+}
+

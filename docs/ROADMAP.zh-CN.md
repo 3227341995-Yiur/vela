@@ -20,7 +20,8 @@ Vela 是一门新语言，不对 0.1 原型承担兼容义务。它应当**像 P
   编译器从 13 个扁平拼接文件变为 `compiler/vela.pkg` 的 **8 包 workspace**
   （`core`、`lexer`、`syntax`、`sema`、`interp`、`llvm_shim`、`llvm_backend`、
   `driver`；**38 个模块**、真实 file=module/import/pub），`tools/link-compiler.vel`
-  已删除。检查器修复使 typed handle 不再被 `int` 冒充、async 调用返回
+  已删除。（`team/llvm-abi` 切片之后是 9 包 40 库模块：新增 `llvm_sys` 包，
+  见第 0 节当前状态。）检查器修复使 typed handle 不再被 `int` 冒充、async 调用返回
   `Future`、`*mut T → *const T` 参数可接受、extern 诊断保留；新增负向测试
   `call_arg_int_for_handle`、`handle_value_to_int`。
 
@@ -38,13 +39,13 @@ Vela 是一门新语言，不对 0.1 原型承担兼容义务。它应当**像 P
 | 事实 | 值 |
 |---|---|
 | C/C++ 跟踪文件 | **0**；`runtime/` 已删除；C 运行时导出 **0**；ignored 0；`vela-team-arch` worktree/branch 已删 |
-| LLVM-C 桥 | 独立包 `compiler/pkgs/llvm_shim`：`llvm_c.vel` 集中 **130 个 `unsafe extern c def`**（123 个 LLVM-C + 7 个 `vela_*` 原始内存 helper）与 130 个 `pub unsafe def llvm_c_*` 薄包装；`llvm_shim.vel` 1,793 行 + `shim_helpers.vel` 1,654 行；92 个 `unsafe def vshim_*`（87 个 `pub`）；另有 driver 的 `_exit` 1 个 extern。指针/handle 按 Windows x64 C ABI 以 `int` 承载（int-pointer bridge）——明确 **FFI 债**，不是成熟 FFI 设计 |
-| 编译器结构 | `compiler/vela.pkg` workspace：8 包、38 个 `.vel` 模块、45,373 行（非空 43,765）；真实 file=module、默认私有 + 显式 `pub`、`from ... import ...`；包级 DAG 无环（`core`/`lexer`/`llvm_shim` 为叶子，`llvm_backend` 只依赖 `core`+`llvm_shim`，仅 `driver` 依赖全部阶段）；`compiler/vela.lock` 已提交；`tools/link-compiler.vel` 与 `build/compiler.vel` 已删除；import/pub 仍由标识符出现生成（过宽） |
+| LLVM-C 桥 | 两个包：`compiler/pkgs/llvm_sys`（新，零依赖）——12 个 opaque 句柄类型 + **125 个私有 `unsafe extern c def`**（LLVM 23.1.1 头文件逐项核对；旧 130/123 计数有误）+ 125 个 typed `pub unsafe def llvm_c_*` 包装，句柄/指针/C 字符串/out 参数全部 typed（`*mut T`/`*const T`/`*const u8`/`*mut u8`/`*mut *mut T`）；7 个 `vela_*` 原始内存 helper 隔到 `vela_mem.vel`；`compiler/pkgs/llvm_shim`（依赖 `llvm_sys`）：`llvm_shim.vel` + `shim_helpers.vel` 是 92 个 `unsafe def vshim_*`（87 个 `pub`），`abi_bridge.vel` 是内部 int 句柄 ↔ typed 句柄的唯一转换层（`ptr_from_int`/`ptr_to_int` 集中于此）；driver `_exit` 1 个私有 extern；`llvm_shim`/`llvm_backend` 0 个 raw extern，`llvm_backend` 不依赖 `llvm_sys`。**剩余 FFI 债**：`llvm_shim` 内部 int 句柄表/状态块、`abi_bridge.vel`、7 个 `vela_mem_*`、`std.sys` 的 47 个 extern 仍是 x64 int 指针 ABI（I-06/I-07 完整项未完成） |
+| 编译器结构 | `compiler/vela.pkg` workspace：**9 包、40 个库模块**（42 个 `.vel` 含 2 个 bin；约 45.5k 行）；真实 file=module、默认私有 + 显式 `pub`、`from ... import ...`；包级 DAG 无环（`core`/`lexer`/`llvm_sys` 为叶子，`llvm_backend` 只依赖 `core`+`llvm_shim`，`llvm_shim` 依赖 `llvm_sys`，仅 `driver` 依赖全部阶段）；`compiler/vela.lock` 已提交（9 包）；`tools/link-compiler.vel` 与 `build/compiler.vel` 已删除；import/pub 仍由标识符出现生成（过宽）；非 `pub` 的 `unsafe extern c def` 在多文件程序中按模块私有（`name$<file>`，后端发符号时擦除后缀） |
 | 构建/测试/检查工具 | Vela：`tools/build.vel` 668 行、`tools/check-repository.vel` 438 行（含模块行数棘轮）、`tests/run_tests.vel` 932 行、`tools/vela-pkg.vel` 2,490 行 |
 | 剩余 PowerShell | 4 个必需脚本加 1 个可选下载器：`tools/build.ps1` 52 行（stage0 启动器）、`tools/seed.ps1` 38 行（gzip 编解码）、`tests/run.ps1` 26 行、`tools/check-repository.ps1` 37 行；可选 `tools/fetch-llvm.ps1` 193 行 |
 | 工具链边界 | 构建/链接路径没有 `cl.exe`/`vcvars`；MSVC/UCRT 库目录（`libcmt.lib` 等）仍是链接输入；`benches/run_bench.vel` 仍自带 `find_vcvars`（不在构建路径） |
 | 外部 ABI | LLVM 23.1.1（`LLVM-C.dll`、`LLVM-C.lib`、`lld-link`、头文件）与 Windows x64 ABI 仍是外部依赖；`library/std/src` 的 **47 个 `unsafe extern c def`**（mem 15、net 18、sync 9、thread 3、fs 2）全部在 `sys/windows.vel`；`std.sys` 是安全 typed PAL 门面（仍是 std 模块，不是独立 `vela.pkg`，Windows-only，能力仍是词法 `unsafe` + 人工契约）；`std.mem` 仍是 raw-address 底层；`std.sync` 的 channel 仍是 `int` 堆 token，`Mutex`/`Condvar` 是 Copy typed handle 且公开 `to_word`/`from_word`（不安全，task-38）；`std.thread` 仍只有 `(int) -> None` 单字入口、typed handle 无法跨线程（task-38） |
-| IR 不动点 | **51,378,068 bytes identical** |
+| IR 不动点 | **52,066,736 bytes identical**（`team/llvm-abi` 全量构建实测；旧 51,378,068 是 2d84e00 的数字） |
 | 完整测试 | **462 passed / 0 failed**（462 checks，870 captures，含 `selfhost_fixpoint`） |
 | Seed | `compiler/bootstrap/vela-seed.exe.gz`：**2,564,457 字节**，SHA-256 `397823F3CD84DCCE877DAA82BAEA6C0D1F34AA5D64D08DB85CBCDF3BD72AE502`；解压 `build/vela.exe`：**7,933,440 字节**，SHA-256 `CF9F1F5C95154726B78658EAEB11BF7018CF95FD8D5F508873B7563A2FEB27ED`；由已验证 stage2 经 canonical codec 重打包，inflate 往返哈希一致、二次 pack 字节一致；唯一 tracked 二进制，仍是预编译 stage0 |
 | 目录布局 | Rust 风格结构：仓库 `benches/`（由 `benchmarks/` 改名）、`compiler/`、`library/std/src/`、`examples/`、`tests/`、`tools/`、`docs/`；`vela new` 脚手架为 `src/`、`tests/`、`examples/`、`benches/`；Vela 保留自有包管理器（`vela-pkg`、`vela.pkg`、`vela.lock`、`[dependency.<name>]`）；workspace fixture 仍用 `packages/`（由 `members` 显式列出） |

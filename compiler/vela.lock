@@ -35,6 +35,12 @@ dependencies = ["core", "llvm_shim"]
 version = "0.1.0"
 edition = "2026"
 path = "pkgs/llvm_shim"
+dependencies = ["llvm_sys"]
+
+[package.llvm_sys]
+version = "0.1.0"
+edition = "2026"
+path = "pkgs/llvm_sys"
 dependencies = []
 
 [package.sema]

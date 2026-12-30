@@ -5,15 +5,39 @@
 声明、没有句柄/生命周期规则；这些仍按 [FEATURE_GAP_MATRIX.zh-CN.md](FEATURE_GAP_MATRIX.zh-CN.md)
 和 [LANGUAGE_AUDIT.zh-CN.md](LANGUAGE_AUDIT.zh-CN.md) 的原文计算。
 
-## 当前状态（main `2d84e00`，2026-12-29）
+## 当前状态（`team/llvm-abi`，基于 main `c4d0c86`，2026-12-30，I-06/I-07 第一切片）
 
-- **编译器侧**：LLVM-C 桥是独立包 `compiler/pkgs/llvm_shim`（3 模块）；
-  `llvm_c.vel` 集中 **130 个 `unsafe extern c def`**（123 个 LLVM-C + 7 个
-  `vela_*` 原始内存 helper）+ 130 个 `llvm_c_*` 薄包装；`llvm_shim.vel` +
-  `shim_helpers.vel` 是 92 个 `unsafe def vshim_*`（87 个 `pub`）；driver 另有
-  1 个 `_exit` extern。指针/handle 按 x64 C ABI 以 `int` 承载，`sh` 状态句柄
-  显式传递；typed `llvm-sys` 未做（task-36 仍 in_progress，下一步 llvm-sys
-  typed ABI）。
+- **编译器侧（typed LLVM-C ABI 已落地第一切片）**：LLVM-C 桥拆成两个包：
+  - `compiler/pkgs/llvm_sys`（新包，零依赖）：`src/llvm_sys.vel` 定义 **12 个
+    opaque 句柄类型**（`LLVMContext`、`LLVMModule`、`LLVMType`、`LLVMValue`、
+    `LLVMBasicBlock`、`LLVMBuilder`、`LLVMTarget`、`LLVMTargetMachine`、
+    `LLVMTargetData`、`LLVMAttribute`、`LLVMPassBuilderOptions`、`LLVMError`）+
+    **125 个私有 `unsafe extern c def`**（按 LLVM 23.1.1 头文件逐项核对；旧文档
+    的 130/123 计数有误）+ 125 个 typed `pub unsafe def llvm_c_*` 包装。句柄/
+    指针/字符串/out 参数全部 typed：`LLVMContextRef` -> `*mut LLVMContext`，
+    `const char*` -> `*const u8`，`char*` -> `*mut u8`，`T**` -> `*mut *mut T`；
+    标量按 C 宽度（`unsigned`/C 枚举/`LLVMBool` -> `i32`，`size_t`/`uint64_t`/
+    `unsigned long long` -> `int`（x64），`double` -> `float`）。7 个 `vela_*`
+    原始内存 helper 不与 LLVM-C 混放：在 `src/vela_mem.vel`（`vela_mem_*`，仍是
+    int 地址）。
+  - `compiler/pkgs/llvm_shim`（依赖 `llvm_sys`）：`abi_bridge.vel` 是内部 int
+    句柄/状态块与 typed 句柄之间的**唯一**转换层（`sh_llvm_c_*` 125 个一调用
+    转发 + `sh_out_int`；`ptr_from_int`/`ptr_to_int` 只在这里）；`llvm_shim.vel`
+    + `shim_helpers.vel` 是 92 个 `unsafe def vshim_*`（87 个 `pub`）。内部句柄表
+    仍是 `int`（`sh` 状态块、`(module id << 32) | slot`），**没有**声称内部
+    handle 已 typed。
+  - `llvm_backend` 不直接依赖/导入 `llvm_sys`（DAG：
+    `llvm_backend -> llvm_shim -> llvm_sys`）；`llvm_shim`/`llvm_backend`/其它包
+    不再有 `unsafe extern c def`；driver 另有 1 个 `_exit` extern（非 `pub`）。
+  - 多文件程序里 `unsafe extern c def` 现在按模块作用域处理（`name$<file>`），
+    后端在发符号名时擦除后缀恢复 C 名；非 `pub` raw 声明不能被其它模块 import
+    或裸名调用，模块只能通过 `pub` Vela 包装暴露 C。加载器对 `from M import`
+    报 `cannot import private function ...`，裸名引用报 `undeclared name`。
+  - 仍保留的 int 桥/未完成：`llvm_shim` 内部 int 句柄表与 `sh`/module 句柄字、
+    `abi_bridge.vel` 的转换、7 个 `vela_mem_*`（int 地址）、`std.sys` 的 47 个
+    extern、driver `_exit`；I-06 的"内部 handle 全面 typed / 所有权类型系统化 /
+    disposable 配对类型"与 I-07 的"彻底删除 x64 int 指针桥、`usize`/`size_t` 等
+    平台宽度类型、32 位/跨平台 ABI"未完成。
 - **std 侧**：47 个 `unsafe extern c def` 全部集中在 `library/std/src/sys/windows.vel`
   （mem 15、net 18、sync 9、thread 3、fs 2）；`sys/mod.vel` 是安全 typed PAL
   门面；`net`/`mem`/`sync`/`thread`/`fs` 业务模块 0 extern、无 unsafe。`std.sys`
@@ -44,19 +68,25 @@
   safe 的（`unsafe { ... }` 留在内部）；**task-37 之后**这 47 个声明已全部集中到
   `library/std/src/sys/windows.vel`，业务模块 0 extern、无 unsafe，经 `std.sys`
   安全门面调用（见 `docs/FFI_SYS_BOUNDARY.zh-CN.md`）。
-  编译器自己的 LLVM-C 桥已独立为 `compiler/pkgs/llvm_shim` 包：
-  `compiler/pkgs/llvm_shim/src/llvm_c.vel` 集中 130 个 `unsafe extern c def`
-  （123 个 LLVM-C 入口 + 7 个 `vela_*` 原始内存 helper；不透明 handle / C 指针
-  以 `int` 过 x86-64 ABI，C 字符串以地址 `int` 传递；Vela 不能跨模块 import
-  extern 声明，所以每个 extern 配一个同签名 `pub unsafe def llvm_c_*` 薄包装），
-  `llvm_shim.vel`（1,793 行）与
-  `shim_helpers.vel`（1,654 行）是 92 个 `unsafe def vshim_*`（87 个 `pub`）、
-  句柄表、校验和错误消息，全是 Vela；`llvm_backend` 包各模块对 87 个 `vshim_*`
-  的调用（1,433 次引用）仍在 unsafe 块里，所以边界规则没有放宽；driver 另有
-  `_exit` 1 个 extern。`llvm_shim` 是编译器侧唯一的 FFI 包（llvm-sys 层）。
+  编译器自己的 LLVM-C 桥现在是两个包 `compiler/pkgs/llvm_sys`（typed ABI）与
+  `compiler/pkgs/llvm_shim`（Vela 适配层）：`llvm_sys/src/llvm_sys.vel` 集中
+  **125 个私有 `unsafe extern c def`**（LLVM 23.1.1 头文件逐项核对；旧文档
+  130/123 有误）+ 12 个 opaque 句柄类型 + 125 个 typed `pub unsafe def
+  llvm_c_*` 包装，指针/句柄/C 字符串/out 参数全部 typed（`*mut T`/`*const T`/
+  `*const u8`/`*mut u8`/`*mut *mut T`），不再以 `int` 声明 C 指针；
+  `llvm_sys/src/vela_mem.vel` 单独放 7 个 `vela_*` 原始内存 helper（非 LLVM-C，
+  仍是 int 地址）。`llvm_shim.vel`（1,7xx 行）与 `shim_helpers.vel`（1,6xx 行）
+  是 92 个 `unsafe def vshim_*`（87 个 `pub`）、句柄表、校验和错误消息，全是
+  Vela；`abi_bridge.vel` 是 shim 内部 int 句柄到 typed 句柄的唯一转换层
+  （`ptr_from_int`/`ptr_to_int` 集中在此）。`llvm_backend` 包各模块对 87 个
+  `vshim_*` 的调用（1,433 次引用）仍在 unsafe 块里，所以边界规则没有放宽；
+  driver 另有 `_exit` 1 个私有 extern；`llvm_backend` 不依赖/不导入
+  `llvm_sys`。多文件程序中非 `pub` 的 raw extern 声明按模块私有
+  （`name$<file>`；后端发符号时擦除后缀），不能被其它模块 import 或裸名调用。
   这不是“FFI 已成熟”：平台仍只有 Windows，能力仍是词法 `unsafe` 加人工契约，
-  `std.sys` 是 std 模块而非独立 `vela.pkg` 包，编译器 `llvm_shim` 的 x64
-  int 指针 ABI 与显式 `sh` 状态句柄仍是 FFI 债。
+  `std.sys` 是 std 模块而非独立 `vela.pkg` 包；`llvm_shim` 内部 int 句柄表/状态
+  块、`abi_bridge.vel` 的 int 桥、7 个 `vela_mem_*` 与 `std.sys` 的 x64 int
+  指针 ABI 仍是 FFI 债（I-06/I-07 未完成）。
 - 规则是**静态**的、只有语法上的上下文：写不出 unsafe 上下文，就调用不到外部函数。
 
 ## 1. 表面语法
@@ -137,7 +167,7 @@ golden 不变）。
 
 ## 3. 编译器与标准库的迁移
 
-- `compiler/pkgs/llvm_shim/src/llvm_c.vel`：130 个声明（123 个 LLVM-C + 7 个 `vela_*` 原始内存 helper）都是 `unsafe extern c def`，每个配一个 `llvm_c_*` 薄包装；`llvm_shim.vel` + `shim_helpers.vel` 是 92 个 `unsafe def vshim_*`（87 个 `pub`）；driver 另有 `_exit` 1 个 extern。
+- `compiler/pkgs/llvm_sys/src/llvm_sys.vel`：125 个 LLVM-C 私有 `unsafe extern c def`，句柄/指针/字符串/out 参数全部 typed（`*mut T`/`*const T`/`*const u8`/`*mut u8`/`*mut *mut T`），每个配一个 typed `pub unsafe def llvm_c_*` 薄包装；`vela_mem.vel` 单独放 7 个 `vela_*` 原始内存 helper（`vela_mem_*` 包装，非 LLVM-C，仍是 int 地址）。`llvm_shim` 依赖 `llvm_sys`：`abi_bridge.vel` 是内部 int 句柄 ↔ typed 句柄的唯一转换层（`sh_llvm_c_*` + `sh_out_int`），`llvm_shim.vel` + `shim_helpers.vel` 是 92 个 `unsafe def vshim_*`（87 个 `pub`）；driver 另有 `_exit` 1 个私有 extern。`llvm_shim`/`llvm_backend`/其它包 0 个 raw extern。
 - `llvm_backend` 包（拆分后 10 个模块）：调用 `vshim_*` 的函数都在 `unsafe { ... }` 块里（原先是 130 个顶层函数整体包进 `unsafe`；合并 main 的 async、字符串等之后）。
 - `library/std/src/mem/mod.vel`（15 个声明）、`thread`（3）、
   `sync`（9）、`net`（18）、`fs`（2），共 47 个：迁移为 `unsafe extern c def`
@@ -177,7 +207,7 @@ golden 不变）。
 main `81ef816` 已经把引导从“生成的 C 编译器种子”换成**原生二进制种子**
 `compiler/bootstrap/vela-seed.exe.gz`（本仓库 LLVM 后端口从 Vela 编译器源码编出的
 可执行文件）。`tools/build.ps1` 的流程是：inflate 种子到 `build/vela.exe` →
-用 seed 编 `tools/vela-pkg.vel` → `vela check compiler`（workspace 8 包，带
+用 seed 编 `tools/vela-pkg.vel` → `vela check compiler`（workspace 9 包，带
 `--pkg-context`、`--locked`）→ seed 自编译 `driver/src/main.vel` → 比较两代对同一
 包入口发出的 LLVM IR（fixpoint）→ 把 stage2 提升为 `build/vela.exe` → 用晋升后
 的编译器做 `vela-pkg build compiler`（`--out` 包构建冒烟）；`-RegenerateSeed` 把这份已验证的 stage2 重新打包为

@@ -1,0 +1,9 @@
+# Assigning between two opaque handle types is refused without an explicit
+# `ptr_cast`.
+struct HandleA {}
+struct HandleB {}
+
+unsafe def main() -> None {
+    a: *mut HandleA = ptr_null()
+    b: *mut HandleB = a
+}

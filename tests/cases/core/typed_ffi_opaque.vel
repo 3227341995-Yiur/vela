@@ -1,0 +1,38 @@
+# Typed opaque handles across a real `extern c` boundary (native-only).
+#
+# An empty struct is a distinct opaque pointee type.  A C `char *` / `const
+# char *` is named as a pointer to one; `getenv` returns it, `*mut -> *const`
+# converts, the handle goes back into C (`strchr`) as its own type, and a
+# `*const u8` cast feeds `strlen`.  `strtoul` writes its `char **` end pointer
+# through a typed `*mut *mut u8`.  No handle is declared as an `int`: the
+# emitted extern declarations are `ptr`-typed in the LLVM IR.
+struct OpaqueCString {}
+struct OtherHandle {}
+
+unsafe extern c def getenv(name: str) -> *mut OpaqueCString
+unsafe extern c def strchr(s: *const OpaqueCString, c: i32) -> *mut OpaqueCString
+unsafe extern c def strlen(s: *const u8) -> int
+unsafe extern c def strtoul(s: *const u8, end: *mut *mut u8, base: i32) -> i32
+
+unsafe def main() -> None {
+    p: *mut OpaqueCString = getenv("PATH")
+    print(not ptr_is_null(p))
+    c: *const OpaqueCString = p
+    print(not ptr_is_null(c))
+    colon: *mut OpaqueCString = strchr(c, 59)
+    print(not ptr_is_null(colon))
+    # a *mut handle satisfies a *const parameter of the same opaque pointee
+    colon2: *mut OpaqueCString = strchr(p, 59)
+    print(ptr_eq(colon, colon2))
+    print(ptr_to_int(colon) >= ptr_to_int(c))
+    bytes: *const u8 = ptr_cast(c)
+    print(strlen(bytes) > 0)
+    # a C out parameter typed as char **: strtoul writes the end pointer through it
+    mut buf: Array[u8, 4] = [52, 50, 120, 0]
+    mut end: *mut u8 = ptr_null()
+    n: int = strtoul(ptr_addr_of_mut(buf[0]), ptr_addr_of_mut(end), 10)
+    print(n)
+    print(ptr_to_int(end) - ptr_to_int(ptr_addr_of_mut(buf[0])))
+    z: *mut OpaqueCString = ptr_null()
+    print(ptr_is_null(z))
+}

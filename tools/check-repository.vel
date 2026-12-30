@@ -177,6 +177,19 @@ def contains(s: str, needle: str) -> bool {
     return False
 }
 
+def count_prefix(s: str, prefix: str) -> int {
+    mut n: int = 0
+    mut i: int = 0
+    total: int = line_count(s)
+    while i < total {
+        if starts_with(nth_line(s, i), prefix) {
+            n += 1
+        }
+        i += 1
+    }
+    return n
+}
+
 def dir_exists(path: str) -> bool {
     return run_command(shell(f"{"dir /b /ad "}{quoted(path)}{" >nul 2>&1"}")) == 0
 }
@@ -381,6 +394,79 @@ def main() -> None {
             }
         }
         m += 1
+    }
+
+    # LLVM-C ABI boundary (I-06/I-07 first slice).  `llvm_sys` is the only
+    # compiler package with raw LLVM-C `unsafe extern c def` declarations: its
+    # `llvm_sys.vel` module holds the 125 LLVM-C entry points, `vela_mem.vel`
+    # holds the 7 `vela_*` raw-memory helpers apart, and every raw declaration
+    # is private.  The driver's single `_exit` (the process exit call) is the one
+    # permitted non-LLVM raw extern outside llvm_sys.  `llvm_shim` depends on
+    # `llvm_sys` and reaches the typed handles only through `abi_bridge.vel`;
+    # `llvm_backend` must not depend on or import `llvm_sys` at all
+    # (DAG: llvm_backend -> llvm_shim -> llvm_sys).
+    k = 0
+    while k < total {
+        line3: str = nth_line(tracked, k)
+        sp3: int = find_char(line3, 32)
+        if sp3 >= 0 {
+            rel3: str = substr(line3, sp3 + 1, len(line3))
+            if starts_with(rel3, "compiler/pkgs/") and ends_with(rel3, ".vel") {
+                txt: str = read_text(rel3)
+                nraw: int = count_prefix(txt, "unsafe extern c def ")
+                npub: int = count_prefix(txt, "pub unsafe extern c def ")
+                if npub > 0 {
+                    bad = bump(bad, f"{rel3}{": raw `unsafe extern c def` must be private ("}{to_str(npub)}{" public declaration(s))"}")
+                }
+                if nraw > 0 {
+                    if rel3 == "compiler/pkgs/driver/src/driver.vel" {
+                        # The one permitted non-LLVM raw extern outside llvm_sys:
+                        # the driver's process exit call.
+                        if nraw != 1 or count_prefix(txt, "unsafe extern c def _exit(") != 1 {
+                            bad = bump(bad, f"{rel3}{": only the single `_exit` raw extern is allowed outside llvm_sys (found "}{to_str(nraw)}{")"}")
+                        }
+                    } elif not starts_with(rel3, "compiler/pkgs/llvm_sys/src/") {
+                        bad = bump(bad, f"{rel3}{": raw `unsafe extern c def` outside llvm_sys ("}{to_str(nraw)}{")"}")
+                    } elif rel3 == "compiler/pkgs/llvm_sys/src/llvm_sys.vel" {
+                        if nraw != 125 {
+                            bad = bump(bad, f"{rel3}{": expected 125 private LLVM-C declarations, found "}{to_str(nraw)}")
+                        }
+                        if count_prefix(txt, "unsafe extern c def vela_") > 0 {
+                            bad = bump(bad, "compiler/pkgs/llvm_sys/src/llvm_sys.vel must not hold the vela_* raw-memory helpers (they live in vela_mem.vel)")
+                        }
+                    } elif rel3 == "compiler/pkgs/llvm_sys/src/vela_mem.vel" {
+                        if nraw != 7 {
+                            bad = bump(bad, f"{rel3}{": expected 7 private vela_* raw-memory declarations, found "}{to_str(nraw)}")
+                        }
+                        if count_prefix(txt, "unsafe extern c def LLVM") > 0 {
+                            bad = bump(bad, "compiler/pkgs/llvm_sys/src/vela_mem.vel must not hold LLVM-C declarations (they live in llvm_sys.vel)")
+                        }
+                    } else {
+                        bad = bump(bad, f"{rel3}{": raw `unsafe extern c def` in an unexpected llvm_sys module"}")
+                    }
+                }
+                if (starts_with(rel3, "compiler/pkgs/llvm_sys/") or starts_with(rel3, "compiler/pkgs/llvm_shim/")) and rel3 != "compiler/pkgs/llvm_shim/src/abi_bridge.vel" {
+                    if contains(txt, "ptr_from_int(") or contains(txt, "ptr_to_int(") {
+                        bad = bump(bad, f"{rel3}{": int<->pointer conversion outside abi_bridge (ptr_from_int/ptr_to_int)"}")
+                    }
+                }
+                if starts_with(rel3, "compiler/pkgs/llvm_backend/") {
+                    if contains(txt, "from llvm_sys") or contains(txt, "import llvm_sys") {
+                        bad = bump(bad, f"{rel3}{": llvm_backend must not import llvm_sys directly (call llvm_shim; DAG llvm_backend -> llvm_shim -> llvm_sys)"}")
+                    }
+                }
+            }
+        }
+        k += 1
+    }
+    if not contains(read_text("compiler/vela.pkg"), "pkgs/llvm_sys") {
+        bad = bump(bad, "compiler/vela.pkg workspace must list pkgs/llvm_sys")
+    }
+    if not contains(read_text("compiler/pkgs/llvm_shim/vela.pkg"), "[dependency.llvm_sys]") {
+        bad = bump(bad, "compiler/pkgs/llvm_shim/vela.pkg must declare the dependency on ../llvm_sys")
+    }
+    if contains(read_text("compiler/pkgs/llvm_backend/vela.pkg"), "llvm_sys") {
+        bad = bump(bad, "compiler/pkgs/llvm_backend/vela.pkg must not depend on llvm_sys (DAG: llvm_backend -> llvm_shim -> llvm_sys)")
     }
 
     # Untracked, unignored files over the limit.  Their size is not in git, so

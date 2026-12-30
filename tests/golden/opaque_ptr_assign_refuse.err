@@ -1,0 +1,2 @@
+vela: type error: this expression has type *mut HandleA, but *mut HandleB is expected here
+  at tests/cases/core/check_cases/opaque_ptr_assign_refuse.vel:8
