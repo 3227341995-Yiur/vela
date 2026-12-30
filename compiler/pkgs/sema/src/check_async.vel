@@ -245,7 +245,7 @@ pub def ck_recv_ck(nd: Array[int, 2621440], mem: Array[int, 4429824], vm: VM,
                 f: int = nt_get(mem, callee, NT_VAL())
                 pk: int = nt_get(mem, ft_get(mem, f, FT_DEF()), NT_TY())
                 rk: int = unpack_kind(pk)
-                if rk == K_ST() or rk == K_ENUM() {
+                if rk == K_ST() or rk == K_ENUM() or rk == K_REF() {
                     return pk
                 }
             }

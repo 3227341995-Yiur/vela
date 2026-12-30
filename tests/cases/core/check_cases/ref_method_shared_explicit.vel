@@ -1,5 +1,4 @@
-# Refuse.  Calling a method through a reference is not in this slice; read or
-# write a field with `(*r).field` instead.
+# Refuse.  Calling a `mut self` method through a shared reference `(*r).m()`.
 struct Point {
     pub x: int
 
@@ -10,7 +9,7 @@ struct Point {
 
 def main() -> None {
     mut p: Point = Point(1)
-    r: &mut Point = &mut p
+    r: &Point = &p
     (*r).bump()
     print(p.x)
 }

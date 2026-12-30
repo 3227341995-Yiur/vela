@@ -1,0 +1,24 @@
+# Returning shared references derived from a reference parameter (single-input
+# lifetime elision).  The call-site borrow of the owner is tied to the returned
+# reference, so the owner stays borrowed while the result is used.
+def id(r: &int) -> &int {
+    return r
+}
+
+def add1(r: &int, v: int) -> &int {
+    return r
+}
+
+def read(r: &int) -> int {
+    return *r
+}
+
+def main() -> None {
+    x: int = 41
+    y: &int = id(&x)
+    print(*y)
+    z: &int = add1(y, 1)
+    print(*z)
+    print(read(id(&x)))
+    print(read(add1(&x, 5)))
+}

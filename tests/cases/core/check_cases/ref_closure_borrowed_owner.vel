@@ -1,0 +1,10 @@
+# Refuse.  A closure capturing (copying) an owner while a mutable reference to
+# it is alive.
+def main() -> None {
+    mut x: int = 1
+    if True {
+        r: &mut int = &mut x
+        f: () -> int = lambda() -> int: x
+        print(f(), *r)
+    }
+}

@@ -1,0 +1,37 @@
+# Functions that return a reborrow of their reference parameter: `&*r` turns a
+# `&mut T` parameter into a shared result, `&mut *r` keeps it exclusive.  The
+# call-site borrow is tied to the argument that carries the lifetime.
+def shared(r: &mut int) -> &int {
+    return &*r
+}
+
+def exclusive(r: &mut int) -> &mut int {
+    return &mut *r
+}
+
+def read(r: &int) -> int {
+    return *r
+}
+
+def main() -> None {
+    mut x: int = 5
+    print(read(shared(&mut x)))
+    if True {
+        r: &mut int = exclusive(&mut x)
+        *r = 9
+        print(*r)
+    }
+    print(x)
+    if True {
+        r: &mut int = &mut x
+        s: &int = &*r
+        print(*s)
+        print(*r)
+    }
+    if True {
+        r: &mut int = &mut x
+        s: &int = shared(&mut *r)
+        print(*s)
+    }
+    print(x)
+}

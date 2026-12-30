@@ -1,0 +1,23 @@
+# References across loop iterations: a `&mut T` parameter used inside a while
+# body, and a local `&mut` binding declared inside a loop body (its borrow is
+# block-scoped to the body, so the owner is free after the loop).
+def triple(r: &mut int, n: int) -> None {
+    mut i: int = 0
+    while i < n {
+        *r = *r + 1
+        i += 1
+    }
+}
+
+def main() -> None {
+    mut x: int = 0
+    triple(&mut x, 4)
+    print(x)
+    mut i: int = 0
+    while i < 3 {
+        r: &mut int = &mut x
+        *r = *r + 1
+        i += 1
+    }
+    print(x)
+}

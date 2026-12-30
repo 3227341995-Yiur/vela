@@ -1,0 +1,7 @@
+# Refuse.  A shared reference parameter cannot become an exclusive return.
+def bad(r: &int) -> &mut int {
+    return r
+}
+
+def main() -> None {
+}

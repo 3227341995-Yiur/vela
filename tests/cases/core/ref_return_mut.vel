@@ -1,0 +1,34 @@
+# Returning `&mut T` derived from a `&mut T` parameter.  Storing the result in
+# a reference binding keeps the owner mutably borrowed for that block; passing
+# the call result straight into another call only borrows the owner for the
+# statement.
+def get(r: &mut int) -> &mut int {
+    return r
+}
+
+def bump(r: &mut int) -> &mut int {
+    *r = *r + 1
+    return r
+}
+
+def set(r: &mut int, v: int) -> None {
+    *r = v
+}
+
+def main() -> None {
+    mut x: int = 10
+    if True {
+        r: &mut int = get(&mut x)
+        *r = 20
+        print(*r)
+    }
+    print(x)
+    if True {
+        s: &mut int = bump(&mut x)
+        *s = *s + 1
+        print(*s)
+    }
+    print(x)
+    set(get(&mut x), 30)
+    print(x)
+}

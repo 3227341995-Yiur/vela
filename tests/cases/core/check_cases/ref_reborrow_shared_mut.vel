@@ -1,0 +1,8 @@
+# Refuse.  `&mut *r` needs `r` to be `&mut T`; a shared reference cannot be
+# reborrowed mutably.
+def main() -> None {
+    x: int = 1
+    r: &int = &x
+    s: &mut int = &mut *r
+    print(*s)
+}

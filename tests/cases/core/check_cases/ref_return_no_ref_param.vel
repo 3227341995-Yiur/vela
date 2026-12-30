@@ -1,0 +1,9 @@
+# Refuse.  A function returning a reference needs a reference parameter to
+# derive the result's lifetime from.
+def leak() -> &int {
+    x: int = 1
+    return &x
+}
+
+def main() -> None {
+}

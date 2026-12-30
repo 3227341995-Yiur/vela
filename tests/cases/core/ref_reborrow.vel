@@ -1,0 +1,54 @@
+# Reborrowing and reference usability: `&mut *r` passed to a call leaves `r`
+# usable afterwards; `&*r` reborrows as shared, which keeps reads through `r`
+# allowed and blocks writes; `*r += v` updates the pointee; and methods run
+# through `(*r).method()` and the auto-deref `r.method()`.
+struct Counter {
+    pub n: int
+
+    pub def bump(mut self: Counter) -> None {
+        self.n = self.n + 1
+    }
+
+    pub def show(self: Counter) -> int {
+        return self.n
+    }
+}
+
+def add2(r: &mut int, v: int) -> int {
+    *r = *r + v
+    return *r
+}
+
+def read(r: &int) -> int {
+    return *r
+}
+
+def id(r: &int) -> &int {
+    return r
+}
+
+def main() -> None {
+    mut x: int = 1
+    if True {
+        r: &mut int = &mut x
+        *r += 2
+        print(*r)
+        add2(&mut *r, 4)
+        print(*r)
+        s: &int = id(&*r)
+        print(*s)
+        print(read(&*r))
+    }
+    print(x)
+    mut c: Counter = Counter(0)
+    if True {
+        r: &mut Counter = &mut c
+        (*r).bump()
+        r.bump()
+        print((*r).show())
+        print(r.show())
+        (*r).n += 5
+        print((*r).n)
+    }
+    print(c.n)
+}

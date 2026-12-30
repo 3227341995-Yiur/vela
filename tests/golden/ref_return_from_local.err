@@ -1,0 +1,2 @@
+vela: safety error: cannot return a reference that is not derived from the reference parameter 'r': a local, a by-value parameter, or a temporary cannot be returned
+  at tests/cases/core/check_cases/ref_return_from_local.vel:5

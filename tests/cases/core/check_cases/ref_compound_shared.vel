@@ -1,0 +1,7 @@
+# Refuse.  Compound assignment through a shared reference.
+def main() -> None {
+    mut x: int = 1
+    r: &int = &x
+    *r += 1
+    print(x)
+}

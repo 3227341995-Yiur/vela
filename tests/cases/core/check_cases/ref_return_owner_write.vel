@@ -1,0 +1,13 @@
+# Refuse.  Writing the owner while a returned `&mut` reference is alive.
+def get(r: &mut int) -> &mut int {
+    return r
+}
+
+def main() -> None {
+    mut x: int = 1
+    if True {
+        r: &mut int = get(&mut x)
+        x = 2
+        print(*r)
+    }
+}
