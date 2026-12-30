@@ -6,22 +6,28 @@ in Vela. Its **only native code generator is LLVM**; a shared-front-end interpre
 is used for direct execution and differential tests.
 
 > **Status: prototype / breaking redesign in progress.** Current baseline: main
-> `c79dbc7` (2026-12-30). The P0 complete self-hosting closure (0 tracked C/C++
+> `92714b4` (2026-12-30). The P0 complete self-hosting closure (0 tracked C/C++
 > sources, `runtime/` deleted, 0 C runtime exports, Vela build/test/check tools,
 > one reproducible seed) and the Rust-style directory layout are done; the
 > compiler is a `compiler/vela.pkg` workspace of 9 packages and 40 library
-> modules (IR fixpoint 54,242,435 bytes, full suite 546/0 with 974 captures,
-> checkrepo ok with 1,232 tracked files). The implementation is **not
-> production-mature**: task-36 is still in_progress; task-25 (full
-> memory/borrow model) is in_progress with a first safe-reference slice
-> (`&T`/`&mut T`, conservative lexical borrow checking) but is far from
-> complete; task-38 (`std.sync`/`std.thread` rework), task-39 (linear stdlib
-> builders and runtime memory behaviour) and task-19 (build/test speed) are
-> open; task-40 delivered the language design baseline at `7a21b21`. Until
-> task-25 is done, do not claim memory safety, "safer than Rust" or
-> production-readiness. The language surface is being redesigned from first
-> principles in [docs/REDESIGN.md](docs/REDESIGN.md); old prototype syntax and
-> the old C backend are not compatibility targets.
+> modules (IR fixpoint 54,736,467 bytes, full suite 570/0 with 1,010 captures,
+> checkrepo ok with 1,281 tracked files). Toolchain binaries are built in the
+> default `oz` size tier (compiler 4,976,128 bytes, seed 1,767,303 bytes; not
+> halved — −40.85% compiler / −35.03% seed) and build/test have content-hashed
+> Vela caches (warm `build.exe -Quiet` ~0.56s, full suite 570/0 with 1,010
+> captures). The implementation is **not production-mature**: task-36 is still
+> in_progress; task-25 (full memory/borrow model) is in_progress with the first
+> and second safe-reference slices merged (returned references with single-input
+> lifetime elision, reborrow, compound assignment, methods through references)
+> but still conservative and far from complete — no NLL, explicit lifetimes,
+> reference fields/aggregates, slices, `Drop` or provenance; task-38
+> (`std.sync`/`std.thread` rework), task-39 (linear stdlib builders and runtime
+> memory behaviour) and task-19 (build/test speed) are open; task-40 delivered the
+> language design baseline at `7a21b21`. Until task-25 is done, do not claim
+> memory safety, "safer than Rust" or production-readiness. The language surface
+> is being redesigned from first principles in
+> [docs/REDESIGN.md](docs/REDESIGN.md); old prototype syntax and the old C
+> backend are not compatibility targets.
 
 ## Quick start
 
@@ -55,12 +61,14 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1
 #   build\build.exe -RegenerateSeed   re-pack the verified stage2 as the seed
 #   build\build.exe -Tests            build, then run the full suite
 #   build\build.exe -TestOnly         run the suite against build\vela.exe
-#   build\build.exe -Dev              single-generation dev fast path (measured 163s -> 82s; not an acceptance gate)
-#   build\build.exe -Shards N         run the whole suite in N parallel shards (6-shard full 570/0 in ~136-181s vs ~500s serial)
+#   build\build.exe -Dev              single-generation dev fast path (measured 163s -> 88s with the size tier; not an acceptance gate)
+#   build\build.exe -Shards N         run the whole suite in N parallel shards (6-shard full 570/0; warm cached run 0.71-0.80s,
+#                                     ~136-181s cold vs ~500s serial)
 #   VELA_NO_OPT=1 (env) with -Dev/-TestOnly: dev-only skip of O2 (unoptimised output never for acceptance;
 #                                     the unoptimised compiler stack-overflows on large sources)
 #   VELA_SIZE_OPT=oz|os|off (env): optimisation tier for the toolchain binaries the build compiles
 #                                     (default oz; user `vela build/run` output stays default<O2>)
+#   VELA_NO_CACHE=1 (env): bypass the content-hashed build/test caches under build/cache
 #   -Fast, -Filter text, -UpdateDigests, -Quiet, -Report path
 #   (-UpdateDigests and -Filter stay serial; sharding hashes test paths, keeps the fixpoint in the last shard)
 
@@ -84,14 +92,38 @@ and `tools/check-repository.ps1` forward to the Vela tools, and
 single-generation dev fast path: seed inflate → build package tool → check the
 compiler workspace → one self-compile → promote `build/vela.exe`; it skips
 stage2 IR, LLVM IR fixpoint, seed repack and package-build smoke. Measured
-163s → 82s in several runs (also 97s O2 dev / 56s warm, etc.; conditions vary).
-`VELA_NO_OPT=1` with `-Dev`/`-TestOnly` skips O2 for dev only (outputs are
-unoptimised and never valid for acceptance; the unoptimised compiler
-stack-overflows on large sources). `-Shards N` runs the suite in N parallel
-shards (6-shard full 570/0 in ~136–181s); sharding uses path hashes, keeps the
-fixpoint in the last shard, and `-UpdateDigests`/`-Filter` remain serial.
+163s → 88s with the size tier (earlier 82s at O2; also 97s O2 dev / 56s warm,
+etc.; conditions vary). `VELA_NO_OPT=1` with `-Dev`/`-TestOnly` skips O2 for dev
+only (outputs are unoptimised and never valid for acceptance; the unoptimised
+compiler stack-overflows on large sources). `VELA_SIZE_OPT=oz|os|off` selects
+the toolchain optimisation tier (default `oz`: `default<O2>` plus
+`optsize`/`minsize`, internal linkage except `main`, `globaldce`, two
+`iroutliner` passes; user `vela build/run` output stays `default<O2>`, and
+`-Dev` keeps O2 for the self-compile). The size tier has not reached the
+"halve the binaries/scripts" target: compiler 8,412,672 → 4,976,128 bytes
+(−40.85%), seed 2,719,827 → 1,767,303 bytes (−35.03%). `VELA_NO_CACHE=1`
+bypasses the content-hashed build/test caches under `build/cache`.
+`-Shards N` runs the suite in N parallel shards (6-shard full 570/0; warm cached
+`build.exe -TestOnly -Shards 6 -Quiet` 0.71–0.80s, median 0.76s; cold ~136–181s
+vs ~500s serial); sharding uses path hashes, keeps the fixpoint in the last
+shard, and `-UpdateDigests`/`-Filter` remain serial.
 **Dev modes are not an acceptance gate** — acceptance still requires the full
 build + fixpoint + seed repack + full suite with the normal O2 compiler.
+
+**Build/test cache (Vela-only, merged at `f777fa3`, `tools/build.vel`).** The
+cache lives under `build/cache`, keys content with 64-bit FNV hashes (a double
+hash), includes `VELA_NO_OPT`/`VELA_STD`/`VELA_SELF`/the effective
+`VELA_SIZE_OPT` tier and other inputs in its key, never caches a failure, and
+always runs `-Filter`/`-UpdateDigests`. It is written in Vela only (no other
+language). Warm measurements on the cache branch (parallel load varies):
+`build\build.exe -Quiet` 0.548–0.611s, median 0.56s (~500×);
+`build.exe -TestOnly -Shards 6 -Quiet` 0.71–0.80s, median 0.76s (~250×);
+`tests\run.ps1 -Quiet -Shards 6` median 1.10s; the unchanged PowerShell stage0
+`tools\build.ps1` warm full build 2.79–4.13s, median 3.1–3.6s (~80–95×, **not**
+the 100×/2.5s target — the bottleneck is inflating the seed 0.46s, recompiling
+`build.vel` with the seed ~2s, and PowerShell startup/DLL copying; build logic
+was not moved into PowerShell). Cold/full builds cost more with the size tier:
+about 428s steady state (~498s transitional; ~276s at O2) and 88s for `-Dev`.
 
 Build and test scratch lives under ignored repo-local temp directories
 (`build/tmp`, `tests/.work/tmp`). Build outputs are never checked in; the one
@@ -182,13 +214,30 @@ safe. Safe code therefore cannot reach raw addresses or forged handles, but
 unsafe internals still have no runtime bounds/dangling/double-free/data-race
 checks. Still missing: `Mutex`/`Condvar`/`Channel`/`Thread` RAII/Drop/guard,
 `Mutex<T>`+poisoning, Send/Sync, generic `Sender[T]`/`Receiver[T]`, typed
-thread spawn, M:N (task-38). Memory safety: the first safe-reference slice
-(`&T`/`&mut T`, conservative lexical borrow checking, 5 run + 24 refuse tests,
-interpreter/LLVM parity) is merged at `c79dbc7`, but NLL/lifetimes, returning
-references, reference fields/arrays/closures/globals, reborrowing, method
-calls, Drop/partial moves, provenance/bounds/UB detection and array/`str`/
-`bytes` slice views remain open (task-25 in_progress, far from complete). Do
-not claim memory safety or "safer than Rust" until task-25 is done.
+thread spawn, M:N (task-38). Memory safety: the first and second safe-reference
+slices are merged — the first at `c79dbc7` (`&T`/`&mut T`, `&place`/`&mut
+place`, `*r` read/write, reference parameters, conservative lexical borrow
+checking, interpreter/LLVM parity) and the second at `de21926` (returned
+references with single-input lifetime elision, `&*r`/`&mut *r` reborrowing,
+`*r += v`, and methods through references with auto-deref; 570 checks = 11 run +
+42 refuse reference cases, 1,010 captures). The model is still conservative and
+**not** complete: no NLL/last-use analysis, no explicit `'a` lifetime
+annotations, no multi-input reference disambiguation, no reference fields/
+aggregates/closures/globals or methods returning references, no array/`str`/
+`bytes` slice views, no `Drop`/partial moves, no provenance/bounds/UB detection;
+borrows stay root-binding granular and typed raw pointers still carry no
+provenance (task-25 in_progress, far from complete). Do not claim memory safety
+or "safer than Rust" until task-25 is done. Build/test speed (task-19): the
+Vela-only content-hashed build/test cache is in, but warm full builds are
+~0.56s (driver) and ~3.1–3.6s through the unchanged PowerShell stage0 (~80–95×,
+below the 100× target); cold size-tier builds cost ~428s. The script-source
+halving target is **not** reached: `tools/build.vel` 1,628 lines/59.4KB,
+`tests/run_tests.vel` 994/36.4KB, `tools/check-repository.vel` 524/18.1KB,
+`tools/vela-pkg.vel` 2,490/89.7KB (total ~5,636 lines/~203KB), with work
+continuing on separate branches; small-tool halving is limited by the static
+CRT floor. The toolchain size tier (`VELA_SIZE_OPT=oz|os|off`, default `oz`)
+shrinks the compiler to 4,976,128 bytes and the seed to 1,767,303 bytes, but
+did **not** halve them; hard targets remain unmet and uncertified.
 
 ## Documentation
 

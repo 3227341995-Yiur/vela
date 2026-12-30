@@ -1,12 +1,14 @@
 # Vela compiler architecture: from a spliced source to modules and packages
 
 Companion to [COMPILER_ARCHITECTURE.zh-CN.md](COMPILER_ARCHITECTURE.zh-CN.md)
-(this file is a shorter English summary). Current baseline: `main c79dbc7`
-(2026-12-30, pushed): typed `llvm_sys` (I-06/I-07 first slice), safety-api
-(stdlib unsafe boundaries and typed Channel), the safe-reference first slice
-(task-25 still in_progress/incomplete) and task-39's linear stdlib builders are
-all in; full suite **546/0 (974 captures)**, fixpoint **54,242,435 bytes**,
-checkrepo **1,232 tracked files** — see the end of
+(this file is a shorter English summary). Current baseline: `main 92714b4`
+(2026-12-30): typed `llvm_sys` (I-06/I-07 first slice; now 129 LLVM-C externs),
+safety-api (stdlib unsafe boundaries and typed Channel), the safe-reference first
+and second slices (`c79dbc7`/`de21926`; task-25 still in_progress/incomplete),
+task-39's linear stdlib builders, the Vela-only content-hashed build/test cache
+(`f777fa3`) and the toolchain size tier (`01d8e3f`/`74d2b61`/`37a996e`/`92714b4`,
+not halved) are all in; full suite **570/0 (1,010 captures)**, fixpoint
+**54,736,467 bytes**, checkrepo **1,281 tracked files** — see the end of
 [COMPILER_ARCHITECTURE.zh-CN.md](COMPILER_ARCHITECTURE.zh-CN.md). The historical
 audit baseline in section 1 is `main 63df312` (before the split); the Phase 1–3b
 numbers (8 packages, 462/0, 51,378,068-byte fixpoint) are kept as history.
@@ -81,8 +83,8 @@ core (state, support, modreg, tables, type_info)   lexer (+bin vela-lexer)
 | `syntax` | core, lexer | tokens → AST (`nd`), type records (`ty`) |
 | `sema` | core, lexer, syntax | generics monomorphization, resolver, checker; entries `gen_expand`, `resolve_module`, `ck_module` |
 | `interp` | core, sema | interpreter (incl. `interp_ref.vel` for references), debugger, async/task executor |
-| `llvm_sys` | — | **typed LLVM-C bindings** (leaf, zero dependencies): 12 opaque empty-struct handle types, **125 private `unsafe extern c def`** (checked against the LLVM 23.1.1 headers; the old 130/123 counts were wrong) + 125 typed `pub unsafe def llvm_c_*` wrappers; `vela_mem.vel` holds the 7 `vela_*` raw-memory helpers (`vela_mem_*`, still int addresses) |
-| `llvm_shim` | llvm_sys | Vela adapter: `llvm_shim.vel` + `shim_helpers.vel` are 92 `unsafe def vshim_*` (87 `pub`); `abi_bridge.vel` is the **only** layer converting the internal int handle table/state block (`sh`) to typed handles (`ptr_from_int`/`ptr_to_int` only there; 125 `sh_llvm_c_*` forwarders + `sh_out_int`); `llvm_c.vel` is deleted |
+| `llvm_sys` | — | **typed LLVM-C bindings** (leaf, zero dependencies): 12 opaque empty-struct handle types, **129 private `unsafe extern c def`** (checked against the LLVM 23.1.1 headers; the old 130/123 counts were wrong; 125 at llvm-abi, the size tier added `LLVMGetFirstFunction`/`LLVMGetNextFunction`/`LLVMCountBasicBlocks`/`LLVMGetValueName2` for `iroutliner`) + 129 typed `pub unsafe def llvm_c_*` wrappers; `vela_mem.vel` holds the 7 `vela_*` raw-memory helpers (`vela_mem_*`, still int addresses) |
+| `llvm_shim` | llvm_sys | Vela adapter: `llvm_shim.vel` + `shim_helpers.vel` are 92 `unsafe def vshim_*` (87 `pub`); `abi_bridge.vel` is the **only** layer converting the internal int handle table/state block (`sh`) to typed handles (`ptr_from_int`/`ptr_to_int` only there; 129 `sh_llvm_c_*` forwarders + `sh_out_int`); `llvm_c.vel` is deleted |
 | `llvm_backend` | core, llvm_shim | lowering, ABI, generated `vl$*` runtime helpers; entries `ll_emit_ir`, `ll_emit_object`; does not depend on `llvm_sys` |
 | `driver` | core, lexer, syntax, sema, interp, llvm_backend | CLI, module loader, module registry use, `--pkg-context`, build/link; bin `vela`; one private `_exit` raw extern |
 
@@ -90,7 +92,7 @@ Package rules: acyclic; only `driver` knows every stage; `llvm_backend` must
 not import `sema`/`interp`/`driver`; within-package modules are part of the
 package (core = 5 modules, sema = 6, driver = 3 + bin entry), not separate
 packages — splitting by responsibility, not by file count. FFI: `llvm_sys` is
-the only package with LLVM-C raw externs (125, all typed and private);
+the only package with LLVM-C raw externs (129, all typed and private);
 `llvm_shim`/`llvm_backend`/other packages have 0 raw externs; the driver keeps
 one private `_exit`. In multi-file programs non-`pub` `unsafe extern c def`
 declarations are module-private (`name$<file>`, the back end strips the suffix
@@ -132,13 +134,13 @@ transitional allowance of 2,300 until its call shape is refactored.
 2,072 (one 32-function SCC), `parse_base.vel` 1,411 (`new_node`/`ty_add`);
 `llvm_shim` (3,562) → `llvm_shim.vel` 1,793 (root), `shim_helpers.vel` 1,654,
 `llvm_c.vel` 661 (historical Phase 3b split; the llvm-abi slice later moved those
-declarations to the new `llvm_sys` package — `llvm_sys.vel` 125 typed LLVM-C
+declarations to the new `llvm_sys` package — `llvm_sys.vel` 125 typed LLVM-C (129 since the size tier)
 externs + wrappers, `vela_mem.vel` 7 `vela_*` helpers — and replaced
 `llvm_c.vel` with `abi_bridge.vel`, the only int-handle/state-block <-> typed
 handle conversion layer; the rest of the shim calls `sh_llvm_c_*`).
 External consumers import from the submodule that defines the name
 (`sema.check_helpers.ck_fits_kind`, `syntax.parse_base.new_node/ty_add`,
-  `llvm_shim.shim_helpers` for its public `vshim_*`; current 41). SCC exceptions with allowances (line counts at `c79dbc7`):
+  `llvm_shim.shim_helpers` for its public `vshim_*`; current 41). SCC exceptions with allowances (line counts at `c79dbc7`, historical):
 `lower_expr.vel` 2,296 (2,300), `interp_exec.vel` 2,300 (2,300),
 `parse_grammar.vel` 2,109 (2,200); not-yet-split `generics.vel` 2,167 (2,200)
 and `resolver.vel` 2,058 (2,100). Remaining Phase 3 work: refactor those SCCs
@@ -174,23 +176,38 @@ widened intra-package `pub` surfaces (`ir_builder.vel` 101, `rt_io_os.vel` 51,
   (`VM`/`Ctx`/`LG` fields are all `pub`; no `pub(package)` exists), migrate
   std/tools and the repo root to packages (`std.sys` is the FFI layer inside std
   after task-37, but it is still a std module, Windows-only, not a standalone
-  `vela.pkg` package), add package-graph checks and incremental/parallel
-  compilation (currently none).
-- **Current verification (main `c79dbc7`, 2026-12-30, after safe-refs merged
-  with llvm-abi, safety-api, ptr-model, task-39 slice and task-40):** `vela
-  check compiler --locked` (9 packages, both bins); IR fixpoint **54,242,435
-  bytes identical**; full suite **546/0 (974 captures, incl.
-  `selfhost_fixpoint`)**; checkrepo ok (**1,232 tracked files**; `compiler/pkgs`
-  layout + line ratchet); seed **2,693,851 bytes** (SHA-256
-  `6E1EF7A5BFC45C3FDC0E32920F1D185AAE8CDF7E3D635FDD004C3291213CD5B6`), inflated
-  `build/vela.exe` **8,334,848 bytes** (SHA-256
-  `4E0F94881B4ED32CDFA59D74AB4D3CE306143696DAD111A70163F544AF162204`),
-  inflate/repack round-trip hashes match.
+  `vela.pkg` package), add package-graph checks and module-level incremental/
+  parallel compilation (currently none beyond the build/test cache).
+- **Current verification (main `92714b4`, 2026-12-30, after safe-refs second
+  slice, the build/test cache, the size tier and its cache-key fix merged with
+  llvm-abi, safety-api, ptr-model, task-39 slice and task-40):** `vela
+  check compiler --locked` (9 packages, both bins); IR fixpoint **54,736,467
+  bytes identical** (both generations' default-O2 IR); full suite **570/0 (1,010
+  captures, incl. `selfhost_fixpoint`; 11 run + 42 refuse reference cases)**;
+  checkrepo ok (**1,281 tracked files**; `compiler/pkgs` layout + line ratchet);
+  seed **1,767,303 bytes** (SHA-256
+  `DE0CFCD8C6CCA5795E78EEC64481C617B48C74407267211E2D5F3FD21D217D4D`), inflated
+  `build/vela.exe` **4,976,128 bytes** (SHA-256
+  `D2DDA0D37EBD3BACDAA2E45DDFD20D692F87B934FE41CDEC17DB76A2627E57E5`),
+  inflate/repack round-trip hashes match and steady-state regeneration is
+  reproducible. Size tier (default `oz`, not halved): compiler 8,412,672→
+  4,976,128 B (−40.85%), seed 2,719,827→1,767,303 B (−35.03%), build.exe
+  217,600→195,584, vela-pkg.exe 586,752→418,816, check-repository.exe
+  180,224→172,544, run_tests.exe 209,408→191,488, vela-lexer.exe 270,848
+  unchanged; steady-state full build ~428s (~498s transitional; ~276s at O2);
+  `-Dev` 88s. Warm content-hashed cache (Vela only, `build/cache`):
+  `build\build.exe -Quiet` 0.548–0.611s median 0.56s (~500×),
+  `build.exe -TestOnly -Shards 6 -Quiet` 0.71–0.80s median 0.76s (~250×),
+  `tests\run.ps1 -Quiet -Shards 6` median 1.10s; unchanged PowerShell stage0
+  `tools\build.ps1` warm full build 2.79–4.13s median 3.1–3.6s (~80–95×, not
+  100×/2.5s).
   **Historical milestones (preserved):** Phase 3b tree 462/0 (870 captures),
   fixpoint 51,378,068, seed 2,564,457, 1,056 tracked; ptr-model 480/0 (895
   captures), 52,008,016, seed 2,592,803; llvm-abi 487/0 (904 captures),
   52,067,667, seed 2,593,107; safety-api 517/0 (935 captures); safe-refs
-  546/0 (974 captures), 54,242,435, seed 2,693,851. Earlier Phase 3 milestones:
+  546/0 (974 captures), 54,242,435, seed 2,693,851; safe-refs second slice and
+  cache 570/0 (1,010 captures), 54,736,467, seed 1,767,303 (size tier).
+  Earlier Phase 3 milestones:
   51,317,458 / seed 2,561,787 (`3026913A...`); Phase 3b 51,290,871 / seed
   2,560,859 (`5BC9178F...`); Phase 3a 51,229,561 / seed 2,558,972
   (`6811AFE5...`); first package workspace 51,230,027 / seed 2,553,854
@@ -210,37 +227,56 @@ tree. Roll back source and seed together through git; do not keep
   comments may widen them); tighten via resolved references next.
 - Package contexts depend on matching path spelling between context roots and
   importer paths; `run`/`debug` do not accept `--pkg-context`.
-- Whole-program compilation only; fixed pool caps; no incrementality or parallel
-  compilation. Five modules are still >2,000 lines: `interp_exec.vel` (2,300),
-  `lower_expr.vel` (2,296), `generics.vel` (2,167), `parse_grammar.vel` (2,109),
-  `resolver.vel` (2,058); the first, second and fourth are single SCC clusters.
-  `shim_helpers.vel` 119 / `ir_builder.vel` 101 / `rt_io_os.vel` 51 `pub def`
-  show the widened intra-package `pub` surface (line counts at `c79dbc7`).
-- The typed `llvm_sys` first slice is in (125 typed LLVM-C externs, 12 opaque
+- Whole-program compilation only; fixed pool caps; no module-level incremental
+  compilation or parallel compilation/parallel lowering. The Vela-only
+  content-hashed build/test cache (`f777fa3`, `tools/build.vel`, `build/cache`)
+  caches build/test stages driven by `build.vel` (keys include `VELA_NO_OPT`/
+  `VELA_STD`/`VELA_SELF`/the effective `VELA_SIZE_OPT` tier; failures not
+  cached; `-Filter`/`-UpdateDigests` always run; `VELA_NO_CACHE=1` bypasses), but
+  it is not module-level incremental compilation and there is no stdlib/
+  front-end cache. Five modules are still >2,000 lines: `interp_exec.vel`
+  (2,300), `lower_expr.vel` (2,296), `generics.vel` (2,167), `parse_grammar.vel`
+  (2,109), `resolver.vel` (2,058); the first, second and fourth are single SCC
+  clusters. `shim_helpers.vel` 119 / `ir_builder.vel` 101 / `rt_io_os.vel` 51
+  `pub def` show the widened intra-package `pub` surface (line counts at
+  `c79dbc7`; the Chinese appendix records the current `92714b4` baseline).
+- The typed `llvm_sys` first slice is in (129 typed LLVM-C externs, 12 opaque
   handles, `vela_mem.vel` 7 helpers, module-private raw externs, C prototype
-  naming); the `llvm_shim` internal handle table/state block and
-  `abi_bridge.vel` still use the x64 `int` pointer ABI and explicit `sh` state
-  handle (I-06/I-07 complete items open). The safe-reference first slice
-  (`&T`/`&mut T`, `&place`, `*r` read/write, conservative lexical borrow
-  checking, interpreter `interp_ref.vel` + LLVM parity, 5 run + 24 refuse tests)
-  is merged at `c79dbc7`, but **task-25 remains in_progress/incomplete**: NLL/
-  last-use analysis, explicit lifetime parameters, returning references,
-  reference fields/structs/enums/arrays/closures/globals, reborrowing, rebinding,
-  `*r += v`, method calls, references<->raw pointer/FFI, Send/Sync/async
-  references, `Drop`/partial moves, provenance/bounds/UB detection and array/
-  `str`/`bytes` slice views (only `str` `s[a:b]`/`s[a:]`) are missing; borrows
-  are root-binding granular. Typed raw pointers now cover all pointees but still
-  carry no provenance. `std.sync`/`std.thread` rework is task-38 (safety-api
-  only made raw address/codec/free/unlock/wait/join/shutdown `unsafe def` and
-  `Channel` an opaque typed handle; no RAII/Drop/guard, `Mutex<T>`+poisoning,
-  Send/Sync, generic channels, typed thread spawn or M:N); task-39 linear
-  builders are only a first slice (runtime `ll_concat_into` malloc still not
-  released, other std copying/allocation limits open); task-40 language design
-  baseline is complete (`7a21b21`: 11 domains/241 mechanisms, P0 42/P1 140/P2 59,
-  19 proposals) but macros/cfg/const eval/`import *`/re-export/`pub(crate)`/
-  module interfaces/full traits/slices remain unimplemented; task-19 has
-  `-Dev`/`VELA_NO_OPT`/`-Shards N` but no incremental compilation/stdlib cache/
-  parallel compilation and the 100× rustc target is untested/unmet.
+  naming; the size tier added `LLVMGetFirstFunction`/`LLVMGetNextFunction`/
+  `LLVMCountBasicBlocks`/`LLVMGetValueName2`, 125→129); the `llvm_shim` internal
+  handle table/state block and `abi_bridge.vel` still use the x64 `int` pointer
+  ABI and explicit `sh` state handle (I-06/I-07 complete items open). The
+  safe-reference first slice (`c79dbc7`: `&T`/`&mut T`, `&place`, `*r`
+  read/write, conservative lexical borrow checking, interpreter `interp_ref.vel`
+  + LLVM parity) and second slice (`de21926`: returned references with
+  single-input lifetime elision, `&*r`/`&mut *r` reborrowing, `*r += v`, methods
+  through references; 11 run + 42 refuse tests) are merged, but **task-25
+  remains in_progress/incomplete**: NLL/last-use analysis, explicit lifetime
+  parameters (`'a`), multi-input reference disambiguation, reference fields/
+  structs/enums/arrays/closure/global aggregates, methods returning references,
+  references<->raw pointer/FFI, Send/Sync/async references, `Drop`/partial
+  moves, provenance/bounds/UB detection and array/`str`/`bytes` slice views (only
+  `str` `s[a:b]`/`s[a:]`) are missing; borrows are root-binding granular. Safe
+  references remain conservative; do not claim "safer than Rust". Typed raw
+  pointers now cover all pointees but still carry no provenance.
+  `std.sync`/`std.thread` rework is task-38 (safety-api only made raw address/
+  codec/free/unlock/wait/join/shutdown `unsafe def` and `Channel` an opaque
+  typed handle; no RAII/Drop/guard, `Mutex<T>`+poisoning, Send/Sync, generic
+  channels, typed thread spawn or M:N); task-39 linear builders are only a first
+  slice (runtime `ll_concat_into` malloc still not released, other std copying/
+  allocation limits open); task-40 language design baseline is complete
+  (`7a21b21`: 11 domains/241 mechanisms, P0 42/P1 140/P2 59, 19 proposals) but
+  macros/cfg/const eval/`import *`/re-export/`pub(crate)`/module interfaces/
+  full traits/slices remain unimplemented; task-19 has `-Dev`/`VELA_NO_OPT`/
+  `-Shards N`, the content-hashed build/test cache and the size tier, but warm
+  full builds through the unchanged PowerShell stage0 are ~80–95× (not 100×/
+  2.5s), cold size-tier builds cost ~428s, the size tier did not halve the
+  binaries, the script-source halving target is **not** done (`tools/build.vel`
+  1,628 lines/59.4KB, `tests/run_tests.vel` 994/36.4KB,
+  `tools/check-repository.vel` 524/18.1KB, `tools/vela-pkg.vel` 2,490/89.7KB;
+  ~5,636 lines/~203KB; work continues on two separate branches), small-tool
+  halving is limited by the static CRT floor, and the 100× rustc target is
+  untested/unmet.
 - `tests/manifest.txt` compiler-source cases depend on
   `build/compiler-pkg-context.txt` produced by a build; `dumps vm` now digests
   the merged multi-module AST, so its recorded digest changed.

@@ -116,11 +116,12 @@ The hash above is tied to that canonical codec. A different gzip implementation
 may write a different (equally valid) stream for the same executable; only
 `tools/seed.ps1` + `tools/build.vel` define the canonical seed.
 
-For this recorded seed: the verified stage2 (`build/vela.exe`, SHA-256
-`4E0F9488...`) was packed with `tools/seed.ps1 pack`; inflating the seed back
-gave a byte-identical executable, and a second pack of the same input produced a
-byte-identical gzip. The repack is the same canonical codec that
-`-RegenerateSeed` calls after the fixpoint.
+For this recorded seed: the verified size-tier stage2 (`build/vela.exe`, SHA-256
+`D2DDA0D37EBD3BACDAA2E45DDFD20D692F87B934FE41CDEC17DB76A2627E57E5`) was packed
+with `tools/seed.ps1 pack`; inflating the seed back gave a byte-identical
+executable, and a second pack of the same input produced a byte-identical gzip.
+The repack is the same canonical codec that `-RegenerateSeed` calls after the
+fixpoint.
 
 ## Regenerating
 

@@ -5,11 +5,14 @@
 （以及 checker 的类型判断）里由同一组查询函数给出，见
 `compiler/pkgs/core/src/type_info.vel` 的 `iter_*`。
 
-> **状态说明（main `c79dbc7`，2026-12-30）**：本文是迭代器协议落地时的切片记录；
+> **状态说明（main `92714b4`，2026-12-30）**：本文是迭代器协议落地时的切片记录；
 > 协议、`for x in expr` 语义、路径 `compiler/pkgs/core/src/type_info.vel` 与
 > `library/std/src/iter/mod.vel` 仍对应当前树。当前编译器已是 9 包、40 个库模块
-> 的 workspace（546/0、974 captures、fixpoint 54,242,435、1,232 tracked files），
-> 泛型/约束（函数/struct + trait）与所有权/安全引用第一切片已落地；但 `std.iter`
+> 的 workspace（570/0、1,010 captures、fixpoint 54,736,467、1,281 tracked files；
+> 历史：`c79dbc7` 时为 546/0、974 captures、54,242,435、1,232 tracked），
+> 泛型/约束（函数/struct + trait）与所有权/安全引用第一、第二切片已落地（`c79dbc7`/
+> `de21926`：含返回引用+单输入生命周期省略、重借用、复合赋值、引用调方法；仍缺
+> NLL/显式生命周期等，不可宣称比 Rust 安全）；但 `std.iter`
 > 的适配器仍都是具体类型（`TakeSpan`/`EnumerateSpan` 等），本文 §7 的
 > “没有泛型/trait”应读作“当时没有；现在有泛型，但通用 `map/filter/zip` 适配器
 > 仍未实现”。§1–§8 的历史切片结论与已知缺口保留，未把未完成项写成完成。

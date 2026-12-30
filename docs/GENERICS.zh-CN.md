@@ -5,11 +5,12 @@
 "泛型与约束"一节的剩余条目仍按审计原文计算，本文只覆盖已经能用、能编译、
 能跑、能被测试钉住的部分。
 
-> 实现位置说明（main `c79dbc7`，2026-12-30，已推送）：本文 "compiler/src" 路径是
+> 实现位置说明（main `92714b4`，2026-12-30）：本文 "compiler/src" 路径是
 > 切片落地时的历史记录；当前编译器为 `compiler/vela.pkg` 的 **9 包、40 个库
 > 模块** workspace（core、lexer、syntax、sema、interp、llvm_shim、llvm_sys、
-> llvm_backend、driver；当前验证 546/0（974 captures）、fixpoint 54,242,435、
-> 1,232 tracked files），泛型代码在 `compiler/pkgs/sema/src/generics.vel`，其余
+> llvm_backend、driver；当前验证 570/0（1,010 captures）、fixpoint 54,736,467、
+> 1,281 tracked files；历史：`c79dbc7` 时为 546/0、974 captures、54,242,435、
+> 1,232 tracked），泛型代码在 `compiler/pkgs/sema/src/generics.vel`，其余
 > 对应 `core`、`syntax`、`sema`、`llvm_backend` 等包；见
 > [COMPILER_ARCHITECTURE.zh-CN.md](COMPILER_ARCHITECTURE.zh-CN.md)。
 > 语义与缺口结论不变；完整语言设计基线（含泛型 trait 完整形态）已由 task-40
