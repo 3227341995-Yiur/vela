@@ -44,9 +44,9 @@
 
 # ------------------------------------------------------- module registry
 
-from abi_bridge import sh_out_int, sh_llvm_c_abialignmentoftype, sh_llvm_c_abisizeoftype, sh_llvm_c_addattributeatindex, sh_llvm_c_offsetofelement, sh_llvm_c_addglobal, sh_llvm_c_appendbasicblockincontext, sh_llvm_c_arraytype2, sh_llvm_c_buildalloca, sh_llvm_c_buildbr, sh_llvm_c_buildcall2, sh_llvm_c_buildcondbr, sh_llvm_c_buildfcmp, sh_llvm_c_buildgep2, sh_llvm_c_buildicmp, sh_llvm_c_buildload2, sh_llvm_c_buildret, sh_llvm_c_buildretvoid, sh_llvm_c_buildselect, sh_llvm_c_buildstore, sh_llvm_c_buildstructgep2, sh_llvm_c_constint, sh_llvm_c_conststringincontext2, sh_llvm_c_contextcreate, sh_llvm_c_contextdispose, sh_llvm_c_countparams, sh_llvm_c_countparamtypes, sh_llvm_c_countstructelementtypes, sh_llvm_c_createbuilderincontext, sh_llvm_c_createenumattribute, sh_llvm_c_createpassbuilderoptions, sh_llvm_c_createtargetdatalayout, sh_llvm_c_createtargetmachine, sh_llvm_c_createtypeattribute, sh_llvm_c_disposebuilder, sh_llvm_c_disposeerrormessage, sh_llvm_c_disposemessage, sh_llvm_c_disposemodule, sh_llvm_c_disposepassbuilderoptions, sh_llvm_c_disposetargetdata, sh_llvm_c_floattypeincontext, sh_llvm_c_getasstring, sh_llvm_c_getbasicblockparent, sh_llvm_c_getdefaulttargettriple, sh_llvm_c_getentrybasicblock, sh_llvm_c_getenumattributekindforname, sh_llvm_c_geterrormessage, sh_llvm_c_getfirstinstruction, sh_llvm_c_getinitializer, sh_llvm_c_getinsertblock, sh_llvm_c_getinttypewidth, sh_llvm_c_getmodulecontext, sh_llvm_c_getmoduledatalayout, sh_llvm_c_getnamedglobal, sh_llvm_c_getparam, sh_llvm_c_getparamtypes, sh_llvm_c_gettargetfromtriple, sh_llvm_c_gettypekind, sh_llvm_c_globalgetvaluetype, sh_llvm_c_initializex86asmparser, sh_llvm_c_initializex86asmprinter, sh_llvm_c_initializex86target, sh_llvm_c_initializex86targetinfo, sh_llvm_c_initializex86targetmc, sh_llvm_c_int1typeincontext, sh_llvm_c_int32typeincontext, sh_llvm_c_int64typeincontext, sh_llvm_c_int8typeincontext, sh_llvm_c_isconstantstring, sh_llvm_c_isfunctionvararg, sh_llvm_c_isopaquestruct, sh_llvm_c_modulecreatewithnameincontext, sh_llvm_c_pointertypeincontext, sh_llvm_c_positionbuilderatend, sh_llvm_c_positionbuilderbefore, sh_llvm_c_printmoduletostring, sh_llvm_c_printtypetostring, sh_llvm_c_runpasses, sh_llvm_c_setalignment, sh_llvm_c_setglobalconstant, sh_llvm_c_setinitializer, sh_llvm_c_setlinkage, sh_llvm_c_setmoduledatalayout, sh_llvm_c_settarget, sh_llvm_c_setunnamedaddress, sh_llvm_c_structcreatenamed, sh_llvm_c_structsetbody, sh_llvm_c_structtypeincontext, sh_llvm_c_targetmachineemittofile, sh_llvm_c_typeof, sh_llvm_c_verifymodule, sh_llvm_c_voidtypeincontext
+from abi_bridge import sh_out_int, sh_llvm_c_abialignmentoftype, sh_llvm_c_abisizeoftype, sh_llvm_c_addattributeatindex, sh_llvm_c_offsetofelement, sh_llvm_c_addglobal, sh_llvm_c_appendbasicblockincontext, sh_llvm_c_arraytype2, sh_llvm_c_buildalloca, sh_llvm_c_buildbr, sh_llvm_c_buildcall2, sh_llvm_c_buildcondbr, sh_llvm_c_buildfcmp, sh_llvm_c_buildgep2, sh_llvm_c_buildicmp, sh_llvm_c_buildload2, sh_llvm_c_buildret, sh_llvm_c_buildretvoid, sh_llvm_c_buildselect, sh_llvm_c_buildstore, sh_llvm_c_buildstructgep2, sh_llvm_c_constint, sh_llvm_c_conststringincontext2, sh_llvm_c_contextcreate, sh_llvm_c_contextdispose, sh_llvm_c_countparams, sh_llvm_c_countparamtypes, sh_llvm_c_countstructelementtypes, sh_llvm_c_createbuilderincontext, sh_llvm_c_createenumattribute, sh_llvm_c_createpassbuilderoptions, sh_llvm_c_createtargetdatalayout, sh_llvm_c_createtargetmachine, sh_llvm_c_createtypeattribute, sh_llvm_c_disposebuilder, sh_llvm_c_disposeerrormessage, sh_llvm_c_disposemessage, sh_llvm_c_disposemodule, sh_llvm_c_disposepassbuilderoptions, sh_llvm_c_disposetargetdata, sh_llvm_c_floattypeincontext, sh_llvm_c_getasstring, sh_llvm_c_getbasicblockparent, sh_llvm_c_getdefaulttargettriple, sh_llvm_c_getentrybasicblock, sh_llvm_c_getenumattributekindforname, sh_llvm_c_geterrormessage, sh_llvm_c_getfirstfunction, sh_llvm_c_getnextfunction, sh_llvm_c_countbasicblocks, sh_llvm_c_getvaluename2, sh_llvm_c_getfirstinstruction, sh_llvm_c_getinitializer, sh_llvm_c_getinsertblock, sh_llvm_c_getinttypewidth, sh_llvm_c_getmodulecontext, sh_llvm_c_getmoduledatalayout, sh_llvm_c_getnamedglobal, sh_llvm_c_getparam, sh_llvm_c_getparamtypes, sh_llvm_c_gettargetfromtriple, sh_llvm_c_gettypekind, sh_llvm_c_globalgetvaluetype, sh_llvm_c_initializex86asmparser, sh_llvm_c_initializex86asmprinter, sh_llvm_c_initializex86target, sh_llvm_c_initializex86targetinfo, sh_llvm_c_initializex86targetmc, sh_llvm_c_int1typeincontext, sh_llvm_c_int32typeincontext, sh_llvm_c_int64typeincontext, sh_llvm_c_int8typeincontext, sh_llvm_c_isconstantstring, sh_llvm_c_isfunctionvararg, sh_llvm_c_isopaquestruct, sh_llvm_c_modulecreatewithnameincontext, sh_llvm_c_pointertypeincontext, sh_llvm_c_positionbuilderatend, sh_llvm_c_positionbuilderbefore, sh_llvm_c_printmoduletostring, sh_llvm_c_printtypetostring, sh_llvm_c_runpasses, sh_llvm_c_setalignment, sh_llvm_c_setglobalconstant, sh_llvm_c_setinitializer, sh_llvm_c_setlinkage, sh_llvm_c_setmoduledatalayout, sh_llvm_c_settarget, sh_llvm_c_setunnamedaddress, sh_llvm_c_structcreatenamed, sh_llvm_c_structsetbody, sh_llvm_c_structtypeincontext, sh_llvm_c_targetmachineemittofile, sh_llvm_c_typeof, sh_llvm_c_verifymodule, sh_llvm_c_voidtypeincontext
 from llvm_sys.vela_mem import vela_mem_copy, vela_mem_release
-from shim_helpers import sh_ar_m, sh_ar_n, sh_ar_size, sh_ar_vals, sh_buf_ensure, sh_buf_max, sh_buf_name, sh_check_builder, sh_consume, sh_cstr_len, sh_err_add, sh_err_add_cstr, sh_err_add_int, sh_err_arg, sh_err_emit, sh_err_llvm, sh_err_no_mem_or_zero, sh_err_oom, sh_err_reset, sh_err_state, sh_err_target, sh_err_too_long, sh_err_verify, sh_fail, sh_fcmp_predicate, sh_is_float_type, sh_is_function_value, sh_is_int_type, sh_is_ptr_type, sh_kind_args, sh_kind_block, sh_kind_sig, sh_kind_type, sh_kind_value, sh_lay_fields, sh_lay_n, sh_lay_stride, sh_lay_type, sh_ld64, sh_ld8, sh_lookup, sh_max_params, sh_md_bld, sh_md_ctx, sh_md_id, sh_md_lay, sh_md_layn, sh_md_mod, sh_md_size, sh_mod_unreg, sh_module_of, sh_name_cap, sh_named, sh_o_buf, sh_o_buflen, sh_o_cpu, sh_o_empty, sh_o_mods, sh_o_modsn, sh_o_native, sh_o_o2, sh_o_rtw, sh_o_scratch, sh_o_sret, sh_o_tm, sh_o_triple, sh_o_vela, sh_ok, sh_owner, sh_sig_m, sh_sig_n, sh_sig_params, sh_slot_add, sh_st64, sh_vec_push, sh_vec_push_ptr, sh_zalloc
+from shim_helpers import sh_ar_m, sh_ar_n, sh_ar_size, sh_ar_vals, sh_buf_ensure, sh_buf_max, sh_buf_name, sh_check_builder, sh_consume, sh_cstr_len, sh_err_add, sh_err_add_cstr, sh_err_add_int, sh_err_arg, sh_err_emit, sh_err_llvm, sh_err_no_mem_or_zero, sh_err_oom, sh_err_reset, sh_err_state, sh_err_target, sh_err_too_long, sh_err_verify, sh_fail, sh_fcmp_predicate, sh_is_float_type, sh_is_function_value, sh_is_int_type, sh_is_ptr_type, sh_kind_args, sh_kind_block, sh_kind_sig, sh_kind_type, sh_kind_value, sh_lay_fields, sh_lay_n, sh_lay_stride, sh_lay_type, sh_ld64, sh_ld8, sh_lookup, sh_max_params, sh_md_bld, sh_md_ctx, sh_md_id, sh_md_lay, sh_md_layn, sh_md_mod, sh_md_size, sh_mod_unreg, sh_module_of, sh_name_cap, sh_named, sh_o_buf, sh_o_buflen, sh_o_cpu, sh_o_empty, sh_o_mods, sh_o_modsn, sh_o_native, sh_o_o2, sh_o_rtw, sh_o_scratch, sh_o_sizeattr, sh_o_sret, sh_o_tm, sh_o_triple, sh_o_vela, sh_ok, sh_owner, sh_sig_m, sh_sig_n, sh_sig_params, sh_slot_add, sh_st64, sh_vec_push, sh_vec_push_ptr, sh_zalloc
 
 unsafe def sh_mod_reg(sh: int, mrec: int) -> int {
     mut n: int = sh_ld64(sh, sh_o_modsn())
@@ -1718,6 +1718,48 @@ pub unsafe def vshim_optimize_module(sh: int, module: int) -> int {
     if rc != sh_ok() {
         return rc
     }
+    # Size tier: mark every function "optsize" / "minsize" before the normal
+    # default<O2> pipeline runs (LLVM 23 expresses -Os/-Oz that way).  The
+    # attribute string was chosen once in sh_state_new from VELA_SIZE_OPT;
+    # an empty string means plain O2 and this block does nothing.
+    sa: int = sh_ld64(sh, sh_o_sizeattr())
+    if sa != 0 and sh_ld8(sa, 0) != 0 {
+        kind: int = sh_llvm_c_getenumattributekindforname(sa, 7)
+        if kind == 0 {
+            sh_fail(sh, "this LLVM has no \"optsize\"/\"minsize\" attribute kind (LLVMGetEnumAttributeKindForName returned 0)")
+            return sh_err_llvm()
+        }
+        sv: int = sh_ld64(mr, sh_md_mod())
+        ctx: int = sh_llvm_c_getmodulecontext(sv)
+        mut fn: int = sh_llvm_c_getfirstfunction(sv)
+        while fn != 0 {
+            if sh_llvm_c_countbasicblocks(fn) > 0 {
+                attr: int = sh_llvm_c_createenumattribute(ctx, kind, 0)
+                if attr == 0 {
+                    sh_fail(sh, "LLVMCreateEnumAttribute(\"optsize\"/\"minsize\") returned NULL")
+                    return sh_err_llvm()
+                }
+                sh_llvm_c_addattributeatindex(fn, -1, attr)
+                # A toolchain binary is one linked executable: only `main` has
+                # to stay visible to the CRT.  Every other Vela function gets
+                # internal linkage so dead ones can be dropped by globaldce
+                # (in the pass pipeline run below) instead of being emitted
+                # only because all Vela functions default to external linkage.
+                mut is_main: bool = False
+                mut nlen: int = 0
+                np: int = sh_llvm_c_getvaluename2(fn, sh_out_int(ptr_addr_of_mut(nlen)))
+                if np != 0 and nlen == 4 {
+                    if sh_ld8(np, 0) == 109 and sh_ld8(np, 1) == 97 and sh_ld8(np, 2) == 105 and sh_ld8(np, 3) == 110 {
+                        is_main = True
+                    }
+                }
+                if not is_main {
+                    sh_llvm_c_setlinkage(fn, 8)
+                }
+            }
+            fn = sh_llvm_c_getnextfunction(fn)
+        }
+    }
     opts: int = sh_llvm_c_createpassbuilderoptions()
     if opts == 0 {
         sh_fail(sh, "LLVMCreatePassBuilderOptions() returned NULL")
@@ -1729,7 +1771,7 @@ pub unsafe def vshim_optimize_module(sh: int, module: int) -> int {
     if err != 0 {
         msg: int = sh_llvm_c_geterrormessage(err)
         sh_err_reset(sh)
-        sh_err_add(sh, "the LLVM -O2 pass pipeline failed: ")
+        sh_err_add(sh, "the LLVM optimisation pipeline failed: ")
         if msg != 0 {
             sh_err_add_cstr(sh, msg)
             sh_llvm_c_disposeerrormessage(msg)

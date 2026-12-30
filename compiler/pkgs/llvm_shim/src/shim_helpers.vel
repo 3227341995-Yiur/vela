@@ -45,6 +45,8 @@ pub def sh_o_sret() -> int { return 96 }
 pub def sh_o_rtw() -> int { return 104 }
 pub def sh_o_o2() -> int { return 112 }
 def sh_o_nametmp() -> int { return 120 }
+# "optsize" / "minsize" (7 bytes) or "" when the default<O2> tier is used.
+pub def sh_o_sizeattr() -> int { return 1168 }
 pub def sh_o_vela() -> int { return 128 }
 def sh_o_errlen() -> int { return 136 }
 def sh_o_err() -> int { return 144 }
@@ -428,14 +430,38 @@ unsafe def sh_state_new() -> int {
     c: int = sh_cstr_dup("generic")
     sr: int = sh_cstr_dup("sret")
     rw: int = sh_cstr_dup("returns_twice")
-    o2: int = sh_cstr_dup("default<O2>")
+    # Size optimisation tier.  LLVM 23 removed -Os/-Oz as pass-pipeline
+    # levels (its "default<Os>" errors out): size optimisation is the normal
+    # default<O2> pipeline with the "optsize" / "minsize" function attribute
+    # on the functions, exactly what clang -Os / -Oz emit.  VELA_SIZE_OPT
+    # selects that attribute for the compiler and tools the toolchain build
+    # itself produces; without the variable the compiler is unchanged
+    # (default<O2>) for every user build.
+    mut sattr: str = ""
+    mut pipe: str = "default<O2>"
+    so: str = env("VELA_SIZE_OPT")
+    if len(so) > 0 {
+        if so == "oz" or so == "z" {
+            sattr = "minsize"
+        } else {
+            sattr = "optsize"
+        }
+        # Size tier: the normal default<O2> pipeline (with optsize/minsize on
+        # every function, see vshim_optimize_module), then remove functions
+        # unreachable from main after internalising them, then fold repeated
+        # instruction sequences into outlined functions.
+        pipe = "default<O2>,globaldce,iroutliner,globaldce,iroutliner"
+    }
+    sa: int = sh_cstr_dup(sattr)
+    o2: int = sh_cstr_dup(pipe)
     vv: int = sh_cstr_dup("vela")
     sc: int = vela_mem_alloc(320)
     nt: int = vela_mem_alloc(64)
-    if c == 0 or sr == 0 or rw == 0 or o2 == 0 or vv == 0 or sc == 0 or nt == 0 {
+    if c == 0 or sr == 0 or rw == 0 or sa == 0 or o2 == 0 or vv == 0 or sc == 0 or nt == 0 {
         if c != 0 { vela_mem_release(c) }
         if sr != 0 { vela_mem_release(sr) }
         if rw != 0 { vela_mem_release(rw) }
+        if sa != 0 { vela_mem_release(sa) }
         if o2 != 0 { vela_mem_release(o2) }
         if vv != 0 { vela_mem_release(vv) }
         if sc != 0 { vela_mem_release(sc) }
@@ -447,6 +473,7 @@ unsafe def sh_state_new() -> int {
     sh_st64(sh, sh_o_cpu(), c)
     sh_st64(sh, sh_o_sret(), sr)
     sh_st64(sh, sh_o_rtw(), rw)
+    sh_st64(sh, sh_o_sizeattr(), sa)
     sh_st64(sh, sh_o_o2(), o2)
     sh_st64(sh, sh_o_vela(), vv)
     sh_st64(sh, sh_o_scratch(), sc)

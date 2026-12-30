@@ -26,8 +26,13 @@ if (-not (Test-Path -LiteralPath $vela)) {
 }
 $out = Join-Path $root 'tools\check-repository.exe'
 Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+# The check tool is a shipped toolchain binary: compile it in the size tier.
+$prevSizeOpt = $env:VELA_SIZE_OPT
+if (-not $env:VELA_SIZE_OPT) { $env:VELA_SIZE_OPT = 'oz' }
 & $vela build 'tools\check-repository.vel'
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $out)) {
+$checkRc = $LASTEXITCODE
+if ($null -ne $prevSizeOpt) { $env:VELA_SIZE_OPT = $prevSizeOpt } else { Remove-Item Env:VELA_SIZE_OPT -ErrorAction SilentlyContinue }
+if ($checkRc -ne 0 -or -not (Test-Path -LiteralPath $out)) {
     Write-Host 'check-repository: could not build tools/check-repository.vel'
     exit 1
 }

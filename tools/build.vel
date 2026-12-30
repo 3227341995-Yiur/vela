@@ -75,6 +75,28 @@ def concat3(a: str, b: str, c: str) -> str {
     return f"{a}{b}{c}"
 }
 
+# The toolchain itself (this driver, vela-pkg, the compiler and the test
+# runner) is built in the compiler's size tier: VELA_SIZE_OPT selects it for
+# one compiler invocation, so an ordinary `vela build` of a user program keeps
+# the default O2 output.  `off`/`none` builds the tools at O2 for a faster
+# dev/acceptance experiment.
+def size_tier() -> str {
+    mut v: str = env("VELA_SIZE_OPT")
+    if len(v) == 0 {
+        v = "oz"
+    } elif v == "off" or v == "none" or v == "0" {
+        v = ""
+    }
+    return v
+}
+
+# Prefix a compiler invocation in run_step with the size tier for the program
+# being compiled (never for the emit-llvm fixpoint steps: both generations
+# must emit the ordinary default<O2> IR).
+def sized(c: str) -> str {
+    return f"{"set VELA_SIZE_OPT="}{size_tier()}{" && "}{c}"
+}
+
 def qarg(cmd: str, a: str) -> str {
     return f"{cmd}{" "}{quoted(a)}"
 }
@@ -305,6 +327,9 @@ def run_step(mut j: Job, name: str, cmd: str, stdout_file: str, announce: bool) 
     body = concat3(body, "set \"TMP=", j.tmp)
     body = concat(body, "\"\r\n")
     body = concat(body, "set VSLANG=1033\r\n")
+    # Every compiler invocation starts without a size tier; sized() sets it
+    # again only on the steps that build a toolchain binary.
+    body = concat(body, "set VELA_SIZE_OPT=\r\n")
     body = concat(body, cmd)
     if len(stdout_file) > 0 {
         body = concat3(body, " > ", quoted(stdout_file))
@@ -430,6 +455,7 @@ def run_suite_shards(mut j: Job, mode: str, shards: int, quiet: bool) -> int {
         body = concat(body, bat_set("TEMP", j.tmp))
         body = concat(body, bat_set("TMP", j.tmp))
         body = concat(body, "set VSLANG=1033\r\n")
+        body = concat(body, "set VELA_SIZE_OPT=\r\n")
         body = concat(body, bat_set("VELA_TEST_WORK", ws))
         body = concat(body, bat_set("VELA_TEST_SUMMARY", sp))
         body = concat(body, "tests\\run_tests.exe ")
@@ -545,7 +571,7 @@ def run_suite(mut j: Job, update_digests: bool, fast: bool, filter: str, quiet: 
     mut c: str = quoted(j.seed_exe)
     c = qarg(c, "build")
     c = qarg(c, "tests\\run_tests.vel")
-    mut rc: int = run_step(j, "build test runner", c, "", False)
+    mut rc: int = run_step(j, "build test runner", sized(c), "", False)
     if rc != 0 or not exists("tests\\run_tests.exe") {
         alert(j, "tests: could not build tests/run_tests.vel")
         show_tail(j, f"{j.logdir}{"\\build-test-runner.log"}", 25)
@@ -724,7 +750,7 @@ def main() -> None {
     run_command(f"{"if exist "}{quoted("tools\\vela-pkg.exe")}{" del /q "}{quoted("tools\\vela-pkg.exe")}{" >nul 2>&1"}")
     mut c: str = qarg(quoted(j.seed_exe), "build")
     c = qarg(c, "tools\\vela-pkg.vel")
-    mut rc: int = run_step(j, "build package tool", c, "", True)
+    mut rc: int = run_step(j, "build package tool", sized(c), "", True)
     if rc != 0 or not exists("tools\\vela-pkg.exe") {
         fail(j, "could not build tools/vela-pkg.vel.")
     }
@@ -761,7 +787,11 @@ def main() -> None {
     c = qarg(c, "compiler\\pkgs\\driver\\src\\main.vel")
     c = qarg(c, "--pkg-context")
     c = qarg(c, "build\\cpkg\\.vela-pkg-context.txt")
-    rc = run_step(j, "self-compile", c, "", True)
+    if dev {
+        rc = run_step(j, "self-compile", c, "", True)
+    } else {
+        rc = run_step(j, "self-compile", sized(c), "", True)
+    }
     if rc != 0 or not exists("compiler\\pkgs\\driver\\src\\main.exe") {
         fail(j, "the compiler could not rebuild itself.")
     }
@@ -791,9 +821,34 @@ def main() -> None {
         exit_code(0)
     }
 
+    # Bootstrap second generation.  In the steady state the seed already
+    # understands the size tier and the compiler the seed just built is
+    # byte-identical to it.  After a seed that predates the size tier (or a
+    # compiler source change) the freshly built compiler recompiles itself in
+    # the size tier; that second generation is then what the fixpoint checks,
+    # what is promoted to build/vela.exe and what -RegenerateSeed packs.
+    gen_a: str = read_text(j.seed_exe)
+    gen_b: str = read_text("build\\compiler.exe")
+    if first_difference(gen_a, gen_b) >= 0 {
+        run_command(f"{"if exist "}{quoted("compiler\\pkgs\\driver\\src\\main.exe")}{" del /q "}{quoted("compiler\\pkgs\\driver\\src\\main.exe")}{" >nul 2>&1"}")
+        c = qarg(quoted("build\\compiler.exe"), "build")
+        c = qarg(c, "compiler\\pkgs\\driver\\src\\main.vel")
+        c = qarg(c, "--pkg-context")
+        c = qarg(c, "build\\cpkg\\.vela-pkg-context.txt")
+        rc = run_step(j, "self-compile (size tier)", sized(c), "", True)
+        if rc != 0 or not exists("compiler\\pkgs\\driver\\src\\main.exe") {
+            fail(j, "the size-tier compiler could not rebuild itself.")
+        }
+        run_command(f"{"move /y "}{quoted("compiler\\pkgs\\driver\\src\\main.exe")}{" "}{quoted("build\\compiler.exe")}{" >nul"}")
+        if not exists("build\\compiler.exe") {
+            fail(j, "could not move the size-tier compiler into build/compiler.exe.")
+        }
+    }
+
     # Fixpoint: both generations must emit byte-identical LLVM IR for the same
     # source.  The seed emits first; the freshly built compiler must reproduce
-    # that text exactly.
+    # that text exactly.  Both emits run without the size tier: the fixpoint
+    # compares the ordinary default<O2> IR.
     c = qarg(quoted(j.seed_exe), "emit-llvm")
     c = qarg(c, "compiler\\pkgs\\driver\\src\\main.vel")
     c = qarg(c, "--pkg-context")

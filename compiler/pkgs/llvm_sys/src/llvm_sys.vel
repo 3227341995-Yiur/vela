@@ -121,6 +121,10 @@ unsafe extern c def LLVMTypeOf(v: *mut LLVMValue) -> *mut LLVMType
 unsafe extern c def LLVMCountParams(fn: *mut LLVMValue) -> i32
 unsafe extern c def LLVMGetParam(fn: *mut LLVMValue, index: i32) -> *mut LLVMValue
 unsafe extern c def LLVMGetNamedFunction(mod: *mut LLVMModule, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMGetFirstFunction(mod: *mut LLVMModule) -> *mut LLVMValue
+unsafe extern c def LLVMGetNextFunction(fn: *mut LLVMValue) -> *mut LLVMValue
+unsafe extern c def LLVMCountBasicBlocks(fn: *mut LLVMValue) -> i32
+unsafe extern c def LLVMGetValueName2(v: *mut LLVMValue, len: *mut int) -> *const u8
 unsafe extern c def LLVMAddFunction(mod: *mut LLVMModule, name: *const u8, ty: *mut LLVMType) -> *mut LLVMValue
 unsafe extern c def LLVMGetNamedGlobal(mod: *mut LLVMModule, name: *const u8) -> *mut LLVMValue
 unsafe extern c def LLVMAddGlobal(mod: *mut LLVMModule, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue
@@ -404,6 +408,22 @@ pub unsafe def llvm_c_getparam(fn: *mut LLVMValue, index: i32) -> *mut LLVMValue
 
 pub unsafe def llvm_c_getnamedfunction(mod: *mut LLVMModule, name: *const u8) -> *mut LLVMValue {
     return LLVMGetNamedFunction(mod, name)
+}
+
+pub unsafe def llvm_c_getfirstfunction(mod: *mut LLVMModule) -> *mut LLVMValue {
+    return LLVMGetFirstFunction(mod)
+}
+
+pub unsafe def llvm_c_getnextfunction(fn: *mut LLVMValue) -> *mut LLVMValue {
+    return LLVMGetNextFunction(fn)
+}
+
+pub unsafe def llvm_c_countbasicblocks(fn: *mut LLVMValue) -> i32 {
+    return LLVMCountBasicBlocks(fn)
+}
+
+pub unsafe def llvm_c_getvaluename2(v: *mut LLVMValue, len: *mut int) -> *const u8 {
+    return LLVMGetValueName2(v, len)
 }
 
 pub unsafe def llvm_c_addfunction(mod: *mut LLVMModule, name: *const u8, ty: *mut LLVMType) -> *mut LLVMValue {
