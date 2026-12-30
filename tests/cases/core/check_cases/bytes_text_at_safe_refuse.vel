@@ -1,0 +1,6 @@
+# `std.bytes.text_at` reads a borrowed raw region: it is an `unsafe def`.
+import std.bytes as bytes
+
+def main() -> None {
+    print(bytes.text_at(1, 4))
+}

@@ -8,7 +8,7 @@
 import std.bytes as bytes
 import std.mem as mem
 
-def check_region(region: int, count: int) -> bool {
+unsafe def check_region(region: int, count: int) -> bool {
     text: str = bytes.text_at(region, count)
     if len(text) != count {
         return False
@@ -23,7 +23,9 @@ def check_region(region: int, count: int) -> bool {
     return True
 }
 
-def main() -> None {
+# Raw allocations and `bytes.text_at`/`append_bytes` are unsafe operations; the
+# test harness entry carries those obligations for the whole low-level test.
+unsafe def main() -> None {
     mut e: bytes.Buffer = bytes.buffer(0)
     print(f"empty {e.length()} {e.capacity()} {e.is_empty()} [{e.text()}]")
     print(f"empty_finish [{e.finish()}] len {e.length()} cap {e.capacity()}")
@@ -56,9 +58,9 @@ def main() -> None {
     mem.store_byte(p, 1, 128)
     mem.store_byte(p, 2, 255)
     mem.store_byte(p, 3, 65)
-    print(f"appbytes {given.append_bytes(p, 4)} {given.length()} {given.capacity()} {given.byte_at(26)} {given.byte_at(27)} {given.byte_at(28)} {given.byte_at(29)}")
-    print(f"appbad {given.append_bytes(0, 1)} {given.append_bytes(p, -1)} {given.append_bytes(0, 0)} {given.length()}")
-    print(f"apppart {given.append_bytes(p + 1, 2)} {given.length()} {given.byte_at(30)} {given.byte_at(31)}")
+    print(f"appbytes {bytes.append_bytes(given, p, 4)} {given.length()} {given.capacity()} {given.byte_at(26)} {given.byte_at(27)} {given.byte_at(28)} {given.byte_at(29)}")
+    print(f"appbad {bytes.append_bytes(given, 0, 1)} {bytes.append_bytes(given, p, -1)} {bytes.append_bytes(given, 0, 0)} {given.length()}")
+    print(f"apppart {bytes.append_bytes(given, p + 1, 2)} {given.length()} {given.byte_at(30)} {given.byte_at(31)}")
     print(f"region_release {mem.release(p)}")
 
     t1: bool = given.truncate(30)

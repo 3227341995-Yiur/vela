@@ -1,0 +1,11 @@
+# Joining consumes the OS thread handle (and Thread is Copy): unsafe def.
+import std.thread as thread
+
+def worker(arg: int) -> None {
+    print("worker", arg)
+}
+
+def main() -> None {
+    h: thread.Thread = thread.spawn(worker, 0)
+    print(thread.join(h))
+}

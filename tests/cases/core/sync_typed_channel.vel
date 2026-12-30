@@ -1,0 +1,114 @@
+# Typed channel and handle codecs: positive path.
+#
+# `sync.Channel` is constructed only by `channel_new`; safe code cannot forge
+# it.  The word codecs are `unsafe def` and exist for the runtime's one-word
+# thread trampoline: main stores the channel word once, the worker reconstructs
+# the typed handle inside its `unsafe` block, and `channel_free` is called under
+# the contract that every user has joined.  An invalid channel (capacity 0) is
+# a safe value: every operation reports invalid without touching memory.
+import std.thread as thread
+import std.sync as sync
+
+# Receives one job on the channel and sends back job + 1.
+def echo_worker(word: int) -> None {
+    unsafe {
+        ch: sync.Channel = sync.channel_from_word(word)
+        match sync.channel_recv(ch) {
+            sync.Received(value) {
+                match sync.channel_send(ch, value + 1) {
+                    sync.Sent {
+                    }
+                    else {
+                    }
+                }
+            }
+            else {
+            }
+        }
+    }
+}
+
+unsafe def main() -> None {
+    ch: sync.Channel = sync.channel_new(2)
+    print("valid", sync.channel_valid(ch), "len", sync.channel_len(ch))
+
+    # Codec round trip: the word and the reconstructed handle name one channel.
+    word: int = sync.channel_to_word(ch)
+    same: sync.Channel = sync.channel_from_word(word)
+    print("roundtrip", sync.channel_valid(same), sync.channel_len(same))
+
+    match sync.channel_send(ch, 41) {
+        sync.Sent {
+            print("queued job")
+        }
+        else {
+            print("bad send")
+        }
+    }
+    h: thread.Thread = thread.spawn(echo_worker, word)
+    if thread.join(h) {
+        print("worker joined")
+    }
+    match sync.channel_recv(ch) {
+        sync.Received(value) {
+            print("answer", value)
+        }
+        else {
+            print("bad recv")
+        }
+    }
+    print("close", sync.channel_close(ch), "free", sync.channel_free(ch))
+
+    # An invalid channel is safe to pass around: every operation reports
+    # invalid, and channel_free answers False.
+    bad: sync.Channel = sync.channel_new(0)
+    print("invalid", sync.channel_valid(bad), sync.channel_len(bad), sync.channel_is_closed(bad), sync.channel_close(bad))
+    match sync.channel_try_send(bad, 1) {
+        sync.SendInvalid {
+            print("try_send invalid")
+        }
+        else {
+            print("bad try_send")
+        }
+    }
+    match sync.channel_try_recv(bad) {
+        sync.RecvInvalid {
+            print("try_recv invalid")
+        }
+        else {
+            print("bad try_recv")
+        }
+    }
+    match sync.channel_send(bad, 1) {
+        sync.SendInvalid {
+            print("send invalid")
+        }
+        else {
+            print("bad send")
+        }
+    }
+    match sync.channel_recv(bad) {
+        sync.RecvInvalid {
+            print("recv invalid")
+        }
+        else {
+            print("bad recv")
+        }
+    }
+    print("free invalid", sync.channel_free(bad))
+
+    # Mutex/condvar word codecs are explicit unsafe contracts: round-trip and a
+    # lock through the reconstructed handle, unlocked through the original.
+    m: sync.Mutex = sync.mutex_new()
+    cv: sync.Condvar = sync.condvar_new()
+    print("handles", sync.mutex_valid(m), sync.condvar_valid(cv))
+    mw: int = sync.mutex_to_word(m)
+    cw: int = sync.condvar_to_word(cv)
+    m2: sync.Mutex = sync.mutex_from_word(mw)
+    cv2: sync.Condvar = sync.condvar_from_word(cw)
+    print("codecs", sync.mutex_valid(m2), sync.condvar_valid(cv2))
+    print("lock", sync.mutex_lock(m2))
+    print("unlock", sync.mutex_unlock(m))
+    print("wake", sync.condvar_wake_all(cv2))
+    print("free", sync.mutex_free(m), sync.condvar_free(cv))
+}

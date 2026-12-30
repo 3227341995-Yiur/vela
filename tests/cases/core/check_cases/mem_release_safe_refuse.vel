@@ -1,0 +1,6 @@
+# `std.mem.release` is an `unsafe def`: safe code cannot free an int address.
+import std.mem as mem
+
+def main() -> None {
+    print(mem.release(1))
+}

@@ -1,0 +1,7 @@
+# Freeing a channel has a no-live-users contract: unsafe def.
+import std.sync as sync
+
+def main() -> None {
+    ch: sync.Channel = sync.channel_new(1)
+    print(sync.channel_free(ch))
+}

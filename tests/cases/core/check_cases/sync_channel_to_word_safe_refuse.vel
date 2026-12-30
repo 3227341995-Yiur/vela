@@ -1,0 +1,7 @@
+# The channel word codec exists for the thread trampoline: unsafe def.
+import std.sync as sync
+
+def main() -> None {
+    ch: sync.Channel = sync.channel_new(1)
+    print(sync.channel_to_word(ch))
+}

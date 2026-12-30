@@ -1,14 +1,14 @@
 import std.net as net
 import std.str as str
 
-def cleanup(ctx: net.Startup, a: net.Socket, b: net.Socket) -> None {
+unsafe def cleanup(ctx: net.Startup, a: net.Socket, b: net.Socket) -> None {
     c1: int = net.close_socket(a)
     c2: int = net.close_socket(b)
     # shutdown of the invalid sentinel answers -1 without calling WSACleanup.
     shut: int = net.shutdown(ctx)
 }
 
-def main() -> None {
+unsafe def main() -> None {
     boot: net.StartupResult = net.startup()
     mut ctx: net.Startup = net.no_startup()
     match boot {

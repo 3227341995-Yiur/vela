@@ -1,0 +1,7 @@
+# `Channel` has a private field: a safe program cannot construct a non-zero one.
+import std.sync as sync
+
+def main() -> None {
+    c: sync.Channel = sync.Channel(1)
+    print(sync.channel_valid(c))
+}

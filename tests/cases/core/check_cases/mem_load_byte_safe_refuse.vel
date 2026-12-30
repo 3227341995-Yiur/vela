@@ -1,0 +1,6 @@
+# `std.mem.load_byte` is an `unsafe def`.
+import std.mem as mem
+
+def main() -> None {
+    print(mem.load_byte(1, 0))
+}

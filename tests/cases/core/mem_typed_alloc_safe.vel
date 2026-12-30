@@ -1,0 +1,16 @@
+# Producing a typed raw pointer (`mem.alloc_int` / `mem.null_u8`) is safe: the
+# pointer value itself cannot cause UB.  Dereferencing, offsetting or freeing it
+# still needs a raw-pointer operation inside `unsafe`.
+import std.mem as mem
+
+def alloc_typed(n: int) -> *mut int {
+    return mem.alloc_int(n)
+}
+
+def null_typed() -> *const u8 {
+    return mem.null_u8()
+}
+
+def main() -> None {
+    print("typed allocation is safe")
+}

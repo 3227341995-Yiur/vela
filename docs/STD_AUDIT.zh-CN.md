@@ -48,6 +48,48 @@ word 通道；但线程安全类型、超时/取消、原子、其余时区、�
   本文件“当前真实清单”中仍写“C runtime / extern c 直接声明”的行已按当前事实
   修正；更全面的缺口见 FEATURE_GAP_MATRIX 与 ROADMAP。
 
+### safety-api 第一切片：安全边界收紧（team/safety-api，基于 main `cb7bb13`，2026-12-30）
+
+本切片只做“安全代码不能触达未检查 UB”的诚实收紧，**不是** task-38/task-25
+的完成；未改 `compiler/**`、`tools/**`、seed：
+
+- **`std.mem`**：`block`/`release`/`load_i64`/`store_i64`/`load_byte`/`store_byte`/
+  `copy`/`fill` 改为 `pub unsafe def`（0 extern；函数体只调 `std.sys`）。typed
+  `alloc_int/alloc_u8/alloc_i32/alloc_float`、`null_*` 保持安全（产出指针值不是
+  UB；load/store/offset/ptr_to_int/ptr_free 仍只在 unsafe 中可用）。`std.sys`
+  对应的 8 个 `mem_*` 也改为 `unsafe def`，安全代码不能绕过 `std.mem` 调用
+  `sys.mem_load_i64(1, 0)` 之类裸地址入口。
+- **`std.bytes`**：借用区域入口 `text_at`/`store_text`/`load_u8`/`store_u8` 与
+  `append_bytes` 改为 `unsafe def`；`append_bytes` 从 `Buffer` 方法改为顶层
+  `bytes.append_bytes(b, address, count)`（本编译器方法不能是 unsafe def）。`Buffer`
+  增加私有 `token` 字段成为 move-only，旧“复制 struct 得到两个别名后 double free”
+  的安全代码路径被所有权检查拒绝；`buffer()` 与 `Buffer` 方法仍安全，并在内部
+  `unsafe { }` 中访问自己拥有的块。仍无自动 Drop（不 finish/release 就泄漏）。
+- **`std.sync`**：channel 句柄由 `int` token 改为不透明 typed `Channel { raw: int }`
+  （字段私有，无安全构造/word codec）：`channel_new(capacity) -> Channel`，所有
+  `channel_*` 接受 `Channel`；invalid（raw 0，创建失败）的安全操作返回
+  `SendInvalid`/`RecvInvalid`/False/-1 且不解引用。旧 `channel_send(1, 10)` 直接
+  类型错误，`sync.Channel(1)` 被私有字段构造检查拒绝。`channel_to_word`/
+  `channel_from_word`、`mutex_to_word`/`mutex_from_word`、`condvar_to_word`/
+  `condvar_from_word`、`channel_free`、`mutex_free`、`condvar_free`、`mutex_unlock`、
+  `condvar_wait` 为 `unsafe def` 并写清前置条件；`mutex_new`/`mutex_valid`/
+  `mutex_lock`（成功或安全阻塞）/`condvar_new`/`condvar_valid`/`condvar_wake_one`/
+  `condvar_wake_all`/`channel_valid` 仍安全。
+- **`std.thread` / `std.net`**：`thread.join` 与 `sys.thread_join` 改为 `unsafe def`
+  （Thread 是 Copy，join 消费 OS 句柄；重复 join/副本 join 是未检查的句柄消费）；
+  `thread.spawn(entry:(int)->None, arg:int)` 仍是安全单字入口，worker 在 `unsafe`
+  块中用 codec 还原 typed 句柄。`net.shutdown`/`sys.shutdown`（释放 WSADATA 堆块，
+  二次调用即 double free）改为 `unsafe def`；`close_socket` 保持安全（重复 close
+  由 Winsock 报错）。
+- **既有实现要点**：本仓库 `defer` 是函数级（parser 把它挂到每个 `return` 上），
+  `std.sync` 的 channel 解锁因此改为函数开头注册并加 `locked` 守卫，invalid/锁失败
+  路径不会执行未生效的 unlock；`sync_typed_channel` 实测 invalid channel 安全。
+- **测试**：新增 native `sync_typed_channel`、`ok` `mem_typed_alloc_safe`、28 个
+  refuse（8 个 mem 裸地址入口、sys 绕过、bytes 借用入口/Buffer 复制、sync 四个
+  codec、channel codec/free/构造/int 实参、mutex/condvar free/unlock/wait、
+  net.shutdown、thread.join）；`std_private_ctor` 的 Buffer 构造参数数随新增 token
+  字段更新（诊断 golden 不变）；既有示例/测试输出 golden 未变。
+
 ### task-39 第一切片：stdlib 线性构建（team/std-memory，2026-12-29）
 
 **已修**（均在 `library/std/src/**`；公开函数签名、返回类型、错误文本与边界行为不变，
@@ -168,6 +210,26 @@ encoding 反向导入 `std.text` 会构成 import cycle。因此 encoding/str/pa
 | 压缩/归档 | 无 | 无 zlib/deflate、gzip、zip/tar 等 |
 | 测试/日志/诊断 | `test` 的少量断言、`print`/`panic` | 无结构化断言失败信息、参数化/过滤/benchmark harness、日志级别/结构/目的地、可观测性 |
 | 平台/FFI | `std.sys`（安全 typed PAL 门面）+ `std.sys.windows`（47 个 `unsafe extern c def` 的唯一原始 ABI 文件）；`std.mem`（raw-address 底层 + typed 分配包装）；编译器 `llvm_shim` 包（LLVM-C） | FFI 仅支持标量参数、typed raw pointer（`*const T`/`*mut T`）和 `str` 输入，不能返回 `str`/结构；`mem` 的公开包装是 raw-address 底层（`std.mem` 仍暴露裸 `int` 地址），typed raw pointers 仅标量 pointee、无 provenance，越界/悬垂/双重释放仍 UB 未检测；平台差异没有类型抽象（Windows-only）；能力边界仍是词法 `unsafe` + 人工契约，无 capability/句柄生命周期/模块级策略；完整内存/指针模型与切片视图 → **task-25**（暂停未完成） |
+
+### safety-api 第一切片对“当前真实清单”的更正（team/safety-api，main `cb7bb13`）
+
+下表保留 task-21/task-37 时期的历史描述；其中以下句子已被 safety-api 第一切片
+取代（完整合同见 [FFI_SYS_BOUNDARY.zh-CN.md](FFI_SYS_BOUNDARY.zh-CN.md) §4.5/§4.6
+与 [CONCURRENCY_MODEL.zh-CN.md](CONCURRENCY_MODEL.zh-CN.md)）：
+
+- “字节/编码”行中 `Buffer` “结构按值复制会复制裸地址…尚无 move/析构检查”：Buffer
+  已加私有 `token` 字段成为 move-only（复制别名被拒绝），但仍无自动 Drop；
+  `text_at`/`store_text`/`load_u8`/`store_u8`/`append_bytes` 现为 `unsafe def`，
+  `append_bytes` 是顶层 `bytes.append_bytes(b, address, count)`。
+- “并发/同步”行中 “channel 仍是 `int` 堆 token”“`Mutex`/`Condvar` 公开
+  `to_word`/`from_word`（不安全的手工跨线程契约）”：channel 现为不透明 typed
+  `Channel`，`channel_to_word`/`channel_from_word` 与锁/条件变量 codec 均为
+  `unsafe def`；`mutex_lock`、`condvar_wake_one/all` 仍安全；channel 创建/收发/关闭
+  为安全 API（invalid channel 有安全返回值）；free/unlock/wait/join 为 `unsafe def`。
+- “平台/FFI”行中 “`std.mem` 的公开包装是 raw-address 底层（`std.mem` 仍暴露裸
+  `int` 地址）”：裸地址入口现全部为 `unsafe def`，安全代码不能调用；typed
+  `alloc_*`/`null_*` 仍安全。unsafe 内部仍无边界/provenance/double-free 检测，
+  这些缺口不变。
 
 ## 本轮落地（字节/文本层增量与可见性收紧）
 

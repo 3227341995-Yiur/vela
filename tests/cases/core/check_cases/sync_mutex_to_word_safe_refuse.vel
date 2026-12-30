@@ -1,0 +1,7 @@
+# Turning a Mutex into its raw word is an unsafe handle codec.
+import std.sync as sync
+
+def main() -> None {
+    m: sync.Mutex = sync.mutex_new()
+    print(sync.mutex_to_word(m))
+}

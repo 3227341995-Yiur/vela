@@ -1,0 +1,6 @@
+# `std.mem.load_i64` is an `unsafe def`: safe code cannot dereference an int address.
+import std.mem as mem
+
+def main() -> None {
+    print(mem.load_i64(1, 0))
+}

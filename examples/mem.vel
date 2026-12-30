@@ -1,13 +1,13 @@
-# LOW-LEVEL: std.mem exposes raw-address memory through safe wrapper
-# functions.  Their bodies sit inside the standard library's unsafe FFI
-# boundary (see docs/FFI_BOUNDARY.zh-CN.md), but the operations themselves
-# perform no bounds, ownership or lifetime checks: a wrong address, size or
-# offset is a memory error.  This native-only example stays inside one
-# allocated block and never prints an address, so its output is the same on
-# every run.
+# LOW-LEVEL: std.mem exposes raw-address memory.  Its raw operations are
+# `unsafe def` (the `int` address carries no length, ownership or lifetime), so
+# this example is an `unsafe def main` that states the obligation at the entry.
+# The wrappers check null addresses, non-positive sizes and negative offsets,
+# but an out-of-range index, a dangling address or a second release is still
+# undefined behaviour.  This native-only example stays inside one allocated
+# block and never prints an address, so its output is the same on every run.
 import std.mem as mem
 
-def main() -> None {
+unsafe def main() -> None {
     p: int = mem.block(32)
     if p == 0 {
         print("allocation failed")

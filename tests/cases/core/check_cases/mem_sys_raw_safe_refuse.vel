@@ -1,0 +1,7 @@
+# The raw memory wrappers in `std.sys` are `unsafe def` too: no safe shortcut
+# around `std.mem` can dereference or free an int address.
+import std.sys as sys
+
+def main() -> None {
+    print(sys.mem_load_i64(1, 0))
+}

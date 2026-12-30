@@ -140,6 +140,7 @@ native        thread_library                           examples/thread.vel
 native        sync_condvar                             tests/cases/core/sync_condvar.vel
 native        sync_channel_mpmc                        tests/cases/core/sync_channel_mpmc.vel
 native        sync_channel_close                       tests/cases/core/sync_channel_close.vel
+native        sync_typed_channel                       tests/cases/core/sync_typed_channel.vel
 
 # --- interpret ---
 interpret     array_of_struct                          tests/cases/core/array_of_struct.vel
@@ -291,6 +292,7 @@ panic         str_index_out_of_range                   tests/cases/core/str_inde
 ok            enum_in_array                            tests/cases/core/enum_in_array.vel
 ok            extern_u8_argument_in_range              tests/cases/probes/extern_u8_argument_in_range.vel
 ok            extern_void_call_accepted                tests/cases/probes/extern_void_call_accepted.vel
+ok            mem_typed_alloc_safe                     tests/cases/core/mem_typed_alloc_safe.vel
 ok            run_tests_accepted                       tests/run_tests.vel
 ok            sieve_accepted                           benches/sieve.vel
 ok            vela_lexer_accepted                      compiler/pkgs/lexer/src/main.vel
@@ -518,6 +520,35 @@ refuse        unsafe_def_value                          tests/cases/core/check_c
 refuse        unsafe_old_extern_decl                    tests/cases/core/check_cases/unsafe_old_extern_decl.vel
 refuse        unsafe_def_method                         tests/cases/core/check_cases/unsafe_def_method.vel
 refuse        unsafe_lambda_body                        tests/cases/core/check_cases/unsafe_lambda_body.vel
+# --- safety-API tightening: raw addresses, handle codecs and free are unsafe ---
+refuse        mem_block_safe_refuse                    tests/cases/core/check_cases/mem_block_safe_refuse.vel
+refuse        mem_load_i64_safe_refuse                 tests/cases/core/check_cases/mem_load_i64_safe_refuse.vel
+refuse        mem_store_i64_safe_refuse                tests/cases/core/check_cases/mem_store_i64_safe_refuse.vel
+refuse        mem_load_byte_safe_refuse                tests/cases/core/check_cases/mem_load_byte_safe_refuse.vel
+refuse        mem_store_byte_safe_refuse               tests/cases/core/check_cases/mem_store_byte_safe_refuse.vel
+refuse        mem_copy_safe_refuse                     tests/cases/core/check_cases/mem_copy_safe_refuse.vel
+refuse        mem_fill_safe_refuse                     tests/cases/core/check_cases/mem_fill_safe_refuse.vel
+refuse        mem_release_safe_refuse                  tests/cases/core/check_cases/mem_release_safe_refuse.vel
+refuse        mem_sys_raw_safe_refuse                  tests/cases/core/check_cases/mem_sys_raw_safe_refuse.vel
+refuse        bytes_text_at_safe_refuse                tests/cases/core/check_cases/bytes_text_at_safe_refuse.vel
+refuse        bytes_append_safe_refuse                 tests/cases/core/check_cases/bytes_append_safe_refuse.vel
+refuse        bytes_buffer_copy_refuse                 tests/cases/core/check_cases/bytes_buffer_copy_refuse.vel
+refuse        net_shutdown_safe_refuse                 tests/cases/core/check_cases/net_shutdown_safe_refuse.vel
+refuse        thread_join_safe_refuse                 tests/cases/core/check_cases/thread_join_safe_refuse.vel
+refuse        sync_mutex_to_word_safe_refuse           tests/cases/core/check_cases/sync_mutex_to_word_safe_refuse.vel
+refuse        sync_mutex_from_word_safe_refuse         tests/cases/core/check_cases/sync_mutex_from_word_safe_refuse.vel
+refuse        sync_condvar_to_word_safe_refuse         tests/cases/core/check_cases/sync_condvar_to_word_safe_refuse.vel
+refuse        sync_condvar_from_word_safe_refuse       tests/cases/core/check_cases/sync_condvar_from_word_safe_refuse.vel
+refuse        sync_channel_to_word_safe_refuse         tests/cases/core/check_cases/sync_channel_to_word_safe_refuse.vel
+refuse        sync_channel_from_word_safe_refuse       tests/cases/core/check_cases/sync_channel_from_word_safe_refuse.vel
+refuse        sync_channel_free_safe_refuse            tests/cases/core/check_cases/sync_channel_free_safe_refuse.vel
+refuse        sync_mutex_free_safe_refuse              tests/cases/core/check_cases/sync_mutex_free_safe_refuse.vel
+refuse        sync_condvar_free_safe_refuse            tests/cases/core/check_cases/sync_condvar_free_safe_refuse.vel
+refuse        sync_mutex_unlock_safe_refuse            tests/cases/core/check_cases/sync_mutex_unlock_safe_refuse.vel
+refuse        sync_condvar_wait_safe_refuse            tests/cases/core/check_cases/sync_condvar_wait_safe_refuse.vel
+refuse        sync_channel_int_arg_refuse              tests/cases/core/check_cases/sync_channel_int_arg_refuse.vel
+refuse        sync_channel_forge_refuse                tests/cases/core/check_cases/sync_channel_forge_refuse.vel
+refuse        sys_mutex_unlock_safe_refuse             tests/cases/core/check_cases/sys_mutex_unlock_safe_refuse.vel
 run           collections_grow                        tests/cases/core/collections_grow.vel
 refuse        own_string_copy                         tests/cases/core/check_cases/own_string_copy.vel
 refuse        std_private_owned                       tests/cases/core/check_cases/std_private_owned.vel

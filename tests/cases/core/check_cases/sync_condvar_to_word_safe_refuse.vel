@@ -1,0 +1,7 @@
+# Turning a Condvar into its raw word is an unsafe handle codec.
+import std.sync as sync
+
+def main() -> None {
+    cv: sync.Condvar = sync.condvar_new()
+    print(sync.condvar_to_word(cv))
+}

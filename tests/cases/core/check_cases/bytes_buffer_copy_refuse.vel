@@ -1,0 +1,10 @@
+# Buffer owns a raw block through a private token: copying it is a move, so
+# using the moved-from binding again (the old double-free alias) is refused.
+import std.bytes as bytes
+
+def main() -> None {
+    mut a: bytes.Buffer = bytes.buffer(0)
+    mut b: bytes.Buffer = a
+    print(b.length())
+    print(a.length())
+}

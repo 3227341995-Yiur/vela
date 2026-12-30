@@ -1,0 +1,7 @@
+# `std.mem.block` is an `unsafe def`: safe code cannot allocate a raw block.
+import std.mem as mem
+
+def main() -> None {
+    p: int = mem.block(8)
+    print(p)
+}

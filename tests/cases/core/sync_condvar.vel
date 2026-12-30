@@ -7,6 +7,10 @@
 # Main cannot reacquire the mutex after a waiter's wakeup until that worker has
 # released it inside condvar_wait.  When main observes ready == 4, therefore,
 # all four workers are really blocked on `go`; wake_all must release every one.
+#
+# The handle word codecs, `mutex_unlock`, `condvar_wait` and the raw `mem`
+# record access are unsafe operations; the native test entry and the worker's
+# block carry those obligations explicitly.
 
 import std.thread as thread
 import std.sync as sync
@@ -19,21 +23,23 @@ import std.mem as mem
 # worker record:
 #   +0 shared block   +8 observed go flag
 def cond_waiter(rec: int) -> None {
-    shared: int = mem.load_i64(rec, 0)
-    mu: sync.Mutex = sync.mutex_from_word(mem.load_i64(shared, 0))
-    ready_cv: sync.Condvar = sync.condvar_from_word(mem.load_i64(shared, 8))
-    go_cv: sync.Condvar = sync.condvar_from_word(mem.load_i64(shared, 16))
-    sync.mutex_lock(mu)
-    mem.store_i64(shared, 24, mem.load_i64(shared, 24) + 1)
-    sync.condvar_wake_one(ready_cv)
-    while mem.load_i64(shared, 32) == 0 {
-        sync.condvar_wait(go_cv, mu)
+    unsafe {
+        shared: int = mem.load_i64(rec, 0)
+        mu: sync.Mutex = sync.mutex_from_word(mem.load_i64(shared, 0))
+        ready_cv: sync.Condvar = sync.condvar_from_word(mem.load_i64(shared, 8))
+        go_cv: sync.Condvar = sync.condvar_from_word(mem.load_i64(shared, 16))
+        sync.mutex_lock(mu)
+        mem.store_i64(shared, 24, mem.load_i64(shared, 24) + 1)
+        sync.condvar_wake_one(ready_cv)
+        while mem.load_i64(shared, 32) == 0 {
+            sync.condvar_wait(go_cv, mu)
+        }
+        mem.store_i64(rec, 8, mem.load_i64(shared, 32))
+        sync.mutex_unlock(mu)
     }
-    mem.store_i64(rec, 8, mem.load_i64(shared, 32))
-    sync.mutex_unlock(mu)
 }
 
-def main() -> None {
+unsafe def main() -> None {
     shared: int = mem.block(40)
     mu: sync.Mutex = sync.mutex_new()
     ready_cv: sync.Condvar = sync.condvar_new()

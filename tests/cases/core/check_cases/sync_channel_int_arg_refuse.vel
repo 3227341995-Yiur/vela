@@ -1,0 +1,6 @@
+# The old int channel handle no longer type-checks: `channel_send` expects Channel.
+import std.sync as sync
+
+def main() -> None {
+    print(sync.channel_send(1, 10))
+}

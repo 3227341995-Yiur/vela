@@ -1,0 +1,6 @@
+# `std.mem.store_byte` is an `unsafe def`.
+import std.mem as mem
+
+def main() -> None {
+    print(mem.store_byte(1, 0, 7))
+}

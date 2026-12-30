@@ -1,0 +1,7 @@
+# Unlocking a mutex the caller does not hold is UB: `mutex_unlock` is unsafe def.
+import std.sync as sync
+
+def main() -> None {
+    m: sync.Mutex = sync.mutex_new()
+    print(sync.mutex_unlock(m))
+}
