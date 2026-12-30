@@ -3,11 +3,15 @@
 本文记录 **当前分支已经实现并有测试覆盖** 的包/工作区架构，不把目标写成现状。
 实现分两层：
 
-状态基线：main `2d84e00`（2026-12-29）。编译器是 `compiler/vela.pkg` 的 8 包
-workspace（core、lexer、syntax、sema、interp、llvm_shim、llvm_backend、driver；
-38 个 `.vel` 模块、真实 import/pub、无拼接）；fixpoint 51,378,068 bytes、全量
-462 passed / 0 failed（870 captures）、checkrepo ok、1,056 tracked files。std 与
-tools 尚未包化，根仓库仍无 `vela.pkg`；Vela 保留自有包管理器/清单/锁格式。
+状态基线：main `c79dbc7`（2026-12-30，已推送）。编译器是 `compiler/vela.pkg` 的
+**9 包** workspace（core、lexer、syntax、sema、interp、llvm_shim、**llvm_sys**、
+llvm_backend、driver；40 个库模块 / 42 个 `.vel` 含 2 个 bin、真实 import/pub、
+无拼接；`llvm_sys` 为 llvm-abi 新增的 typed LLVM-C 叶子包）；fixpoint
+**54,242,435 bytes**、全量 **546 passed / 0 failed（546 checks，974 captures）**、
+checkrepo ok、**1,232 tracked files**。std 与 tools 尚未包化，根仓库仍无
+`vela.pkg`；Vela 保留自有包管理器/清单/锁格式（`vela-pkg`、`vela.pkg`、
+`vela.lock`、`[dependency.<name>]`、`packages/`；禁止 vela.toml/Cargo.toml/
+`[dependencies]`/`crates`）。
 
 - `tools/vela-pkg.vel` 编译成 `build/vela-pkg.exe`，负责 `vela.pkg`、工作区、
   路径依赖图、`vela.lock`、目录约定、`new`、目标发现以及逐目标调用编译器。
@@ -141,9 +145,9 @@ version = "0.1.0"       # 可选；存在时必须精确匹配依赖包版本
 - `build/` 是默认输出根（`--target-dir` 可改）；包产物位于
   `<target-dir>/<package>/<target>.exe`，上下文文件与临时捕获也在该目录，全部
   可由构建重新生成，不入库。编译器自己就是一个包工作区：
-  `compiler/vela.pkg`（虚拟工作区，8 个成员 `core`/`lexer`/`syntax`/`sema`/
-  `interp`/`llvm_shim`/`llvm_backend`/`driver`）+ `compiler/vela.lock`；每个
-  成员有 `vela.pkg` 和 `src/`。`library/std/src`、`tests/`、`examples/`、
+  `compiler/vela.pkg`（虚拟工作区，**9 个成员** `core`/`lexer`/`syntax`/`sema`/
+  `interp`/`llvm_shim`/`llvm_sys`/`llvm_backend`/`driver`）+ `compiler/vela.lock`；
+  每个成员有 `vela.pkg` 和 `src/`。`library/std/src`、`tests/`、`examples/`、
   `benches/`、`docs/`、`tools/` 仍在仓库顶层未搬动；std 尚未成为带清单的包。
   旧的 `tools/link-compiler.vel` 拼接工具已删除，`build/compiler.vel` 不再生成。
   架构与迁移阶段见 [COMPILER_ARCHITECTURE.zh-CN.md](COMPILER_ARCHITECTURE.zh-CN.md)。
@@ -337,7 +341,9 @@ vela test [<dir|vela.pkg>] [--package <name>] [--target <name>] [--filter <subst
   缓存、发布/打包或签名；`version` 是精确串比较，`path` 是唯一依赖来源。
 - 虚拟工作区不支持根包、排除项、默认成员、成员自身锁文件/嵌套工作区、从成员
   目录向上发现工作区根（命令应在工作区根或以显式路径指向工作区根）。
-- 没有 profile/优化等级选项、增量编译缓存、并行目标构建；测试串行执行，失败
+- 没有 profile/优化等级选项、增量编译缓存、并行目标构建；测试默认串行执行
+  （task-19 已加 `build\build.exe -Shards N` 并行分片与 `-Dev`/`VELA_NO_OPT`
+  开发开关；`-UpdateDigests`/`-Filter` 仍串行；包目标构建仍串行），失败
   输出整段捕获而不做测试框架级断言/过滤注解；库目标没有 rlib/静态库产物；
   单元测试（库内测试）未实现，只有 `tests/*.vel` 集成测试。
 - 包构建跳过 `.ll` 落盘（`--out`）；"是否链接 LLVM-C.lib"已改为从加载的程序
@@ -355,12 +361,15 @@ vela test [<dir|vela.pkg>] [--package <name>] [--target <name>] [--filter <subst
   工作区成员目录仍由 `members` 显式给出（夹具用 `packages/`），不强制 `crates/`。
   没有 `vela bench` 命令：bench 只做发现、`vela check` 校验和
   `vela build --target <bench>` 构建，不由 `vela test`/`vela run` 执行。
-- Vela 仓库的编译器部分已是 `compiler/vela.pkg` 工作区（8 个包、`vela.lock`、
+- Vela 仓库的编译器部分已是 `compiler/vela.pkg` 工作区（**9 个包**：core、lexer、
+  syntax、sema、interp、llvm_shim、llvm_sys、llvm_backend、driver；`vela.lock`、
   每个包 `src/`、真实 import/pub、无拼接），测试用的包上下文由构建写到
   `build/compiler-pkg-context.txt`；`run`/`debug` 尚未接 `--pkg-context`。
   stdlib 仍是工具链根（`library/std/src`，未成为带清单的包）；`tests/manifest.txt`
   仍是语料清单；`tools/` 尚未包化。std 的 47 个 `unsafe extern c` 已由 task-37
-  （合并 `765ebc9`）收口到 `library/std/src/sys/windows.vel` 与安全门面
-  `std.sys`（`sys/mod.vel`），但 `std.sys` 仍是 std 模块而非独立 `vela.pkg`
-  包；把整个仓库迁移到包图（std、工具链、增量/并行构建）是后续阶段，
-  见 COMPILER_ARCHITECTURE §3.4，未在本切片中伪装完成。
+  （合并 `765ebc9`）收口到 `library/std/src/sys/windows.vel` 与 `std.sys`
+  （`sys/mod.vel`）门面，业务模块 0 extern；safety-api（`7ea5821`）后 `std.mem`
+  裸地址入口/`std.bytes` 裸访问为 `unsafe def`、`Channel` 为不透明 typed handle
+  （codec/free/unlock/wait/join/shutdown 为 `unsafe def`），但 `std.sys` 仍是
+  std 模块而非独立 `vela.pkg` 包；把整个仓库迁移到包图（std、工具链、增量/并行
+  构建）是后续阶段，见 COMPILER_ARCHITECTURE §3.4，未在本切片中伪装完成。

@@ -1,7 +1,7 @@
 # Vela architecture
 
 This document describes the tree as it exists now. Current baseline: main
-`2d84e00` (2026-12-29). It does not preserve old plans or present proposed
+`c79dbc7` (2026-12-30, pushed). It does not preserve old plans or present proposed
 features as implemented. The next language surface is in [REDESIGN.md](REDESIGN.md).
 
 ## Invariants
@@ -9,17 +9,20 @@ features as implemented. The next language surface is in [REDESIGN.md](REDESIGN.
 1. **The compiler is written in Vela.** The compiler bootstrap is a native
    binary seed -- a Vela compiler executable this repository's LLVM backend
    built from Vela sources (`compiler/bootstrap/vela-seed.exe.gz`). There is no
-   C source: the LLVM-C bridge is the `compiler/pkgs/llvm_shim` package (Vela);
-   its raw `unsafe extern c` declarations live in `src/llvm_c.vel` (130
-   declarations: 123 LLVM-C + 7 `vela_*` raw-memory helpers; the driver has one
-   more `_exit` extern), and all runtime semantics are generated LLVM IR.
+   C source: the typed LLVM-C bindings are the `compiler/pkgs/llvm_sys` leaf
+   package (12 opaque handle types, 125 private LLVM-C `unsafe extern c def`
+   declarations plus 125 typed wrappers, 7 `vela_*` raw-memory helpers in
+   `vela_mem.vel`); `llvm_shim` is the Vela adapter whose `abi_bridge.vel` is the
+   only int-handle <-> typed-handle conversion layer (`llvm_c.vel` is deleted);
+   the driver has one more private `_exit` extern; all runtime semantics are
+   generated LLVM IR.
 2. **One native backend.** After the front end, `llvm_backend.vel` builds a
    module, runs LLVM's default O2 pipeline over it (`vshim_optimize_module`),
    emits the object through in-process libLLVM and invokes `lld-link`. There is
    no C code generator, `emit-c`, `build-c`, or fallback backend.
 3. **One front end, two executors.** The interpreter and native code share lexer,
-   parser, resolver and checker. The interpreter exists for direct execution and
-   differential tests.
+   parser, resolver and checker (safe references have `interp_ref.vel`); the
+   interpreter exists for direct execution and differential tests.
 4. **Generated files are not source.** Outputs go to `build/` and ignored
    `tests/.work/`. The one checked-in binary asset is the compressed native
    bootstrap seed `compiler/bootstrap/vela-seed.exe.gz`; the generated C
@@ -28,32 +31,40 @@ features as implemented. The next language surface is in [REDESIGN.md](REDESIGN.
 ## Layout
 
 ```text
-compiler/vela.pkg        workspace manifest: 8 packages, virtual workspace
+compiler/vela.pkg        workspace manifest: 9 packages, virtual workspace
 compiler/vela.lock       canonical package graph lock (committed)
 compiler/pkgs/           core (state, support, modreg, tables, type_info),
                          lexer (+ bin vela-lexer), syntax (parser root,
                          parse_grammar, parse_base), sema (resolver, generics,
-                         checker root, check_own, check_async, check_helpers),
-                         interp (interpreter root, interp_exec, interp_values,
-                         interp_tables), llvm_shim (llvm_shim root, shim_helpers,
-                         llvm_c: the 130 extern declarations (123 LLVM-C + 7
-                         vela_* raw-memory helpers) + llvm_c_* wrappers),
+                         checker root, check_own, check_async, check_helpers,
+                         check_ptr), interp (interpreter root, interp_exec,
+                         interp_values, interp_tables, interp_ref),
+                         llvm_sys (llvm_sys: 12 opaque handle types + 125 private
+                         typed LLVM-C externs + 125 typed llvm_c_* wrappers;
+                         vela_mem: 7 vela_* raw-memory helpers),
+                         llvm_shim (llvm_shim root, shim_helpers,
+                         abi_bridge: the only int-handle/state-block <-> typed
+                         handle conversion layer; llvm_c.vel deleted),
                          llvm_backend (lib root, lg, lower_expr, lower_stmt,
                          emit_misc, emit_async, rt_async, rt_support, rt_helpers,
-                         rt_io_os, ir_builder),
-                         driver (+ bin vela, dump, pkgctx)
+                         rt_io_os, ir_builder, lower_ptr),
+                         driver (+ bin vela, dump, pkgctx; one private _exit)
 compiler/bootstrap/      native bootstrap seed (gzip Vela compiler executable)
 library/std/src/         standard-library packages, one directory per module:
                          <module>/mod.vel (bytes, collections, encoding, fmt, fs,
                          io, iter, math, mem, net, path, str, sync, sys, test,
                          text, thread, time); namespace std.*; sys is the OS/PAL
-                         boundary (windows.vel holds the 47 unsafe extern c)
+                         boundary (windows.vel holds the 47 unsafe extern c);
+                         since safety-api std.mem raw-address operations and
+                         std.bytes raw access are `unsafe def`, Buffer is
+                         move-only, Channel is an opaque typed handle
 examples/                runnable examples; never nested inside the library
 benches/             Vela runtime benchmark sources and harness
-tests/                   manifest, Vela test runner, cases/, golden/
-tools/                   Vela build driver, LLVM fetch, repo checks with a
-                         module line-count ratchet; vela-pkg.vel: package
-                         manager / CLI front end
+tests/                   manifest, Vela test runner (supports <shard> <count>),
+                         cases/, golden/
+tools/                   Vela build driver (-Dev, VELA_NO_OPT, -Shards N),
+                         LLVM fetch, repo checks with a module line-count ratchet
+                         and ABI gate; vela-pkg.vel: package manager / CLI front end
 docs/                    architecture, redesign, roadmap
 build/                   generated output (ignored)
 ```
@@ -62,7 +73,7 @@ build/                   generated output (ignored)
 
 - Interpret: source (+ imported modules) -> lexer -> syntax -> sema (generics ->
   resolver/checker) -> interp.
-- Native: the same front end -> `llvm_backend` (through `llvm_shim`) -> LLVM `default<O2>` passes on
+- Native: the same front end -> `llvm_backend` (through `llvm_shim` -> `llvm_sys`) -> LLVM `default<O2>` passes on
   the module -> verified LLVM object -> `lld-link` (with `LLVM-C.lib` where the
   program calls LLVM-C) -> executable. `emit-llvm` prints this
   post-optimization IR; the checks the front end emitted stay explicit control
@@ -86,22 +97,26 @@ workspace `stdlib/` overlay. Plain `.vel` arguments keep the original
 single-file compiler commands and their interpreter/native behaviour. Details,
 predecessor comparison and gaps: [PACKAGES.zh-CN.md](PACKAGES.zh-CN.md).
 
-The compiler itself is the `compiler/` workspace: 8 packages under
+The compiler itself is the `compiler/` workspace: 9 packages under
 `compiler/pkgs/<package>/src`, each with a `vela.pkg` whose
 `[dependency.<name>]` entries are exactly the packages it imports. The package
-DAG is acyclic: `core`, `lexer` and `llvm_shim` are leaves; `syntax` depends on
+DAG is acyclic: `core`, `lexer` and `llvm_sys` are leaves; `syntax` depends on
 `core` and `lexer`; `sema` on `core`, `lexer`, `syntax`; `interp` on `core`,
-`sema`; `llvm_backend` on `core`, `llvm_shim`; only `driver` depends on every
-stage. Files are modules (default private, explicit `pub`, `from ... import`);
-the previous `tools/link-compiler.vel` splice has been deleted. Modules are
-still compiled as a whole program (all imported modules merged and renamed);
-there is no per-package object file or incremental build. The audit, the target
-DAG, the FFI split (`llvm_shim` is the compiler's `llvm-sys`, with all 130
-extern declarations in `llvm_c.vel` — 123 LLVM-C + 7 `vela_*` raw-memory
-helpers — behind thin wrappers, plus the driver's `_exit`; std's 47 OS/C externs were
-converged by task-37 into `library/std/src/sys/windows.vel` behind the safe
-typed `std.sys` facade — see [FFI_SYS_BOUNDARY.zh-CN.md](FFI_SYS_BOUNDARY.zh-CN.md))
-and the phases are in [COMPILER_ARCHITECTURE.md](COMPILER_ARCHITECTURE.md).
+`sema`; `llvm_shim` on `llvm_sys`; `llvm_backend` on `core`, `llvm_shim` (not
+`llvm_sys`); only `driver` depends on every stage. Files are modules (default
+private, explicit `pub`, `from ... import`), and non-`pub` `unsafe extern c def`
+declarations are module-private in multi-file programs (`name$<file>`, the back
+end restores the C symbol); the previous `tools/link-compiler.vel` splice has
+been deleted. Modules are still compiled as a whole program (all imported modules
+merged and renamed); there is no per-package object file or incremental build.
+The audit, the target DAG, the FFI split (`llvm_sys` is the typed LLVM-C binding
+package with 125 private typed externs and `vela_mem.vel`'s 7 `vela_*` helpers;
+`llvm_shim` is the Vela adapter whose `abi_bridge.vel` is the only int<->typed
+conversion layer; the driver has one private `_exit`; std's 47 OS/C externs were
+converged by task-37 into `library/std/src/sys/windows.vel` behind `std.sys`, and
+safety-api made raw-address/forged-handle entry points `unsafe def` —
+see [FFI_SYS_BOUNDARY.zh-CN.md](FFI_SYS_BOUNDARY.zh-CN.md)) and the phases are in
+[COMPILER_ARCHITECTURE.md](COMPILER_ARCHITECTURE.md).
 
 ## Node capacity and the arena gap
 
@@ -136,12 +151,24 @@ mutability in the payload, and `unsafe def` is a flag on the def node checked wh
 its body is walked. The pointer primitives (`ptr_load/store/offset/eq/is_null/
 to_int/size_of/align_of/addr_of`) are shared checker rules and LLVM lowering; the
 interpreter refuses them by name (native-only slice), because it has no host address
-space. Pointees are scalar only in this slice, and safe `&T`/`&mut T` references,
-lifetimes/NLL, `Drop`, dynamic provenance and bounds are not implemented;
-out-of-bounds/dangling/double-free remain undetected UB; safe `std.mem` still
-exposes raw `int` addresses; array/`str`/`bytes` slice views are missing (only
-`str`'s `s[a:b]`/`s[a:]`). Details, references and the full gap list:
-[MEMORY_MODEL.zh-CN.md](MEMORY_MODEL.zh-CN.md); task-25 is paused and unfinished.
+space. The ptr-model slice (`c4d0c86`) completed typed raw pointers for all
+pointees (bool/f32/struct/array/nested/function/generics), `addr_of` places,
+alloc/realloc/memcpy/alignment/cast and generic interaction; they still carry no
+provenance and out-of-bounds/dangling/double-free remain undetected UB.
+**Safe references (safe-refs first slice, `c79dbc7`)** add `&T`/`&mut T`,
+`&place`/`&mut place`, `*r` reads, `*r = v`/`(*r).f = v`/`(*r)[i] = v` writes,
+reference parameters, conservative lexical borrow checking, `&T` Copy/`&mut T`
+move-only, interpreter `interp_ref.vel` + LLVM parity, and 5 run + 24 refuse
+tests. **task-25 is still in_progress/incomplete**: NLL/last-use analysis,
+explicit lifetime parameters, returning references, reference fields/structs/
+enums/arrays/closures/globals, `&*r`/`&mut *r` reborrowing, rebinding, `*r += v`,
+method calls, references<->raw pointer/FFI, Send/Sync/async references, `Drop`/
+partial moves, dynamic provenance/bounds/UB detection and array/`str`/`bytes`
+slice views (only `str`'s `s[a:b]`/`s[a:]`) are missing; borrows are root-binding
+granular (`&mut s.a` conflicts with `&s.b`). `std.mem` raw-address operations are
+now `unsafe def` (safety-api) but remain an unsafe boundary with no runtime
+bounds checks. Details, references and the full gap list:
+[MEMORY_MODEL.zh-CN.md](MEMORY_MODEL.zh-CN.md).
 
 ## Self-hosting
 
@@ -173,9 +200,11 @@ the module split cannot build the package tree (its `build` re-entered
 that decided `LLVM-C.lib`); the checked-in seed is the fixed compiler, and the
 bootstrap order is recorded in COMPILER_ARCHITECTURE §3.5.
 
-There is no C source in the repository: the compiler's LLVM-C bridge is the
-`compiler/pkgs/llvm_shim` package (hand-written Vela; raw externs in
-`src/llvm_c.vel`). Linking and ordinary
+There is no C source in the repository: the compiler's typed LLVM-C bindings are
+the `compiler/pkgs/llvm_sys` package (125 private typed externs, 12 opaque handle
+types, 125 wrappers, 7 `vela_*` helpers in `vela_mem.vel`); `llvm_shim` is the
+Vela adapter whose `abi_bridge.vel` is the only int<->typed conversion layer
+(`llvm_c.vel` is deleted); the driver keeps one private `_exit`. Linking and ordinary
 `vela build` runs use no C compiler: the generated link batch fills `LIB` from
 the installed MSVC toolset and Windows SDK library directories (Visual Studio's
 MSVC/UCRT libraries are still needed as link inputs; no `cl.exe` is invoked and
@@ -186,8 +215,21 @@ compression primitive); `-Quiet`, `-Tests`, `-TestOnly`, `-Fast`, `-Filter`,
 `-UpdateDigests` and `-Report` are driver switches. `-Dev` is a single-generation
 dev fast path (seed inflate → build package tool → check compiler workspace → one
 self-compile → promote `build/vela.exe`; skips stage2 IR/fixpoint/seed repack and
-package-build smoke; measured 163s, binary byte-identical to the verified stage2;
-**not an acceptance gate**).
+package-build smoke; measured 163s → 82s in several runs, also 97s O2 dev/56s
+warm, etc.; **not an acceptance gate**). `VELA_NO_OPT=1` with `-Dev`/`-TestOnly`
+skips O2 for dev only (unoptimised output is never valid for acceptance; the
+unoptimised compiler stack-overflows on large sources). `-Shards N` runs the full
+suite in N parallel shards (6-shard full 546/0 ~136–163s vs ~496s serial, measured
+at the old 487 suite; path-hash shards, fixpoint alone in the last shard,
+per-shard capture/summary/`.done`; `-UpdateDigests`/`-Filter` stay serial). The
+current baseline is main `c79dbc7`: full suite **546/0 (974 captures)**, IR
+fixpoint **54,242,435 bytes identical**, checkrepo ok with **1,232 tracked files**,
+seed **2,693,851 bytes** (SHA-256 `6E1EF7A5...`), inflated `build/vela.exe`
+**8,334,848 bytes** (SHA-256 `4E0F9488...`). Hard targets (Python ease, safer than
+Rust, faster than C++, 100× faster builds than rustc, high concurrency with low
+latency/footprint) remain unmet/unverified; remaining boundaries (LLVM-C/OS ABI,
+precompiled seed stage0, PowerShell stage0/gzip, MSVC/UCRT libraries, internal int
+bridges, `std.sys` x64 int-pointer externs) are not cleared.
 
 ## Iteration
 
@@ -215,6 +257,11 @@ sure the driver exists. Cases whose manifest path is under `compiler/pkgs/`
 from the runner; the self-built compiler of the `fixpoint` case is copied to
 `build/` before it is run (the DLL lives there). `-UpdateDigests` runs a digest-only pass that
 regenerates lexer/parser digest locks and never writes `.out/.err` expectations.
+`-Shards N` (`tests/run_tests.vel <shard> <count>`) hash-shards test paths,
+keeps the fixpoint alone in the last shard and gives each shard its own capture,
+summary and `.done`; `tools/build.vel` generates the batches, launches them in
+the background, waits and aggregates the logs. `-UpdateDigests`/`-Filter` remain
+serial. Current full suite: **546/0 (974 captures)**.
 
 ## Deliberate removals
 

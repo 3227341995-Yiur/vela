@@ -8,19 +8,23 @@ nothing else compiled by anything but the repository itself.
 |---|---|
 | file | `compiler/bootstrap/vela-seed.exe.gz` |
 | format | raw gzip stream of one Windows x64 PE executable, no tar wrapper |
-| compressed size | 2,564,457 bytes |
-| sha256 (gzip file) | `397823F3CD84DCCE877DAA82BAEA6C0D1F34AA5D64D08DB85CBCDF3BD72AE502` |
-| inflated size | 7,933,440 bytes |
-| sha256 (inflated `build/vela.exe`) | `CF9F1F5C95154726B78658EAEB11BF7018CF95FD8D5F508873B7563A2FEB27ED` |
+| compressed size | 2,693,851 bytes |
+| sha256 (gzip file) | `6E1EF7A5BFC45C3FDC0E32920F1D185AAE8CDF7E3D635FDD004C3291213CD5B6` |
+| inflated size | 8,334,848 bytes |
+| sha256 (inflated `build/vela.exe`) | `4E0F94881B4ED32CDFA59D74AB4D3CE306143696DAD111A70163F544AF162204` |
 
 ## What it is
 
 A native Vela compiler executable built by this repository's own LLVM backend
-from the Vela compiler package workspace (`compiler/vela.pkg`, 8 packages under
-`compiler/pkgs/<name>/src`), gzip-compressed so the checked-in asset stays
-small. There is no C source in the repository: the compiler's LLVM-C bridge
-(`compiler/pkgs/llvm_shim/src/llvm_shim.vel`) is Vela, and no C code generator
-or C compiler is involved. At run time the compiler loads `LLVM-C.dll` from the
+from the Vela compiler package workspace (`compiler/vela.pkg`, 9 packages under
+`compiler/pkgs/<name>/src`: core, lexer, syntax, sema, interp, llvm_shim,
+llvm_sys, llvm_backend, driver), gzip-compressed so the checked-in asset stays
+small. There is no C source in the repository: the typed LLVM-C bindings are the
+`compiler/pkgs/llvm_sys` package (12 opaque handle types, 125 private typed
+LLVM-C externs, 125 typed wrappers, 7 `vela_*` helpers in `vela_mem.vel`), and
+`compiler/pkgs/llvm_shim` is the Vela adapter whose `abi_bridge.vel` converts
+the internal int handles/state block to typed handles; no C code generator or C
+compiler is involved. At run time the compiler loads `LLVM-C.dll` from the
 directory beside it and links the programs it builds with `lld-link.exe`.
 
 It is a **stage0 only**: `build/vela.exe` is regenerated from source in every
@@ -29,11 +33,14 @@ next. Nothing else in the tree is prebuilt.
 
 ## How it was produced
 
-From the final Phase 3b tree (checker/interpreter/parser/llvm_shim split,
-string/comment-aware import/pub precision pass, `dbg_exit` fix, checker type
-consistency fix and `vela-pkg` array-buffer fix), the build ran with the
-previous seed, verified the LLVM IR fixpoint (51,378,068 bytes identical) and
-the verified stage2 was packed with the canonical codec:
+From the current `c79dbc7` tree (2026-12-30: typed `llvm_sys`, safety-api,
+safe-refs first slice, ptr-model, task-39 linear stdlib builders and the
+`-Dev`/`VELA_NO_OPT`/`-Shards N` tooling merged), the build ran with the
+previous seed, verified the LLVM IR fixpoint (**54,242,435 bytes identical**;
+full suite 546/0, 974 captures) and the verified stage2 was packed with the
+canonical codec. Historical: the Phase 3b tree seed was produced with fixpoint
+51,378,068 and full suite 462/0; the llvm-abi intermediate seed with 52,067,667
+and 487/0.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -RegenerateSeed
@@ -94,7 +101,7 @@ may write a different (equally valid) stream for the same executable; only
 `tools/seed.ps1` + `tools/build.vel` define the canonical seed.
 
 For this recorded seed: the verified stage2 (`build/vela.exe`, SHA-256
-`CF9F1F5C...`) was packed with `tools/seed.ps1 pack`; inflating the seed back
+`4E0F9488...`) was packed with `tools/seed.ps1 pack`; inflating the seed back
 gave a byte-identical executable, and a second pack of the same input produced a
 byte-identical gzip. The repack is the same canonical codec that
 `-RegenerateSeed` calls after the fixpoint.
@@ -103,7 +110,11 @@ byte-identical gzip. The repack is the same canonical codec that
 
 After changing anything under `compiler/` (the fixpoint must stay green), run
 `tools\build.ps1 -RegenerateSeed`, then update the size and both sha256 values
-in this table in the same commit. Previous recorded seeds include 2,561,787
+in this table in the same commit. Previous recorded seeds include 2,564,457
+bytes (`397823F3CD84DCCE877DAA82BAEA6C0D1F34AA5D64D08DB85CBCDF3BD72AE502`,
+Phase 3b tree), 2,593,107 bytes
+(`280517728EBF6C1EC48AF2D6708A95755557F2FF3C1334F767223CD9B175A173`, llvm-abi
+merge), 2,561,787
 bytes (`3026913A4A2C2F99AADF7D7006C8510A0F8A6740F2C606755BB30CCE43F39833`,
 Phase 3c) and 2,560,859 bytes
 (`5BC9178F61BEA8C8E441ECC56159C54C67C4945FA33B4D45CED993C063844003`, the

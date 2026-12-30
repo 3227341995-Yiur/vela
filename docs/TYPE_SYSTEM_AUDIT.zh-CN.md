@@ -7,6 +7,23 @@ closures、Result/错误传播、模式完备性、所有权/生命周期等**�
 [GENERICS.zh-CN.md](GENERICS.zh-CN.md)）；该节保留原审计目标，并标明仍未
 覆盖的部分（泛型 enum、类型实参推断、trait 对象等）。
 
+**状态更新（main `c79dbc7`，2026-12-30，已推送）**：本文是类型系统审计，保留
+缺口清单；其“当前表面/仍未实现”中与安全引用、typed raw pointers、std 安全边界
+冲突的句子已按当前事实更新：ownership/move 第一切片之后，safe-refs 第一切片
+（`c79dbc7`）已合入 `&T`/`&mut T`、`&place`/`&mut place`、`*r` 读/写、函数参数
+引用、保守词法借用检查、`&T` Copy/`&mut T` move-only、解释器 `interp_ref.vel`
++ LLVM 双路径与 5 run + 24 refuse；typed raw pointers 已全 pointee（ptr-model）
+但无 provenance；`std.mem` 裸地址入口/`std.bytes` 裸访问为 `unsafe def`、`Channel`
+为不透明 typed handle（safety-api）。**task-25 仍 in_progress/未完成**：NLL/
+生命周期参数、返回引用、引用字段/struct/enum/数组/闭包/全局、`&*r`/`&mut *r`
+重借用、重新绑定、`*r += v`、方法调用、引用与 raw pointer/FFI 转换、Send/Sync/
+async 引用、`Drop`/部分移动、provenance/边界/UB 检测、数组/`str`/`bytes` 切片
+视图（只有 `str` 的 `s[a:b]`/`s[a:]`）仍缺；借用是根绑定粒度（`&mut s.a` 与
+`&s.b` 冲突）。task-38（RAII/Drop/guard、`Mutex<T>`+poisoning、Send/Sync、泛型
+通道、typed thread spawn、M:N）未完成；task-39 第一切片已落、其余开放；task-40
+完整语言设计基线已完成（`7a21b21`：11 域 241 条机制、P0 42/P1 140/P2 59、19 个
+提案）。仍不得声称内存安全、比 Rust 安全或生产成熟。
+
 ## 1. 当前表面
 
 - 顶层有函数、struct、enum 与模块可见性；
@@ -18,7 +35,12 @@ closures、Result/错误传播、模式完备性、所有权/生命周期等**�
 - 内存由编译器/生成的 LLVM helper 管理（P0 后无 C runtime）；所有权/可变性的**第一切片**已经实现（见
   [OWNERSHIP.zh-CN.md](OWNERSHIP.zh-CN.md)）：结构性 Copy 分类、`Array` 的
   move 与 use-after-move 拒绝、调用参数的共享/可变借用与别名限制、根绑定的
-  可变性。引用类型、显式生命周期与析构尚未实现。
+  可变性。**safe-refs 第一切片（`c79dbc7`）**已补上 `&T`/`&mut T` 引用类型、
+  `&place`/`&mut place`、`*r` 读/写、函数参数引用、保守词法借用检查、`&T` Copy/
+  `&mut T` move-only、解释器 `interp_ref.vel` + LLVM 双路径与 5 run + 24 refuse；
+  但 NLL/生命周期参数、返回引用、引用字段/数组/闭包/全局、重借用、方法调用、
+  引用与 raw pointer/FFI 转换、`Drop`/部分移动仍未实现（task-25 in_progress/
+  未完成）。
 
 ## 2. 必须补齐的语言语义
 
@@ -79,15 +101,21 @@ closures、Result/错误传播、模式完备性、所有权/生命周期等**�
 
 仍然缺失（同一节的要求，未实现）：
 
-- 值默认按值移动/复制规则处理，引用（共享/独占）必须显式——**没有引用类型**，
-  没有 `&T` / `&mut T`，没有显式生命周期标注，没有返回引用的规则；
+- 值默认按值移动/复制规则处理，引用（共享/独占）必须显式——**safe-refs 第一
+  切片已实现 `&T`/`&mut T`、`&place`/`&mut place`、`*r` 读/写、函数参数引用、
+  `&T` Copy/`&mut T` move-only**；但显式生命周期参数、返回引用规则、引用字段/
+  数组/闭包/全局、`&*r`/`&mut *r` 重借用、重新绑定、`*r += v`、方法调用、引用
+  与 raw pointer/FFI 转换、Send/Sync/async 引用仍缺；借用是根绑定粒度
+  （`&mut s.a` 与 `&s.b` 冲突），借用检查是保守词法检查（无 NLL/最后使用分析）；
 - 变量 mutability、借用冲突和生命周期由前端拒绝，不交给 C 编译器或
-  运行时“恰好能跑”——**已做**（第一切片）；
+  运行时“恰好能跑”——**已做**（第一切片 + safe-refs 保守借用检查）；
 - struct 字段、数组元素、闭包捕获共用同一套所有权规则——字段/元素写入已按
   根绑定检查，闭包捕获还没有；
 - 值语义和地址稳定性必须写进规范，不能以某后端 ABI 反推语言行为——值语义
   与 Copy 分类已写进 OWNERSHIP 文档；地址稳定性仍由运行时 arena 决定；
-- 没有析构 / `Drop`，没有部分移动，没有 `Send`/`Sync`。
+- 没有析构 / `Drop`，没有部分移动，没有 `Send`/`Sync`；typed raw pointers 已
+  全 pointee（ptr-model）但无 provenance/边界/UB 检测，数组/`str`/`bytes` 切片
+  视图缺失（只有 `str` 的 `s[a:b]`/`s[a:]`）。
 
 ### 并发与 FFI
 
@@ -98,19 +126,28 @@ closures、Result/错误传播、模式完备性、所有权/生命周期等**�
 - 自研 C runtime 删除到只剩 OS/链接 ABI 适配，并独立审计每个导出符号。
 
 当前切片只落地显式同步原语：`std.sync` 的互斥锁、条件变量和有界 word 通道
-有真实等待/通知语义，但 `Mutex`/`Condvar` 是 Copy typed handle 且公开
-`to_word`/`from_word`（不安全的手工跨线程契约），channel 仍是 `int` token，
-`std.thread` 仅 `(int) -> None` 单字入口、typed handle 无法跨线程；`mem` 仍能
-绕过锁访问地址。编译器尚未实现 `Send`/`Sync`、RAII/所有权/生命周期；
-task-13 的显式 `unsafe` 能力已落地，但仍是词法 `unsafe` 上下文 + 人工契约，
-不是 capability/句柄生命周期系统，也没有通用函数回调检查。因此上述并发/FFI
-条款仍没有完成：`std.sync`/`std.thread` 由 **task-38** 重做，完整内存/借用
-模型由 **task-25** 承担（暂停未完成；安全 `&T`/`&mut T`、NLL/生命周期、
-`Drop`/部分移动缺失；typed raw pointers 仅标量 pointee、无 provenance，
-越界/悬垂/双重释放仍 UB 未检测；安全 `std.mem` 仍暴露裸 `int` 地址；
-数组/`str`/`bytes` 切片视图缺失，只有 `str` 的 `s[a:b]`/`s[a:]`）。task-25/38
-完成前不得声称比 Rust 安全或生产成熟；实现说明见
-[CONCURRENCY_MODEL.zh-CN.md](CONCURRENCY_MODEL.zh-CN.md)、
+有真实等待/通知语义；safety-api（`7ea5821`）后 `Channel` 已是不透明 typed
+handle（私有 int raw、无安全构造/codec、invalid 安全返回错误），
+`channel_to_word/from_word`、mutex/condvar codec、`channel_free/mutex_free/
+condvar_free`、`mutex_unlock`、`condvar_wait`、`thread.join`、`net.shutdown`
+为 `unsafe def`，`mutex_lock`/wake/`spawn`/`close_socket` 仍安全；但
+`Mutex`/`Condvar`/`Channel`/`Thread` 仍是 Copy 值、无 RAII/Drop/guard，
+`std.thread` 仅 `(int) -> None` 单字入口、typed handle 不能安全跨线程，`mem`
+`unsafe` 内仍能绕过锁访问地址。编译器尚未实现 `Send`/`Sync`、RAII/所有权/
+生命周期；task-13 的显式 `unsafe` 能力已落地，但仍是词法 `unsafe` 上下文 +
+人工契约，不是 capability/句柄生命周期系统，也没有通用函数回调检查。因此上述
+并发/FFI 条款仍没有完成：`std.sync`/`std.thread` 由 **task-38** 重做，完整
+内存/安全引用模型由 **task-25** 承担（**in_progress，第一切片已合入 `c79dbc7`
+但远未完整**：已有 `&T`/`&mut T`、`&place`、`*r` 读/写、函数参数引用、保守
+词法借用检查、`&T` Copy/`&mut T` move-only、解释器 `interp_ref.vel` + LLVM
+双路径与 5 run + 24 refuse；仍缺 NLL/生命周期参数、返回引用、引用字段/struct/
+enum/数组/闭包/全局、`&*r`/`&mut *r` 重借用、重新绑定、`*r += v`、方法调用、
+引用与 raw pointer/FFI 转换、Send/Sync/async 引用、`Drop`/部分移动；
+typed raw pointers 已全 pointee（ptr-model）但无 provenance，越界/悬垂/双重
+释放仍 UB 未检测；`std.mem` 裸地址入口已改 `unsafe def`，但 unsafe 内部无
+边界检查；数组/`str`/`bytes` 切片视图缺失，只有 `str` 的 `s[a:b]`/`s[a:]`；
+借用是根绑定粒度）。task-25/38 完成前不得声称内存安全、比 Rust 安全或生产
+成熟；实现说明见 [CONCURRENCY_MODEL.zh-CN.md](CONCURRENCY_MODEL.zh-CN.md)、
 [MEMORY_MODEL.zh-CN.md](MEMORY_MODEL.zh-CN.md)。
 
 ## 3. 实施顺序
@@ -134,6 +171,8 @@ task-13 的显式 `unsafe` 能力已落地，但仍是词法 `unsafe` 上下文 
 类型相同，`Option`/`Result` 各自族内可用）。`?` 在带 `defer`/`errdefer`
 的函数里暂被拒绝，直到两种执行器都能在早返回时运行清理。
 
-这**不是**泛型的完成：用户自定义泛型 `struct`/`enum`/`def`、类型参数
+这**不是**泛型的完成：当时用户自定义泛型 `struct`/`enum`/`def`、类型参数
 推断、约束/trait、闭包/迭代器、所有权/生命周期、异步类型化等仍未实现；
-第 2 节里其余条目继续有效。
+后来泛型函数/struct + trait 约束、所有权/move、安全引用第一切片已落地，但
+泛型 enum/method、trait object、关联类型、const 泛型、完整生命周期/Drop 等
+仍未实现；第 2 节里其余条目继续有效。

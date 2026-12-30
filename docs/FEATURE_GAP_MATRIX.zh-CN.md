@@ -1,64 +1,115 @@
 # Vela 特性缺口矩阵（持续更新）
 
-## 状态基线（main `2d84e00`，2026-12-29）
+## 状态基线（main `c79dbc7`，2026-12-30，已推送）
 
-`765ebc9` 已合并 task-37（stdlib 47 个 OS/UCRT/Winsock extern 收口到 `std.sys`/
-`sys/windows.vel`）；`592cf6a` 已合并 task-36 Phase 1/2/3a（8 包 workspace、真实
-import/pub、link-compiler 删除）；`2d84e00` 已并入 Phase 3b（checker/interpreter/
-parser/llvm_shim 拆分）及检查器类型一致性修复（`net.Socket` 等 typed handle 不再
-被 `int` 冒充、async 调用返回 Future、`*mut T → *const T` 参数、extern 诊断保留、
-`vela-pkg` 数组缓冲 128→512 修正），新增负向测试 `call_arg_int_for_handle`、
-`handle_value_to_int`。**task-36 仍为 in_progress**：剩余大模块、SCC 簇、
-`llvm-sys` typed ABI、完整内存/并发/安全模型等未完成；严格边界见
+`2d84e00`（2026-12-29）的历史基线保留：`765ebc9` 合并 task-37（stdlib 47 个
+OS/UCRT/Winsock extern 收口到 `std.sys`/`sys/windows.vel`）；`592cf6a` 合并
+task-36 Phase 1/2/3a（8 包 workspace、真实 import/pub、link-compiler 删除）；
+`2d84e00` 并入 Phase 3b 与检查器类型一致性修复。**task-36 整体仍 in_progress**，
+剩余大模块、SCC 簇、可见性与内部 int 桥未完成；严格边界见
 [SELFHOST_CLOSURE.zh-CN.md](SELFHOST_CLOSURE.zh-CN.md)。
 
-`6d0c60b` → `2d84e00` 实测基线（Phase 1/2/3a/3b + 检查器一致性修复 + vela-pkg 数组参数修正）：
+`c79dbc7` 已合入（在 `2d84e00` 之后）：
 
-- **C/C++ 跟踪源 0**；`runtime/` 目录已删除（原 `vela_llvm_shim.c/.h` 3,925 行已删）；
-  `tools/gen-shim-decls.ps1` 已删除；C 运行时导出 **0**。
-- LLVM-C 桥为 Vela，并已独立成包 `compiler/pkgs/llvm_shim`（`llvm-sys` 层，
-  3 个模块：`llvm_shim.vel` 1,793 行、`shim_helpers.vel` 1,654 行、
-  `llvm_c.vel` 661 行）：`llvm_c.vel` 集中 **130 个 `unsafe extern c def`**
-  （123 个 LLVM-C + 7 个 `vela_*` 原始内存 helper）+ 130 个 `llvm_c_*` 薄包装；
-  另有 92 个 `unsafe def vshim_*`（87 个 `pub`）；driver 还有 1 个 `_exit`
-  extern。指针/handle 按 Windows x64 C ABI 以 `int` 承载（int-pointer bridge）
-  ——**FFI 债，不是成熟 FFI 设计**。
-- 编译器不再是扁平拼接：`compiler/vela.pkg` workspace（8 个包：core、lexer、
-  syntax、sema、interp、llvm_shim、llvm_backend、driver；38 个模块、约 4.5 万行（全行 45,248 / 非空 43,642），
-  `compiler/vela.lock`），真实 file=module、默认私有 + 显式 `pub`、`from ...
-  import ...`，包级 DAG 无环（core/lexer/llvm_shim 为叶子；llvm_backend 只依赖
-  core+llvm_shim；只有 driver 依赖所有阶段）。`tools/link-compiler.vel` 与
-  `build/compiler.vel` 已删除。导入/pub 仍是"标识符出现"生成的过宽集合；
-  `VM`/`Ctx`/`LG` 字段全 `pub` —— **不是成熟的可见性设计**。
-- 构建/测试/检查逻辑在 Vela：`tools/build.vel` 668 行、`tools/check-repository.vel`
-  438 行（含模块行数棘轮）、`tests/run_tests.vel` 932 行、`tools/vela-pkg.vel`
-  2,490 行；`tools/link-compiler.vel` 已删除。`llvm_backend` 包已拆为 10 模块 +
-  `lg.vel`；`checker` 4 模块、`interpreter` 4 模块、`parser` 3 模块、
-  `llvm_shim` 3 模块（`llvm_c.vel` 集中 130 个 extern：123 个 LLVM-C + 7 个
-  `vela_*` 原始内存 helper，+ 130 个包装）；最大模块
-  `interp_exec.vel` 2,202 行。
+- **llvm-abi**（`eba68d9`）：新增独立叶子包 `compiler/pkgs/llvm_sys`——12 个
+  opaque 句柄空 struct + **125 个私有 LLVM-C `unsafe extern c def`**（按 LLVM
+  23.1.1 头文件逐项核对；旧 130/123 计数有误）+ 125 个 typed `pub unsafe def
+  llvm_c_*` 包装；7 个 `vela_*` 原始内存 helper 放 `llvm_sys/src/vela_mem.vel`
+  （`vela_mem_*`，仍 int 地址）。`llvm_shim/src/llvm_c.vel` 删除；`abi_bridge.vel`
+  是 shim 内部 int 句柄/状态块 ↔ typed 句柄的唯一转换层（`ptr_from_int`/
+  `ptr_to_int` 仅此文件）；`llvm_shim.vel` + `shim_helpers.vel` 是 92 个
+  `unsafe def vshim_*`（87 个 `pub`）；`llvm_backend` 不直接依赖 `llvm_sys`；
+  driver 单个私有 `_exit` raw extern；语言级补齐多文件 extern 私有作用域/符号
+  恢复/C 原型命名。**剩余 FFI 债**：`llvm_shim` 内部 handle 表/状态块仍是 int、
+  `abi_bridge.vel`、7 个 `vela_mem_*` int 地址、`size_t` 等仍 x64 int、无所有权/
+  生命周期句柄类型、无 32 位/非 Windows（I-06/I-07 完整项未完成）。
+- **ptr-model**（`c4d0c86`）：typed raw pointers 补齐全 pointee（bool/f32/struct/
+  array/嵌套/函数/泛型等）、`addr_of` place、alloc/realloc/memcpy/alignment/cast、
+  泛型交互；仍无 provenance/边界/UB 检测，不能当作安全引用。
+- **task-40 语言设计基线**（`7a21b21`）：`docs/LANGUAGE_DESIGN_BASELINE.zh-CN.md`
+  ——11 域 241 条机制、P0 42/P1 140/P2 59、19 个提案；宏/注解/cfg/const eval/
+  `import *`/re-export/分组导入/`pub(crate)`/模块接口/prelude/完整 trait/切片等
+  仍是结构性空白（有基线不等于已实现）。
+- **task-39 第一切片**（`2581dd1`）：encoding/str/path 线性化（base64/hex/
+  percent/utf16/utf32、replace/upper/lower/repeat/pad_left、path.normalize）；
+  8 KiB encoding 峰值 **651.2 MB/385ms → 2.68 MB/17ms**；新 100 KiB **42ms/8.5MB**；
+  旧 base64 100 KiB 理论 8.89GB。仍开放 runtime `ll_concat_into` malloc 不释放/
+  arena 回收、std 其他 O(n log n) 复制、分配统计/上限/OOM、compiler 内部拼接热点。
+- **safety-api 第一切片**（`7ea5821`）：`std.mem` 的 `block/release/load_i64/
+  store_i64/load_byte/store_byte/copy/fill` 改 `unsafe def`；`std.sys` 对应 8 个
+  `mem_*` unsafe；`std.bytes` 裸访问 `text_at/store_text/load_u8/store_u8/
+  append_bytes` unsafe，`Buffer` 加私有 token 变 move-only；`std.sync.Channel`
+  为不透明 typed handle（私有 int raw、无安全构造/codec、invalid 安全返回错误）；
+  `channel_to_word/from_word`、mutex/condvar codec、`channel_free/mutex_free/
+  condvar_free`、`mutex_unlock`、`condvar_wait`、`thread.join`、`net.shutdown`
+  等改 `unsafe def`；`mutex_lock`/wake/`spawn`/`close_socket` 仍安全。unsafe
+  内部仍无运行期边界/悬垂/double-free/数据竞争检查；RAII/Drop/guard、`Mutex<T>`+
+  poisoning、Send/Sync、泛型 Sender/Receiver、typed thread spawn、M:N 全部仍是
+  **task-38 未完成**。
+- **safe-refs 第一切片**（`c79dbc7`）：`&T`/`&mut T`、`&place`/`&mut place`、
+  `*r` 读、`*r = v`/`(*r).f = v`/`(*r)[i] = v` 写；函数参数可引用；保守词法
+  借用检查（共享可并存、可变独占、借用期间防写/移动/再借用；共享/可变冲突、
+  非 mut 取 `&mut`、通过 `&T` 写、从引用移出、返回引用、引用字段/数组/临时借用/
+  闭包捕获/调用实参别名冲突等拒绝）；`&T` Copy、`&mut T` move-only；解释器
+  `interp_ref.vel` + LLVM 双路径一致；5 个 run + 24 个 refuse 测试（`ref_*`）。
+  **仍缺**：NLL/最后使用分析、显式生命周期参数、返回引用、引用字段/struct/
+  enum/数组/闭包/全局、`&*r`/`&mut *r` 重借用、重新绑定、`*r += v`、方法调用、
+  引用与 raw pointer/FFI 转换、Send/Sync/async 引用、Drop/部分移动、provenance/
+  边界/UB 检测、数组/`str`/`bytes` 切片视图（只有 `str` 的 `s[a:b]`/`s[a:]`）；
+  借用是根绑定粒度（`&mut s.a` 与 `&s.b` 冲突）。**task-25 仍 in_progress/
+  未完成**，不得声称内存安全或比 Rust 安全。
+- **task-19 进展**：`-Dev` 单代开发快路径（多次实测 163s → 82s，另有 97s O2
+  dev/热机 56s 等）、环境 `VELA_NO_OPT=1` 配 `-Dev`/`-TestOnly` 跳过 O2（仅
+  dev，输出未优化不能验收；未优化编译器解析大型源会栈溢出，测试验收必须用正常
+  O2 编译器）、`-Shards N` 并行测试（`tests/run_tests.vel <shard> <count>`，path
+  hash 分片、fixpoint 独占最后 shard、每 shard 独立 capture/summary/`.done`；
+  `tools/build.vel` 生成 batch、后台启动、等待、聚合日志；`-UpdateDigests`/
+  `-Filter` 仍串行）；**6 shards 全量 546/0（974 captures）实测约 136–163s**；
+  串行约 496s（旧 487 时实测）；无增量编译/stdlib 缓存/并行编译；100× rustc
+  未测未达。
+
+`c79dbc7` 实测基线：
+
+- **C/C++ 跟踪源 0**；`runtime/` 已删除；C 运行时导出 **0**；ignored 0；seed 唯一
+  预编译资产。
+- LLVM-C 桥：`compiler/pkgs/llvm_sys`（12 opaque 句柄空 struct + 125 个私有
+  LLVM-C `unsafe extern c def` + 125 个 typed `pub unsafe def llvm_c_*`；
+  `vela_mem.vel` 7 个 `vela_*` helper）与 `compiler/pkgs/llvm_shim`（92 个
+  `unsafe def vshim_*`、87 个 `pub`；`abi_bridge.vel` 唯一 int ↔ typed 转换层）；
+  driver `_exit` 1 个私有 extern；`llvm_backend` 不依赖 `llvm_sys`；`link-compiler.vel`
+  与 `build/compiler.vel` 已删除。
+- 编译器 `compiler/vela.pkg` workspace：**9 包、40 个库模块**（42 个 `.vel` 含
+  2 个 bin；约 45.5k 行）——core、lexer、syntax、sema、interp、llvm_shim、
+  llvm_sys、llvm_backend、driver；真实 file=module、默认私有 + 显式 `pub`、
+  `from ... import ...`，包级 DAG 无环；`compiler/vela.lock` 已提交（9 包）；
+  导入/pub 仍是“标识符出现”生成的过宽集合；非 `pub` `unsafe extern c def` 在
+  多文件程序中按模块私有（`name$<file>`，后端擦除后缀）；`VM`/`Ctx`/`LG` 字段
+  全 `pub`、无 `pub(package)`——不是成熟可见性设计。
+- 构建/测试/检查逻辑在 Vela：`tools/build.vel` 870 行、`tools/check-repository.vel`
+  524 行（含模块行数棘轮）、`tests/run_tests.vel` 994 行、`tools/vela-pkg.vel`
+  2,490 行；最大模块 `interp_exec.vel` 2,300 行（其余 >2,000：`lower_expr` 2,296、
+  `generics` 2,167、`parse_grammar` 2,109、`resolver` 2,058）。
 - PowerShell 只剩 stage0/编解码/薄包装：`tools/build.ps1` 52 行、`tools/seed.ps1`
   38 行（gzip）、`tests/run.ps1` 26 行、`tools/check-repository.ps1` 37 行；
   `tools/fetch-llvm.ps1` 193 行可选。**构建/链接路径无 `cl.exe`/`vcvars`**；
   MSVC/UCRT 库目录（`libcmt.lib` 等）仍是链接输入；`benches/run_bench.vel` 仍自带
   `find_vcvars`（不在构建路径）。
 - 标准库的 **47 个 `unsafe extern c def`**（net 18、mem 15、sync 9、thread 3、fs 2）
-  已由 task-37（合并 `765ebc9`）全部收口到 `library/std/src/sys/windows.vel`；
-  `std.sys`（`sys/mod.vel`）是安全、typed 的 PAL 门面，`net`/`mem`/`sync`/
-  `thread`/`fs` 业务模块 0 extern、无 unsafe。`std.sys` 目前是 std 模块而非带
-  `vela.pkg` 的独立包，平台仍只有 Windows，能力仍是词法 `unsafe` + 人工契约
-  （见 `docs/FFI_SYS_BOUNDARY.zh-CN.md`）。编译器侧仍是 `llvm_shim`（`llvm_c.vel`
-  130 个 extern：123 个 LLVM-C + 7 个 `vela_*`，+ 130 个包装；driver `_exit`
-  1 个）与 x64 int 指针 ABI 债。
-- 构建 IR fixpoint **51,378,068 bytes identical**（Phase 3b + 检查器一致性修复 +
-  vela-pkg 数组参数修正）；完整测试 **462 passed / 0 failed**（462 checks，870 captures，含
-  `selfhost_fixpoint`）；`checkrepo` ok（**1,056 tracked files**；`compiler/pkgs`
-  布局 + 行数棘轮）；seed `compiler/bootstrap/vela-seed.exe.gz` **2,564,457 字节**，
-  SHA-256 `397823F3CD84DCCE877DAA82BAEA6C0D1F34AA5D64D08DB85CBCDF3BD72AE502`；
-  解压 `build/vela.exe` **7,933,440 字节**，SHA-256
-  `CF9F1F5C95154726B78658EAEB11BF7018CF95FD8D5F508873B7563A2FEB27ED`；由已验证
-  stage2 经 `tools/seed.ps1 pack` 重打包并做 inflate 往返哈希核对；确定性
-  gzip + `/brepro`；仍是预编译 stage0。
+  全部在 `library/std/src/sys/windows.vel`，业务模块 0 extern；`std.sys`
+  （`sys/mod.vel`）是 typed PAL 门面，但仍是 std 模块而非带 `vela.pkg` 的独立包，
+  平台仍只有 Windows，能力仍是词法 `unsafe` + 人工契约（见
+  `docs/FFI_SYS_BOUNDARY.zh-CN.md`）。safety-api 后 `std.mem` 裸地址入口与
+  `std.bytes` 裸访问是 `unsafe def`、`Buffer` 为 move-only、`Channel` 为不透明
+  typed handle、codec/free/unlock/wait/join/shutdown 为 `unsafe def`；unsafe 内部
+  仍无运行期边界/悬垂/double-free/数据竞争检查。
+- 构建 IR fixpoint **54,242,435 bytes identical**；完整测试 **546 passed / 0 failed**
+  （546 checks，974 captures，含 `selfhost_fixpoint`）；`checkrepo` ok（**1,232
+  tracked files**；`compiler/pkgs` 布局 + 行数棘轮）；seed
+  `compiler/bootstrap/vela-seed.exe.gz` **2,693,851 字节**，SHA-256
+  `6E1EF7A5BFC45C3FDC0E32920F1D185AAE8CDF7E3D635FDD004C3291213CD5B6`；解压
+  `build/vela.exe` **8,334,848 字节**，SHA-256
+  `4E0F94881B4ED32CDFA59D74AB4D3CE306143696DAD111A70163F544AF162204`；由已验证
+  stage2 经 canonical codec 重打包，inflate/repack 往返哈希一致；仍是预编译 stage0。
 - 布局：Rust 风格已完成（task-34，合并 `db1ea07`）——仓库顶层 `benches/`（原
   `benchmarks/` 改名）、`compiler/`、`library/std/src/`、`examples/`、`tests/`、
   `tools/`、`docs/`；`vela new` 脚手架 `src/`、`tests/`、`examples/`、`benches/`；
@@ -67,14 +118,16 @@ parser/llvm_shim 拆分）及检查器类型一致性修复（`net.Socket` 等 t
   包格式。
 - `benches/` 只有 Vela 基准源与 `benches/results/` 历史结果；C++ 对照源与旧
   benchmark `.ps1` 此前已删除。
-- 下一步（按序）：docs 同步已完成（本提交）；llvm-sys typed ABI（编译器 `llvm_shim`
-  仍 x64 int 指针 ABI）；task-25 完整内存模型（安全 `&T`/`&mut T`、生命周期/NLL、
-  `Drop`/部分移动 + typed raw pointers 完整化 + 数组/`str`/`bytes` 切片视图；
-  当前暂停未完成）；task-38 `std.sync`/`std.thread` 重做；task-39 内存行为/
-  base64 O(n²)/stdlib 线性构建审计；task-40 完整语言设计基线；task-19 构建/测试
-  提速；task-15 内建/诊断/语法 backlog。task-36 仍 **in_progress**（剩余大模块/SCC
-  簇、共享 VM/表/全局状态、import/pub 精确化、`VM`/`Ctx`/`LG` 字段全 `pub` 与
-  无 `pub(package)`、std/tools 包化与根 workspace、增量/并行编译）。
+- 硬指标仍未达成/未认证：易用对齐 Python、安全比 Rust 更强、运行时比 C++ 更快、
+  构建比 rustc 快 100×、高并发低延迟低内存；完全自举的严格边界（LLVM-C/OS ABI、
+  预编译 seed stage0、PowerShell stage0/gzip、MSVC/UCRT 库）仍存在，不得写成全部
+  清除。
+- 下一步（按序）：task-36 剩余（大模块/SCC、共享状态、可见性、内部 int 桥、
+  std/tools 包化与根 workspace）→ task-25 完整内存/安全引用模型（第一切片已合入，
+  远未完整）→ task-38 `std.sync`/`std.thread` 重做 → task-39 剩余（runtime
+  `ll_concat_into` malloc/arena、其他线性化、分配统计/上限/OOM、compiler 内部
+  拼接热点）→ task-19 剩余（增量编译/stdlib 缓存/并行编译；100× rustc 未测未达）
+  → task-15 内建/诊断/语法 backlog。task-40 已完成（`7a21b21`）。
 
 ## 历史演进记录（保留；截至 `12f0a00`；`6d0c60b` 收口结果见上方状态基线）
 
@@ -219,11 +272,11 @@ scratch 放到仓内 `build/tmp` / `tests/.work/tmp` 并显式创建，修掉系
   - **task-36（当时由 arch-dev 接续）**：后续 Phase 1/2/3a 于 `592cf6a`、
     Phase 3b + 检查器一致性修复于 `2d84e00` 合入，编译器成为 8 包 38 模块
     workspace；task-36 整体仍 in_progress，当前剩余见上方状态基线。
-  - **task-25 ref2-dev（暂停）**：安全 `&T`/`&mut T`、NLL/生命周期；raw pointers
-    不算安全内存模型；等待调度。
+  - **task-25 ref2-dev（当时暂停；后于 `c79dbc7` 重启并合入安全引用第一切片）**：
+    安全 `&T`/`&mut T`、NLL/生命周期；raw pointers 不算安全内存模型。
   - **backlog（pending）**：task-19 编译速度（100× 目标、可复现口径与阶段剖析）；
     task-15 内建/诊断/语法补全。
-- **当前状态（2026-12-29，main `2d84e00`）——task-36 仍 in_progress；下一步按序**：
+- **历史状态（2026-12-29，main `2d84e00`）——当时 task-36 仍 in_progress；以下为当时记录**：
   - **已完成/合入**：P0/P1（task-32/33/34/35）、task-37（`765ebc9`）、task-36
     Phase 1–3b（`592cf6a`、`2d84e00`）；docs 同步已完成（本提交）。task-36 整体
     仍 in_progress，不得标完成；剩余见上方状态基线。
@@ -252,9 +305,47 @@ scratch 放到仓内 `build/tmp` / `tests/.work/tmp` 并显式创建，修掉系
     完整形态/切片等无完整设计基线。task-19：全量 build ~5.5min + 全量 tests
     ~10min，100× 未测未达。task-15：内建/诊断/语法补全。
   - **框架**：在这些完成前，不得声称 Vela 比 Rust 安全、生产成熟或 100× 达成；
-    不得把 8 包 workspace 说成最终架构。每次切片按新数据同步本文件、ROADMAP、
-    SELFHOST_CLOSURE（C 源/extern 数、模块结构、fixpoint、测试、seed hash、
-    tracked files）。
+    不得把 8 包 workspace 说成最终架构（当时为 8 包；llvm-abi 后为 9 包）。每次
+    切片按新数据同步本文件、ROADMAP、SELFHOST_CLOSURE（C 源/extern 数、模块结构、
+    fixpoint、测试、seed hash、tracked files）。
+
+- **当前状态（2026-12-30，main `c79dbc7`，已推送）——详细实测基线见上方“状态基线”**：
+  - **已完成/合入**：P0/P1（task-32/33/34/35）、task-37（`765ebc9`）、task-36
+    Phase 1–3b（`592cf6a`、`2d84e00`）、llvm-abi（`eba68d9`，typed `llvm_sys`、
+    9 包 DAG、模块私有 raw extern）、ptr-model（`c4d0c86`）、task-40 语言设计基线
+    （`7a21b21`，11 域 241 条机制、P0 42/P1 140/P2 59、19 个提案）、task-39 第一
+    切片（`2581dd1`，encoding/str/path 线性化；8 KiB 651.2 MB/385ms → 2.68 MB/
+    17ms；新 100 KiB 42ms/8.5MB）、safety-api 第一切片（`7ea5821`）、safe-refs
+    第一切片（`c79dbc7`）、task-19 的 `-Dev`/`VELA_NO_OPT`/`-Shards N`。
+  - **仍开放**：task-36 in_progress（5 个 >2k 行模块：interp_exec 2,300、lower_expr
+    2,296、generics 2,167、parse_grammar 2,109、resolver 2,058 与 SCC 簇、共享
+    VM/表/全局状态、import/pub 词法近似、`VM`/`Ctx`/`LG` 字段全 `pub`、无
+    `pub(package)`、`llvm_shim` 内部 int 句柄表/状态块与 `abi_bridge.vel`、std/
+    tools 包化与根 workspace、增量/并行编译）；task-25 in_progress（安全引用第一
+    切片完成但远未完整：NLL/生命周期参数、返回引用、引用字段/数组/闭包/全局、
+    `&*r`/`&mut *r` 重借用、重新绑定、`*r += v`、方法调用、引用与 raw pointer/FFI
+    转换、Send/Sync/async 引用、Drop/部分移动、provenance/边界/UB 检测、数组/
+    `str`/`bytes` 切片视图、根绑定借用粒度）；task-38 未完成（RAII/Drop/guard、
+    `Mutex<T>`+poisoning、Send/Sync、泛型 Sender/Receiver、typed thread spawn、
+    M:N；safety-api 已收紧 safe 入口但 unsafe 内部无运行期检查）；task-39 仍开放
+    runtime `ll_concat_into` malloc 不释放/arena 回收、std 其他 O(n log n) 复制、
+    分配统计/上限/OOM、compiler 内部拼接热点；task-19 仍无增量编译/stdlib 缓存/
+    并行编译，100× rustc 未测未达；task-15 backlog。**task-40 已完成**（基线存在，
+    宏/注解/cfg/const eval/`import *`/re-export/分组导入/`pub(crate)`/模块接口/
+    prelude/完整 trait/切片等仍未实现）。
+  - **当前门禁**：fixpoint **54,242,435 bytes identical**；全量 **546 passed /
+    0 failed（546 checks，974 captures，含 `selfhost_fixpoint`）**；`checkrepo`
+    ok（**1,232 tracked files**）；C/C++ 跟踪源 0；ignored 0；seed **2,693,851
+    字节**（SHA-256
+    `6E1EF7A5BFC45C3FDC0E32920F1D185AAE8CDF7E3D635FDD004C3291213CD5B6`），解压
+    `build/vela.exe` **8,334,848 字节**（SHA-256
+    `4E0F94881B4ED32CDFA59D74AB4D3CE306143696DAD111A70163F544AF162204`）。
+    旧数字 460/0、462/0、480/0、487/0、517/0、51M/52M fixpoint、旧 seed、8 包、
+    130 extern、`llvm_c.vel` 仅作历史。
+  - **框架**：不得声称 Vela 内存安全、比 Rust 安全、生产成熟或 100× 达成；不得把
+    9 包 workspace 说成最终架构；不得把 `-Dev`/`VELA_NO_OPT` 当验收门禁；严格
+    边界（LLVM-C/OS ABI、预编译 seed stage0、PowerShell stage0/gzip、MSVC/UCRT
+    库、内部 int 桥）仍存在。
 
 ## 从既有审计补记、历史记录与 backlog（不冒充在开发）
 
@@ -317,17 +408,19 @@ scratch 放到仓内 `build/tmp` / `tests/.work/tmp` 并显式创建，修掉系
   tokens，新 seed 2,462,344 字节，fixpoint 48,758,119 identical；全量 460/460、
   `selfhost_fixpoint` 通过（详见 RUNTIME_SELFHOST.zh-CN.md）。
 
-当前（`2d84e00`，2026-12-29）：P0/P1 已合并（task-32/33/34/35 completed）；task-37
-已合并（`765ebc9`）；task-36 Phase 1–3b 已合并（`592cf6a`、`2d84e00`），但
-**task-36 整体仍 in_progress**，不得标为完成；task-25 暂停但未完成；task-38
-（`std.sync`/`std.thread` 重做）、task-39（内存行为/base64 O(n²)/stdlib 线性构建
-审计）、task-40（完整语言设计基线）开放；task-19 部分（`-Dev` 单代开发快路径已加，
-163s vs 全量 ~5.5min，非验收门禁；全量测试仍慢、并行测试/缓存待做；100× 未测未达）
-与 task-15 为 backlog。不因用户举例才补，也不因进度表述而把未开始/进行中写成已完成。
-自举收口完成后，剩余的 FFI/OS 边界（编译器 `llvm_c.vel` 130 extern（123 LLVM-C +
-7 `vela_*`）+ driver `_exit` = 131，x64 int 指针 ABI；std 47 extern 全部在
-`sys/windows.vel`，`std.sys` 仍是 std 模块、Windows-only）、PowerShell stage0/编解码、
-MSVC/UCRT 库目录、预编译 seed stage0 必须继续在文档中如实列为未清除。
+当前（`c79dbc7`，2026-12-30）：P0/P1 已合并（task-32/33/34/35 completed）；task-37
+已合并（`765ebc9`）；task-36 Phase 1–3b 已合并（`592cf6a`、`2d84e00`），llvm-abi
+（`eba68d9`）之后为 9 包，**task-36 整体仍 in_progress**，不得标为完成；task-25
+in_progress（safe-refs 第一切片 `c79dbc7` 已合入，远未完整）；task-38 未完成；
+task-39 第一切片已落、其余开放；task-40 已完成（`7a21b21`）；task-19 进行中
+（`-Dev` 163s → 82s、`VELA_NO_OPT` 仅 dev、`-Shards N` 6 shards 546/0 约
+136–163s；无增量编译/stdlib 缓存/并行编译；100× 未测未达）；task-15 backlog。
+不因用户举例才补，也不因进度表述而把未开始/进行中写成已完成。自举收口完成后，
+剩余的 FFI/OS 边界（`llvm_sys` typed ABI 已落第一切片，但 `llvm_shim` 内部 int
+句柄表/状态块、`abi_bridge.vel`、7 个 `vela_mem_*` int 地址、`std.sys` 47 个
+extern 仍是 x64 int 指针 ABI；std 47 extern 全部在 `sys/windows.vel`，`std.sys`
+仍是 std 模块、Windows-only）、PowerShell stage0/编解码、MSVC/UCRT 库目录、
+预编译 seed stage0 必须继续在文档中如实列为未清除。
 
 ## 验收规则
 
@@ -339,9 +432,12 @@ MSVC/UCRT 库目录、预编译 seed stage0 必须继续在文档中如实列为
 5. async/await 对外先讲清 `async def` / `await` / `block_on` 三件事，Promise
    链式组合子（map/flat_map/then/recover）是可选项，不作为理解门槛；
 6. 自举/布局/后续切片必须额外报告并核对：剩余非 Vela 文件与外部依赖、FFI 债
-   （extern 数量/ABI）、seed 大小与 SHA-256、fixpoint、完整套件（当前 462/0，
-   870 captures 或更多且无回退）、checkrepo 与 tracked files；严格口径见
-   `SELFHOST_CLOSURE.zh-CN.md`。本文件与 ROADMAP 已记录 `2d84e00` 的当前事实
-   （P0/P1 + task-37 + task-36 Phase 1–3b 已合入）；不得把 PowerShell stage0/
-   编解码、MSVC/UCRT 库目录、预编译 seed stage0 或 x64 int 指针桥说成已清除；
-   task-36 仍 in_progress，不得写成已完成；不得把 `-Dev` 开发快路径当作验收门禁。
+   （extern 数量/ABI）、seed 大小与 SHA-256、fixpoint、完整套件（当前 546/0，
+   974 captures 或更多且无回退）、checkrepo 与 tracked files；严格口径见
+   `SELFHOST_CLOSURE.zh-CN.md`。本文件与 ROADMAP 已记录 `c79dbc7` 的当前事实
+   （P0/P1 + task-37 + task-36 Phase 1–3b + llvm-abi + ptr-model + task-40 +
+   task-39 第一切片 + safety-api + safe-refs 第一切片已合入）；不得把 PowerShell
+   stage0/编解码、MSVC/UCRT 库目录、预编译 seed stage0 或仍存在的内部 int 桥
+   （`llvm_shim` handle 表/状态块、`abi_bridge.vel`、`vela_mem_*` int 地址、
+   `std.sys` 的 x64 int 指针 ABI）说成已清除；task-36、task-25 仍 in_progress，
+   不得写成已完成；不得把 `-Dev`/`VELA_NO_OPT` 开发快路径当作验收门禁。

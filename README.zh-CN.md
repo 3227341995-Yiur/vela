@@ -2,11 +2,11 @@
 
 Vela 是一门自举的系统级编程语言：显式静态类型、花括号语法、基于 arena 的运行时、无垃圾回收。编译器本身用 Vela 编写。**唯一原生代码生成后端是 LLVM**；编译器另带一个共享前端的解释器，用于直接运行和差分测试。
 
-> **状态：原型阶段 / 正在进行破坏性的语言重设计。** 当前基线 main `2d84e00`（2026-12-29）：P0 完全自举收口（C/C++ 跟踪源 0、`runtime/` 删除、C 运行时导出 0、Vela 工具链、单一可复现 seed）与 Rust 风格目录结构已完成；编译器是 `compiler/vela.pkg` 的 8 包、38 模块 workspace（fixpoint 51,378,068 bytes、全量 462/0、checkrepo ok 1,056 tracked files）。但语言/工具链**仍非生产成熟**：task-36 仍 in_progress，task-25（完整内存/借用模型）、task-38（`std.sync`/`std.thread` 重做）、task-39（内存行为/base64 O(n²)）、task-40（完整语言设计基线）均开放；在 task-25 完成前不得声称比 Rust 安全或生产成熟。语言表面正在从第一性原理重新设计，见 [docs/REDESIGN.zh-CN.md](docs/REDESIGN.zh-CN.md)。旧的原型语法和 C 后端不提供兼容承诺。
+> **状态：原型阶段 / 正在进行破坏性的语言重设计。** 当前基线 main `c79dbc7`（2026-12-30）：P0 完全自举收口（C/C++ 跟踪源 0、`runtime/` 删除、C 运行时导出 0、Vela 工具链、单一可复现 seed）与 Rust 风格目录结构已完成；编译器是 `compiler/vela.pkg` 的 9 包、40 库模块 workspace（fixpoint 54,242,435 bytes、全量 546/0（974 captures）、checkrepo ok 1,232 tracked files）。但语言/工具链**仍非生产成熟**：task-36 仍 in_progress；task-25（完整内存/安全引用模型）in_progress，已有安全引用第一切片（`&T`/`&mut T`、保守词法借用检查）但远未完整；task-38（`std.sync`/`std.thread` 重做）、task-39（内存行为与 stdlib 线性化，第一切片已落）开放；task-19（构建/测试提速）进行中；task-40 语言设计基线已交付（`7a21b21`）。在 task-25 完成前不得声称内存安全、比 Rust 安全或生产成熟。语言表面正在从第一性原理重新设计，见 [docs/REDESIGN.zh-CN.md](docs/REDESIGN.zh-CN.md)。旧的原型语法和 C 后端不提供兼容承诺。
 
 ## 快速开始
 
-环境：Windows、Windows PowerShell（stage0 启动器与 bootstrap 种子的 gzip 编解码）、固定版本的 LLVM 23.1.1 包，以及 Visual Studio C++ 工具集——只用其 MSVC/UCRT 库目录（`libcmt.lib` 等，`lld-link` 链接程序需要）。仓库里没有 C 源：编译器的 LLVM-C 桥是 `compiler/pkgs/llvm_shim` 包（手写 Vela；`src/llvm_c.vel` 集中 130 个 `unsafe extern c def`：123 个 LLVM-C + 7 个 `vela_*` 原始内存 helper，driver 另有 `_exit` 1 个），运行时语义已全部由编译器生成 LLVM IR，C 运行时导出为 0；编译器引导是原生二进制种子。不调用 C 编译器，也不需要开发者命令提示符或 `vcvars64.bat`：生成的链接批处理自行从已安装的 MSVC 工具集与 Windows SDK 目录填入 `LIB`。
+环境：Windows、Windows PowerShell（stage0 启动器与 bootstrap 种子的 gzip 编解码）、固定版本的 LLVM 23.1.1 包，以及 Visual Studio C++ 工具集——只用其 MSVC/UCRT 库目录（`libcmt.lib` 等，`lld-link` 链接程序需要）。仓库里没有 C 源：编译器的 typed LLVM-C 绑定是 `compiler/pkgs/llvm_sys` 包（12 个 opaque 句柄类型、125 个按 LLVM 23.1.1 头文件核对的私有 `unsafe extern c def`、125 个 typed `pub unsafe def llvm_c_*` 包装，另有 7 个 `vela_*` 原始内存 helper 在 `vela_mem.vel`）；`compiler/pkgs/llvm_shim` 包是 Vela 适配层（92 个 `unsafe def vshim_*`，`abi_bridge.vel` 是 shim 内部 int 句柄/状态块 ↔ typed 句柄的唯一转换层），driver 另有 1 个私有 `_exit` extern。运行时语义已全部由编译器生成 LLVM IR，C 运行时导出为 0；编译器引导是原生二进制种子。不调用 C 编译器，也不需要开发者命令提示符或 `vcvars64.bat`：生成的链接批处理自行从已安装的 MSVC 工具集与 Windows SDK 目录填入 `LIB`。
 
 ```powershell
 # 一次性：在 checkout 同级目录下载并解压 LLVM 23.1.1。
@@ -21,10 +21,12 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1
 #   build\build.exe -RegenerateSeed   把通过不动点的第二代重新打包为种子
 #   build\build.exe -Tests            构建后跑完整回归
 #   build\build.exe -TestOnly         不重建，直接用 build\vela.exe 跑回归
-#   build\build.exe -Dev              单代开发快路径（163s vs 全量 ~5.5min；非验收门禁）
-#   build\build.exe -Shards N         全量回归分 N 个并行 shard（6 shard 全量 487/0 约 136s，串行约 496s）
-#   环境 VELA_NO_OPT=1 配合 -Dev/-TestOnly：仅开发用，跳过 O2（产物未优化，不能用于验收）
+#   build\build.exe -Dev              单代开发快路径（多次实测 163s → 82s；非验收门禁）
+#   build\build.exe -Shards N         全量回归分 N 个并行 shard（6 shard 全量 546/0 约 136–163s，串行约 496s）
+#   环境 VELA_NO_OPT=1 配合 -Dev/-TestOnly：仅开发用，跳过 O2（产物未优化，不能用于验收；
+#                                      未优化编译器解析大型源会栈溢出，测试验收必须用正常 O2 编译器）
 #   -Fast、-Filter text、-UpdateDigests、-Quiet、-Report path
+#   （-UpdateDigests/-Filter 仍串行；shard 按 path hash 分片，fixpoint 独占最后 shard）
 
 # 直接解释运行，或编译为原生可执行文件。示例索引见 examples/README.md。
 .\build\vela.exe run   examples\ledger\main.vel
@@ -35,7 +37,7 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Tests
 ```
 
-运行需要的依赖（`LLVM-C.dll`）和编译器可执行文件都在 `build/`。构建、测试驱动与仓库卫生检查逻辑已全部是 Vela：`tools/build.vel`（构建、不动点、种子重打包、测试驱动）、`tests/run_tests.vel`（回归）、`tools/check-repository.vel`（卫生门禁）。PowerShell 只保留薄包装或可选助手：`tools/build.ps1` 恢复种子并启动 Vela 驱动，`tools/seed.ps1` 是 gzip 编解码，`tests/run.ps1` 与 `tools/check-repository.ps1` 转发给 Vela 工具，`tools/fetch-llvm.ps1` 是可选的 LLVM 下载脚本。`-Dev` 是单代开发快路径：seed 解压 → 构建包工具 → check 编译器 workspace → 一次自编译 → 晋升 `build/vela.exe`，跳过 stage2 IR、LLVM IR fixpoint、seed 重打包与包构建冒烟；实测 163s，产物与已验证 `2d84e00` stage2 字节一致（SHA-256 `CF9F1F5C...`）。**它不是验收门禁**——验收仍须完整构建 + fixpoint + seed 重打包 + 全量测试。
+运行需要的依赖（`LLVM-C.dll`）和编译器可执行文件都在 `build/`。构建、测试驱动与仓库卫生检查逻辑已全部是 Vela：`tools/build.vel`（构建、不动点、种子重打包、测试驱动）、`tests/run_tests.vel`（回归）、`tools/check-repository.vel`（卫生门禁）。PowerShell 只保留薄包装或可选助手：`tools/build.ps1` 恢复种子并启动 Vela 驱动，`tools/seed.ps1` 是 gzip 编解码，`tests/run.ps1` 与 `tools/check-repository.ps1` 转发给 Vela 工具，`tools/fetch-llvm.ps1` 是可选的 LLVM 下载脚本。`-Dev` 是单代开发快路径：seed 解压 → 构建包工具 → check 编译器 workspace → 一次自编译 → 晋升 `build/vela.exe`，跳过 stage2 IR、LLVM IR fixpoint、seed 重打包与包构建冒烟；多次实测 163s → 82s（另有 97s O2 dev、热机 56s 等，随条件变化）。`VELA_NO_OPT=1` 配 `-Dev`/`-TestOnly` 跳过 O2 仅限 dev（输出未优化，不能用于验收；未优化编译器解析大型源会栈溢出）。`-Shards N` 按 path hash 分片并行跑全量测试（6 shards 全量 546/0 约 136–163s；fixpoint 独占最后 shard、每 shard 独立 capture/summary/`.done`；`-UpdateDigests`/`-Filter` 仍串行）。**开发快路径不是验收门禁**——验收仍须完整构建 + fixpoint + seed 重打包 + 正常 O2 编译器的全量测试。
 
 除压缩的原生编译器种子外构建产物不入库；构建/测试 scratch 在 ignored 的仓内临时目录。种子的 sha256、来源与可复现的重生成步骤记录在 [compiler/bootstrap/README.md](compiler/bootstrap/README.md)。管线与目录职责见 [docs/ARCHITECTURE.zh-CN.md](docs/ARCHITECTURE.zh-CN.md)。
 
@@ -43,10 +45,13 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Tests
 
 ```text
 compiler/
-  vela.pkg / vela.lock workspace 清单与锁（8 个包）
+  vela.pkg / vela.lock workspace 清单与锁（9 个包）
   pkgs/<pkg>/src/      Vela 编译器（core、lexer、syntax、sema、interp、
-                       llvm_shim（Vela LLVM-C 桥，llvm_c.vel 集中原始 extern）、
-                       llvm_backend、driver；真实 import/pub，无拼接）
+                       llvm_shim（Vela LLVM-C 适配层，abi_bridge.vel 是内部
+                       int 句柄 ↔ typed 句柄的唯一转换层）、llvm_sys（12 个
+                       opaque 句柄类型 + 125 个私有 typed LLVM-C extern +
+                       vela_mem.vel）、llvm_backend、driver；真实 import/pub，
+                       无拼接）
   bootstrap/vela-seed.exe.gz
                        入库的原生 bootstrap 种子：由本仓库 LLVM 后端口从 Vela 源码
                        生成的 Vela 编译器可执行文件（gzip 压缩，只用于引导，
@@ -57,7 +62,9 @@ library/
     <module>/mod.vel   std.* 模块：bytes、collections、encoding、fmt、fs、io、
                        iter、math、mem、net、path、str、sync、sys、test、text、
                        thread、time；sys 是 OS/PAL 边界（windows.vel 集中 47 个
-                       extern）；不放示例、演示或产物
+                       extern）；std.mem 裸地址操作与 std.bytes 裸访问是
+                       `unsafe def`，Buffer 为 move-only，Channel 是不透明
+                       typed handle 且 codec 为 unsafe；不放示例、演示或产物
 examples/              可运行的展示程序（模块、泛型、文本/IO、异步、原生线程）；
                        索引见 examples/README.md
 benches/            运行时基准程序与驱动
@@ -103,11 +110,24 @@ build/                 构建产物（已忽略）
 [运行时自举审计](docs/RUNTIME_SELFHOST.zh-CN.md)。P0 完全自举收口已完成：C/C++
 跟踪源 0、`runtime/` 删除、C 运行时导出 0、构建/测试/检查逻辑在 Vela、唯一预编译
 seed 可复现；剩余边界（FFI/OS ABI、PowerShell stage0 与 gzip 编解码、MSVC/UCRT
-库目录、预编译 seed、Windows-only/LLVM-C ABI）不是“已清除”。标准库现状：47 个
-`unsafe extern c def` 全部集中在 `std.sys.windows`（`net`/`mem`/`sync`/`thread`/
-`fs` 业务模块 0 extern、无 unsafe），`std.sys` 是安全 typed 门面但仍是 std 模块、
-Windows-only、不是独立 `vela.pkg` 包；`std.mem` 仍是 raw-address 底层；`std.sync`
-的 channel 仍是 `int` token、`Mutex`/`Condvar` 是 Copy typed handle 且公开
-`to_word`/`from_word`（不安全），`std.thread` 仅 `(int) -> None` 单字入口
-（task-38）；完整内存/借用模型仍待 task-25。审计与差距是缺口清单，不是成熟度或
-完成声明。
+库目录、预编译 seed、Windows-only/LLVM-C ABI）不是“已清除”。编译器侧 typed
+`llvm_sys` 第一切片已落（125 个 LLVM-C extern 全部 typed、独立包、模块私有
+extern），但 `llvm_shim` 内部 int 句柄表/状态块、`abi_bridge.vel`、7 个
+`vela_mem_*` int 地址与 `std.sys` 的 47 个 extern 仍是 x64 int 指针 ABI（I-06/
+I-07 完整项未完成）。标准库现状：47 个 `unsafe extern c def` 全部集中在
+`std.sys.windows`（业务模块 0 extern）；safety-api 后 `std.mem` 的
+`block/release/load_i64/store_i64/load_byte/store_byte/copy/fill` 与对应 8 个
+`std.sys.mem_*`、`std.bytes` 的 `text_at/store_text/load_u8/store_u8/append_bytes`、
+`std.sync` 的 `channel_to_word/from_word`、mutex/condvar codec、
+`channel_free/mutex_free/condvar_free`、`mutex_unlock`、`condvar_wait`、
+`thread.join`、`net.shutdown` 改为 `unsafe def`；`Buffer` 为 move-only；
+`Channel` 是不透明 typed handle（私有 int raw、无安全 codec、invalid 安全返回
+错误）；`mutex_lock`、wake、`spawn`、`close_socket` 仍安全。安全代码因此不能直接
+触达裸地址或伪造句柄，但 unsafe 内部仍无运行期边界/悬垂/double-free/数据竞争
+检查；`Mutex`/`Condvar`/`Channel`/`Thread` 仍无 RAII/Drop/guard、`Mutex<T>`+
+poisoning、Send/Sync、泛型通道、typed thread spawn、M:N（task-38 未完成）。
+内存安全：安全引用第一切片（`&T`/`&mut T`、保守词法借用检查、5 run + 24 refuse、
+解释器/LLVM 双路径一致）已合入 `c79dbc7`，但 NLL/生命周期、返回引用、引用字段/
+数组/闭包/全局、重借用、方法调用、Drop/部分移动、provenance/边界/UB 检测与
+数组/`str`/`bytes` 切片视图仍开放（task-25 in_progress，远未完整）。task-25
+完成前不得声称内存安全或比 Rust 安全。审计与差距是缺口清单，不是成熟度或完成声明。
