@@ -1,0 +1,7 @@
+# The raw `unsafe extern c def` in ffi_private_lib is private; the pub wrapper
+# is the importable surface.
+from ffi_private_lib import text_len
+
+unsafe def main() -> None {
+    print(text_len("vela"))
+}

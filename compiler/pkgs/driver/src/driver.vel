@@ -1423,27 +1423,34 @@ def load_file(path: str, src: str, base: int, depth: int, file: int,
         }
     }
 
-    # Every top-level function in a multi-file program is private to its module by
-    # construction: the loader gives it `name$<file>` and rewrites every reference
+    # Every top-level declaration in a multi-file program is private to its module
+    # by construction: the loader gives it `name$<file>` and rewrites every reference
     # in the same file.  Import bindings above were already rewritten to the target
-    # module's unique name.  `main` stays plain; extern c declarations have no body
-    # and are not renamed.  Struct/enum names are still a global type table: that is
-    # the next visibility slice, not something this pass pretends to have done.
+    # module's unique name.  `main` stays plain.
+    #
+    # Extern c declarations are scoped the same way.  They have no body and must keep
+    # their C symbol at link time, so the back end strips the `$<file>` suffix when it
+    # emits the extern name (`ll_fn_name`); inside Vela, however, a raw declaration is
+    # module-private like any other non-pub name.  Without this the plain C name would
+    # be visible to every module in the program and a `from M import raw_decl` would
+    # bypass visibility.  A module exposes C to others through a `pub` Vela wrapper,
+    # never through the raw declaration.
+    #
+    # Struct/enum names are still a global type table: that is the next visibility
+    # slice, not something this pass pretends to have done.
     s = nd[m * 10 + 1]
     while s >= 0 {
         kd: int = nd_kind(nd, s)
         if kd == 2 or kd == 4 or kd == 35 or kd == NK_TRAIT() {
-            if (kd != 2) or nd[s * 10 + 8] >= 0 {
-                old: int = nd[s * 10 + 1]
-                if interned(old) != "main" and (file > 0 or src_count(mem) > 1) {
-                    fresh: int = intern(f"{interned(old)}${file}")
-                    nd[s * 10 + 1] = fresh
-                    rename_refs(nd, ni0, ni1, old, fresh)
-                    rename_params(nd, ni0, ni1, old, fresh)
-                    rename_trait_refs(nd, ni0, ni1, old, fresh)
-                    if kd == 4 or kd == 35 {
-                        rename_ty(ty, ty0, ty1, old, fresh)
-                    }
+            old: int = nd[s * 10 + 1]
+            if interned(old) != "main" and (file > 0 or src_count(mem) > 1) {
+                fresh: int = intern(f"{interned(old)}${file}")
+                nd[s * 10 + 1] = fresh
+                rename_refs(nd, ni0, ni1, old, fresh)
+                rename_params(nd, ni0, ni1, old, fresh)
+                rename_trait_refs(nd, ni0, ni1, old, fresh)
+                if kd == 4 or kd == 35 {
+                    rename_ty(ty, ty0, ty1, old, fresh)
                 }
             }
         }

@@ -7,3 +7,6 @@ edition = "2026"
 
 [lib]
 path = "src/llvm_shim.vel"
+
+[dependency.llvm_sys]
+path = "../llvm_sys"

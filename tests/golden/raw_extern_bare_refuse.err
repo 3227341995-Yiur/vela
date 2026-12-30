@@ -1,0 +1,2 @@
+vela: type error: undeclared name 'strlen'
+  at tests/cases/core/modules/raw_extern_bare_refuse.vel:6

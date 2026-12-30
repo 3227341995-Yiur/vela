@@ -1,0 +1,51 @@
+# ============================================================================
+# compiler/pkgs/llvm_sys/src/vela_mem.vel -- the compiler's own raw-memory ABI.
+#
+# These seven names are NOT LLVM-C and do not belong to llvm_sys.vel. They are
+# the compiler's private memory primitives; the LLVM backend redirects them by
+# symbol name to the per-module `vl$mem_*` internal helpers (only the UCRT
+# malloc/free/memmove remain external). The shim uses them for its own state,
+# tables and byte buffers, never for LLVM semantics.
+#
+# Their arguments and results are plain word-wide `int` addresses. That is the
+# remaining x64 int-pointer bridge of the compiler's internal memory ABI (I-07
+# open item); it is kept in this separate module so that the LLVM-C surface in
+# `llvm_sys.vel` carries no int pointer at all. The `pub` wrappers below keep
+# the names explicit (`vela_mem_*`); the raw symbols stay private.
+# ============================================================================
+
+unsafe extern c def vela_alloc(n: int) -> int
+unsafe extern c def vela_release(p: int) -> int
+unsafe extern c def vela_load_i64(p: int) -> int
+unsafe extern c def vela_store_i64(p: int, v: int) -> int
+unsafe extern c def vela_load_u8(p: int) -> int
+unsafe extern c def vela_store_u8(p: int, v: int) -> int
+unsafe extern c def vela_copy(dst: int, src: int, n: int) -> int
+
+pub unsafe def vela_mem_alloc(n: int) -> int {
+    return vela_alloc(n)
+}
+
+pub unsafe def vela_mem_release(p: int) -> int {
+    return vela_release(p)
+}
+
+pub unsafe def vela_mem_load_i64(p: int) -> int {
+    return vela_load_i64(p)
+}
+
+pub unsafe def vela_mem_store_i64(p: int, v: int) -> int {
+    return vela_store_i64(p, v)
+}
+
+pub unsafe def vela_mem_load_u8(p: int) -> int {
+    return vela_load_u8(p)
+}
+
+pub unsafe def vela_mem_store_u8(p: int, v: int) -> int {
+    return vela_store_u8(p, v)
+}
+
+pub unsafe def vela_mem_copy(dst: int, src: int, n: int) -> int {
+    return vela_copy(dst, src, n)
+}

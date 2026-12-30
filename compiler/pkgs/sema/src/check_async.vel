@@ -1010,11 +1010,28 @@ pub def ck_is_extern_param(pk: int) -> bool {
     return ck_is_extern_scalar(pk)
 }
 
+# The C symbol an `extern c` declaration names.  In a multi-file program the
+# loader scopes every top-level declaration, extern c included, as
+# `name$<file>`; the C symbol is the prefix before the first `$`.  Diagnostics
+# and the prototype-conflict check therefore speak the C name, not the scoped
+# internal spelling.
+pub def ck_c_name(name: int) -> str {
+    s: str = interned(name)
+    mut i: int = 0
+    while i < len(s) {
+        if bytes_at(s, i) == 36 {
+            return substr(s, 0, i)
+        }
+        i += 1
+    }
+    return s
+}
+
 # Both messages name the function, the parameter and both types: "has type float,
 # but parameter 'x' has type i32" is the whole of what a reader needs, and the
 # constant that does not fit says so in the words the literal rule already uses.
 pub def ck_extern_mismatch(fn: int, par: int, ak: int, pk: int) -> str {
-    mut m: str = f"{"'extern c' argument to '"}{interned(fn)}"
+    mut m: str = f"{"'extern c' argument to '"}{ck_c_name(fn)}"
     m = f"{m}{"' has type "}"
     m = f"{m}{ck_spell_ck(ak)}"
     m = f"{m}{", but parameter '"}"
@@ -1026,7 +1043,7 @@ pub def ck_extern_mismatch(fn: int, par: int, ak: int, pk: int) -> str {
 pub def ck_extern_too_big(fn: int, v: int, pk: int) -> str {
     mut m: str = f"{"'extern c' argument "}{ck_int_text(v)}"
     m = f"{m}{" to '"}"
-    m = f"{m}{interned(fn)}"
+    m = f"{m}{ck_c_name(fn)}"
     m = f"{m}{"' does not fit in "}"
     return f"{m}{ck_spell_ck(pk)}"
 }
@@ -1048,7 +1065,7 @@ pub def ck_struct_fields(mem: Array[int, 4429824], path: str, vm: VM,
 }
 
 pub def ck_conflict_msg(name: int, first: int, second: int) -> str {
-    mut m: str = f"{"conflicting declarations of '"}{interned(name)}"
+    mut m: str = f"{"conflicting declarations of '"}{ck_c_name(name)}"
     m = f"{m}{"': the one on line "}"
     m = f"{m}{ck_int_text(first)}"
     m = f"{m}{" and the one on line "}"

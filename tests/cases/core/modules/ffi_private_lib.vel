@@ -1,0 +1,7 @@
+# Helper for raw_extern_private / raw_extern_public_ok: the raw C declaration
+# is private to this module; only the typed wrapper is `pub` and importable.
+unsafe extern c def strlen(s: str) -> int
+
+pub unsafe def text_len(s: str) -> int {
+    return strlen(s)
+}

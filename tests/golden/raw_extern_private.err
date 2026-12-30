@@ -1,0 +1,2 @@
+vela: type error: cannot import private function 'strlen': it is not exported by the imported module
+  at tests/cases/core/modules/raw_extern_private.vel:1

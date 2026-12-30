@@ -1,0 +1,7 @@
+# The raw extern is module-scoped: without its public wrapper the bare C name
+# is not a name in this module at all, so there is no cross-module back door.
+from ffi_private_lib import text_len
+
+def main() -> None {
+    print(strlen("vela"))
+}

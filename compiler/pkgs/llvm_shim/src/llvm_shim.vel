@@ -2,20 +2,20 @@
 # llvm_shim.vel -- the compiler's own LLVM-C bridge, written in Vela.
 #
 # The former C shim (runtime/vela_llvm_shim.c/.h) bound the compiler to
-# `libLLVM`.  That boundary now lives here: the `unsafe extern c def` block
-# below is the whole foreign surface, and every `vshim_*` function is Vela.
+# `libLLVM`.  That boundary is two Vela packages now:
 #
-# ## How the C ABI crosses this boundary
+#   llvm_backend -> llvm_shim -> llvm_sys -> (nothing)
 #
-# The x86-64 Windows C ABI passes a pointer and an `int64_t` in the same
-# 64-bit register.  LLVM-C's opaque handles (`LLVMContextRef`,
-# `LLVMTypeRef`, `LLVMValueRef`, ...), its `const char *` names and its
-# `T **` out parameters are therefore declared as `int` here: the caller is
-# responsible for passing a real address (a handle, a byte-buffer address, a
-# `ptr_to_int(ptr_addr_of_mut(local))`), exactly the responsibility C has.
-# `i32` is C's `int`/`unsigned`/enum and `float` is C's `double`.
+# `llvm_sys` owns the raw `unsafe extern c def` declarations for the 125
+# LLVM-C entry points and their typed wrappers: every opaque handle crosses as
+# `*mut LLVMContext` / `*mut LLVMModule` / ..., C strings as `*const u8` /
+# `*mut u8`, out parameters as `*mut *mut T`, and `LLVMGetDefaultTargetTriple`
+# and friends return `*mut u8` instead of `int`.  `llvm_backend` never depends
+# on or imports that package; it calls the `vshim_*` functions here.  The
+# seven `vela_*` raw-memory helpers are not LLVM-C: they live apart in
+# `llvm_sys/src/vela_mem.vel` and are imported as `vela_mem_*`.
 #
-# ## State
+# ## State and the int-handle bridge
 #
 # Vela has no module-level mutable variables, so the shim keeps one heap
 # state block whose address (`sh: int`) travels as the first parameter of
@@ -25,33 +25,27 @@
 # the same design the C shim documented: a handle is `(module id << 32) |
 # slot`, slot 0 is the module itself, and every fallible call clears the
 # error slot at entry and records one sentence at the point of failure.
+#
+# The module registry, the slot table and the handles stored in the state
+# block are still `int` words (the table lives in the `mem` arena, which
+# holds ints).  `abi_bridge.vel` is the ONE module that converts those int
+# words to the typed handles `llvm_sys` takes (and back); its header lists
+# the whole conversion surface (`ptr_from_int` / `ptr_to_int`).  Turning the
+# shim's own handle table into typed handles is the next I-06 slice and is
+# not claimed here.
 # ============================================================================
 
-# ------------------------------------------------------------ LLVM-C externs
-# Target initialisation (the static inline LLVMInitializeNative* wrappers of
-# the C header expand to these exported X86 entry points).
-
-# Contexts, modules, builders, types.
-
-# Values, functions, globals, constants.
-
-# Attributes.
-
-# Blocks and the builder.
-
-# Diagnostics, verification, optimisation, object output.
-
-# ------------------------------------------------------- compiler memory ABI
-# These seven names are redirected by the LLVM backend to the per-module
-# `vl$mem_*` internal helpers (only UCRT malloc/free/memmove remain); the
-# shim uses them for its own state, tables and buffers, not for LLVM semantics.
-
-# --------------------------------------------------------------- constants
-
+# --------------------------------------------------------------- imports
+# The raw LLVM-C surface and its typed wrappers live in the `llvm_sys` package
+# (no `unsafe extern c def` is left in this package).  The shim's own int
+# handles reach those typed wrappers only through `abi_bridge`.  The seven
+# `vela_*` raw-memory helpers are not LLVM-C: they come from
+# `llvm_sys.vela_mem` as `vela_mem_*`.
 
 # ------------------------------------------------------- module registry
 
-from llvm_c import llvm_c_abialignoftype, llvm_c_abisizeoftype, llvm_c_addattributeatindex, llvm_c_offsetofelement, llvm_c_addglobal, llvm_c_appendbasicblockincontext, llvm_c_arraytype2, llvm_c_buildalloca, llvm_c_buildbr, llvm_c_buildcall2, llvm_c_buildcondbr, llvm_c_buildfcmp, llvm_c_buildgep2, llvm_c_buildicmp, llvm_c_buildload2, llvm_c_buildret, llvm_c_buildretvoid, llvm_c_buildselect, llvm_c_buildstore, llvm_c_buildstructgep2, llvm_c_constint, llvm_c_conststringincontext2, llvm_c_contextcreate, llvm_c_contextdispose, llvm_c_countparams, llvm_c_countparamtypes, llvm_c_countstructelementtypes, llvm_c_createbuilderincontext, llvm_c_createenumattribute, llvm_c_createpassbuilderoptions, llvm_c_createtargetdatalayout, llvm_c_createtargetmachine, llvm_c_createtypeattribute, llvm_c_disposebuilder, llvm_c_disposeerrormessage, llvm_c_disposemessage, llvm_c_disposemodule, llvm_c_disposepassbuilderoptions, llvm_c_disposetargetdata, llvm_c_floattypeincontext, llvm_c_getasstring, llvm_c_getbasicblockparent, llvm_c_getdefaulttargettriple, llvm_c_getentrybasicblock, llvm_c_getenumattributekindforname, llvm_c_geterrormessage, llvm_c_getfirstinstruction, llvm_c_getinitializer, llvm_c_getinsertblock, llvm_c_getinttypewidth, llvm_c_getmodulecontext, llvm_c_getmoduledatalayout, llvm_c_getnamedglobal, llvm_c_getparam, llvm_c_getparamtypes, llvm_c_gettargetfromtriple, llvm_c_gettypekind, llvm_c_globalgetvaluetype, llvm_c_initializex86asmparser, llvm_c_initializex86asmprinter, llvm_c_initializex86target, llvm_c_initializex86targetinfo, llvm_c_initializex86targetmc, llvm_c_int1typeincontext, llvm_c_int32typeincontext, llvm_c_int64typeincontext, llvm_c_int8typeincontext, llvm_c_isconstantstring, llvm_c_isfunctionvararg, llvm_c_isopaquestruct, llvm_c_modulecreatewithnameincontext, llvm_c_pointertypeincontext, llvm_c_positionbuilderatend, llvm_c_positionbuilderbefore, llvm_c_printmoduletostring, llvm_c_printtypetostring, llvm_c_runpasses, llvm_c_setalignment, llvm_c_setglobalconstant, llvm_c_setinitializer, llvm_c_setlinkage, llvm_c_setmoduledatalayout, llvm_c_settarget, llvm_c_setunnamedaddress, llvm_c_structcreatenamed, llvm_c_structsetbody, llvm_c_structtypeincontext, llvm_c_targetmachineemittofile, llvm_c_typeof, llvm_c_vela_copy, llvm_c_vela_release, llvm_c_verifymodule, llvm_c_voidtypeincontext
+from abi_bridge import sh_out_int, sh_llvm_c_abialignmentoftype, sh_llvm_c_abisizeoftype, sh_llvm_c_addattributeatindex, sh_llvm_c_offsetofelement, sh_llvm_c_addglobal, sh_llvm_c_appendbasicblockincontext, sh_llvm_c_arraytype2, sh_llvm_c_buildalloca, sh_llvm_c_buildbr, sh_llvm_c_buildcall2, sh_llvm_c_buildcondbr, sh_llvm_c_buildfcmp, sh_llvm_c_buildgep2, sh_llvm_c_buildicmp, sh_llvm_c_buildload2, sh_llvm_c_buildret, sh_llvm_c_buildretvoid, sh_llvm_c_buildselect, sh_llvm_c_buildstore, sh_llvm_c_buildstructgep2, sh_llvm_c_constint, sh_llvm_c_conststringincontext2, sh_llvm_c_contextcreate, sh_llvm_c_contextdispose, sh_llvm_c_countparams, sh_llvm_c_countparamtypes, sh_llvm_c_countstructelementtypes, sh_llvm_c_createbuilderincontext, sh_llvm_c_createenumattribute, sh_llvm_c_createpassbuilderoptions, sh_llvm_c_createtargetdatalayout, sh_llvm_c_createtargetmachine, sh_llvm_c_createtypeattribute, sh_llvm_c_disposebuilder, sh_llvm_c_disposeerrormessage, sh_llvm_c_disposemessage, sh_llvm_c_disposemodule, sh_llvm_c_disposepassbuilderoptions, sh_llvm_c_disposetargetdata, sh_llvm_c_floattypeincontext, sh_llvm_c_getasstring, sh_llvm_c_getbasicblockparent, sh_llvm_c_getdefaulttargettriple, sh_llvm_c_getentrybasicblock, sh_llvm_c_getenumattributekindforname, sh_llvm_c_geterrormessage, sh_llvm_c_getfirstinstruction, sh_llvm_c_getinitializer, sh_llvm_c_getinsertblock, sh_llvm_c_getinttypewidth, sh_llvm_c_getmodulecontext, sh_llvm_c_getmoduledatalayout, sh_llvm_c_getnamedglobal, sh_llvm_c_getparam, sh_llvm_c_getparamtypes, sh_llvm_c_gettargetfromtriple, sh_llvm_c_gettypekind, sh_llvm_c_globalgetvaluetype, sh_llvm_c_initializex86asmparser, sh_llvm_c_initializex86asmprinter, sh_llvm_c_initializex86target, sh_llvm_c_initializex86targetinfo, sh_llvm_c_initializex86targetmc, sh_llvm_c_int1typeincontext, sh_llvm_c_int32typeincontext, sh_llvm_c_int64typeincontext, sh_llvm_c_int8typeincontext, sh_llvm_c_isconstantstring, sh_llvm_c_isfunctionvararg, sh_llvm_c_isopaquestruct, sh_llvm_c_modulecreatewithnameincontext, sh_llvm_c_pointertypeincontext, sh_llvm_c_positionbuilderatend, sh_llvm_c_positionbuilderbefore, sh_llvm_c_printmoduletostring, sh_llvm_c_printtypetostring, sh_llvm_c_runpasses, sh_llvm_c_setalignment, sh_llvm_c_setglobalconstant, sh_llvm_c_setinitializer, sh_llvm_c_setlinkage, sh_llvm_c_setmoduledatalayout, sh_llvm_c_settarget, sh_llvm_c_setunnamedaddress, sh_llvm_c_structcreatenamed, sh_llvm_c_structsetbody, sh_llvm_c_structtypeincontext, sh_llvm_c_targetmachineemittofile, sh_llvm_c_typeof, sh_llvm_c_verifymodule, sh_llvm_c_voidtypeincontext
+from llvm_sys.vela_mem import vela_mem_copy, vela_mem_release
 from shim_helpers import sh_ar_m, sh_ar_n, sh_ar_size, sh_ar_vals, sh_buf_ensure, sh_buf_max, sh_buf_name, sh_check_builder, sh_consume, sh_cstr_len, sh_err_add, sh_err_add_cstr, sh_err_add_int, sh_err_arg, sh_err_emit, sh_err_llvm, sh_err_no_mem_or_zero, sh_err_oom, sh_err_reset, sh_err_state, sh_err_target, sh_err_too_long, sh_err_verify, sh_fail, sh_fcmp_predicate, sh_is_float_type, sh_is_function_value, sh_is_int_type, sh_is_ptr_type, sh_kind_args, sh_kind_block, sh_kind_sig, sh_kind_type, sh_kind_value, sh_lay_fields, sh_lay_n, sh_lay_stride, sh_lay_type, sh_ld64, sh_ld8, sh_lookup, sh_max_params, sh_md_bld, sh_md_ctx, sh_md_id, sh_md_lay, sh_md_layn, sh_md_mod, sh_md_size, sh_mod_unreg, sh_module_of, sh_name_cap, sh_named, sh_o_buf, sh_o_buflen, sh_o_cpu, sh_o_empty, sh_o_mods, sh_o_modsn, sh_o_native, sh_o_o2, sh_o_rtw, sh_o_scratch, sh_o_sret, sh_o_tm, sh_o_triple, sh_o_vela, sh_ok, sh_owner, sh_sig_m, sh_sig_n, sh_sig_params, sh_slot_add, sh_st64, sh_vec_push, sh_vec_push_ptr, sh_zalloc
 
 unsafe def sh_mod_reg(sh: int, mrec: int) -> int {
@@ -79,14 +73,14 @@ pub unsafe def vshim_open(sh: int) -> int {
     if sh_ld64(sh, sh_o_native()) == 0 {
         # The C header's LLVMInitializeNative* inline wrappers expand to these
         # exported X86 entry points; all five return void.
-        llvm_c_initializex86targetinfo()
-        llvm_c_initializex86target()
-        llvm_c_initializex86targetmc()
-        llvm_c_initializex86asmprinter()
-        llvm_c_initializex86asmparser()
+        sh_llvm_c_initializex86targetinfo()
+        sh_llvm_c_initializex86target()
+        sh_llvm_c_initializex86targetmc()
+        sh_llvm_c_initializex86asmprinter()
+        sh_llvm_c_initializex86asmparser()
         sh_st64(sh, sh_o_native(), 1)
     }
-    triple: int = llvm_c_getdefaulttargettriple()
+    triple: int = sh_llvm_c_getdefaulttargettriple()
     if triple == 0 {
         sh_fail(sh, "LLVMGetDefaultTargetTriple() returned NULL")
         return sh_err_target()
@@ -96,14 +90,14 @@ pub unsafe def vshim_open(sh: int) -> int {
         sh_err_add(sh, "the host triple \"")
         sh_err_add_cstr(sh, triple)
         sh_err_add(sh, "\" is longer than 255 bytes")
-        llvm_c_disposemessage(triple)
+        sh_llvm_c_disposemessage(triple)
         return sh_err_target()
     }
     sh_st64(sh, sh_o_triple(), triple)
     mut tgt: int = 0
     mut ep: int = 0
-    rc: int = llvm_c_gettargetfromtriple(triple, ptr_to_int(ptr_addr_of_mut(tgt)),
-                                      ptr_to_int(ptr_addr_of_mut(ep)))
+    rc: int = sh_llvm_c_gettargetfromtriple(triple, sh_out_int(ptr_addr_of_mut(tgt)),
+                                      sh_out_int(ptr_addr_of_mut(ep)))
     if rc != 0 {
         sh_err_reset(sh)
         sh_err_add(sh, "this LLVM has no target for the host triple \"")
@@ -111,16 +105,16 @@ pub unsafe def vshim_open(sh: int) -> int {
         sh_err_add(sh, "\": ")
         if ep != 0 {
             sh_err_add_cstr(sh, ep)
-            llvm_c_disposemessage(ep)
+            sh_llvm_c_disposemessage(ep)
         } else {
             sh_err_add(sh, "(no message)")
         }
         return sh_err_target()
     }
     if ep != 0 {
-        llvm_c_disposemessage(ep)
+        sh_llvm_c_disposemessage(ep)
     }
-    tm: int = llvm_c_createtargetmachine(tgt, triple, sh_ld64(sh, sh_o_cpu()),
+    tm: int = sh_llvm_c_createtargetmachine(tgt, triple, sh_ld64(sh, sh_o_cpu()),
                                       sh_ld64(sh, sh_o_empty()), 2, 0, 0)
     if tm == 0 {
         sh_err_reset(sh)
@@ -152,25 +146,25 @@ pub unsafe def vshim_module_open_buf(sh: int) -> int {
         sh_fail(sh, "out of memory allocating a module")
         return 0
     }
-    ctx: int = llvm_c_contextcreate()
+    ctx: int = sh_llvm_c_contextcreate()
     if ctx == 0 {
         sh_fail(sh, "LLVMContextCreate() returned NULL")
-        llvm_c_vela_release(mrec)
+        vela_mem_release(mrec)
         return 0
     }
-    mod: int = llvm_c_modulecreatewithnameincontext(name_ptr, ctx)
+    mod: int = sh_llvm_c_modulecreatewithnameincontext(name_ptr, ctx)
     if mod == 0 {
         sh_fail(sh, "LLVMModuleCreateWithNameInContext() returned NULL")
-        llvm_c_contextdispose(ctx)
-        llvm_c_vela_release(mrec)
+        sh_llvm_c_contextdispose(ctx)
+        vela_mem_release(mrec)
         return 0
     }
-    bld: int = llvm_c_createbuilderincontext(ctx)
+    bld: int = sh_llvm_c_createbuilderincontext(ctx)
     if bld == 0 {
         sh_fail(sh, "LLVMCreateBuilderInContext() returned NULL")
-        llvm_c_disposemodule(mod)
-        llvm_c_contextdispose(ctx)
-        llvm_c_vela_release(mrec)
+        sh_llvm_c_disposemodule(mod)
+        sh_llvm_c_contextdispose(ctx)
+        vela_mem_release(mrec)
         return 0
     }
     sh_st64(mrec, sh_md_ctx(), ctx)
@@ -178,26 +172,26 @@ pub unsafe def vshim_module_open_buf(sh: int) -> int {
     sh_st64(mrec, sh_md_bld(), bld)
     id: int = sh_mod_reg(sh, mrec)
     if id == 0 {
-        llvm_c_disposebuilder(bld)
-        llvm_c_disposemodule(mod)
-        llvm_c_contextdispose(ctx)
-        llvm_c_vela_release(mrec)
+        sh_llvm_c_disposebuilder(bld)
+        sh_llvm_c_disposemodule(mod)
+        sh_llvm_c_contextdispose(ctx)
+        vela_mem_release(mrec)
         return 0
     }
     sh_st64(mrec, sh_md_id(), id)
-    llvm_c_settarget(mod, sh_ld64(sh, sh_o_triple()))
-    td: int = llvm_c_createtargetdatalayout(sh_ld64(sh, sh_o_tm()))
+    sh_llvm_c_settarget(mod, sh_ld64(sh, sh_o_triple()))
+    td: int = sh_llvm_c_createtargetdatalayout(sh_ld64(sh, sh_o_tm()))
     if td == 0 {
         sh_fail(sh, "LLVMCreateTargetDataLayout() returned NULL for the host target machine")
         sh_mod_unreg(sh, id)
-        llvm_c_disposebuilder(bld)
-        llvm_c_disposemodule(mod)
-        llvm_c_contextdispose(ctx)
-        llvm_c_vela_release(mrec)
+        sh_llvm_c_disposebuilder(bld)
+        sh_llvm_c_disposemodule(mod)
+        sh_llvm_c_contextdispose(ctx)
+        vela_mem_release(mrec)
         return 0
     }
-    llvm_c_setmoduledatalayout(mod, td)
-    llvm_c_disposetargetdata(td)
+    sh_llvm_c_setmoduledatalayout(mod, td)
+    sh_llvm_c_disposetargetdata(td)
     return id << 32
 }
 
@@ -208,7 +202,7 @@ pub unsafe def vshim_type_void(sh: int, module: int) -> int {
     if mr == 0 {
         return 0
     }
-    t: int = llvm_c_voidtypeincontext(sh_ld64(mr, sh_md_ctx()))
+    t: int = sh_llvm_c_voidtypeincontext(sh_ld64(mr, sh_md_ctx()))
     if t == 0 {
         sh_fail(sh, "could not create the void type")
         return 0
@@ -222,7 +216,7 @@ pub unsafe def vshim_type_i1(sh: int, module: int) -> int {
     if mr == 0 {
         return 0
     }
-    t: int = llvm_c_int1typeincontext(sh_ld64(mr, sh_md_ctx()))
+    t: int = sh_llvm_c_int1typeincontext(sh_ld64(mr, sh_md_ctx()))
     if t == 0 {
         sh_fail(sh, "could not create the i1 type")
         return 0
@@ -236,7 +230,7 @@ pub unsafe def vshim_type_i8(sh: int, module: int) -> int {
     if mr == 0 {
         return 0
     }
-    t: int = llvm_c_int8typeincontext(sh_ld64(mr, sh_md_ctx()))
+    t: int = sh_llvm_c_int8typeincontext(sh_ld64(mr, sh_md_ctx()))
     if t == 0 {
         sh_fail(sh, "could not create the i8 type")
         return 0
@@ -250,7 +244,7 @@ pub unsafe def vshim_type_i32(sh: int, module: int) -> int {
     if mr == 0 {
         return 0
     }
-    t: int = llvm_c_int32typeincontext(sh_ld64(mr, sh_md_ctx()))
+    t: int = sh_llvm_c_int32typeincontext(sh_ld64(mr, sh_md_ctx()))
     if t == 0 {
         sh_fail(sh, "could not create the i32 type")
         return 0
@@ -264,7 +258,7 @@ pub unsafe def vshim_type_i64(sh: int, module: int) -> int {
     if mr == 0 {
         return 0
     }
-    t: int = llvm_c_int64typeincontext(sh_ld64(mr, sh_md_ctx()))
+    t: int = sh_llvm_c_int64typeincontext(sh_ld64(mr, sh_md_ctx()))
     if t == 0 {
         sh_fail(sh, "could not create the i64 type")
         return 0
@@ -278,7 +272,7 @@ pub unsafe def vshim_type_f32(sh: int, module: int) -> int {
     if mr == 0 {
         return 0
     }
-    t: int = llvm_c_floattypeincontext(sh_ld64(mr, sh_md_ctx()))
+    t: int = sh_llvm_c_floattypeincontext(sh_ld64(mr, sh_md_ctx()))
     if t == 0 {
         sh_fail(sh, "could not create the f32 type")
         return 0
@@ -294,9 +288,9 @@ pub unsafe def vshim_type_str(sh: int, module: int) -> int {
     }
     ctx: int = sh_ld64(mr, sh_md_ctx())
     elems: int = sh_ld64(sh, sh_o_scratch())
-    sh_st64(elems, 0, llvm_c_pointertypeincontext(ctx, 0))
-    sh_st64(elems, 8, llvm_c_int64typeincontext(ctx))
-    t: int = llvm_c_structtypeincontext(ctx, elems, 2, 0)
+    sh_st64(elems, 0, sh_llvm_c_pointertypeincontext(ctx, 0))
+    sh_st64(elems, 8, sh_llvm_c_int64typeincontext(ctx))
+    t: int = sh_llvm_c_structtypeincontext(ctx, elems, 2, 0)
     if t == 0 {
         sh_fail(sh, "could not create the str { { ptr, i64 } } type")
         return 0
@@ -318,7 +312,7 @@ pub unsafe def vshim_type_size(sh: int, module: int, type_h: int) -> int {
         sh_fail(sh, "the type belongs to another module")
         return 0
     }
-    return llvm_c_abisizeoftype(llvm_c_getmoduledatalayout(sh_ld64(mr, sh_md_mod())), t)
+    return sh_llvm_c_abisizeoftype(sh_llvm_c_getmoduledatalayout(sh_ld64(mr, sh_md_mod())), t)
 }
 
 # ABI alignment (bytes) of a type, asked of LLVM's own data layout.
@@ -336,7 +330,7 @@ pub unsafe def vshim_type_align(sh: int, module: int, type_h: int) -> int {
         sh_fail(sh, "the type belongs to another module")
         return 0
     }
-    return llvm_c_abialignoftype(llvm_c_getmoduledatalayout(sh_ld64(mr, sh_md_mod())), t)
+    return sh_llvm_c_abialignmentoftype(sh_llvm_c_getmoduledatalayout(sh_ld64(mr, sh_md_mod())), t)
 }
 
 # Byte offset of field `idx` inside a struct type, from the same data layout.
@@ -355,7 +349,7 @@ pub unsafe def vshim_type_field_offset(sh: int, module: int, type_h: int,
         sh_fail(sh, "the type belongs to another module")
         return 0
     }
-    return llvm_c_offsetofelement(llvm_c_getmoduledatalayout(sh_ld64(mr, sh_md_mod())), t, idx)
+    return sh_llvm_c_offsetofelement(sh_llvm_c_getmoduledatalayout(sh_ld64(mr, sh_md_mod())), t, idx)
 }
 
 pub unsafe def vshim_type_array(sh: int, module: int, element_type: int, count: int) -> int {
@@ -378,7 +372,7 @@ pub unsafe def vshim_type_array(sh: int, module: int, element_type: int, count: 
         sh_err_add_int(sh, count)
         return 0
     }
-    arr: int = llvm_c_arraytype2(elem, count)
+    arr: int = sh_llvm_c_arraytype2(elem, count)
     if arr == 0 {
         sh_fail(sh, "LLVMArrayType2() returned NULL for an array type")
         return 0
@@ -409,7 +403,7 @@ pub unsafe def vshim_sig_param(sh: int, signature: int, parameter_type: int) -> 
         sh_err_add(sh, " parameters, which is this layer's limit")
         return sh_err_arg()
     }
-    if llvm_c_gettypekind(ty) == 9 {
+    if sh_llvm_c_gettypekind(ty) == 9 {
         sh_err_reset(sh)
         sh_err_add(sh, "parameter ")
         sh_err_add_int(sh, n)
@@ -434,7 +428,7 @@ pub unsafe def vshim_fn_param(sh: int, function: int, index: int) -> int {
         sh_err_add(sh, " is a value, but not a function")
         return 0
     }
-    cnt: int = llvm_c_countparams(fn)
+    cnt: int = sh_llvm_c_countparams(fn)
     if index < 0 or index >= cnt {
         sh_err_reset(sh)
         sh_err_add(sh, "parameter ")
@@ -444,7 +438,7 @@ pub unsafe def vshim_fn_param(sh: int, function: int, index: int) -> int {
         sh_err_add(sh, " parameters")
         return 0
     }
-    p: int = llvm_c_getparam(fn, index)
+    p: int = sh_llvm_c_getparam(fn, index)
     if p == 0 {
         sh_err_reset(sh)
         sh_err_add(sh, "LLVMGetParam() returned NULL for parameter ")
@@ -465,7 +459,7 @@ pub unsafe def vshim_fn_sret_param(sh: int, function: int, index: int,
         sh_fail(sh, "the sret target is a value, but not a function")
         return sh_err_arg()
     }
-    cnt: int = llvm_c_countparams(fn)
+    cnt: int = sh_llvm_c_countparams(fn)
     if index < 0 or index >= cnt {
         sh_err_reset(sh)
         sh_err_add(sh, "parameter ")
@@ -484,34 +478,34 @@ pub unsafe def vshim_fn_sret_param(sh: int, function: int, index: int,
         sh_fail(sh, "the sret type belongs to another module")
         return sh_err_arg()
     }
-    param_ty: int = llvm_c_typeof(llvm_c_getparam(fn, index))
+    param_ty: int = sh_llvm_c_typeof(sh_llvm_c_getparam(fn, index))
     if not sh_is_ptr_type(param_ty) {
-        pr: int = llvm_c_printtypetostring(param_ty)
+        pr: int = sh_llvm_c_printtypetostring(param_ty)
         sh_err_reset(sh)
         sh_err_add(sh, "parameter ")
         sh_err_add_int(sh, index)
         sh_err_add(sh, " has type ")
         if pr != 0 {
             sh_err_add_cstr(sh, pr)
-            llvm_c_disposemessage(pr)
+            sh_llvm_c_disposemessage(pr)
         } else {
             sh_err_add(sh, "?")
         }
         sh_err_add(sh, ", not a pointer: sret marks the hidden return pointer, so the parameter must be the storage the callee writes through (an alloca of the return type)")
         return sh_err_arg()
     }
-    kind: int = llvm_c_getenumattributekindforname(sh_ld64(sh, sh_o_sret()), 4)
+    kind: int = sh_llvm_c_getenumattributekindforname(sh_ld64(sh, sh_o_sret()), 4)
     if kind == 0 {
         sh_fail(sh, "this LLVM has no \"sret\" attribute kind (LLVMGetEnumAttributeKindForName returned 0)")
         return sh_err_llvm()
     }
-    attr: int = llvm_c_createtypeattribute(sh_ld64(mr, sh_md_ctx()), kind, ty)
+    attr: int = sh_llvm_c_createtypeattribute(sh_ld64(mr, sh_md_ctx()), kind, ty)
     if attr == 0 {
         sh_fail(sh, "LLVMCreateTypeAttribute(\"sret\") returned NULL")
         return sh_err_llvm()
     }
     # Attribute index 0 is the return value, so parameter i is index i + 1.
-    llvm_c_addattributeatindex(fn, index + 1, attr)
+    sh_llvm_c_addattributeatindex(fn, index + 1, attr)
     return sh_ok()
 }
 
@@ -525,18 +519,18 @@ pub unsafe def vshim_fn_set_returns_twice(sh: int, function: int) -> int {
         sh_fail(sh, "only a function can be marked returns_twice")
         return sh_err_arg()
     }
-    kind: int = llvm_c_getenumattributekindforname(sh_ld64(sh, sh_o_rtw()), 13)
+    kind: int = sh_llvm_c_getenumattributekindforname(sh_ld64(sh, sh_o_rtw()), 13)
     if kind == 0 {
         sh_fail(sh, "this LLVM has no \"returns_twice\" attribute kind (LLVMGetEnumAttributeKindForName returned 0)")
         return sh_err_llvm()
     }
     mr: int = sh_owner(sh, function)
-    attr: int = llvm_c_createenumattribute(sh_ld64(mr, sh_md_ctx()), kind, 0)
+    attr: int = sh_llvm_c_createenumattribute(sh_ld64(mr, sh_md_ctx()), kind, 0)
     if attr == 0 {
         sh_fail(sh, "LLVMCreateEnumAttribute(\"returns_twice\") returned NULL")
         return sh_err_llvm()
     }
-    llvm_c_addattributeatindex(fn, -1, attr)
+    sh_llvm_c_addattributeatindex(fn, -1, attr)
     return sh_ok()
 }
 
@@ -547,7 +541,7 @@ pub unsafe def vshim_const_i64(sh: int, module: int, value: int) -> int {
     if mr == 0 {
         return 0
     }
-    c: int = llvm_c_constint(llvm_c_int64typeincontext(sh_ld64(mr, sh_md_ctx())), value, 0)
+    c: int = sh_llvm_c_constint(sh_llvm_c_int64typeincontext(sh_ld64(mr, sh_md_ctx())), value, 0)
     if c == 0 {
         sh_fail(sh, "LLVMConstInt(i64) returned NULL")
         return 0
@@ -568,7 +562,7 @@ pub unsafe def vshim_const_i32(sh: int, module: int, value: int) -> int {
         sh_err_add(sh, " does not fit in i32")
         return 0
     }
-    c: int = llvm_c_constint(llvm_c_int32typeincontext(sh_ld64(mr, sh_md_ctx())), value, 0)
+    c: int = sh_llvm_c_constint(sh_llvm_c_int32typeincontext(sh_ld64(mr, sh_md_ctx())), value, 0)
     if c == 0 {
         sh_fail(sh, "LLVMConstInt(i32) returned NULL")
         return 0
@@ -586,7 +580,7 @@ pub unsafe def vshim_const_bool(sh: int, module: int, value: bool) -> int {
     if value {
         v = 1
     }
-    c: int = llvm_c_constint(llvm_c_int1typeincontext(sh_ld64(mr, sh_md_ctx())), v, 0)
+    c: int = sh_llvm_c_constint(sh_llvm_c_int1typeincontext(sh_ld64(mr, sh_md_ctx())), v, 0)
     if c == 0 {
         sh_fail(sh, "LLVMConstInt(i1) returned NULL")
         return 0
@@ -595,15 +589,15 @@ pub unsafe def vshim_const_bool(sh: int, module: int, value: bool) -> int {
 }
 
 unsafe def sh_literal_matches(sh: int, glob: int, bytes: int, blen: int) -> bool {
-    init: int = llvm_c_getinitializer(glob)
+    init: int = sh_llvm_c_getinitializer(glob)
     if init == 0 {
         return False
     }
-    if llvm_c_isconstantstring(init) == 0 {
+    if sh_llvm_c_isconstantstring(init) == 0 {
         return False
     }
     mut sz: int = 0
-    data: int = llvm_c_getasstring(init, ptr_to_int(ptr_addr_of_mut(sz)))
+    data: int = sh_llvm_c_getasstring(init, sh_out_int(ptr_addr_of_mut(sz)))
     if data == 0 {
         return False
     }
@@ -633,7 +627,7 @@ unsafe def sh_string_global(sh: int, mr: int, name_ptr: int, bytes_ptr: int,
     if blen == 0 {
         bp = sh_ld64(sh, sh_o_empty())
     }
-    data: int = llvm_c_conststringincontext2(ctx, bp, blen, 1)
+    data: int = sh_llvm_c_conststringincontext2(ctx, bp, blen, 1)
     if data == 0 {
         sh_err_reset(sh)
         sh_err_add(sh, "LLVMConstStringInContext2() returned NULL for the literal \"")
@@ -641,11 +635,11 @@ unsafe def sh_string_global(sh: int, mr: int, name_ptr: int, bytes_ptr: int,
         sh_err_add(sh, "\"")
         return 0
     }
-    existing: int = llvm_c_getnamedglobal(mod, name_ptr)
+    existing: int = sh_llvm_c_getnamedglobal(mod, name_ptr)
     if existing != 0 and sh_literal_matches(sh, existing, bp, blen) {
         return sh_slot_add(sh, mr, existing, sh_kind_value())
     }
-    glob: int = llvm_c_addglobal(mod, llvm_c_typeof(data), name_ptr)
+    glob: int = sh_llvm_c_addglobal(mod, sh_llvm_c_typeof(data), name_ptr)
     if glob == 0 {
         sh_err_reset(sh)
         sh_err_add(sh, "LLVMAddGlobal(\"")
@@ -653,10 +647,10 @@ unsafe def sh_string_global(sh: int, mr: int, name_ptr: int, bytes_ptr: int,
         sh_err_add(sh, "\") returned NULL")
         return 0
     }
-    llvm_c_setinitializer(glob, data)
-    llvm_c_setglobalconstant(glob, 1)
-    llvm_c_setlinkage(glob, 9)
-    llvm_c_setunnamedaddress(glob, 2)
+    sh_llvm_c_setinitializer(glob, data)
+    sh_llvm_c_setglobalconstant(glob, 1)
+    sh_llvm_c_setlinkage(glob, 9)
+    sh_llvm_c_setunnamedaddress(glob, 2)
     return sh_slot_add(sh, mr, glob, sh_kind_value())
 }
 
@@ -713,7 +707,7 @@ pub unsafe def vshim_cstring_constant_buf(sh: int, module: int, id: int) -> int 
     }
     name: int = sh_named(sh, ".c", id)
     mod: int = sh_ld64(mr, sh_md_mod())
-    mut glob: int = llvm_c_getnamedglobal(mod, name)
+    mut glob: int = sh_llvm_c_getnamedglobal(mod, name)
     if glob != 0 {
         return sh_slot_add(sh, mr, glob, sh_kind_value())
     }
@@ -723,12 +717,12 @@ pub unsafe def vshim_cstring_constant_buf(sh: int, module: int, id: int) -> int 
     if blen == 0 {
         bp = sh_ld64(sh, sh_o_empty())
     }
-    data: int = llvm_c_conststringincontext2(ctx, bp, blen, 0)
+    data: int = sh_llvm_c_conststringincontext2(ctx, bp, blen, 0)
     if data == 0 {
         sh_fail(sh, "LLVMConstStringInContext2() returned NULL for the C string constant")
         return 0
     }
-    glob = llvm_c_addglobal(mod, llvm_c_typeof(data), name)
+    glob = sh_llvm_c_addglobal(mod, sh_llvm_c_typeof(data), name)
     if glob == 0 {
         sh_err_reset(sh)
         sh_err_add(sh, "LLVMAddGlobal(\"")
@@ -736,10 +730,10 @@ pub unsafe def vshim_cstring_constant_buf(sh: int, module: int, id: int) -> int 
         sh_err_add(sh, "\") returned NULL")
         return 0
     }
-    llvm_c_setinitializer(glob, data)
-    llvm_c_setglobalconstant(glob, 1)
-    llvm_c_setlinkage(glob, 9)
-    llvm_c_setunnamedaddress(glob, 2)
+    sh_llvm_c_setinitializer(glob, data)
+    sh_llvm_c_setglobalconstant(glob, 1)
+    sh_llvm_c_setlinkage(glob, 9)
+    sh_llvm_c_setunnamedaddress(glob, 2)
     return sh_slot_add(sh, mr, glob, sh_kind_value())
 }
 
@@ -766,7 +760,7 @@ pub unsafe def vshim_block_append_buf(sh: int, module: int, function: int) -> in
     if np == 0 {
         return 0
     }
-    bb: int = llvm_c_appendbasicblockincontext(sh_ld64(mr, sh_md_ctx()), fn, np)
+    bb: int = sh_llvm_c_appendbasicblockincontext(sh_ld64(mr, sh_md_ctx()), fn, np)
     if bb == 0 {
         sh_fail(sh, "LLVMAppendBasicBlockInContext() returned NULL")
         return 0
@@ -792,7 +786,7 @@ pub unsafe def vshim_build_br(sh: int, module: int, block: int) -> int {
     if rc != sh_ok() {
         return rc
     }
-    if llvm_c_buildbr(sh_ld64(mr, sh_md_bld()), dest) == 0 {
+    if sh_llvm_c_buildbr(sh_ld64(mr, sh_md_bld()), dest) == 0 {
         sh_fail(sh, "LLVMBuildBr() returned NULL")
         return sh_err_llvm()
     }
@@ -814,14 +808,14 @@ pub unsafe def vshim_build_cond_br(sh: int, module: int, condition: int,
         sh_fail(sh, "the condition belongs to another module")
         return sh_err_arg()
     }
-    cty: int = llvm_c_typeof(cond)
-    if not sh_is_int_type(cty) or llvm_c_getinttypewidth(cty) != 1 {
-        pr: int = llvm_c_printtypetostring(cty)
+    cty: int = sh_llvm_c_typeof(cond)
+    if not sh_is_int_type(cty) or sh_llvm_c_getinttypewidth(cty) != 1 {
+        pr: int = sh_llvm_c_printtypetostring(cty)
         sh_err_reset(sh)
         sh_err_add(sh, "a conditional branch needs an i1 condition (an icmp result, or vshim_const_bool), and this value has type ")
         if pr != 0 {
             sh_err_add_cstr(sh, pr)
-            llvm_c_disposemessage(pr)
+            sh_llvm_c_disposemessage(pr)
         } else {
             sh_err_add(sh, "?")
         }
@@ -847,7 +841,7 @@ pub unsafe def vshim_build_cond_br(sh: int, module: int, condition: int,
     if rc != sh_ok() {
         return rc
     }
-    if llvm_c_buildcondbr(sh_ld64(mr, sh_md_bld()), cond, t, f) == 0 {
+    if sh_llvm_c_buildcondbr(sh_ld64(mr, sh_md_bld()), cond, t, f) == 0 {
         sh_fail(sh, "LLVMBuildCondBr() returned NULL")
         return sh_err_llvm()
     }
@@ -868,7 +862,7 @@ pub unsafe def vshim_build_ret(sh: int, module: int, value: int) -> int {
         sh_fail(sh, "the returned value belongs to another module")
         return sh_err_arg()
     }
-    if llvm_c_gettypekind(llvm_c_typeof(v)) == 0 {
+    if sh_llvm_c_gettypekind(sh_llvm_c_typeof(v)) == 0 {
         sh_fail(sh, "a void value cannot be returned; use vshim_build_ret_void()")
         return sh_err_arg()
     }
@@ -876,7 +870,7 @@ pub unsafe def vshim_build_ret(sh: int, module: int, value: int) -> int {
     if rc != sh_ok() {
         return rc
     }
-    if llvm_c_buildret(sh_ld64(mr, sh_md_bld()), v) == 0 {
+    if sh_llvm_c_buildret(sh_ld64(mr, sh_md_bld()), v) == 0 {
         sh_fail(sh, "LLVMBuildRet() returned NULL")
         return sh_err_llvm()
     }
@@ -893,7 +887,7 @@ pub unsafe def vshim_build_ret_void(sh: int, module: int) -> int {
     if rc != sh_ok() {
         return rc
     }
-    if llvm_c_buildretvoid(sh_ld64(mr, sh_md_bld())) == 0 {
+    if sh_llvm_c_buildretvoid(sh_ld64(mr, sh_md_bld())) == 0 {
         sh_fail(sh, "LLVMBuildRetVoid() returned NULL")
         return sh_err_llvm()
     }
@@ -925,14 +919,14 @@ pub unsafe def vshim_build_alloca(sh: int, module: int, type_h: int,
     if sh_check_builder(sh, mr) != sh_ok() {
         return 0
     }
-    slot: int = llvm_c_buildalloca(sh_ld64(mr, sh_md_bld()), ty,
+    slot: int = sh_llvm_c_buildalloca(sh_ld64(mr, sh_md_bld()), ty,
                                 sh_ld64(sh, sh_o_empty()))
     if slot == 0 {
         sh_fail(sh, "LLVMBuildAlloca() returned NULL")
         return 0
     }
     if align_bytes > 0 {
-        llvm_c_setalignment(slot, align_bytes)
+        sh_llvm_c_setalignment(slot, align_bytes)
     }
     return sh_slot_add(sh, mr, slot, sh_kind_value())
 }
@@ -964,38 +958,38 @@ pub unsafe def vshim_build_entry_alloca(sh: int, module: int, type_h: int,
     }
     bld: int = sh_ld64(mr, sh_md_bld())
     mod: int = sh_ld64(mr, sh_md_mod())
-    cur: int = llvm_c_getinsertblock(bld)
+    cur: int = sh_llvm_c_getinsertblock(bld)
     mut fn: int = 0
     if cur != 0 {
-        fn = llvm_c_getbasicblockparent(cur)
+        fn = sh_llvm_c_getbasicblockparent(cur)
     }
     mut entry: int = 0
     if fn != 0 {
-        entry = llvm_c_getentrybasicblock(fn)
+        entry = sh_llvm_c_getentrybasicblock(fn)
     }
     if entry == 0 {
         sh_fail(sh, "an entry-block alloca needs an open function")
         return 0
     }
-    b: int = llvm_c_createbuilderincontext(llvm_c_getmodulecontext(mod))
+    b: int = sh_llvm_c_createbuilderincontext(sh_llvm_c_getmodulecontext(mod))
     if b == 0 {
         sh_fail(sh, "LLVMCreateBuilderInContext() returned NULL for an entry alloca")
         return 0
     }
-    first: int = llvm_c_getfirstinstruction(entry)
+    first: int = sh_llvm_c_getfirstinstruction(entry)
     if first != 0 {
-        llvm_c_positionbuilderbefore(b, first)
+        sh_llvm_c_positionbuilderbefore(b, first)
     } else {
-        llvm_c_positionbuilderatend(b, entry)
+        sh_llvm_c_positionbuilderatend(b, entry)
     }
-    slot: int = llvm_c_buildalloca(b, ty, sh_ld64(sh, sh_o_empty()))
-    llvm_c_disposebuilder(b)
+    slot: int = sh_llvm_c_buildalloca(b, ty, sh_ld64(sh, sh_o_empty()))
+    sh_llvm_c_disposebuilder(b)
     if slot == 0 {
         sh_fail(sh, "LLVMBuildAlloca() returned NULL for an entry alloca")
         return 0
     }
     if align_bytes > 0 {
-        llvm_c_setalignment(slot, align_bytes)
+        sh_llvm_c_setalignment(slot, align_bytes)
     }
     return sh_slot_add(sh, mr, slot, sh_kind_value())
 }
@@ -1023,14 +1017,14 @@ pub unsafe def vshim_build_load(sh: int, module: int, type_h: int,
         sh_fail(sh, "the pointer belongs to another module")
         return 0
     }
-    if not sh_is_ptr_type(llvm_c_typeof(ptr)) {
+    if not sh_is_ptr_type(sh_llvm_c_typeof(ptr)) {
         sh_fail(sh, "a load needs a pointer to load from")
         return 0
     }
     if sh_check_builder(sh, mr) != sh_ok() {
         return 0
     }
-    loaded: int = llvm_c_buildload2(sh_ld64(mr, sh_md_bld()), ty, ptr,
+    loaded: int = sh_llvm_c_buildload2(sh_ld64(mr, sh_md_bld()), ty, ptr,
                                  sh_ld64(sh, sh_o_empty()))
     if loaded == 0 {
         sh_fail(sh, "LLVMBuildLoad2() returned NULL")
@@ -1062,7 +1056,7 @@ pub unsafe def vshim_build_store(sh: int, module: int, value: int,
         sh_fail(sh, "the pointer belongs to another module")
         return sh_err_arg()
     }
-    if not sh_is_ptr_type(llvm_c_typeof(ptr)) {
+    if not sh_is_ptr_type(sh_llvm_c_typeof(ptr)) {
         sh_fail(sh, "a store needs a pointer to store through")
         return sh_err_arg()
     }
@@ -1070,7 +1064,7 @@ pub unsafe def vshim_build_store(sh: int, module: int, value: int,
     if rc != sh_ok() {
         return rc
     }
-    if llvm_c_buildstore(sh_ld64(mr, sh_md_bld()), v, ptr) == 0 {
+    if sh_llvm_c_buildstore(sh_ld64(mr, sh_md_bld()), v, ptr) == 0 {
         sh_fail(sh, "LLVMBuildStore() returned NULL")
         return sh_err_llvm()
     }
@@ -1124,14 +1118,14 @@ pub unsafe def vshim_build_icmp(sh: int, module: int, predicate: int, left: int,
         sh_fail(sh, "the right operand belongs to another module")
         return 0
     }
-    if not sh_is_int_type(llvm_c_typeof(a)) or llvm_c_typeof(a) != llvm_c_typeof(b) {
+    if not sh_is_int_type(sh_llvm_c_typeof(a)) or sh_llvm_c_typeof(a) != sh_llvm_c_typeof(b) {
         sh_fail(sh, "a comparison needs two integers of the same type")
         return 0
     }
     if sh_check_builder(sh, mr) != sh_ok() {
         return 0
     }
-    r: int = llvm_c_buildicmp(sh_ld64(mr, sh_md_bld()), pred, a, b,
+    r: int = sh_llvm_c_buildicmp(sh_ld64(mr, sh_md_bld()), pred, a, b,
                            sh_ld64(sh, sh_o_empty()))
     if r == 0 {
         sh_fail(sh, "LLVMBuildICmp() returned NULL")
@@ -1171,14 +1165,14 @@ pub unsafe def vshim_build_fcmp(sh: int, module: int, predicate: int, left: int,
         sh_fail(sh, "the right operand belongs to another module")
         return 0
     }
-    if not sh_is_float_type(llvm_c_typeof(a)) or llvm_c_typeof(a) != llvm_c_typeof(b) {
+    if not sh_is_float_type(sh_llvm_c_typeof(a)) or sh_llvm_c_typeof(a) != sh_llvm_c_typeof(b) {
         sh_fail(sh, "a float comparison needs two floats of the same type")
         return 0
     }
     if sh_check_builder(sh, mr) != sh_ok() {
         return 0
     }
-    r: int = llvm_c_buildfcmp(sh_ld64(mr, sh_md_bld()), pred, a, b,
+    r: int = sh_llvm_c_buildfcmp(sh_ld64(mr, sh_md_bld()), pred, a, b,
                            sh_ld64(sh, sh_o_empty()))
     if r == 0 {
         sh_fail(sh, "LLVMBuildFCmp() returned NULL")
@@ -1202,7 +1196,7 @@ pub unsafe def vshim_build_select(sh: int, module: int, condition: int,
         sh_fail(sh, "the condition belongs to another module")
         return 0
     }
-    if not sh_is_int_type(llvm_c_typeof(c)) or llvm_c_getinttypewidth(llvm_c_typeof(c)) != 1 {
+    if not sh_is_int_type(sh_llvm_c_typeof(c)) or sh_llvm_c_getinttypewidth(sh_llvm_c_typeof(c)) != 1 {
         sh_fail(sh, "a select's condition must be a bool (i1)")
         return 0
     }
@@ -1222,26 +1216,26 @@ pub unsafe def vshim_build_select(sh: int, module: int, condition: int,
         sh_fail(sh, "the false arm belongs to another module")
         return 0
     }
-    if llvm_c_gettypekind(llvm_c_typeof(t)) == 0 {
+    if sh_llvm_c_gettypekind(sh_llvm_c_typeof(t)) == 0 {
         sh_fail(sh, "a void value cannot be the arm of a select")
         return 0
     }
-    if llvm_c_typeof(t) != llvm_c_typeof(f) {
-        pt: int = llvm_c_printtypetostring(llvm_c_typeof(t))
-        pf: int = llvm_c_printtypetostring(llvm_c_typeof(f))
+    if sh_llvm_c_typeof(t) != sh_llvm_c_typeof(f) {
+        pt: int = sh_llvm_c_printtypetostring(sh_llvm_c_typeof(t))
+        pf: int = sh_llvm_c_printtypetostring(sh_llvm_c_typeof(f))
         sh_err_reset(sh)
         sh_err_add(sh, "both arms of a select must have the same type, and these are ")
         if pt != 0 { sh_err_add_cstr(sh, pt) } else { sh_err_add(sh, "?") }
         sh_err_add(sh, " and ")
         if pf != 0 { sh_err_add_cstr(sh, pf) } else { sh_err_add(sh, "?") }
-        if pt != 0 { llvm_c_disposemessage(pt) }
-        if pf != 0 { llvm_c_disposemessage(pf) }
+        if pt != 0 { sh_llvm_c_disposemessage(pt) }
+        if pf != 0 { sh_llvm_c_disposemessage(pf) }
         return 0
     }
     if sh_check_builder(sh, mr) != sh_ok() {
         return 0
     }
-    r: int = llvm_c_buildselect(sh_ld64(mr, sh_md_bld()), c, t, f,
+    r: int = sh_llvm_c_buildselect(sh_ld64(mr, sh_md_bld()), c, t, f,
                              sh_ld64(sh, sh_o_empty()))
     if r == 0 {
         sh_fail(sh, "LLVMBuildSelect() returned NULL")
@@ -1274,7 +1268,7 @@ pub unsafe def vshim_build_gep(sh: int, module: int, element_type: int,
         sh_fail(sh, "the pointer belongs to another module")
         return 0
     }
-    if not sh_is_ptr_type(llvm_c_typeof(ptr)) {
+    if not sh_is_ptr_type(sh_llvm_c_typeof(ptr)) {
         sh_fail(sh, "an element address needs a pointer to index into")
         return 0
     }
@@ -1286,15 +1280,15 @@ pub unsafe def vshim_build_gep(sh: int, module: int, element_type: int,
         sh_fail(sh, "the index belongs to another module")
         return 0
     }
-    if not sh_is_int_type(llvm_c_typeof(idx)) {
+    if not sh_is_int_type(sh_llvm_c_typeof(idx)) {
         sh_fail(sh, "an element index must be an integer")
         return 0
     }
     if sh_check_builder(sh, mr) != sh_ok() {
         return 0
     }
-    r: int = llvm_c_buildgep2(sh_ld64(mr, sh_md_bld()), ty, ptr,
-                           ptr_to_int(ptr_addr_of_mut(idx)), 1,
+    r: int = sh_llvm_c_buildgep2(sh_ld64(mr, sh_md_bld()), ty, ptr,
+                           sh_out_int(ptr_addr_of_mut(idx)), 1,
                            sh_ld64(sh, sh_o_empty()))
     if r == 0 {
         sh_fail(sh, "LLVMBuildGEP2() returned NULL")
@@ -1318,15 +1312,15 @@ pub unsafe def vshim_build_gep_field(sh: int, module: int, struct_type: int,
         sh_fail(sh, "the struct type belongs to another module")
         return 0
     }
-    if llvm_c_gettypekind(ty) != 10 {
+    if sh_llvm_c_gettypekind(ty) != 10 {
         sh_fail(sh, "a field address needs a struct type")
         return 0
     }
-    if llvm_c_isopaquestruct(ty) != 0 {
+    if sh_llvm_c_isopaquestruct(ty) != 0 {
         sh_fail(sh, "this struct type has no body yet, so it has no fields to address")
         return 0
     }
-    fields: int = llvm_c_countstructelementtypes(ty)
+    fields: int = sh_llvm_c_countstructelementtypes(ty)
     if index < 0 or index >= fields {
         sh_err_reset(sh)
         sh_err_add(sh, "field index ")
@@ -1344,14 +1338,14 @@ pub unsafe def vshim_build_gep_field(sh: int, module: int, struct_type: int,
         sh_fail(sh, "the pointer belongs to another module")
         return 0
     }
-    if not sh_is_ptr_type(llvm_c_typeof(ptr)) {
+    if not sh_is_ptr_type(sh_llvm_c_typeof(ptr)) {
         sh_fail(sh, "a field address needs a pointer to the struct")
         return 0
     }
     if sh_check_builder(sh, mr) != sh_ok() {
         return 0
     }
-    r: int = llvm_c_buildstructgep2(sh_ld64(mr, sh_md_bld()), ty, ptr, index,
+    r: int = sh_llvm_c_buildstructgep2(sh_ld64(mr, sh_md_bld()), ty, ptr, index,
                                  sh_ld64(sh, sh_o_empty()))
     if r == 0 {
         sh_fail(sh, "LLVMBuildStructGEP2() returned NULL")
@@ -1374,7 +1368,7 @@ pub unsafe def vshim_struct_type_opaque_buf(sh: int, module: int) -> int {
     if sh_ld64(sh, sh_o_buflen()) == 0 {
         np = sh_ld64(sh, sh_o_empty())
     }
-    t: int = llvm_c_structcreatenamed(sh_ld64(mr, sh_md_ctx()), np)
+    t: int = sh_llvm_c_structcreatenamed(sh_ld64(mr, sh_md_ctx()), np)
     if t == 0 {
         sh_fail(sh, "LLVMStructCreateNamed() returned NULL")
         return 0
@@ -1387,7 +1381,7 @@ pub unsafe def vshim_struct_type_opaque_buf(sh: int, module: int) -> int {
     }
     sh_st64(rec, sh_lay_type(), t)
     if sh_vec_push(sh, mr + sh_md_lay(), rec, 8) != 0 {
-        llvm_c_vela_release(rec)
+        vela_mem_release(rec)
         return 0
     }
     return sh_slot_add(sh, mr, t, sh_kind_type())
@@ -1437,7 +1431,7 @@ pub unsafe def vshim_struct_set_body(sh: int, module: int, struct_type: int,
     }
     fd: int = sh_ld64(rec, sh_lay_fields())
     fn2: int = sh_ld64(rec, sh_lay_n())
-    llvm_c_structsetbody(t, fd, fn2, 0)
+    sh_llvm_c_structsetbody(t, fd, fn2, 0)
     return sh_ok()
 }
 
@@ -1456,7 +1450,7 @@ pub unsafe def vshim_arglist_begin(sh: int, module: int) -> int {
     sh_st64(a, sh_ar_m(), mr)
     h: int = sh_slot_add(sh, mr, a, sh_kind_args())
     if h == 0 {
-        llvm_c_vela_release(a)
+        vela_mem_release(a)
         return 0
     }
     return h
@@ -1477,7 +1471,7 @@ pub unsafe def vshim_arglist_add(sh: int, arguments: int, value: int) -> int {
         sh_fail(sh, "the argument belongs to another module")
         return sh_err_arg()
     }
-    if llvm_c_gettypekind(llvm_c_typeof(v)) == 0 {
+    if sh_llvm_c_gettypekind(sh_llvm_c_typeof(v)) == 0 {
         sh_err_reset(sh)
         sh_err_add(sh, "a void value cannot be passed as an argument (argument ")
         sh_err_add_int(sh, sh_ld64(a, sh_ar_n()))
@@ -1499,9 +1493,9 @@ pub unsafe def vshim_arglist_abandon(sh: int, arguments: int) -> int {
     sh_consume(sh, arguments)
     fd: int = sh_ld64(a, sh_ar_vals())
     if fd != 0 {
-        llvm_c_vela_release(fd)
+        vela_mem_release(fd)
     }
-    llvm_c_vela_release(a)
+    vela_mem_release(a)
     return sh_ok()
 }
 
@@ -1510,16 +1504,16 @@ unsafe def sh_check_callee(sh: int, mr: int, fn: int, a: int) -> int {
         sh_fail(sh, "the callee is not a function; declare one with vshim_fn_declare()/vshim_fn_define() first")
         return sh_err_arg()
     }
-    fnty: int = llvm_c_globalgetvaluetype(fn)
-    if fnty == 0 or llvm_c_gettypekind(fnty) != 9 {
+    fnty: int = sh_llvm_c_globalgetvaluetype(fn)
+    if fnty == 0 or sh_llvm_c_gettypekind(fnty) != 9 {
         sh_fail(sh, "the callee has no function type")
         return sh_err_arg()
     }
     mut variadic: bool = False
-    if llvm_c_isfunctionvararg(fnty) != 0 {
+    if sh_llvm_c_isfunctionvararg(fnty) != 0 {
         variadic = True
     }
-    want: int = llvm_c_countparams(fn)
+    want: int = sh_llvm_c_countparams(fn)
     count: int = sh_ld64(a, sh_ar_n())
     if not variadic and count != want {
         sh_err_reset(sh)
@@ -1542,11 +1536,11 @@ unsafe def sh_check_callee(sh: int, mr: int, fn: int, a: int) -> int {
     vals: int = sh_ld64(a, sh_ar_vals())
     mut i: int = 0
     while i < want {
-        want_ty: int = llvm_c_typeof(llvm_c_getparam(fn, i))
-        got_ty: int = llvm_c_typeof(sh_ld64(vals, i * 8))
+        want_ty: int = sh_llvm_c_typeof(sh_llvm_c_getparam(fn, i))
+        got_ty: int = sh_llvm_c_typeof(sh_ld64(vals, i * 8))
         if want_ty != got_ty {
-            w: int = llvm_c_printtypetostring(want_ty)
-            g: int = llvm_c_printtypetostring(got_ty)
+            w: int = sh_llvm_c_printtypetostring(want_ty)
+            g: int = sh_llvm_c_printtypetostring(got_ty)
             sh_err_reset(sh)
             sh_err_add(sh, "argument ")
             sh_err_add_int(sh, i)
@@ -1554,8 +1548,8 @@ unsafe def sh_check_callee(sh: int, mr: int, fn: int, a: int) -> int {
             if w != 0 { sh_err_add_cstr(sh, w) } else { sh_err_add(sh, "?") }
             sh_err_add(sh, " but the list has ")
             if g != 0 { sh_err_add_cstr(sh, g) } else { sh_err_add(sh, "?") }
-            if w != 0 { llvm_c_disposemessage(w) }
-            if g != 0 { llvm_c_disposemessage(g) }
+            if w != 0 { sh_llvm_c_disposemessage(w) }
+            if g != 0 { sh_llvm_c_disposemessage(g) }
             return sh_err_arg()
         }
         i += 1
@@ -1584,8 +1578,8 @@ pub unsafe def vshim_call(sh: int, arguments: int, function: int) -> int {
     if sh_check_builder(sh, mr) != sh_ok() {
         return 0
     }
-    fnty: int = llvm_c_globalgetvaluetype(fn)
-    call: int = llvm_c_buildcall2(sh_ld64(mr, sh_md_bld()), fnty, fn,
+    fnty: int = sh_llvm_c_globalgetvaluetype(fn)
+    call: int = sh_llvm_c_buildcall2(sh_ld64(mr, sh_md_bld()), fnty, fn,
                                sh_ld64(a, sh_ar_vals()), sh_ld64(a, sh_ar_n()),
                                sh_ld64(sh, sh_o_empty()))
     if call == 0 {
@@ -1599,9 +1593,9 @@ pub unsafe def vshim_call(sh: int, arguments: int, function: int) -> int {
     sh_consume(sh, arguments)
     fd: int = sh_ld64(a, sh_ar_vals())
     if fd != 0 {
-        llvm_c_vela_release(fd)
+        vela_mem_release(fd)
     }
-    llvm_c_vela_release(a)
+    vela_mem_release(a)
     return h
 }
 
@@ -1625,15 +1619,15 @@ pub unsafe def vshim_call_indirect(sh: int, arguments: int, function_type: int,
         sh_fail(sh, "the callee, its signature and the argument list belong to different modules")
         return 0
     }
-    if llvm_c_gettypekind(fn_ty) != 9 {
+    if sh_llvm_c_gettypekind(fn_ty) != 9 {
         sh_fail(sh, "an indirect call needs a function type, and this is not one")
         return 0
     }
-    if llvm_c_gettypekind(llvm_c_typeof(fn)) != 12 {
+    if sh_llvm_c_gettypekind(sh_llvm_c_typeof(fn)) != 12 {
         sh_fail(sh, "an indirect call needs a function pointer, and this value is not one")
         return 0
     }
-    want: int = llvm_c_countparamtypes(fn_ty)
+    want: int = sh_llvm_c_countparamtypes(fn_ty)
     count: int = sh_ld64(a, sh_ar_n())
     if want != count {
         sh_err_reset(sh)
@@ -1648,11 +1642,11 @@ pub unsafe def vshim_call_indirect(sh: int, arguments: int, function_type: int,
         return 0
     }
     params: int = sh_ld64(sh, sh_o_scratch())
-    llvm_c_getparamtypes(fn_ty, params)
+    sh_llvm_c_getparamtypes(fn_ty, params)
     vals: int = sh_ld64(a, sh_ar_vals())
     mut i: int = 0
     while i < want {
-        if llvm_c_typeof(sh_ld64(vals, i * 8)) != sh_ld64(params, i * 8) {
+        if sh_llvm_c_typeof(sh_ld64(vals, i * 8)) != sh_ld64(params, i * 8) {
             sh_err_reset(sh)
             sh_err_add(sh, "argument ")
             sh_err_add_int(sh, i + 1)
@@ -1664,7 +1658,7 @@ pub unsafe def vshim_call_indirect(sh: int, arguments: int, function_type: int,
     if sh_check_builder(sh, mr) != sh_ok() {
         return 0
     }
-    call: int = llvm_c_buildcall2(sh_ld64(mr, sh_md_bld()), fn_ty, fn, vals, count,
+    call: int = sh_llvm_c_buildcall2(sh_ld64(mr, sh_md_bld()), fn_ty, fn, vals, count,
                                sh_ld64(sh, sh_o_empty()))
     if call == 0 {
         sh_fail(sh, "LLVMBuildCall2() returned NULL")
@@ -1676,9 +1670,9 @@ pub unsafe def vshim_call_indirect(sh: int, arguments: int, function_type: int,
     }
     sh_consume(sh, arguments)
     if vals != 0 {
-        llvm_c_vela_release(vals)
+        vela_mem_release(vals)
     }
-    llvm_c_vela_release(a)
+    vela_mem_release(a)
     return h
 }
 
@@ -1690,21 +1684,21 @@ pub unsafe def vshim_verify(sh: int, module: int) -> int {
         return sh_err_arg()
     }
     mut msgp: int = 0
-    rc: int = llvm_c_verifymodule(sh_ld64(mr, sh_md_mod()), 2,
-                               ptr_to_int(ptr_addr_of_mut(msgp)))
+    rc: int = sh_llvm_c_verifymodule(sh_ld64(mr, sh_md_mod()), 2,
+                               sh_out_int(ptr_addr_of_mut(msgp)))
     if rc != 0 {
         sh_err_reset(sh)
         sh_err_add(sh, "the module does not verify: ")
         if msgp != 0 {
             sh_err_add_cstr(sh, msgp)
-            llvm_c_disposemessage(msgp)
+            sh_llvm_c_disposemessage(msgp)
         } else {
             sh_err_add(sh, "(the verifier gave no message)")
         }
         return sh_err_verify()
     }
     if msgp != 0 {
-        llvm_c_disposemessage(msgp)
+        sh_llvm_c_disposemessage(msgp)
     }
     return sh_ok()
 }
@@ -1724,21 +1718,21 @@ pub unsafe def vshim_optimize_module(sh: int, module: int) -> int {
     if rc != sh_ok() {
         return rc
     }
-    opts: int = llvm_c_createpassbuilderoptions()
+    opts: int = sh_llvm_c_createpassbuilderoptions()
     if opts == 0 {
         sh_fail(sh, "LLVMCreatePassBuilderOptions() returned NULL")
         return sh_err_llvm()
     }
-    err: int = llvm_c_runpasses(sh_ld64(mr, sh_md_mod()),
+    err: int = sh_llvm_c_runpasses(sh_ld64(mr, sh_md_mod()),
                              sh_ld64(sh, sh_o_o2()), tm, opts)
-    llvm_c_disposepassbuilderoptions(opts)
+    sh_llvm_c_disposepassbuilderoptions(opts)
     if err != 0 {
-        msg: int = llvm_c_geterrormessage(err)
+        msg: int = sh_llvm_c_geterrormessage(err)
         sh_err_reset(sh)
         sh_err_add(sh, "the LLVM -O2 pass pipeline failed: ")
         if msg != 0 {
             sh_err_add_cstr(sh, msg)
-            llvm_c_disposeerrormessage(msg)
+            sh_llvm_c_disposeerrormessage(msg)
         } else {
             sh_err_add(sh, "(LLVM gave no message)")
         }
@@ -1771,8 +1765,8 @@ pub unsafe def vshim_emit_object_buf(sh: int, module: int) -> int {
         return rc
     }
     mut errp: int = 0
-    rc = llvm_c_targetmachineemittofile(tm, sh_ld64(mr, sh_md_mod()), np, 1,
-                                     ptr_to_int(ptr_addr_of_mut(errp)))
+    rc = sh_llvm_c_targetmachineemittofile(tm, sh_ld64(mr, sh_md_mod()), np, 1,
+                                     sh_out_int(ptr_addr_of_mut(errp)))
     if rc != 0 {
         sh_err_reset(sh)
         sh_err_add(sh, "could not write the object file \"")
@@ -1780,14 +1774,14 @@ pub unsafe def vshim_emit_object_buf(sh: int, module: int) -> int {
         sh_err_add(sh, "\": ")
         if errp != 0 {
             sh_err_add_cstr(sh, errp)
-            llvm_c_disposemessage(errp)
+            sh_llvm_c_disposemessage(errp)
         } else {
             sh_err_add(sh, "(LLVM gave no message)")
         }
         return sh_err_emit()
     }
     if errp != 0 {
-        llvm_c_disposemessage(errp)
+        sh_llvm_c_disposemessage(errp)
     }
     return sh_ok()
 }
@@ -1799,7 +1793,7 @@ pub unsafe def vshim_module_ir_buf(sh: int, module: int) -> int {
         sh_st64(sh, sh_o_buflen(), 0)
         return sh_err_arg()
     }
-    text: int = llvm_c_printmoduletostring(sh_ld64(mr, sh_md_mod()))
+    text: int = sh_llvm_c_printmoduletostring(sh_ld64(mr, sh_md_mod()))
     if text == 0 {
         sh_fail(sh, "LLVMPrintModuleToString() returned NULL")
         sh_st64(sh, sh_o_buflen(), 0)
@@ -1813,18 +1807,18 @@ pub unsafe def vshim_module_ir_buf(sh: int, module: int) -> int {
         sh_err_add(sh, " bytes, over the byte buffer's cap of ")
         sh_err_add_int(sh, sh_buf_max())
         sh_st64(sh, sh_o_buflen(), 0)
-        llvm_c_disposemessage(text)
+        sh_llvm_c_disposemessage(text)
         return sh_err_too_long()
     }
     if not sh_buf_ensure(sh, n) {
         sh_st64(sh, sh_o_buflen(), 0)
-        llvm_c_disposemessage(text)
+        sh_llvm_c_disposemessage(text)
         return sh_err_too_long()
     }
     if n > 0 {
-        llvm_c_vela_copy(sh_ld64(sh, sh_o_buf()), text, n)
+        vela_mem_copy(sh_ld64(sh, sh_o_buf()), text, n)
     }
     sh_st64(sh, sh_o_buflen(), n)
-    llvm_c_disposemessage(text)
+    sh_llvm_c_disposemessage(text)
     return sh_ok()
 }

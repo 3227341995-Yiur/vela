@@ -18,7 +18,7 @@
 # the enclosing binding right and the innermost one wrong.  The flag rides in
 # bit 41, above the pointer bit the back end already uses for `mut` parameters.
 
-from check_async import as_check_bind, aw_expr, ck_arm_irref_variant, ck_conflict_msg, ck_const_int, ck_extern_mismatch, ck_extern_too_big, ck_find_main, ck_first_alt, ck_member_msg, ck_no_struct_msg, ck_own_no_param_move, ck_own_root_name, ck_push, ck_recv_ck, ck_struct_module, own_merge, own_restore, own_set, own_snap, own_union
+from check_async import as_check_bind, aw_expr, ck_arm_irref_variant, ck_c_name, ck_conflict_msg, ck_const_int, ck_extern_mismatch, ck_extern_too_big, ck_find_main, ck_first_alt, ck_member_msg, ck_no_struct_msg, ck_own_no_param_move, ck_own_root_name, ck_push, ck_recv_ck, ck_struct_module, own_merge, own_restore, own_set, own_snap, own_union
 from check_helpers import MEM_OWN, OWN_NP, OWN_STATE, OWN_WORDS, ck_arg_kind, ck_bound, ck_builtin_kind, ck_etype, ck_fits_kind, ck_flt_kind, ck_is_array_ck, ck_is_int_kind, ck_is_num_kind, ck_is_scalar_kind, ck_kind_of_ck, ck_moved_use, ck_no_const, ck_node_module, ck_op_pre, ck_own_alias_err, ck_place_pk, ck_private_field, ck_private_method, ck_ptr_builtin, ck_safety, ck_spell_array, ck_spell_ck, ck_type, own_drop, own_get
 from core import B_ALLOC_ARRAY, B_ALLOC_VALUE, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_CAST, B_PTR_EQ, B_PTR_FREE, B_PTR_FROM_INT, B_PTR_IS_ALIGNED, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_MEMCPY, B_PTR_MEMMOVE, B_PTR_NULL, B_PTR_OFFSET, B_PTR_REALLOC, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_TO_STR, CAP_NAME, CAP_NEXT, CAP_SRC, CAP_SRCP, ENB_NVAR, ENB_SID, ENB_VOFF, FLAG_UNSAFE, FT_BODY, FT_CAP, FT_DEF, FT_NLOCAL, FT_NPARAM, FT_PARAM, FT_RETTY, K_AX, K_BAD, K_BOOL, K_ENUM, K_FLT, K_FN, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, MET_FN, MET_MUTSELF, NT_LIT, NT_ROW, NT_SLOT, NT_SYM, NT_TY, NT_VAL, SCOPE_BASE, STB_FOFF, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NFIELD, cap_get, elem_kind_of, enb_get, ft_get, lam_is_expr, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_elem_sid, pack_kind, ptr_elem_pk, ptr_is_mut, ptr_load_value_pk, ptr_pk, sfl_get, stb_get, unpack_kind, unpack_len, vfl_get, vrb_get
 from core.support import ck_int_text, ck_quoted
@@ -1462,7 +1462,11 @@ pub def ck_extern_conflicts(nd: Array[int, 2621440], ty: Array[int, 1048576],
             while j < i {
                 if ft_get(mem, j, FT_BODY()) < 0 {
                     dj: int = ft_get(mem, j, FT_DEF())
-                    if nd[di * 10 + 1] == nd[dj * 10 + 1] {
+                    # Compare the C symbol, not the module-scoped internal spelling:
+                    # in a multi-file program two modules may declare the same C
+                    # function (their `name$<file>` spellings differ), and two
+                    # prototypes for one symbol still have to agree.
+                    if ck_c_name(nd[di * 10 + 1]) == ck_c_name(nd[dj * 10 + 1]) {
                         if not ck_proto_same(nd, ty, mem, vm, j, i) {
                             ck_type(path, nd_line(nd, di),
                                     ck_conflict_msg(nd[di * 10 + 1],

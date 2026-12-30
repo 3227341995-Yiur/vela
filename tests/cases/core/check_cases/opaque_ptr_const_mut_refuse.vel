@@ -1,0 +1,10 @@
+# Only *mut T converts to *const T; a C function asking for *mut HandleA
+# cannot be handed a *const HandleA.
+struct HandleA {}
+
+unsafe extern c def take_handle_mut(h: *mut HandleA) -> None
+
+unsafe def main() -> None {
+    c: *const HandleA = ptr_null()
+    take_handle_mut(c)
+}

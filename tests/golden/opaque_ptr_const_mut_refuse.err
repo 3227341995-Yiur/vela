@@ -1,0 +1,2 @@
+vela: type error: a *const HandleA cannot be used where *mut HandleA is expected: only *mut T converts to *const T, not the other way round
+  at tests/cases/core/check_cases/opaque_ptr_const_mut_refuse.vel:9

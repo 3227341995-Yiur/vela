@@ -1,0 +1,703 @@
+# ============================================================================
+# compiler/pkgs/llvm_sys/src/llvm_sys.vel -- the typed LLVM-C ABI (LLVM 23.1.1).
+#
+# This package is the compiler's ONLY `unsafe extern c def` surface for
+# libLLVM: 125 LLVM-C entry points, one private declaration each, transcribed
+# from the LLVM 23.1.1 headers:
+#   llvm-c/Core.h, Target.h, TargetMachine.h, Analysis.h, Error.h, Types.h and
+#   llvm-c/Transforms/PassBuilder.h
+# (the five LLVMInitializeX86* names expand from the LLVM_TARGET(X86) macro
+# block in Target.h).
+#
+# ## Typed handles
+#
+# Every C opaque `*Ref` that this surface names is a distinct Vela opaque
+# type below. A handle crosses as `*mut T` (the C `TRef`), never as an `int`:
+# `LLVMContextRef` is `*mut LLVMContext`, `LLVMTypeRef` is `*mut LLVMType`,
+# and so on. Two different handles are therefore two different pointer types;
+# `*mut A` does not satisfy `*mut B`, and `*const A` does not satisfy `*mut A`
+# (only `*mut T -> *const T` is accepted). A `char *` the caller must dispose
+# of is `*mut u8`; an LLVM-owned `const char *` is `*const u8`; a `T **` out
+# parameter is `*mut *mut T`; `size_t` / `unsigned long long` / `uint64_t`
+# are `int` (64-bit on the supported x64 host -- the 32-bit size_t gap of I-07
+# is still open and is not hidden here), `unsigned` / C enums / `LLVMBool`
+# are `i32`, and `double` is `float`.
+#
+# ## Visibility and ownership
+#
+# The raw declarations are module-private (no `pub`): only the typed
+# `pub unsafe def llvm_c_*` wrappers in this file can call them, and only
+# `llvm_shim` (which depends on this package) imports the wrappers.
+# `llvm_backend` never depends on or imports `llvm_sys` directly.
+#
+# The wrappers own no handle: the caller owns what the C API says it owns.
+# The pairing is the LLVM-C contract -- `LLVMContextCreate`/`LLVMContextDispose`,
+# `LLVMModuleCreateWithNameInContext`/`LLVMDisposeModule`,
+# `LLVMCreateBuilderInContext`/`LLVMDisposeBuilder`,
+# `LLVMCreateTargetMachine`/`LLVMDisposeTargetMachine`,
+# `LLVMCreateTargetDataLayout`/`LLVMDisposeTargetData`,
+# `LLVMPrintModuleToString`/`LLVMPrintTypeToString`/`LLVMGetDefaultTargetTriple`
+# /`LLVMGetErrorMessage` with `LLVMDisposeMessage`/`LLVMDisposeErrorMessage`,
+# `LLVMCreatePassBuilderOptions`/`LLVMDisposePassBuilderOptions`, and the
+# `LLVMErrorRef` returned by `LLVMRunPasses` -> `LLVMGetErrorMessage` ->
+# `LLVMDisposeErrorMessage`. `LLVMContext` still owns its modules: dispose the
+# module before the context. A diagnostic/ownership policy is not imposed here;
+# this is the raw typed layer, and callers are `unsafe`.
+#
+# `ptr_from_int` / `ptr_to_int` are not used in this package at all; the
+# compiler's shim bridges its own int handle table to these typed handles in
+# `llvm_shim/src/abi_bridge.vel`. The seven `vela_*` raw-memory helpers live
+# apart in `vela_mem.vel` (they are not LLVM-C).
+# ============================================================================
+
+# ------------------------------------------------------------- opaque handles
+# One empty marker struct per LLVM-C opaque handle type. Only pointers to these
+# types are ever produced by the wrappers; no value of these types is constructed
+# or has a layout the compiler relies on.
+pub struct LLVMContext {}
+pub struct LLVMModule {}
+pub struct LLVMType {}
+pub struct LLVMValue {}
+pub struct LLVMBasicBlock {}
+pub struct LLVMBuilder {}
+pub struct LLVMTarget {}
+pub struct LLVMTargetMachine {}
+pub struct LLVMTargetData {}
+pub struct LLVMAttribute {}
+pub struct LLVMPassBuilderOptions {}
+pub struct LLVMError {}
+
+# ------------------------------------------ raw LLVM-C declarations (private)
+# The ABI contract, one line per C function. Private: not importable from
+# another module or package.
+unsafe extern c def LLVMInitializeX86TargetInfo() -> None
+unsafe extern c def LLVMInitializeX86Target() -> None
+unsafe extern c def LLVMInitializeX86TargetMC() -> None
+unsafe extern c def LLVMInitializeX86AsmPrinter() -> None
+unsafe extern c def LLVMInitializeX86AsmParser() -> None
+unsafe extern c def LLVMGetDefaultTargetTriple() -> *mut u8
+unsafe extern c def LLVMGetTargetFromTriple(triple: *const u8, target: *mut *mut LLVMTarget, err: *mut *mut u8) -> i32
+unsafe extern c def LLVMCreateTargetMachine(target: *mut LLVMTarget, triple: *const u8, cpu: *const u8, features: *const u8, level: i32, reloc: i32, model: i32) -> *mut LLVMTargetMachine
+unsafe extern c def LLVMDisposeTargetMachine(tm: *mut LLVMTargetMachine) -> None
+unsafe extern c def LLVMCreateTargetDataLayout(tm: *mut LLVMTargetMachine) -> *mut LLVMTargetData
+unsafe extern c def LLVMDisposeTargetData(td: *mut LLVMTargetData) -> None
+unsafe extern c def LLVMSetTarget(mod: *mut LLVMModule, triple: *const u8) -> None
+unsafe extern c def LLVMSetModuleDataLayout(mod: *mut LLVMModule, td: *mut LLVMTargetData) -> None
+unsafe extern c def LLVMGetModuleDataLayout(mod: *mut LLVMModule) -> *mut LLVMTargetData
+unsafe extern c def LLVMABISizeOfType(td: *mut LLVMTargetData, ty: *mut LLVMType) -> int
+unsafe extern c def LLVMABIAlignmentOfType(td: *mut LLVMTargetData, ty: *mut LLVMType) -> i32
+unsafe extern c def LLVMOffsetOfElement(td: *mut LLVMTargetData, ty: *mut LLVMType, elem: i32) -> int
+unsafe extern c def LLVMContextCreate() -> *mut LLVMContext
+unsafe extern c def LLVMContextDispose(ctx: *mut LLVMContext) -> None
+unsafe extern c def LLVMModuleCreateWithNameInContext(name: *const u8, ctx: *mut LLVMContext) -> *mut LLVMModule
+unsafe extern c def LLVMDisposeModule(mod: *mut LLVMModule) -> None
+unsafe extern c def LLVMCreateBuilderInContext(ctx: *mut LLVMContext) -> *mut LLVMBuilder
+unsafe extern c def LLVMDisposeBuilder(b: *mut LLVMBuilder) -> None
+unsafe extern c def LLVMGetModuleContext(mod: *mut LLVMModule) -> *mut LLVMContext
+unsafe extern c def LLVMVoidTypeInContext(ctx: *mut LLVMContext) -> *mut LLVMType
+unsafe extern c def LLVMInt1TypeInContext(ctx: *mut LLVMContext) -> *mut LLVMType
+unsafe extern c def LLVMInt8TypeInContext(ctx: *mut LLVMContext) -> *mut LLVMType
+unsafe extern c def LLVMInt32TypeInContext(ctx: *mut LLVMContext) -> *mut LLVMType
+unsafe extern c def LLVMInt64TypeInContext(ctx: *mut LLVMContext) -> *mut LLVMType
+unsafe extern c def LLVMFloatTypeInContext(ctx: *mut LLVMContext) -> *mut LLVMType
+unsafe extern c def LLVMDoubleTypeInContext(ctx: *mut LLVMContext) -> *mut LLVMType
+unsafe extern c def LLVMPointerTypeInContext(ctx: *mut LLVMContext, addrspace: i32) -> *mut LLVMType
+unsafe extern c def LLVMStructTypeInContext(ctx: *mut LLVMContext, elems: *mut *mut LLVMType, count: i32, packed: i32) -> *mut LLVMType
+unsafe extern c def LLVMStructCreateNamed(ctx: *mut LLVMContext, name: *const u8) -> *mut LLVMType
+unsafe extern c def LLVMStructSetBody(ty: *mut LLVMType, fields: *mut *mut LLVMType, count: i32, packed: i32) -> None
+unsafe extern c def LLVMArrayType2(elem: *mut LLVMType, count: int) -> *mut LLVMType
+unsafe extern c def LLVMFunctionType(ret: *mut LLVMType, params: *mut *mut LLVMType, count: i32, vararg: i32) -> *mut LLVMType
+unsafe extern c def LLVMGetTypeKind(ty: *mut LLVMType) -> i32
+unsafe extern c def LLVMGetIntTypeWidth(ty: *mut LLVMType) -> i32
+unsafe extern c def LLVMGetReturnType(ty: *mut LLVMType) -> *mut LLVMType
+unsafe extern c def LLVMIsFunctionVarArg(ty: *mut LLVMType) -> i32
+unsafe extern c def LLVMCountParamTypes(ty: *mut LLVMType) -> i32
+unsafe extern c def LLVMGetParamTypes(ty: *mut LLVMType, out: *mut *mut LLVMType) -> None
+unsafe extern c def LLVMIsOpaqueStruct(ty: *mut LLVMType) -> i32
+unsafe extern c def LLVMCountStructElementTypes(ty: *mut LLVMType) -> i32
+unsafe extern c def LLVMGetValueKind(v: *mut LLVMValue) -> i32
+unsafe extern c def LLVMGlobalGetValueType(fn: *mut LLVMValue) -> *mut LLVMType
+unsafe extern c def LLVMTypeOf(v: *mut LLVMValue) -> *mut LLVMType
+unsafe extern c def LLVMCountParams(fn: *mut LLVMValue) -> i32
+unsafe extern c def LLVMGetParam(fn: *mut LLVMValue, index: i32) -> *mut LLVMValue
+unsafe extern c def LLVMGetNamedFunction(mod: *mut LLVMModule, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMAddFunction(mod: *mut LLVMModule, name: *const u8, ty: *mut LLVMType) -> *mut LLVMValue
+unsafe extern c def LLVMGetNamedGlobal(mod: *mut LLVMModule, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMAddGlobal(mod: *mut LLVMModule, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMSetInitializer(g: *mut LLVMValue, val: *mut LLVMValue) -> None
+unsafe extern c def LLVMGetInitializer(g: *mut LLVMValue) -> *mut LLVMValue
+unsafe extern c def LLVMSetGlobalConstant(g: *mut LLVMValue, flag: i32) -> None
+unsafe extern c def LLVMSetLinkage(g: *mut LLVMValue, link: i32) -> None
+unsafe extern c def LLVMSetUnnamedAddress(g: *mut LLVMValue, addr: i32) -> None
+unsafe extern c def LLVMIsConstantString(g: *mut LLVMValue) -> i32
+unsafe extern c def LLVMGetAsString(g: *mut LLVMValue, out: *mut int) -> *const u8
+unsafe extern c def LLVMConstInt(ty: *mut LLVMType, val: int, signext: i32) -> *mut LLVMValue
+unsafe extern c def LLVMConstReal(ty: *mut LLVMType, val: float) -> *mut LLVMValue
+unsafe extern c def LLVMConstNull(ty: *mut LLVMType) -> *mut LLVMValue
+unsafe extern c def LLVMConstStringInContext2(ctx: *mut LLVMContext, str: *const u8, len: int, dontnull: i32) -> *mut LLVMValue
+unsafe extern c def LLVMGetEnumAttributeKindForName(name: *const u8, len: int) -> i32
+unsafe extern c def LLVMCreateTypeAttribute(ctx: *mut LLVMContext, kind: i32, ty: *mut LLVMType) -> *mut LLVMAttribute
+unsafe extern c def LLVMCreateEnumAttribute(ctx: *mut LLVMContext, kind: i32, val: int) -> *mut LLVMAttribute
+unsafe extern c def LLVMAddAttributeAtIndex(fn: *mut LLVMValue, idx: i32, attr: *mut LLVMAttribute) -> None
+unsafe extern c def LLVMAppendBasicBlockInContext(ctx: *mut LLVMContext, fn: *mut LLVMValue, name: *const u8) -> *mut LLVMBasicBlock
+unsafe extern c def LLVMGetInsertBlock(b: *mut LLVMBuilder) -> *mut LLVMBasicBlock
+unsafe extern c def LLVMGetBasicBlockTerminator(bb: *mut LLVMBasicBlock) -> *mut LLVMValue
+unsafe extern c def LLVMGetBasicBlockParent(bb: *mut LLVMBasicBlock) -> *mut LLVMValue
+unsafe extern c def LLVMGetEntryBasicBlock(fn: *mut LLVMValue) -> *mut LLVMBasicBlock
+unsafe extern c def LLVMGetFirstInstruction(bb: *mut LLVMBasicBlock) -> *mut LLVMValue
+unsafe extern c def LLVMPositionBuilderAtEnd(b: *mut LLVMBuilder, bb: *mut LLVMBasicBlock) -> None
+unsafe extern c def LLVMPositionBuilderBefore(b: *mut LLVMBuilder, inst: *mut LLVMValue) -> None
+unsafe extern c def LLVMBuildBr(b: *mut LLVMBuilder, dest: *mut LLVMBasicBlock) -> *mut LLVMValue
+unsafe extern c def LLVMBuildCondBr(b: *mut LLVMBuilder, cond: *mut LLVMValue, t: *mut LLVMBasicBlock, f: *mut LLVMBasicBlock) -> *mut LLVMValue
+unsafe extern c def LLVMBuildRet(b: *mut LLVMBuilder, v: *mut LLVMValue) -> *mut LLVMValue
+unsafe extern c def LLVMBuildRetVoid(b: *mut LLVMBuilder) -> *mut LLVMValue
+unsafe extern c def LLVMBuildAlloca(b: *mut LLVMBuilder, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildLoad2(b: *mut LLVMBuilder, ty: *mut LLVMType, ptr: *mut LLVMValue, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildStore(b: *mut LLVMBuilder, v: *mut LLVMValue, ptr: *mut LLVMValue) -> *mut LLVMValue
+unsafe extern c def LLVMSetAlignment(v: *mut LLVMValue, align: i32) -> None
+unsafe extern c def LLVMBuildAdd(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildSub(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildMul(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildShl(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildAShr(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildSDiv(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildSRem(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildAnd(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildOr(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildXor(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildFAdd(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildFSub(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildFMul(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildFDiv(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildSIToFP(b: *mut LLVMBuilder, v: *mut LLVMValue, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildFPToSI(b: *mut LLVMBuilder, v: *mut LLVMValue, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildZExt(b: *mut LLVMBuilder, v: *mut LLVMValue, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildSExt(b: *mut LLVMBuilder, v: *mut LLVMValue, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildTrunc(b: *mut LLVMBuilder, v: *mut LLVMValue, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildFPTrunc(b: *mut LLVMBuilder, v: *mut LLVMValue, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildFPExt(b: *mut LLVMBuilder, v: *mut LLVMValue, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildPtrToInt(b: *mut LLVMBuilder, v: *mut LLVMValue, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildIntToPtr(b: *mut LLVMBuilder, v: *mut LLVMValue, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildBitCast(b: *mut LLVMBuilder, v: *mut LLVMValue, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildICmp(b: *mut LLVMBuilder, pred: i32, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildFCmp(b: *mut LLVMBuilder, pred: i32, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildSelect(b: *mut LLVMBuilder, c: *mut LLVMValue, t: *mut LLVMValue, f: *mut LLVMValue, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildGEP2(b: *mut LLVMBuilder, ty: *mut LLVMType, ptr: *mut LLVMValue, indices: *mut *mut LLVMValue, n: i32, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildStructGEP2(b: *mut LLVMBuilder, ty: *mut LLVMType, ptr: *mut LLVMValue, idx: i32, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMBuildCall2(b: *mut LLVMBuilder, fnty: *mut LLVMType, fn: *mut LLVMValue, args: *mut *mut LLVMValue, nargs: i32, name: *const u8) -> *mut LLVMValue
+unsafe extern c def LLVMPrintModuleToString(mod: *mut LLVMModule) -> *mut u8
+unsafe extern c def LLVMPrintTypeToString(ty: *mut LLVMType) -> *mut u8
+unsafe extern c def LLVMDisposeMessage(p: *mut u8) -> None
+unsafe extern c def LLVMGetErrorMessage(err: *mut LLVMError) -> *mut u8
+unsafe extern c def LLVMDisposeErrorMessage(p: *mut u8) -> None
+unsafe extern c def LLVMVerifyModule(mod: *mut LLVMModule, action: i32, outmsg: *mut *mut u8) -> i32
+unsafe extern c def LLVMCreatePassBuilderOptions() -> *mut LLVMPassBuilderOptions
+unsafe extern c def LLVMDisposePassBuilderOptions(o: *mut LLVMPassBuilderOptions) -> None
+unsafe extern c def LLVMRunPasses(mod: *mut LLVMModule, passes: *const u8, tm: *mut LLVMTargetMachine, o: *mut LLVMPassBuilderOptions) -> *mut LLVMError
+unsafe extern c def LLVMTargetMachineEmitToFile(tm: *mut LLVMTargetMachine, mod: *mut LLVMModule, filename: *const u8, filetype: i32, err: *mut *mut u8) -> i32
+
+# ---------------------------------------------------------- typed wrappers
+# One wrapper per raw declaration. The wrapper names are the external name
+# without the LLVM prefix, lowercased, prefixed with llvm_c_. Each wrapper is a
+# single forward: no conversion, no allocation, no error policy. They are the
+# only LLVM-C entry points `llvm_shim` (through its int-handle bridge) imports.
+
+pub unsafe def llvm_c_initializex86targetinfo() -> None {
+    LLVMInitializeX86TargetInfo()
+}
+
+pub unsafe def llvm_c_initializex86target() -> None {
+    LLVMInitializeX86Target()
+}
+
+pub unsafe def llvm_c_initializex86targetmc() -> None {
+    LLVMInitializeX86TargetMC()
+}
+
+pub unsafe def llvm_c_initializex86asmprinter() -> None {
+    LLVMInitializeX86AsmPrinter()
+}
+
+pub unsafe def llvm_c_initializex86asmparser() -> None {
+    LLVMInitializeX86AsmParser()
+}
+
+pub unsafe def llvm_c_getdefaulttargettriple() -> *mut u8 {
+    return LLVMGetDefaultTargetTriple()
+}
+
+pub unsafe def llvm_c_gettargetfromtriple(triple: *const u8, target: *mut *mut LLVMTarget, err: *mut *mut u8) -> i32 {
+    return LLVMGetTargetFromTriple(triple, target, err)
+}
+
+pub unsafe def llvm_c_createtargetmachine(target: *mut LLVMTarget, triple: *const u8, cpu: *const u8, features: *const u8, level: i32, reloc: i32, model: i32) -> *mut LLVMTargetMachine {
+    return LLVMCreateTargetMachine(target, triple, cpu, features, level, reloc, model)
+}
+
+pub unsafe def llvm_c_disposetargetmachine(tm: *mut LLVMTargetMachine) -> None {
+    LLVMDisposeTargetMachine(tm)
+}
+
+pub unsafe def llvm_c_createtargetdatalayout(tm: *mut LLVMTargetMachine) -> *mut LLVMTargetData {
+    return LLVMCreateTargetDataLayout(tm)
+}
+
+pub unsafe def llvm_c_disposetargetdata(td: *mut LLVMTargetData) -> None {
+    LLVMDisposeTargetData(td)
+}
+
+pub unsafe def llvm_c_settarget(mod: *mut LLVMModule, triple: *const u8) -> None {
+    LLVMSetTarget(mod, triple)
+}
+
+pub unsafe def llvm_c_setmoduledatalayout(mod: *mut LLVMModule, td: *mut LLVMTargetData) -> None {
+    LLVMSetModuleDataLayout(mod, td)
+}
+
+pub unsafe def llvm_c_getmoduledatalayout(mod: *mut LLVMModule) -> *mut LLVMTargetData {
+    return LLVMGetModuleDataLayout(mod)
+}
+
+pub unsafe def llvm_c_abisizeoftype(td: *mut LLVMTargetData, ty: *mut LLVMType) -> int {
+    return LLVMABISizeOfType(td, ty)
+}
+
+pub unsafe def llvm_c_abialignmentoftype(td: *mut LLVMTargetData, ty: *mut LLVMType) -> i32 {
+    return LLVMABIAlignmentOfType(td, ty)
+}
+
+pub unsafe def llvm_c_offsetofelement(td: *mut LLVMTargetData, ty: *mut LLVMType, elem: i32) -> int {
+    return LLVMOffsetOfElement(td, ty, elem)
+}
+
+pub unsafe def llvm_c_contextcreate() -> *mut LLVMContext {
+    return LLVMContextCreate()
+}
+
+pub unsafe def llvm_c_contextdispose(ctx: *mut LLVMContext) -> None {
+    LLVMContextDispose(ctx)
+}
+
+pub unsafe def llvm_c_modulecreatewithnameincontext(name: *const u8, ctx: *mut LLVMContext) -> *mut LLVMModule {
+    return LLVMModuleCreateWithNameInContext(name, ctx)
+}
+
+pub unsafe def llvm_c_disposemodule(mod: *mut LLVMModule) -> None {
+    LLVMDisposeModule(mod)
+}
+
+pub unsafe def llvm_c_createbuilderincontext(ctx: *mut LLVMContext) -> *mut LLVMBuilder {
+    return LLVMCreateBuilderInContext(ctx)
+}
+
+pub unsafe def llvm_c_disposebuilder(b: *mut LLVMBuilder) -> None {
+    LLVMDisposeBuilder(b)
+}
+
+pub unsafe def llvm_c_getmodulecontext(mod: *mut LLVMModule) -> *mut LLVMContext {
+    return LLVMGetModuleContext(mod)
+}
+
+pub unsafe def llvm_c_voidtypeincontext(ctx: *mut LLVMContext) -> *mut LLVMType {
+    return LLVMVoidTypeInContext(ctx)
+}
+
+pub unsafe def llvm_c_int1typeincontext(ctx: *mut LLVMContext) -> *mut LLVMType {
+    return LLVMInt1TypeInContext(ctx)
+}
+
+pub unsafe def llvm_c_int8typeincontext(ctx: *mut LLVMContext) -> *mut LLVMType {
+    return LLVMInt8TypeInContext(ctx)
+}
+
+pub unsafe def llvm_c_int32typeincontext(ctx: *mut LLVMContext) -> *mut LLVMType {
+    return LLVMInt32TypeInContext(ctx)
+}
+
+pub unsafe def llvm_c_int64typeincontext(ctx: *mut LLVMContext) -> *mut LLVMType {
+    return LLVMInt64TypeInContext(ctx)
+}
+
+pub unsafe def llvm_c_floattypeincontext(ctx: *mut LLVMContext) -> *mut LLVMType {
+    return LLVMFloatTypeInContext(ctx)
+}
+
+pub unsafe def llvm_c_doubletypeincontext(ctx: *mut LLVMContext) -> *mut LLVMType {
+    return LLVMDoubleTypeInContext(ctx)
+}
+
+pub unsafe def llvm_c_pointertypeincontext(ctx: *mut LLVMContext, addrspace: i32) -> *mut LLVMType {
+    return LLVMPointerTypeInContext(ctx, addrspace)
+}
+
+pub unsafe def llvm_c_structtypeincontext(ctx: *mut LLVMContext, elems: *mut *mut LLVMType, count: i32, packed: i32) -> *mut LLVMType {
+    return LLVMStructTypeInContext(ctx, elems, count, packed)
+}
+
+pub unsafe def llvm_c_structcreatenamed(ctx: *mut LLVMContext, name: *const u8) -> *mut LLVMType {
+    return LLVMStructCreateNamed(ctx, name)
+}
+
+pub unsafe def llvm_c_structsetbody(ty: *mut LLVMType, fields: *mut *mut LLVMType, count: i32, packed: i32) -> None {
+    LLVMStructSetBody(ty, fields, count, packed)
+}
+
+pub unsafe def llvm_c_arraytype2(elem: *mut LLVMType, count: int) -> *mut LLVMType {
+    return LLVMArrayType2(elem, count)
+}
+
+pub unsafe def llvm_c_functiontype(ret: *mut LLVMType, params: *mut *mut LLVMType, count: i32, vararg: i32) -> *mut LLVMType {
+    return LLVMFunctionType(ret, params, count, vararg)
+}
+
+pub unsafe def llvm_c_gettypekind(ty: *mut LLVMType) -> i32 {
+    return LLVMGetTypeKind(ty)
+}
+
+pub unsafe def llvm_c_getinttypewidth(ty: *mut LLVMType) -> i32 {
+    return LLVMGetIntTypeWidth(ty)
+}
+
+pub unsafe def llvm_c_getreturntype(ty: *mut LLVMType) -> *mut LLVMType {
+    return LLVMGetReturnType(ty)
+}
+
+pub unsafe def llvm_c_isfunctionvararg(ty: *mut LLVMType) -> i32 {
+    return LLVMIsFunctionVarArg(ty)
+}
+
+pub unsafe def llvm_c_countparamtypes(ty: *mut LLVMType) -> i32 {
+    return LLVMCountParamTypes(ty)
+}
+
+pub unsafe def llvm_c_getparamtypes(ty: *mut LLVMType, out: *mut *mut LLVMType) -> None {
+    LLVMGetParamTypes(ty, out)
+}
+
+pub unsafe def llvm_c_isopaquestruct(ty: *mut LLVMType) -> i32 {
+    return LLVMIsOpaqueStruct(ty)
+}
+
+pub unsafe def llvm_c_countstructelementtypes(ty: *mut LLVMType) -> i32 {
+    return LLVMCountStructElementTypes(ty)
+}
+
+pub unsafe def llvm_c_getvaluekind(v: *mut LLVMValue) -> i32 {
+    return LLVMGetValueKind(v)
+}
+
+pub unsafe def llvm_c_globalgetvaluetype(fn: *mut LLVMValue) -> *mut LLVMType {
+    return LLVMGlobalGetValueType(fn)
+}
+
+pub unsafe def llvm_c_typeof(v: *mut LLVMValue) -> *mut LLVMType {
+    return LLVMTypeOf(v)
+}
+
+pub unsafe def llvm_c_countparams(fn: *mut LLVMValue) -> i32 {
+    return LLVMCountParams(fn)
+}
+
+pub unsafe def llvm_c_getparam(fn: *mut LLVMValue, index: i32) -> *mut LLVMValue {
+    return LLVMGetParam(fn, index)
+}
+
+pub unsafe def llvm_c_getnamedfunction(mod: *mut LLVMModule, name: *const u8) -> *mut LLVMValue {
+    return LLVMGetNamedFunction(mod, name)
+}
+
+pub unsafe def llvm_c_addfunction(mod: *mut LLVMModule, name: *const u8, ty: *mut LLVMType) -> *mut LLVMValue {
+    return LLVMAddFunction(mod, name, ty)
+}
+
+pub unsafe def llvm_c_getnamedglobal(mod: *mut LLVMModule, name: *const u8) -> *mut LLVMValue {
+    return LLVMGetNamedGlobal(mod, name)
+}
+
+pub unsafe def llvm_c_addglobal(mod: *mut LLVMModule, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue {
+    return LLVMAddGlobal(mod, ty, name)
+}
+
+pub unsafe def llvm_c_setinitializer(g: *mut LLVMValue, val: *mut LLVMValue) -> None {
+    LLVMSetInitializer(g, val)
+}
+
+pub unsafe def llvm_c_getinitializer(g: *mut LLVMValue) -> *mut LLVMValue {
+    return LLVMGetInitializer(g)
+}
+
+pub unsafe def llvm_c_setglobalconstant(g: *mut LLVMValue, flag: i32) -> None {
+    LLVMSetGlobalConstant(g, flag)
+}
+
+pub unsafe def llvm_c_setlinkage(g: *mut LLVMValue, link: i32) -> None {
+    LLVMSetLinkage(g, link)
+}
+
+pub unsafe def llvm_c_setunnamedaddress(g: *mut LLVMValue, addr: i32) -> None {
+    LLVMSetUnnamedAddress(g, addr)
+}
+
+pub unsafe def llvm_c_isconstantstring(g: *mut LLVMValue) -> i32 {
+    return LLVMIsConstantString(g)
+}
+
+pub unsafe def llvm_c_getasstring(g: *mut LLVMValue, out: *mut int) -> *const u8 {
+    return LLVMGetAsString(g, out)
+}
+
+pub unsafe def llvm_c_constint(ty: *mut LLVMType, val: int, signext: i32) -> *mut LLVMValue {
+    return LLVMConstInt(ty, val, signext)
+}
+
+pub unsafe def llvm_c_constreal(ty: *mut LLVMType, val: float) -> *mut LLVMValue {
+    return LLVMConstReal(ty, val)
+}
+
+pub unsafe def llvm_c_constnull(ty: *mut LLVMType) -> *mut LLVMValue {
+    return LLVMConstNull(ty)
+}
+
+pub unsafe def llvm_c_conststringincontext2(ctx: *mut LLVMContext, str: *const u8, len: int, dontnull: i32) -> *mut LLVMValue {
+    return LLVMConstStringInContext2(ctx, str, len, dontnull)
+}
+
+pub unsafe def llvm_c_getenumattributekindforname(name: *const u8, len: int) -> i32 {
+    return LLVMGetEnumAttributeKindForName(name, len)
+}
+
+pub unsafe def llvm_c_createtypeattribute(ctx: *mut LLVMContext, kind: i32, ty: *mut LLVMType) -> *mut LLVMAttribute {
+    return LLVMCreateTypeAttribute(ctx, kind, ty)
+}
+
+pub unsafe def llvm_c_createenumattribute(ctx: *mut LLVMContext, kind: i32, val: int) -> *mut LLVMAttribute {
+    return LLVMCreateEnumAttribute(ctx, kind, val)
+}
+
+pub unsafe def llvm_c_addattributeatindex(fn: *mut LLVMValue, idx: i32, attr: *mut LLVMAttribute) -> None {
+    LLVMAddAttributeAtIndex(fn, idx, attr)
+}
+
+pub unsafe def llvm_c_appendbasicblockincontext(ctx: *mut LLVMContext, fn: *mut LLVMValue, name: *const u8) -> *mut LLVMBasicBlock {
+    return LLVMAppendBasicBlockInContext(ctx, fn, name)
+}
+
+pub unsafe def llvm_c_getinsertblock(b: *mut LLVMBuilder) -> *mut LLVMBasicBlock {
+    return LLVMGetInsertBlock(b)
+}
+
+pub unsafe def llvm_c_getbasicblockterminator(bb: *mut LLVMBasicBlock) -> *mut LLVMValue {
+    return LLVMGetBasicBlockTerminator(bb)
+}
+
+pub unsafe def llvm_c_getbasicblockparent(bb: *mut LLVMBasicBlock) -> *mut LLVMValue {
+    return LLVMGetBasicBlockParent(bb)
+}
+
+pub unsafe def llvm_c_getentrybasicblock(fn: *mut LLVMValue) -> *mut LLVMBasicBlock {
+    return LLVMGetEntryBasicBlock(fn)
+}
+
+pub unsafe def llvm_c_getfirstinstruction(bb: *mut LLVMBasicBlock) -> *mut LLVMValue {
+    return LLVMGetFirstInstruction(bb)
+}
+
+pub unsafe def llvm_c_positionbuilderatend(b: *mut LLVMBuilder, bb: *mut LLVMBasicBlock) -> None {
+    LLVMPositionBuilderAtEnd(b, bb)
+}
+
+pub unsafe def llvm_c_positionbuilderbefore(b: *mut LLVMBuilder, inst: *mut LLVMValue) -> None {
+    LLVMPositionBuilderBefore(b, inst)
+}
+
+pub unsafe def llvm_c_buildbr(b: *mut LLVMBuilder, dest: *mut LLVMBasicBlock) -> *mut LLVMValue {
+    return LLVMBuildBr(b, dest)
+}
+
+pub unsafe def llvm_c_buildcondbr(b: *mut LLVMBuilder, cond: *mut LLVMValue, t: *mut LLVMBasicBlock, f: *mut LLVMBasicBlock) -> *mut LLVMValue {
+    return LLVMBuildCondBr(b, cond, t, f)
+}
+
+pub unsafe def llvm_c_buildret(b: *mut LLVMBuilder, v: *mut LLVMValue) -> *mut LLVMValue {
+    return LLVMBuildRet(b, v)
+}
+
+pub unsafe def llvm_c_buildretvoid(b: *mut LLVMBuilder) -> *mut LLVMValue {
+    return LLVMBuildRetVoid(b)
+}
+
+pub unsafe def llvm_c_buildalloca(b: *mut LLVMBuilder, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildAlloca(b, ty, name)
+}
+
+pub unsafe def llvm_c_buildload2(b: *mut LLVMBuilder, ty: *mut LLVMType, ptr: *mut LLVMValue, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildLoad2(b, ty, ptr, name)
+}
+
+pub unsafe def llvm_c_buildstore(b: *mut LLVMBuilder, v: *mut LLVMValue, ptr: *mut LLVMValue) -> *mut LLVMValue {
+    return LLVMBuildStore(b, v, ptr)
+}
+
+pub unsafe def llvm_c_setalignment(v: *mut LLVMValue, align: i32) -> None {
+    LLVMSetAlignment(v, align)
+}
+
+pub unsafe def llvm_c_buildadd(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildAdd(b, l, r, name)
+}
+
+pub unsafe def llvm_c_buildsub(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildSub(b, l, r, name)
+}
+
+pub unsafe def llvm_c_buildmul(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildMul(b, l, r, name)
+}
+
+pub unsafe def llvm_c_buildshl(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildShl(b, l, r, name)
+}
+
+pub unsafe def llvm_c_buildashr(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildAShr(b, l, r, name)
+}
+
+pub unsafe def llvm_c_buildsdiv(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildSDiv(b, l, r, name)
+}
+
+pub unsafe def llvm_c_buildsrem(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildSRem(b, l, r, name)
+}
+
+pub unsafe def llvm_c_buildand(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildAnd(b, l, r, name)
+}
+
+pub unsafe def llvm_c_buildor(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildOr(b, l, r, name)
+}
+
+pub unsafe def llvm_c_buildxor(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildXor(b, l, r, name)
+}
+
+pub unsafe def llvm_c_buildfadd(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildFAdd(b, l, r, name)
+}
+
+pub unsafe def llvm_c_buildfsub(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildFSub(b, l, r, name)
+}
+
+pub unsafe def llvm_c_buildfmul(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildFMul(b, l, r, name)
+}
+
+pub unsafe def llvm_c_buildfdiv(b: *mut LLVMBuilder, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildFDiv(b, l, r, name)
+}
+
+pub unsafe def llvm_c_buildsitofp(b: *mut LLVMBuilder, v: *mut LLVMValue, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildSIToFP(b, v, ty, name)
+}
+
+pub unsafe def llvm_c_buildfptosi(b: *mut LLVMBuilder, v: *mut LLVMValue, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildFPToSI(b, v, ty, name)
+}
+
+pub unsafe def llvm_c_buildzext(b: *mut LLVMBuilder, v: *mut LLVMValue, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildZExt(b, v, ty, name)
+}
+
+pub unsafe def llvm_c_buildsext(b: *mut LLVMBuilder, v: *mut LLVMValue, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildSExt(b, v, ty, name)
+}
+
+pub unsafe def llvm_c_buildtrunc(b: *mut LLVMBuilder, v: *mut LLVMValue, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildTrunc(b, v, ty, name)
+}
+
+pub unsafe def llvm_c_buildfptrunc(b: *mut LLVMBuilder, v: *mut LLVMValue, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildFPTrunc(b, v, ty, name)
+}
+
+pub unsafe def llvm_c_buildfpext(b: *mut LLVMBuilder, v: *mut LLVMValue, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildFPExt(b, v, ty, name)
+}
+
+pub unsafe def llvm_c_buildptrtoint(b: *mut LLVMBuilder, v: *mut LLVMValue, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildPtrToInt(b, v, ty, name)
+}
+
+pub unsafe def llvm_c_buildinttoptr(b: *mut LLVMBuilder, v: *mut LLVMValue, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildIntToPtr(b, v, ty, name)
+}
+
+pub unsafe def llvm_c_buildbitcast(b: *mut LLVMBuilder, v: *mut LLVMValue, ty: *mut LLVMType, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildBitCast(b, v, ty, name)
+}
+
+pub unsafe def llvm_c_buildicmp(b: *mut LLVMBuilder, pred: i32, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildICmp(b, pred, l, r, name)
+}
+
+pub unsafe def llvm_c_buildfcmp(b: *mut LLVMBuilder, pred: i32, l: *mut LLVMValue, r: *mut LLVMValue, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildFCmp(b, pred, l, r, name)
+}
+
+pub unsafe def llvm_c_buildselect(b: *mut LLVMBuilder, c: *mut LLVMValue, t: *mut LLVMValue, f: *mut LLVMValue, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildSelect(b, c, t, f, name)
+}
+
+pub unsafe def llvm_c_buildgep2(b: *mut LLVMBuilder, ty: *mut LLVMType, ptr: *mut LLVMValue, indices: *mut *mut LLVMValue, n: i32, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildGEP2(b, ty, ptr, indices, n, name)
+}
+
+pub unsafe def llvm_c_buildstructgep2(b: *mut LLVMBuilder, ty: *mut LLVMType, ptr: *mut LLVMValue, idx: i32, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildStructGEP2(b, ty, ptr, idx, name)
+}
+
+pub unsafe def llvm_c_buildcall2(b: *mut LLVMBuilder, fnty: *mut LLVMType, fn: *mut LLVMValue, args: *mut *mut LLVMValue, nargs: i32, name: *const u8) -> *mut LLVMValue {
+    return LLVMBuildCall2(b, fnty, fn, args, nargs, name)
+}
+
+pub unsafe def llvm_c_printmoduletostring(mod: *mut LLVMModule) -> *mut u8 {
+    return LLVMPrintModuleToString(mod)
+}
+
+pub unsafe def llvm_c_printtypetostring(ty: *mut LLVMType) -> *mut u8 {
+    return LLVMPrintTypeToString(ty)
+}
+
+pub unsafe def llvm_c_disposemessage(p: *mut u8) -> None {
+    LLVMDisposeMessage(p)
+}
+
+pub unsafe def llvm_c_geterrormessage(err: *mut LLVMError) -> *mut u8 {
+    return LLVMGetErrorMessage(err)
+}
+
+pub unsafe def llvm_c_disposeerrormessage(p: *mut u8) -> None {
+    LLVMDisposeErrorMessage(p)
+}
+
+pub unsafe def llvm_c_verifymodule(mod: *mut LLVMModule, action: i32, outmsg: *mut *mut u8) -> i32 {
+    return LLVMVerifyModule(mod, action, outmsg)
+}
+
+pub unsafe def llvm_c_createpassbuilderoptions() -> *mut LLVMPassBuilderOptions {
+    return LLVMCreatePassBuilderOptions()
+}
+
+pub unsafe def llvm_c_disposepassbuilderoptions(o: *mut LLVMPassBuilderOptions) -> None {
+    LLVMDisposePassBuilderOptions(o)
+}
+
+pub unsafe def llvm_c_runpasses(mod: *mut LLVMModule, passes: *const u8, tm: *mut LLVMTargetMachine, o: *mut LLVMPassBuilderOptions) -> *mut LLVMError {
+    return LLVMRunPasses(mod, passes, tm, o)
+}
+
+pub unsafe def llvm_c_targetmachineemittofile(tm: *mut LLVMTargetMachine, mod: *mut LLVMModule, filename: *const u8, filetype: i32, err: *mut *mut u8) -> i32 {
+    return LLVMTargetMachineEmitToFile(tm, mod, filename, filetype, err)
+}

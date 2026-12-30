@@ -195,7 +195,20 @@ pub def ll_fn_name(nd: Array[int, 2621440], mem: Array[int, 4429824], vm: VM,
                path: str, f: int) -> str {
     d: int = ft_get(mem, f, FT_DEF())
     if ft_get(mem, f, FT_BODY()) < 0 {
-        return interned(nd[d * 10 + 1])
+        # An `extern c` declaration is scoped to its module with the same
+        # `name$<file>` suffix as every other top-level declaration in a multi-file
+        # program (see the loader's scoping pass), but the linker symbol it names is
+        # the C name: strip the suffix at the first `$` (`$` cannot occur in a Vela
+        # identifier, so its first occurrence is always the loader's suffix).
+        n: str = interned(nd[d * 10 + 1])
+        mut i: int = 0
+        while i < len(n) {
+            if bytes_at(n, i) == 36 {
+                return substr(n, 0, i)
+            }
+            i += 1
+        }
+        return n
     }
     if ft_get(mem, f, FT_OWNER()) == -2 {
         # a lambda has no user name; `$` cannot appear in a Vela identifier,
