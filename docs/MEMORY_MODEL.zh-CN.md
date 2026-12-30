@@ -10,8 +10,9 @@
 安全借用 `&T`/`&mut T` 已有保守第一切片（§12，词法借用区间、无 NLL/返回引用/
 字段/闭包捕获，详见 `docs/OWNERSHIP.zh-CN.md` 第 4 节）；`Drop`/部分移动、运行时
 provenance/边界检查、volatile/atomics、`Send`/`Sync`、数组/str/bytes 切片视图仍由
-后续 task-25/task-39/task-40 承担（§11、§12 列明）。安全 `std.mem` 裸 `int` 地址
-API 仍是安全边界缺口；task-25 完成前不得声称比 Rust 安全或生产成熟。
+后续 task-25/task-39/task-40 承担（§11、§12 列明）。`std.mem` 裸 `int` 地址 API
+已在 safety-api 合并（`7ea5821`）中收紧为 `unsafe def`，不再是安全代码逃逸口；
+task-25 完成前不得声称比 Rust 安全或生产成熟。
 
 ## 1. 为什么不是 `int` 包装
 
@@ -400,5 +401,16 @@ llvm-sys typed ABI 之后）；`std.sync`/`std.thread` 的伪安全句柄由 tas
    整体赋数组、不支持 `*r += v`、不支持通过引用调用方法。
 4. `&T`/`&mut T` 与 `*const T`/`*mut T` 之间没有转换（`ptr_cast` 仍只处理指针），
    没有 `&T`/`&mut T` 的 FFI ABI；`Send`/`Sync`、跨线程/异步引用未做。
-5. 没有 `Drop`/部分移动/未初始化分析；借用检查只保护安全引用本身，旧
-   `std.mem` 裸 `int` 地址 API 与 `unsafe` raw pointer 的 UB 合同不变。
+5. 没有 `Drop`/部分移动/未初始化分析；借用检查只保护安全引用本身，
+   `unsafe` raw pointer 的 UB 合同不变（`std.mem` 裸 `int` 地址 API 已由
+   safety-api 合并 `7ea5821` 收紧为 `unsafe def`）。
+
+**验证（合并 main `7ea5821` 后的联合树，2026-12-30）**：正常完整构建
+`tools\build.ps1 -Quiet`：`RESULT: ok`，LLVM IR fixpoint **54,242,435 字节一致**；
+`-UpdateDigests` 重录 62 条 digest 后全量 `-TestOnly -Shards 6`：**546 passed /
+0 failed（546 checks，974 captures，含 `selfhost_fixpoint`）**；checkrepo ok
+（**1,232 tracked files**）；seed 由已验证 stage2 重打成 **2,693,851 字节**
+（SHA-256 `6E1EF7A5BFC45C3FDC0E32920F1D185AAE8CDF7E3D635FDD004C3291213CD5B6`），
+解压 `build/vela.exe` **8,334,848 字节**（SHA-256
+`4E0F94881B4ED32CDFA59D74AB4D3CE306143696DAD111A70163F544AF162204`），
+inflate/repack 往返哈希一致。
