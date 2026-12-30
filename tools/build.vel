@@ -961,6 +961,10 @@ def build_key(dev: bool, llvm: str, lld: str) -> str {
     }
     hash_env(h, "VELA_NO_OPT")
     hash_env(h, "VELA_STD")
+    # The effective size tier ("" defaults to oz) changes the generated
+    # toolchain binaries; "off"/"oz"/"os" must not share a cache entry.
+    hash_text(h, "size-opt")
+    hash_text(h, size_tier())
     hash_tools(h)
     root: str = repo_root()
     make_listing("compiler", "build\\tmp\\cache-build-files.txt")
@@ -992,6 +996,8 @@ def tests_key(mode: str, shards: int, sel: str, lld: str) -> str {
     hash_env(h, "VELA_NO_OPT")
     hash_env(h, "VELA_STD")
     hash_env(h, "VELA_SELF")
+    hash_text(h, "size-opt")
+    hash_text(h, size_tier())
     hash_tools(h)
     root: str = repo_root()
     make_listing("compiler tests library examples benches", "build\\tmp\\cache-tests-files.txt")
