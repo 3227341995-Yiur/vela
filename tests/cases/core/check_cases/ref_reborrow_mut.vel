@@ -1,0 +1,8 @@
+# Refuse.  A second mutable borrow of an owner that is already mutably
+# borrowed by a live local reference binding.
+def main() -> None {
+    mut x: int = 1
+    r: &mut int = &mut x
+    s: &mut int = &mut x
+    print(*r, *s)
+}

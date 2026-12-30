@@ -1,0 +1,2 @@
+vela: safety error: cannot borrow 'x' as mutable: it was not declared `mut`
+  at tests/cases/core/check_cases/ref_mut_nonmut.vel:4

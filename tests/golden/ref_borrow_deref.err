@@ -1,0 +1,2 @@
+vela: safety error: borrowing through a dereference (`&*r` / `&mut *r`) is not supported in this slice: pass the reference `r` itself to a function instead
+  at tests/cases/core/check_cases/ref_borrow_deref.vel:5

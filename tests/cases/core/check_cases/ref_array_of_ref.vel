@@ -1,0 +1,6 @@
+# Refuse.  An array of references is not part of this slice.
+def main() -> None {
+    x: int = 1
+    a: Array[&int, 2] = [&x, &x]
+    print((*a[0]))
+}

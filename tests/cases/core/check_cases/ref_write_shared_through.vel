@@ -1,0 +1,7 @@
+# Refuse.  Writing through `*r` when `r` is a shared reference `&T`.
+def main() -> None {
+    mut x: int = 1
+    r: &int = &x
+    *r = 2
+    print(*r)
+}

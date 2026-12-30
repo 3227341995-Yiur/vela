@@ -1,0 +1,27 @@
+# References passed down the call stack: a `&mut` parameter is handed to
+# another function (moving the reference binding), a `&mut` written through a
+# two-call relay reaches the caller's owner, and shared references may be
+# passed together.
+def add(r: &mut int, v: int) -> None {
+    *r = *r + v
+}
+
+def relay(r: &mut int) -> None {
+    add(r, 5)
+}
+
+def read_sum(r: &int, s: &int) -> int {
+    return *r + *s
+}
+
+def main() -> None {
+    mut x: int = 100
+    relay(&mut x)
+    print(x)
+    relay(&mut x)
+    print(x)
+    r: &int = &x
+    s: &int = &x
+    print(read_sum(r, s))
+    print(read_sum(&x, &x))
+}

@@ -1,0 +1,2 @@
+vela: safety error: returning a reference is not supported in this slice: a reference may only point into storage that outlives it, and this slice has no return-borrow rules
+  at tests/cases/core/check_cases/ref_return_local.vel:3

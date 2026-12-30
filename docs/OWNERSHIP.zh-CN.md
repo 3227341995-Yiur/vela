@@ -7,7 +7,8 @@
 实现，测试在
 `tests/cases/core/own_*.vel` 与 `tests/cases/core/check_cases/own_*.vel`。
 
-这不是完整的借用检查器。第 6 节列出明确没有做的部分。
+这不是完整的借用检查器。第 4 节描述 `&T` / `&mut T` 安全引用与借用检查的
+第一切片；第 7 节列出明确没有做的部分。
 
 ## 1. Copy 分类
 
@@ -17,6 +18,8 @@
 - 函数值；
 - 所有字段都是 Copy 的 `struct`；
 - 所有 variant 的 payload 字段都是 Copy 的 `enum`；
+- 安全引用：`&T` 是 Copy（共享引用的副本仍然只是共享借用），`&mut T`
+  **不是** Copy（独占引用移动语义，见第 4 节）；
 - **`Array[T, N]` 永远不是 Copy**：它是拥有堆存储的句柄。
 
 分类是结构性的（`ck_is_copy_packed` 递归读字段表），所以一个将来含有非 Copy
@@ -87,7 +90,136 @@ vela: safety error: cannot borrow 'a' as mutable because it is also borrowed by 
 路径。本切片只保证上列两条：非 Copy 参数不能被移出；单次直接调用的非 Copy
 实参别名检查。它不是完整的借用检查器（见第 6 节）。
 
-## 4. 可变性与重新初始化
+## 4. 安全引用 `&T` / `&mut T` 与借用检查（team/safe-refs 第一切片）
+
+本切片新增安全引用类型、取借用（`&place` / `&mut place`）与解引用
+（`*r` / `*r = v` / `(*r).field` / `(*r)[i]`）表达式，以及一个保守但健全的
+借用检查器。规则全部在共享前端（`compiler/pkgs/sema/src/check_own.vel` 的
+`ck_own_*`、`checker.vel`、`check_helpers.vel`）里实现；被接受的程序在解释器
+和 LLVM 两条路径上含义相同。
+
+### 4.1 语法与类型
+
+- 类型位置：`&T`（共享、只读）与 `&mut T`（独占、可写）。`T` 可以是标量、
+  `str`、struct、enum、`Array[T, N]` 或函数值。**嵌套引用**（`&&T`、
+  `&mut &T` 等）、`Array[&T, N]`、`Option[&T]` / `Result[&T, E]` /
+  `Future[&T]`、函数类型 `(&T) -> U` 中的引用、以及泛型类型实参中的引用都在
+  解析期拒绝；struct 字段与 enum payload 的引用类型在类型注册时拒绝；函数
+  返回类型是引用时在检查器拒绝。
+- 表达式：前缀 `&place` 与 `&mut place` 是借用（节点 kind 63），前缀 `*r`
+  是解引用（节点 kind 64）。`&` 仍只在**前缀位置**是借用：两个操作数之间的
+  `&` 仍是按位与（`a & b` 是按位与，`a & &b` 是按位与一个借用）。`*` 仍只在
+  **前缀位置**是解引用：两个操作数之间的 `*` 仍是乘法（`a * *r` 是
+  `a * (*r)`）。`*` 的优先级与 Rust 一致：`*r.f` 是 `*(r.f)`，`(*r).f` 是
+  pointee 的字段，`*r + 1` 是 `(*r) + 1`。
+- 解引用只接受**引用绑定名**（局部或参数）：`*r` 中的 `r` 必须是 `&T` /
+  `&mut T` 类型的局部或参数绑定；`*(f())`、`*&x`、`**r` 都拒绝。因此引用不会
+  跨函数返回、不会被存入聚合值，也不会在解引用前被复制到别处。
+- `*r` 是读取 pointee 的表达式；`*r = v` 是写语句（只允许 `&mut T`）。
+  `(*r).field` 可读可写（写仅 `&mut T`）；`(*r)[i]` 可读可写（写仅
+  `&mut T`，仅写元素，不整体替换数组）；`*r = v` 整体写入对 struct / enum /
+  标量成立，对 `Array` 整体赋值明确拒绝；对引用的方法调用（`(*r).m()`）明确
+  拒绝。
+- 绑定/参数：`r: &T = &x`、`r: &mut T = &mut x`。引用绑定不能声明为 `mut`
+  （本切片不实现引用重新绑定/再借用），引用参数也不能写 `mut`。引用绑定必须
+  由 `&place` / `&mut place` 或另一个引用绑定直接初始化；`if` 条件表达式等
+  可能携带临时借用的初始化形式被拒绝。
+- 实参与返回值：`&mut T` 传给函数参数会**移动**该引用绑定（`&mut` 不是 Copy，
+  之后再用是 use-after-move）；`&T` 是 Copy。`&mut T` 不满足 `&T`，`&T` 也
+  不满足 `&mut T`：引用类型不协变、不隐式转换，实参与形参的 packed 引用类型
+  必须逐位相同。
+- 带引用参数的函数不是一等值（不能赋给函数类型变量或作为值传递），只能直接
+  调用；lambda 不能有引用参数。`async def` 的参数/返回值仍只允许 concrete
+  类型，因此引用参数被拒绝；闭包不能捕获引用。
+
+### 4.2 借用规则（保守活跃区间，不是 NLL）
+
+借用检查按**函数帧槽**记录两张位图：共享借用位与可变借用位。根绑定：
+`a`、`a[i]`、`a.f` 的借用都记在根绑定 `a` 的槽上（根绑定粒度、保守）。
+
+1. `&place` / `&mut place` 的 `place` 必须是变量、参数、struct 字段或数组元素
+   （可嵌套，如 `a[i].f`），且根绑定是局部或参数；字面量、临时值、`*r` 形式
+   的 place 都拒绝。
+2. `&mut place` 要求根绑定声明为 `mut`（`mut` 参数也算）。
+3. 共享借用可以与其它共享借用并存（同一根上多个 `&T` 允许）。
+4. 可变借用独占：根上已有任何共享借用或可变借用时再取 `&mut` 拒绝；根上已有
+   可变借用时再取 `&T` 拒绝。
+5. 借用存活期间根绑定不能写、不能移动（非 Copy 值按值使用）、不能再借用；
+   `&T` 存活时**只读**访问允许（读 Copy 值、读字段/元素、把非 Copy 值按共享
+   参数传给函数），对根绑定字段/元素的写入同样拒绝；`&mut` 存活时根绑定的
+   读、写、移动、再借用都拒绝。
+6. 一次调用实参列表里的借用冲突由上述规则自然覆盖：`f(&mut x, &x)`（先可变
+   后共享）、`f(&x, &mut x)`（先共享后可变）、`f(&mut x, &mut x)` 都拒绝；
+   `f(&x, &x)` 以及传入两个共享引用绑定 `f(r, s)` 允许。把非 Copy 根绑定传给
+   `mut` 参数时，若根上已有共享或可变借用也拒绝（`ck_own_alias`）；带
+   `mut self` 接收者的方法同理。
+7. 借用存活区间是**词法**的：作为调用实参/构造实参等出现的 `&place` 是临时
+   借用，到所在**语句**结束即释放（因此 `f(&mut x); print(x)` 合法）；直接
+   初始化引用绑定的借用被提升为**块级生命周期**：从声明语句之后直到声明它的
+   块结束（`ck_own_body` 在块出口恢复）。不做 NLL/最后使用分析：
+   `r: &mut int = &mut x` 之后整个块内 `x` 都不能被直接访问（读值要通过
+   `*r`；要在块外读 `x`，把引用放进内层块，或用临时借用作为函数实参）。
+8. 从 `*r` 移出非 Copy 值拒绝（`*r` 产生的是借用不是所有权值）；`&T` 存在时
+   按值移动根绑定拒绝；`&mut` 存在时读、写、移动根绑定都拒绝。
+9. 闭包按值捕获：捕获一个引用被拒绝；捕获时根绑定被可变借用、或（非 Copy
+   移动）被借用也被拒绝。
+10. 被接受的程序中引用的 pointee 是调用栈上（或调用方存储中）的局部、参数、
+    字段或元素，引用只向下传参并只在其词法区间内被使用：不返回引用、不把引用
+    放入 struct/数组/enum/闭包/全局、不产生指向已释放存储的引用。
+
+### 4.3 Copy/Move
+
+- `&T` 是 Copy；`&mut T` 不是 Copy（`ck_is_copy_packed` 对 `K_REF` 按
+  mutability 返回）。
+- 初始化或赋值右侧的 `&mut` 引用名字会移动该绑定；之后使用报 use-after-move。
+  `&T` 复制。
+- 引用不能成为 struct 字段或 enum payload，因此它们不会改变现有聚合值的
+  Copy 分类。
+
+### 4.4 与 raw pointer / unsafe 的交互
+
+`&T` / `&mut T` 与 `*const T` / `*mut T` 是彼此独立的类型：本切片**不提供**
+`&mut T → *mut T`、`&T → *const T` 及反向转换；`ptr_cast` 仍只处理指针，把
+引用传给 raw pointer 参数是类型错误。`&*p` / `&mut *p`（对 raw pointer 或
+对引用）也不可用，因为 `*p` 不是本切片支持的 place。`unsafe` 块内的
+raw-pointer 原语不受影响：安全引用不保护 `ptr_addr_of*` 这类 unsafe-only 的
+原始操作，从安全引用到 raw pointer 目前必须重新取地址（unsafe 责任）。
+
+### 4.5 两个执行路径
+
+- **解释器**：引用是 `K_REF` cell，A 字是编码的 place。局部/参数/struct 字段/
+  `Array[S, N]` 元素直接是 `mem` cell 下标；标量数组元素是
+  `-(1 + kind * 67108864 + 池下标)` 的负编码（`ipool`/`fpool`/`bpool`）；
+  `Array[S, N]` 元素同样是负编码，kind 为 `K_AX`、偏移为首个字段 cell。
+  `ref_read` / `ref_write` 按静态 pointee packed 类型读写；`*r = v` 写目标
+  cell/池，owner 立即读到新值。
+- **LLVM**：引用是 `ptr`；`&place` 复用 `ll_ptr_addr_of`（名字/字段/带边界
+  检查的数组元素地址），`*r` 用 `ll_ptr_load_value`，`*r = v` 用
+  `ll_ptr_store_pk`；`(*r).field`、`(*r)[i]` 复用同一套字段/元素地址
+  lowering。引用参数与局部都是 `ptr` 值，不复制 pointee。
+- 两引擎共享同一套检查规则（拒绝都发生在 check 阶段）；正的 `run` 用例同时被
+  解释执行和编译执行并比对输出。
+
+### 4.6 明确不在本切片内
+
+- 没有 NLL/最后使用分析、没有显式生命周期参数或标注、没有跨变量借用区间推断
+  （只有根绑定粒度位图 + 块/语句词法作用域）。
+- 不返回引用、不把引用存入 struct/enum/数组/闭包、不捕获引用、不支持引用字段、
+  泛型引用、函数类型中的引用、嵌套引用；没有 `&T → &mut T` 或
+  `&mut T → &T` 转换。
+- 不支持 `&*r` / `&mut *r` 重借用、不支持 `mut` 引用重新绑定、不支持对引用
+  整体赋数组、不支持 `*r += v` 复合赋值、不支持通过引用调用方法。
+- 借用检查是**根绑定粒度**的：`&mut s.a` 与 `&s.b` 视为冲突，`&mut a[0]` 与
+  `&mut a[1]` 也视为冲突，会拒绝不少其实安全的程序。
+- 引用只在下传调用中有意义：被调函数不能把引用返回或存起来；不存在跨线程/异步
+  的引用（`Send` / `Sync` 规则未做）。`&T` / `&mut T` 与 raw pointer、`unsafe`、
+  FFI 之间没有转换。
+- 没有 `Drop`、部分移动、未初始化分析；借用检查不替代运行时 UB 责任（safe
+  代码仍可能通过旧 `std.mem` 裸 `int` 地址 API 或 unsafe 代码制造 UB）。
+- 既有 `mut` 参数 / `mut self` 语义保持不变（`mut` 不是调用方独占许可）；
+  安全引用检查是叠加在既有 move / 可变性规则之上的保守规则。
+
+## 5. 可变性与重新初始化
 
 写一个字段或数组元素是写它的**根绑定**：
 
@@ -117,7 +249,7 @@ vela: safety error: an array assignment needs another array binding name
   at tests/cases/core/check_cases/own_array_literal_reinit.vel:7
 ```
 
-## 5. 控制流合并
+## 6. 控制流合并
 
 移动状态按函数的帧槽（`FT_NLOCAL` 个槽）记录，而不是按名字：内层块里的移动
 在块结束后仍然有效，内层块里遮蔽声明的同名绑定是另一个槽。
@@ -140,10 +272,11 @@ vela: safety error: an array assignment needs another array binding name
 这是保守的（可能拒绝一些其实安全的程序）。它检查移动、根绑定可变性和单次
 直接调用的别名，不是完整借用检查器，不能当作整个语言的内存安全证明。
 
-## 6. 明确没有做的部分
+## 7. 明确没有做的部分
 
-- 没有引用类型（`&T` / `&mut T`），没有显式生命周期标注，没有返回引用的规则；
-  借用只存在于一次调用的参数上。数组不能从函数返回（既有规则）。
+- 安全引用 `&T` / `&mut T` 与借用检查的第一切片见第 4 节；它仍不是完整生命周期
+  系统：没有 NLL、显式生命周期标注、返回引用、引用字段/聚合存储/闭包捕获、
+  重借用、引用与 raw pointer 互转。数组不能从函数返回（既有规则）。
 - 没有析构 / `Drop`，没有移动后的运行时清理。
 - 没有部分移动；不能从字段或数组元素移出。
 - 没有 struct 含数组字段（既有规则），所以今天 struct / enum 全是 Copy；
@@ -156,7 +289,7 @@ vela: safety error: an array assignment needs another array binding name
   重叠。
 - 没有 NLL 式的借用结束分析：借用在调用返回时结束，这是唯一的借用范围。
 
-## 7. 诊断一览
+## 8. 诊断一览
 
 | 规则 | 诊断 |
 | --- | --- |
@@ -169,3 +302,14 @@ vela: safety error: an array assignment needs another array binding name
 | 在非 `mut` 根绑定上调用 `mut self` 方法 | `cannot call the mut self method 'bump': the receiver was not declared mut` |
 | 重新绑定存活的数组 | `cannot rebind array 'a'` |
 | 数组重新初始化的右侧不是数组绑定名 | `an array assignment needs another array binding name` |
+| 借用临时值/字面量 | `cannot borrow a temporary value: `&` and `&mut` take a place -- a variable, a parameter, a struct field or an array element` |
+| 非 mut 根绑定取 `&mut` | `cannot borrow 'x' as mutable: it was not declared mut` |
+| 共享借用与可变借用冲突 | `cannot borrow 'x' as mutable because it is already mutably borrowed` / `cannot borrow 'x' as mutable because it is already borrowed as shared` |
+| 可变借用与共享借用冲突 | `cannot borrow 'x' as shared because it is already mutably borrowed` |
+| 借用期间写/移动 owner | `cannot assign to 'x' because it is borrowed` / `cannot move 'x' because it is borrowed` |
+| 可变借用期间访问 owner | `cannot read 'x' because it is mutably borrowed` / `cannot move 'x' because it is mutably borrowed` |
+| 通过 `&T` 写 | `cannot write through a shared reference `&T`: only `&mut T` permits writing through it` |
+| 从引用移出 | `cannot move out of a reference: `*r` yields a borrow, not an owned value; copy the value into a binding first` |
+| 返回引用 | `returning a reference is not supported in this slice: a reference may only point into storage that outlives it, and this slice has no return-borrow rules` |
+| 借用参数 mut/临时值 | `cannot borrow a temporary value: ...` / `borrowing through a dereference (`&*r` / `&mut *r`) is not supported in this slice: ...` |
+| 引用类型不匹配 | `this expression has type &mut int, but &int is expected here` |

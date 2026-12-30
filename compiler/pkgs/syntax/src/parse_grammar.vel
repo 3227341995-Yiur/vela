@@ -1558,6 +1558,43 @@ def parse_unary(src: str, tk: Array[int, 3145728], tkf: Array[float, 524288],
         nd[n * 10 + 2] = operand
         return n
     }
+    # `*r`: dereference a safe reference.  Only the prefix position is a
+    # dereference -- a `*` between two operands stays the multiplication
+    # operator of `parse_multiplicative`.  The operand binds like any unary
+    # operand, so `*r.f` is `*(r.f)` and `(*r).f` is the field of the pointee.
+    # Kind 64, a=operand.
+    if at_op(tk, cx, 3) {
+        line: int = ti_line(tk, cx)
+        cx.ti += 1
+        operand: int = parse_unary(src, tk, tkf, nd, ty, flt, cx)
+        if cx.err != 0 {
+            return -1
+        }
+        n: int = new_node(nd, cx, 64, line)
+        nd[n * 10 + 1] = operand
+        return n
+    }
+    # `&place` / `&mut place`: borrow a place.  Again only the prefix position
+    # is a borrow -- `a & b` between two operands stays the bitwise operator of
+    # `parse_bitand`, and `a & &b` parses as `a & (&b)` because the right operand
+    # is a unary expression.  Kind 63, a=place, b=1 for `&mut` else 0.
+    if at_op(tk, cx, 17) {
+        line: int = ti_line(tk, cx)
+        cx.ti += 1
+        mut bmut: int = 0
+        if at_kw(tk, cx, 19) {
+            cx.ti += 1
+            bmut = 1
+        }
+        operand: int = parse_unary(src, tk, tkf, nd, ty, flt, cx)
+        if cx.err != 0 {
+            return -1
+        }
+        n: int = new_node(nd, cx, 63, line)
+        nd[n * 10 + 1] = operand
+        nd[n * 10 + 2] = bmut
+        return n
+    }
     return parse_power(src, tk, tkf, nd, ty, flt, cx)
 }
 

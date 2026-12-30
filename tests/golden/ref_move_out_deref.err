@@ -1,0 +1,2 @@
+vela: safety error: cannot move out of a reference: `*r` yields a borrow, not an owned value; copy the value into a binding first
+  at tests/cases/core/check_cases/ref_move_out_deref.vel:5

@@ -23,6 +23,7 @@ from lg import LG
 from llvm_shim import vshim_build_alloca, vshim_build_entry_alloca, vshim_build_gep, vshim_build_gep_field, vshim_build_icmp, vshim_build_load, vshim_build_store, vshim_const_i64, vshim_fn_param
 from llvm_shim.shim_helpers import vshim_build_add, vshim_build_fadd, vshim_build_fdiv, vshim_build_fmul, vshim_build_fpext, vshim_build_fsub, vshim_fn_set_internal
 from lower_expr import ll_expr, ll_field_addr, ll_index_addr, ll_store_into
+from lower_ptr import ll_ptr_store_pk, ll_ptr_value_type
 from rt_helpers import ll_payload_cell_of, ll_range_add, ll_range_sub
 from rt_io_os import ll_alloca, ll_cell_addr, ll_enum_ty, ll_field_kind, ll_iso_wide, ll_load_enum, ll_load_st, ll_note, ll_open, ll_slot_for, ll_sty_of, ll_type_of_st
 from rt_support import ll_adapt, ll_array_ptr, ll_char_at, ll_fit, ll_lit_into, ll_range_mul, ll_reserve_decl, ll_reserve_pat, ll_sret_of, ll_wide
@@ -267,6 +268,33 @@ pub def ll_reserve_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048
             ll_reserve_expr(lg, nd, ty, flt, src, path, mem, vm, slots, lit, nd[e * 10 + 1])
             ll_reserve_expr(lg, nd, ty, flt, src, path, mem, vm, slots, lit, nd[e * 10 + 2])
             ll_reserve_expr(lg, nd, ty, flt, src, path, mem, vm, slots, lit, nd[e * 10 + 3])
+            return
+        }
+        if k == 63 {
+            # `&place`: the place's index subexpressions are ordinary expressions
+            # that may need slots of their own; the reference itself is a pointer
+            # value and needs none.
+            ll_reserve_expr(lg, nd, ty, flt, src, path, mem, vm, slots, lit,
+                            nd[e * 10 + 1])
+            return
+        }
+        if k == 64 {
+            # `*r`: an aggregate pointee (struct, enum, str) is loaded into a slot
+            # of its own, reserved here in the entry block; a scalar or array
+            # pointee needs no storage beyond the pointer value itself.
+            pk64r: int = expr_packed(nd, ty, mem, vm, e)
+            kk64r: int = unpack_kind(pk64r)
+            if kk64r == K_ST() or kk64r == K_ENUM() or kk64r == K_STR() {
+                if lit[e] == 0 {
+                    t64r: int = ll_ptr_value_type(lg, mem, vm, lit, path, nd_line(nd, e), pk64r)
+                    if t64r != 0 {
+                        lit[e] = ll_ck(lg, "a slot for a dereferenced aggregate",
+                                       vshim_build_alloca(lg.sh, lg.m, t64r, 8))
+                    }
+                }
+            }
+            ll_reserve_expr(lg, nd, ty, flt, src, path, mem, vm, slots, lit,
+                            nd[e * 10 + 1])
             return
         }
         if k == 32 {
@@ -652,6 +680,20 @@ def ll_assign(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
         line: int = nd_line(nd, s)
         decl: bool = (nd[s * 10 + 6] & 2) == 2
         if nd_kind(nd, tgt) != 25 {
+            if nd_kind(nd, tgt) == 64 {
+                # `*r = v`: the reference binding's pointer value is the
+                # destination address; the store uses the same aggregate-aware
+                # typed store `ptr_store` does.
+                pk64s: int = expr_packed(nd, ty, mem, vm, tgt)
+                p64s: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                    slotkind, lit, fns, nd[tgt * 10 + 1])
+                v64s: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                    slotkind, lit, fns, v)
+                sk64s: int = expr_kind(nd, ty, mem, vm, v)
+                ll_ptr_store_pk(lg, mem, vm, lit, path, line, p64s, pk64s,
+                                v64s, sk64s)
+                return
+            }
             if nd_kind(nd, tgt) == 31 {
                 # `a[i] = v`: the address (with its bounds check) first, then the value,
                 # then the store -- the order the C back end's hoisted check makes.  The

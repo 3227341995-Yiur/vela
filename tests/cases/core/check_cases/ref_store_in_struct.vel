@@ -1,0 +1,11 @@
+# Refuse.  A reference cannot be stored in a struct value: the constructor
+# expects an int field and a reference is a different type.
+struct Slot {
+    pub v: int
+}
+
+def main() -> None {
+    x: int = 1
+    s: Slot = Slot(&x)
+    print(s.v)
+}

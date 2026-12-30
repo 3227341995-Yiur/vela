@@ -15,7 +15,7 @@
 # `lit` here is the struct-type cache (`ll_sty_of`), which is the upper half of
 # the string-literal table.
 
-from core import B_ABS, B_ADDR, B_ALLOC_ARRAY, B_ALLOC_VALUE, B_ARG, B_ARGC, B_BLOCK_ON, B_BYTES_AT, B_CANCEL, B_CONCAT, B_EMIT_FLT, B_EMIT_INT, B_EMIT_NL, B_EMIT_STR, B_ENV, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FABS, B_FAIL, B_FLAT_MAP, B_FLOOR, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_INTERN, B_INTERNED, B_LEN, B_MAP, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_PANIC, B_POW, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_CAST, B_PTR_EQ, B_PTR_FREE, B_PTR_FROM_INT, B_PTR_IS_ALIGNED, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_MEMCPY, B_PTR_MEMMOVE, B_PTR_NULL, B_PTR_OFFSET, B_PTR_REALLOC, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_READ_TEXT, B_RECOVER, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_RUN_CMD, B_SQRT, B_SUBSTR, B_THEN, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WARN_INT, B_WARN_NL, B_WARN_STR, B_WRITE_TEXT, FT_BODY, FT_NPARAM, FT_PARAM, FT_RETTY, K_BAD, K_BOOL, K_ENUM, K_F32, K_FLT, K_FN, K_FUTURE, K_INT, K_NONE, K_ST, K_STR, K_U8, MET_FN, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_FOFF, VRB_NFIELD, elem_kind_of, ft_get, is_array, is_ptr_builtin, met_get, nd_kind, nd_line, nd_nx, nt_get, ptr_elem_pk, stb_get, ty_elem, ty_farity, ty_fparam, ty_fret, unpack_kind, unpack_len, vfl_get, vrb_get
+from core import B_ABS, B_ADDR, B_ALLOC_ARRAY, B_ALLOC_VALUE, B_ARG, B_ARGC, B_BLOCK_ON, B_BYTES_AT, B_CANCEL, B_CONCAT, B_EMIT_FLT, B_EMIT_INT, B_EMIT_NL, B_EMIT_STR, B_ENV, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FABS, B_FAIL, B_FLAT_MAP, B_FLOOR, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_INTERN, B_INTERNED, B_LEN, B_MAP, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_PANIC, B_POW, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_CAST, B_PTR_EQ, B_PTR_FREE, B_PTR_FROM_INT, B_PTR_IS_ALIGNED, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_MEMCPY, B_PTR_MEMMOVE, B_PTR_NULL, B_PTR_OFFSET, B_PTR_REALLOC, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_READ_TEXT, B_RECOVER, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_RUN_CMD, B_SQRT, B_SUBSTR, B_THEN, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WARN_INT, B_WARN_NL, B_WARN_STR, B_WRITE_TEXT, FT_BODY, FT_NPARAM, FT_PARAM, FT_RETTY, K_BAD, K_BOOL, K_ENUM, K_F32, K_FLT, K_FN, K_FUTURE, K_INT, K_NONE, K_ST, K_STR, K_U8, MET_FN, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_FOFF, VRB_NFIELD, elem_kind_of, ft_get, is_array, is_ptr_builtin, met_get, nd_kind, nd_line, nd_nx, nt_get, ptr_elem_pk, stb_get, ty_elem, ty_farity, ty_fparam, ty_fret, unpack_kind, unpack_len, unpack_elem_sid, vfl_get, vrb_get
 from core.support import join, trap
 from core.tables import find_method
 from core.type_info import enum_of_row, expr_kind, expr_packed, is_async_fn, local_kind, param_packed, type_kind, type_packed
@@ -78,6 +78,17 @@ pub def ll_field_addr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 104857
             }
             return ll_ck(lg, "a field's address",
                          vshim_build_gep_field(lg.sh, lg.m, st0, h0, idx0))
+        }
+        if nd_kind(nd, base) == 64 {
+            # `(*r).f`: the reference's pointer value is the struct's address.
+            bp64: int = expr_packed(nd, ty, mem, vm, base)
+            sid64: int = unpack_len(bp64)
+            if sid64 < 0 or sid64 >= lg.nstruct { trap(path, nd_line(nd, e), "this struct has no id this back end knows") }
+            st64: int = ll_sty_of(lg, mem, vm, lit, sid64, path, nd_line(nd, e))
+            h64: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, nd[base * 10 + 1])
+            idx64: int = ll_find_field(mem, sid64, nd[e * 10 + 2])
+            if idx64 < 0 { trap(path, nd_line(nd, e), "this struct has no field of that name") }
+            return ll_ck(lg, "a field's address", vshim_build_gep_field(lg.sh, lg.m, st64, h64, idx64))
         }
         if nd_kind(nd, base) != 25 {
             trap(path, nd_line(nd, e),
@@ -316,7 +327,12 @@ pub def ll_index_addr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 104857
                  "indexing a value that is not an array is not compiled by the LLVM back end yet")
         }
         len: int = unpack_len(expr_packed(nd, ty, mem, vm, base))
-        p: int = ll_array_ptr(lg, nd, mem, slots, slotkind, path, base)
+        mut p: int = 0
+        if nd_kind(nd, base) == 64 {
+            p = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit, fns, base)
+        } else {
+            p = ll_array_ptr(lg, nd, mem, slots, slotkind, path, base)
+        }
         iv: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots, slotkind, lit,
                           fns, nd[e * 10 + 2])
         ll_bounds(lg, iv, len, path, line)
@@ -325,8 +341,9 @@ pub def ll_index_addr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 104857
         # the base name records the element's struct row as its shape (`NT_ROW`), which is
         # what `bind_name` copied out of the scope cache at the declaration.
         mut sid_e: int = -1
-        if nd_kind(nd, base) == 25 {
-            sid_e = nt_get(mem, base, NT_ROW())
+        if nd_kind(nd, base) == 25 { sid_e = nt_get(mem, base, NT_ROW()) }
+        if sid_e < 0 and elem_kind_of(bk) == K_ST() {
+            sid_e = unpack_elem_sid(expr_packed(nd, ty, mem, vm, base))
         }
         mut et: int = 0
         if sid_e >= 0 {
@@ -1944,6 +1961,19 @@ pub def ll_expr(mut lg: LG, nd: Array[int, 2621440], ty: Array[int, 1048576],
                                        const_i64(lg, 0))
             }
             return ll_name(lg, nd, ty, mem, vm, slots, slotkind, path, e)
+        }
+        if k == 63 {
+            # `&place`: the address of the place, the same lowering `ptr_addr_of` uses.
+            return ll_ptr_addr_of(lg, nd, ty, flt, src, path, mem, vm, slots,
+                                  slotkind, lit, fns, nd[e * 10 + 1])
+        }
+        if k == 64 {
+            # `*r`: load the pointee through the reference binding's pointer.
+            pk64: int = expr_packed(nd, ty, mem, vm, e)
+            p64: int = ll_expr(lg, nd, ty, flt, src, path, mem, vm, slots,
+                               slotkind, lit, fns, nd[e * 10 + 1])
+            return ll_ptr_load_value(lg, mem, vm, lit, path, nd_line(nd, e), e,
+                                     p64, pk64)
         }
         if k == 26 {
             callee: int = nd[e * 10 + 1]

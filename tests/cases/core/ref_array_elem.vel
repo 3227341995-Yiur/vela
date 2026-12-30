@@ -1,0 +1,40 @@
+# Array elements as borrowed places: `&mut a[i]` for a scalar element and for
+# an element of an array of structs, read back through the reference, and a
+# local `&mut` binding to an element scoped to its block.  A reference to the
+# whole array (`&Array[int, 2]`) is read through `(*r)[i]`.
+struct Point {
+    pub x: int
+    pub y: int
+}
+
+def set_int(r: &mut int, v: int) -> None {
+    *r = v
+}
+
+def set_point(r: &mut Point, x: int, y: int) -> None {
+    (*r).x = x
+    (*r).y = y
+}
+
+def main() -> None {
+    mut a: Array[int, 4] = [1, 2, 3, 4]
+    set_int(&mut a[1], 20)
+    print(a[0], a[1], a[2], a[3])
+    if True {
+        e: &mut int = &mut a[2]
+        *e = 30
+        print(*e)
+    }
+    print(a[2])
+    mut ps: Array[Point, 2] = [Point(1, 1), Point(2, 2)]
+    set_point(&mut ps[1], 5, 6)
+    print(ps[0].x, ps[1].x, ps[1].y)
+    if True {
+        rp: &mut Point = &mut ps[0]
+        (*rp).y = 42
+        print((*rp).x, (*rp).y)
+    }
+    print(ps[0].x, ps[0].y)
+    r: &Array[int, 4] = &a
+    print((*r)[0], (*r)[1], (*r)[2], (*r)[3])
+}

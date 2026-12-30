@@ -1,0 +1,2 @@
+vela: safety error: cannot read 'x' because it is mutably borrowed
+  at tests/cases/core/check_cases/ref_read_owner_mut.vel:5

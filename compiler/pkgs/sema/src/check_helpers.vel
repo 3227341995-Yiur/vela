@@ -6,7 +6,7 @@
 # change; this file groups the definitions listed in it.
 #
 
-from core import B_ABS, B_ALLOC_ARRAY, B_ALLOC_VALUE, B_ARGC, B_BLOCK_ON, B_BYTES_AT, B_CANCEL, B_CONCAT, B_ENV, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FABS, B_FAIL, B_FLAT_MAP, B_FLOOR, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_INTERN, B_INTERNED, B_LEN, B_MAP, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_POW, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_CAST, B_PTR_EQ, B_PTR_FREE, B_PTR_FROM_INT, B_PTR_IS_ALIGNED, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_MEMCPY, B_PTR_MEMMOVE, B_PTR_NULL, B_PTR_OFFSET, B_PTR_REALLOC, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_READ_TEXT, B_RECOVER, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_SQRT, B_SUBSTR, B_THEN, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WRITE_TEXT, ENB_NAME, FT_DEF, K_A32, K_AA, K_AB, K_AF, K_AF32, K_AI, K_AS, K_AX, K_BAD, K_BOOL, K_ENUM, K_ERROR, K_F32, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, K_U8, NT_LIT, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NAME, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_FOFF, elem_kind_of, enb_get, ft_get, is_mut_binding, is_ptr_builtin, line_for_file, nd_kind, nd_line, nt_get, pack_elem_sid, pack_kind, path_for_line, ptr_elem_pk, ptr_is_mut, ptr_load_value_pk, ptr_pk, sfl_get, stb_get, unpack_elem_sid, unpack_kind, unpack_len, vfl_get, vrb_get
+from core import B_ABS, B_ALLOC_ARRAY, B_ALLOC_VALUE, B_ARGC, B_BLOCK_ON, B_BYTES_AT, B_CANCEL, B_CONCAT, B_ENV, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FABS, B_FAIL, B_FLAT_MAP, B_FLOOR, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_INTERN, B_INTERNED, B_LEN, B_MAP, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_POW, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_CAST, B_PTR_EQ, B_PTR_FREE, B_PTR_FROM_INT, B_PTR_IS_ALIGNED, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_MEMCPY, B_PTR_MEMMOVE, B_PTR_NULL, B_PTR_OFFSET, B_PTR_REALLOC, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_READ_TEXT, B_RECOVER, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_SQRT, B_SUBSTR, B_THEN, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WRITE_TEXT, ENB_NAME, FT_DEF, K_A32, K_AA, K_AB, K_AF, K_AF32, K_AI, K_AS, K_AX, K_BAD, K_BOOL, K_ENUM, K_ERROR, K_F32, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_REF, K_ST, K_STR, K_TOKEN, K_U8, NT_LIT, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NAME, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_FOFF, elem_kind_of, enb_get, ft_get, is_mut_binding, is_ptr_builtin, line_for_file, nd_kind, nd_line, nt_get, pack_elem_sid, pack_kind, path_for_line, ptr_elem_pk, ptr_is_mut, ptr_load_value_pk, ptr_pk, ref_is_mut, ref_pk, sfl_get, stb_get, unpack_elem_sid, unpack_kind, unpack_len, vfl_get, vrb_get
 from core.modreg import loaded_before
 from core.support import ck_int_text, ck_kind_name, ck_quoted
 from core.tables import find_field
@@ -84,6 +84,13 @@ pub def ck_type_name(mem: Array[int, 4429824], vm: VM, ck: int) -> str {
             s = "*mut "
         }
         return f"{s}{ck_type_name(mem, vm, ptr_elem_pk(mem, ck))}"
+    }
+    if k == K_REF() {
+        mut rs: str = "&"
+        if ref_is_mut(ck) {
+            rs = "&mut "
+        }
+        return f"{rs}{ck_type_name(mem, vm, ptr_elem_pk(mem, ck))}"
     }
     if k == K_ST() {
         n: str = ck_row_name(mem, vm, unpack_len(ck))
@@ -549,6 +556,25 @@ pub def ck_etype(nd: Array[int, 2621440], mut mem: Array[int, 4429824], vm: VM,
     if k == 29 {
         return K_BOOL()
     }
+    if k == 63 {
+        # `&place` / `&mut place`: the packed reference kind.  The place's own
+        # packed type (name, field or element) is the pointee.
+        pl: int = ck_place_pk(nd, mem, vm, nd[e * 10 + 1])
+        if pl == 0 {
+            return K_BAD()
+        }
+        return ref_pk(mem, pl, nd[e * 10 + 2])
+    }
+    if k == 64 {
+        # `*r`: the pointee of the reference operand.  The operand's packed type
+        # comes from the scope entry of the reference binding (a `&T` binding
+        # carries its full descriptor there).
+        base: int = ck_etype(nd, mem, vm, nd[e * 10 + 1])
+        if unpack_kind(base) == K_REF() {
+            return ptr_elem_pk(mem, base)
+        }
+        return K_BAD()
+    }
     if k == 30 {
         return K_BOOL()
     }
@@ -881,6 +907,12 @@ pub def ck_arg_kind_ok(mem: Array[int, 4429824], exp: int, v: int) -> bool {
             }
             return ck_ptr_pointee_eq(ptr_elem_pk(mem, exp), ptr_elem_pk(mem, v))
         }
+        if ek == K_REF() {
+            # Reference types are invariant and are never converted: `&mut T`
+            # does not satisfy `&T`, and `&T` does not satisfy `&mut T`.  The
+            # payload (descriptor id * 2 + mutability) must be identical.
+            return unpack_len(exp) == unpack_len(v)
+        }
         if ck_is_array_ck(exp) {
             return unpack_len(exp) == unpack_len(v)
         }
@@ -916,6 +948,17 @@ pub def ck_bind_kind(nd: Array[int, 2621440], mem: Array[int, 4429824],
         }
         ck_type(path, nd_line(nd, s),
                 f"{"this binding is declared "}{ck_type_name(mem, vm, dpk)}{" but the value given to it is "}{ck_kind_name(vk)}{"; these are different types and Vela converts nothing implicitly"}")
+        return
+    }
+    if unpack_kind(dpk) == K_REF() {
+        vpk: int = ck_etype(nd, mem, vm, v)
+        if vpk == K_BAD() {
+            return
+        }
+        if unpack_kind(vpk) != K_REF() or unpack_len(vpk) != unpack_len(dpk) {
+            ck_type(path, nd_line(nd, s),
+                    f"{"this binding is declared "}{ck_type_name(mem, vm, dpk)}{" but the value given to it is "}{ck_type_name(mem, vm, vpk)}{"; reference types are not converted -- write `&mut` or `&` explicitly"}")
+        }
         return
     }
     ck_kind_pair(path, nd_line(nd, s), unpack_kind(dpk),
@@ -1016,7 +1059,7 @@ pub def ck_ptr_builtin(b: int) -> bool {
 # handles (Future/Error/TaskGroup/token/None) have no byte layout to point at.
 pub def ck_ptr_pointee_ok(pk: int) -> bool {
     k: int = unpack_kind(pk)
-    if k == K_BAD() or k == K_NONE() or k == K_ERROR() or k == K_FUTURE() or k == K_GROUP() or k == K_TOKEN() {
+    if k == K_BAD() or k == K_NONE() or k == K_ERROR() or k == K_FUTURE() or k == K_GROUP() or k == K_TOKEN() or k == K_REF() {
         return False
     }
     return True
@@ -1074,4 +1117,98 @@ pub def ck_ptr_value_ok(ppk: int, vpk: int) -> bool {
         return ck_ptr_pointee_eq(ppk, vpk)
     }
     return ppk == vpk
+}
+
+# ------------------------------------------------------- safe reference state
+#
+# The borrow state is two bitmaps per function, one bit per frame slot: bit
+# `slot` of the shared map records that a shared `&T` derived from that binding
+# is alive, bit `slot` of the mutable map records that an exclusive `&mut T`
+# derived from it is alive.  Both maps are snapshotted per lexical body and per
+# statement (see `ck_own_body`/`ck_own_stmt`):
+#
+#   * a borrow created by a `&place` / `&mut place` expression that is *not* the
+#     direct initialiser of a reference binding is a temporary and ends with the
+#     statement that evaluated it (call arguments, constructor arguments, ...);
+#   * a borrow that initialises a reference binding is promoted after its
+#     statement and lives until the end of the block that declared the binding
+#     (the nearest enclosing `ck_own_body` scope).  This is lexical liveness,
+#     not NLL: a reference binding keeps its owner borrowed for the rest of its
+#     block even if the binding is never read again.
+#
+# The state lives in the free tail of `mem` just above the move-state snapshot
+# area (OWN_SNAP ends below 1,400,000; the node table starts at 1,600,000).
+pub def BRW_CNT() -> int { return 1399800 }
+pub def BRW_PSLOT() -> int { return 1399801 }
+pub def BRW_PMUT() -> int { return 1399802 }
+pub def BRW_STATE() -> int { return 1400000 }
+pub def BRW_SNAP() -> int { return 1420000 }
+pub def BRW_SNAP_MAX() -> int { return 160000 }
+
+# Mutability of each frame slot (one bit per slot), recorded by the ownership
+# walk itself: when the walk runs, the checker's scope stack no longer holds the
+# function's locals, so the binding's `mut` flag has to travel in the frame-slot
+# state.  Parameters are filled in from the parameter nodes at function entry
+# and every declaration sets its bit as the walk reaches it.
+pub def MUTM_BASE() -> int { return 1399700 }
+
+pub def own_mut_get(mem: Array[int, 4429824], slot: int) -> int {
+    return (mem[MUTM_BASE() + slot // 64] >> (slot % 64)) & 1
+}
+
+pub def own_mut_set(mut mem: Array[int, 4429824], slot: int, v: int) -> None {
+    w: int = MUTM_BASE() + slot // 64
+    bit: int = 1 << (slot % 64)
+    if v == 1 {
+        mem[w] = mem[w] | bit
+    } else {
+        mem[w] = mem[w] & (0 - 1 - bit)
+    }
+}
+
+pub def brw_get(mem: Array[int, 4429824], nw: int, slot: int, ismut: int) -> int {
+    mut off: int = 0
+    if ismut == 1 {
+        off = nw
+    }
+    return (mem[BRW_STATE() + off + slot // 64] >> (slot % 64)) & 1
+}
+
+pub def brw_set(mut mem: Array[int, 4429824], nw: int, slot: int, ismut: int,
+            v: int) -> None {
+    mut off: int = 0
+    if ismut == 1 {
+        off = nw
+    }
+    w: int = BRW_STATE() + off + slot // 64
+    bit: int = 1 << (slot % 64)
+    if v == 1 {
+        mem[w] = mem[w] | bit
+    } else {
+        mem[w] = mem[w] & (0 - 1 - bit)
+    }
+}
+
+pub def brw_push(mut mem: Array[int, 4429824], nlocal: int) -> int {
+    nw: int = own_nw(nlocal)
+    c: int = mem[BRW_CNT()]
+    if c + 2 * nw > BRW_SNAP_MAX() {
+        panic("vela: compiler: the borrow analysis ran out of snapshot space")
+    }
+    mut i: int = 0
+    while i < 2 * nw {
+        mem[BRW_SNAP() + c + i] = mem[BRW_STATE() + i]
+        i += 1
+    }
+    mem[BRW_CNT()] = c + 2 * nw
+    return c
+}
+
+pub def brw_pop(mut mem: Array[int, 4429824], nlocal: int, base: int) -> None {
+    nw: int = own_nw(nlocal)
+    mut i: int = 0
+    while i < 2 * nw {
+        mem[BRW_STATE() + i] = mem[BRW_SNAP() + base + i]
+        i += 1
+    }
 }

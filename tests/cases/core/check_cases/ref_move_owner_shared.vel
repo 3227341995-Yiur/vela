@@ -1,0 +1,7 @@
+# Refuse.  Moving (by value) an owner that a shared reference still borrows.
+def main() -> None {
+    mut a: Array[int, 2] = [1, 2]
+    r: &Array[int, 2] = &a
+    mut b: Array[int, 2] = a
+    print((*r)[0], b[0])
+}

@@ -7,9 +7,11 @@
 > 语义、测试与剩余缺口以 §11 为准；§1–§9 保留为早期切片的历史记录。**
 
 本文描述 typed raw pointers 切片及完整内存模型的目标边界。它不是完整内存模型：
-安全借用 `&T`/`&mut T`、生命周期/NLL、`Drop`/部分移动、运行时 provenance/边界检查、
-volatile/atomics、`Send`/`Sync`、数组/str/bytes 切片视图仍由后续 task-25/task-39/
-task-40 承担（§11 列明）。安全 `std.mem` 裸 `int` 地址 API 仍是安全边界缺口；
+安全借用 `&T`/`&mut T` 已有保守第一切片（§12，词法借用区间、无 NLL/返回引用/
+字段/闭包捕获，详见 `docs/OWNERSHIP.zh-CN.md` 第 4 节）；`Drop`/部分移动、运行时
+provenance/边界检查、volatile/atomics、`Send`/`Sync`、数组/str/bytes 切片视图仍由
+后续 task-25/task-39/task-40 承担（§11、§12 列明）。`std.mem` 裸 `int` 地址 API
+已在 safety-api 合并（`7ea5821`）中收紧为 `unsafe def`，不再是安全代码逃逸口；
 task-25 完成前不得声称比 Rust 安全或生产成熟。
 
 ## 1. 为什么不是 `int` 包装
@@ -319,8 +321,10 @@ llvm-sys typed ABI 之后）；`std.sync`/`std.thread` 的伪安全句柄由 tas
 - 注：seed 未因后期只改文档/注释而重打；fixpoint/测试反映 `c543a96` 编译器源码。
 
 **仍开放的缺口（不能声称完整内存模型/内存安全）**
-1. 安全借用 `&T`/`&mut T`、生命周期/NLL、独占别名、跨调用/返回/字段/数组/切片借用、
-   `Drop`/部分移动、未初始化规则未实现。
+1. 安全借用 `&T`/`&mut T` 已由 §12 的保守第一切片实现（局部/参数 + 字段/数组
+   元素 place、词法块/语句借用区间、独占/共享冲突检查、两引擎一致）；NLL/最后
+   使用分析、显式生命周期、返回引用、引用字段/聚合存储/闭包捕获/重借用、
+   `&T`↔raw pointer 转换、切片借用、`Drop`/部分移动、未初始化规则仍未实现。
 2. 无 provenance/运行期边界/有效性/对齐/别名检测；越界、悬垂、双重释放、UAF、
    未对齐、重叠 memcpy、`ptr_from_int` 伪造地址仍是 unsafe UB 合同；`ptr_offset`
    不做边界/乘法溢出检查；Miri-like 检测未做。
@@ -332,3 +336,81 @@ llvm-sys typed ABI 之后）；`std.sync`/`std.thread` 的伪安全句柄由 tas
 5. `std.mem` 旧裸 `int` 地址 API 仍是安全边界缺口（安全代码可用 `ptr_to_int(p)` +
    `mem.load_i64` 绕过 typed pointer 门禁）；std.sync/std.thread 假安全（task-38）、
    runtime `concat` malloc 不释放/arena 回收（task-39）、完整语言设计（task-40）仍未完成。
+
+## 12. 安全引用 `&T` / `&mut T` 与借用检查（task-25 第二切片，team/safe-refs）
+
+安全 Vela 现在有 `&T` / `&mut T` 类型、前缀借用 `&place` / `&mut place`、解引用
+`*r`（读）、`*r = v`（写，仅 `&mut T`）以及 `(*r).field` / `(*r)[i]`；函数参数
+可以是 `&T` / `&mut T`，调用点与函数体共用同一套共享检查器。完整规则、诊断与
+保守限制见 `docs/OWNERSHIP.zh-CN.md` 第 4 节；这里只记录内存模型层面的状态与
+实现落点。
+
+**实现落点**
+- 类型：`K_REF=25` packed kind，payload 与 typed pointer 共用 `MEM_PTRD` 描述符表
+  （`(descriptor id * 2 + mut) * 256`），`ref_pk`/`ref_is_mut` 在
+  `compiler/pkgs/core/src/state.vel`；`type_kind`/`type_packed`/`param_packed`/
+  `expr_packed` 在 `core/src/type_info.vel`。
+- 语法：`parse_base.vel` 的 `&T`/`&mut T` 类型臂（嵌套引用、`Array[&T,N]`、
+  Option/Result/Future 引用实参、函数类型中的引用、泛型实参中的引用解析期拒绝）；
+  `parse_grammar.vel` 的 `parse_unary` 前缀 `*`（kind 64）与 `&`/`&mut`
+  （kind 63）。二元按位 `&` 与乘法 `*` 语法不变。
+- 检查：`sema/src/check_own.vel` 的 `ck_own_*` 借用位图（每槽共享/可变两位，
+  语句级临时借用 + 块级绑定借用）、`ck_own_alias` 的调用参数冲突、`ck_expect_ref`、
+  `ck_deref_write_ok`、`ck_place_has_deref`；`checker.vel` 的引用赋值/写穿透/返回
+  拒绝/函数值拒绝；`resolver.vel` 的引用局部/参数与字段/载荷拒绝；`generics.vel`
+  的 `&T` 键/替换镜像指针。
+- 解释器：`interp_values.vel` 的 `K_REF` 编码（`mem` cell 下标非负；标量数组池
+  元素与 `K_AX` 元素负编码）、`set_ref`/`ref_read`/`ref_write`、
+  `place_cell`/`dst_packed_of` 的 deref 支路；`interp_exec.vel` 的 `place_addr`
+  与 `eval_expr` 63/64、`store_place` 的 `*r = v`。引用不是复制值：`*r = v` 写
+  回 owner 的 cell/池，owner 立即读到新值。
+- LLVM：`ir_builder.vel`/`rt_io_os.vel`/`rt_helpers.vel`/`rt_async.vel` 把 `K_REF`
+  映射为 `ptr`（参数、局部、alloca、A 数据布局按 8 字节）；`lower_expr.vel` 的
+  `k==63`（复用 `ll_ptr_addr_of`）、`k==64`（`ll_ptr_load_value`）、
+  `ll_field_addr`/`ll_index_addr` 的 deref 支路；`lower_stmt.vel` 的 `k==64`
+  保留聚合结果槽、`*r = v` 用 `ll_ptr_store_pk`。
+- 测试：`tests/cases/core/ref_*.vel`（5 个 `run`：shared read、&mut 写回、
+  字段、数组元素、跨函数传递）与 `tests/cases/core/check_cases/ref_*.vel`
+  （24 个 `refuse`，覆盖共享/可变冲突、借用期间读写移动 owner、非 mut 取
+  `&mut`、通过 `&T` 写、从引用移出、返回引用、引用字段/数组、临时借用、
+  `&*r` 重借用、`&mut` 移动后再用、`&T`/`&mut T` 不匹配、闭包捕获、引用存入
+  struct、整体数组赋值、引用上调用方法）。
+
+**支持范围（被接受程序的性质）**
+- 引用只能由局部或参数 place（变量、struct 字段、数组元素及其嵌套）经
+  `&place`/`&mut place` 取得；借用记在**根绑定**槽上。
+- 共享借用可并存；可变借用独占；借用存活期间根绑定不能写/移动/再借用；
+  `&T` 存活允许只读访问，`&mut` 存活读写移动全拒绝。
+- 借用区间：作为实参等的 `&place` 是临时借用，到语句结束；初始化引用绑定的借用
+  存活至声明它的块结束。不是 NLL。
+- 引用绑定与引用参数：`r: &T = &place`、`r: &mut T = &mut place`；`&T` 是
+  Copy、`&mut T` 非 Copy（作为值传递会移动绑定）；引用类型不变、无隐式转换；
+  `&mut T` 只能初始化/接收 `&mut T`。
+- 解引用：只允许引用绑定名；`*r` 读，`*r = v`、`(*r).f = v`、`(*r)[i] = v`
+  仅 `&mut T`；`(*r).f`/`(*r)[i]` 读可用于 `&T` 与 `&mut T`。
+- 两引擎一致：正的 `run` 用例同时解释执行与编译执行并比对输出。
+
+**明确拒绝 / 未完成（不能声称完整借用检查或完整内存模型）**
+1. 没有 NLL/最后使用分析、显式生命周期参数/标注、跨变量借用区间关系推断；
+   借用检查是根绑定粒度（`&mut s.a` 与 `&s.b` 冲突，`&mut a[0]` 与
+   `&mut a[1]` 冲突）。
+2. 不返回引用；不把引用存入 struct/enum/数组/Option/Result/Future/全局；闭包不能
+   捕获引用；不支持引用字段；不支持嵌套引用、`Array[&T,N]`、函数类型中的引用、
+   泛型实参中的引用；带引用参数的函数不是一等值；lambda/async 不接受引用参数。
+3. 不支持 `&*r` / `&mut *r` 重借用、不支持 `mut` 引用重新绑定、不支持对 `*r`
+   整体赋数组、不支持 `*r += v`、不支持通过引用调用方法。
+4. `&T`/`&mut T` 与 `*const T`/`*mut T` 之间没有转换（`ptr_cast` 仍只处理指针），
+   没有 `&T`/`&mut T` 的 FFI ABI；`Send`/`Sync`、跨线程/异步引用未做。
+5. 没有 `Drop`/部分移动/未初始化分析；借用检查只保护安全引用本身，
+   `unsafe` raw pointer 的 UB 合同不变（`std.mem` 裸 `int` 地址 API 已由
+   safety-api 合并 `7ea5821` 收紧为 `unsafe def`）。
+
+**验证（合并 main `7ea5821` 后的联合树，2026-12-30）**：正常完整构建
+`tools\build.ps1 -Quiet`：`RESULT: ok`，LLVM IR fixpoint **54,242,435 字节一致**；
+`-UpdateDigests` 重录 62 条 digest 后全量 `-TestOnly -Shards 6`：**546 passed /
+0 failed（546 checks，974 captures，含 `selfhost_fixpoint`）**；checkrepo ok
+（**1,232 tracked files**）；seed 由已验证 stage2 重打成 **2,693,851 字节**
+（SHA-256 `6E1EF7A5BFC45C3FDC0E32920F1D185AAE8CDF7E3D635FDD004C3291213CD5B6`），
+解压 `build/vela.exe` **8,334,848 字节**（SHA-256
+`4E0F94881B4ED32CDFA59D74AB4D3CE306143696DAD111A70163F544AF162204`），
+inflate/repack 往返哈希一致。

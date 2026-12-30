@@ -10,12 +10,13 @@
 # and anything the literal does not mention stays zero-filled, exactly as an
 # `Array[float, 4] = [0.0]` literal is zero-padded by the compiler.
 
-from core import B_BLOCK_ON, B_CANCEL, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FAIL, B_FLAT_MAP, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_MAP, B_PRINT, B_RECOVER, B_THEN, CAP_DST, CAP_NEXT, CELL_HEAP_MAX, CELL_STACK_MAX, C_BREAK, C_CONT, C_NEXT, C_RET, C_STOP, FT_BODY, FT_CAP, FT_DEF, FT_NLOCAL, FT_NPARAM, FT_PARAM, K_AB, K_BOOL, K_ENUM, K_ERROR, K_FLT, K_FN, K_FUTURE, K_GROUP, K_INT, K_ST, K_STR, MET_FN, MET_MUTSELF, NT_LIT, NT_ROW, NT_SLOT, NT_SYM, NT_VAL, STB_SIZE, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_NFIELD, cap_get, ft_get, is_array, lam_is_expr, met_get, nd_kind, nd_nx, nt_get, stb_get, ty_len, unpack_kind, vrb_get
+from core import B_BLOCK_ON, B_CANCEL, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FAIL, B_FLAT_MAP, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_MAP, B_PRINT, B_RECOVER, B_THEN, CAP_DST, CAP_NEXT, CELL_HEAP_MAX, CELL_STACK_MAX, C_BREAK, C_CONT, C_NEXT, C_RET, C_STOP, FT_BODY, FT_CAP, FT_DEF, FT_NLOCAL, FT_NPARAM, FT_PARAM, K_AB, K_BOOL, K_ENUM, K_ERROR, K_FLT, K_FN, K_FUTURE, K_GROUP, K_INT, K_ST, K_STR, MET_FN, MET_MUTSELF, NT_LIT, NT_ROW, NT_SLOT, NT_SYM, NT_VAL, STB_SIZE, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_NFIELD, cap_get, ft_get, is_array, lam_is_expr, met_get, nd_kind, nd_nx, nt_get, stb_get, ty_len, unpack_kind, unpack_len, vrb_get, K_REF, K_AX, K_AI, K_AF, K_AA, K_A32, K_AS, ptr_elem_pk
 from core.support import count_chain, trap
-from core.tables import find_method
-from core.type_info import find_variant, is_async_fn, iter_done_tag, iter_step_row, iter_value_tag
-from interp_tables import ERR_STRIDE, GROUP_FIRST_ERR, GROUP_PENDING, GROUP_STRIDE, JOBQ_CAP, JOBQ_STRIDE, MEM_ERRT, MEM_GROUP, MEM_JOBQ, MEM_OBS, MEM_PROM, MEM_TASK, OBS_STRIDE, PROM_STRIDE, TASK_CANCEL, TASK_FIRST_GERR, TASK_STATE, TASK_STRIDE, af_cur_cancel, af_enqueue, af_new_error, af_reject, af_root_failure, af_set_error, af_set_future, af_set_group, af_task_cancel_error, af_task_groups_pending, as_bool, cell_alloc, check_kinds, copy_cell, dbg_tr_set, neg_int, selflimit, selflimit_kind, set_bool, set_flt, set_int, set_none, set_str
-from interp_values import add_int, af_cancel_owned_groups, af_cancel_pid, af_group_adopt, af_group_cancel, af_group_child_done, af_new_group, af_new_obs, af_new_promise, af_new_task, af_register_obs, af_settle_ok, alloc_array, assign_value, cmp_op_ok, cmp_sign, combine, copy_value, dbg_gate, do_builtin, dst_packed_of, elem_load, elem_store, eval_lambda, eval_name, eval_str_lit, field_cell, narrow_check, pat_bind, pat_test, place_cell, print_cell, rel_ok, reserve_args, set_variant, store_name, unwinding
+from core.tables import find_method, find_field
+from core.type_info import expr_packed, expr_place_packed, find_variant, is_async_fn, iter_done_tag, iter_step_row, iter_value_tag
+from interp_tables import ERR_STRIDE, GROUP_FIRST_ERR, GROUP_PENDING, GROUP_STRIDE, JOBQ_CAP, JOBQ_STRIDE, MEM_ERRT, MEM_GROUP, MEM_JOBQ, MEM_OBS, MEM_PROM, MEM_TASK, OBS_STRIDE, PROM_STRIDE, TASK_CANCEL, TASK_FIRST_GERR, TASK_STATE, TASK_STRIDE, af_cur_cancel, af_enqueue, af_new_error, af_reject, af_root_failure, af_set_error, af_set_future, af_set_group, af_task_cancel_error, af_task_groups_pending, as_bool, cell_alloc, check_kinds, copy_cell, dbg_tr_set, neg_int, selflimit, selflimit_kind, set_bool, set_flt, set_int, set_none, set_str, elem_bounds
+from interp_values import add_int, af_cancel_owned_groups, af_cancel_pid, af_group_adopt, af_group_cancel, af_group_child_done, af_new_group, af_new_obs, af_new_promise, af_new_task, af_register_obs, af_settle_ok, alloc_array, assign_value, cmp_op_ok, cmp_sign, combine, copy_value, dbg_gate, do_builtin, dst_packed_of, elem_load, elem_store, eval_lambda, eval_name, eval_str_lit, field_cell, narrow_check, pat_bind, pat_test, place_cell, print_cell, rel_ok, reserve_args, set_variant, store_name, unwinding, place_field_code, place_elem_code
+from interp_ref import ref_read, ref_write, set_ref
 
 def fill_literal(nd: Array[int, 2621440], ty: Array[int, 1048576],
                  mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
@@ -82,6 +83,51 @@ def exec_array_decl(nd: Array[int, 2621440], ty: Array[int, 1048576],
         fill_literal(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
                      v, dstc)
     }
+}
+
+def place_addr(nd: Array[int, 2621440], ty: Array[int, 1048576],
+               mut mem: Array[int, 4429824], mut fmem: Array[float, 786432],
+               flt: Array[float, 524288], mut ipool: Array[int, 2097152],
+               mut fpool: Array[float, 1048576], mut bpool: Array[u8, 33554432],
+               src: str, path: str, mut vm: VM, e: int) -> int {
+    k: int = nd_kind(nd, e)
+    if k == 25 {
+        if nt_get(mem, e, NT_SYM()) != SYM_LOCAL() {
+            trap(path, vm.line, "only a local binding can be borrowed")
+        }
+        return vm.fp + nt_get(mem, e, NT_VAL())
+    }
+    if k == 32 {
+        inner: int = place_addr(nd, ty, mem, fmem, flt, ipool, fpool, bpool,
+                                src, path, vm, nd[e * 10 + 1])
+        if unwinding(vm) {
+            return 0
+        }
+        return place_field_code(nd, ty, mem, vm, e, inner, path)
+    }
+    if k == 31 {
+        base: int = nd[e * 10 + 1]
+        if nd_kind(nd, base) != 25 or nt_get(mem, base, NT_SYM()) != SYM_LOCAL() {
+            trap(path, vm.line, "only an element of a local array can be borrowed")
+        }
+        ac: int = vm.fp + nt_get(mem, base, NT_VAL())
+        mark: int = vm.sp
+        ic: int = cell_alloc(vm)
+        keep: int = vm.dst
+        vm.dst = ic
+        eval_expr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src, path, vm,
+                  nd[e * 10 + 2])
+        vm.dst = keep
+        if unwinding(vm) {
+            vm.sp = mark
+            return 0
+        }
+        code: int = place_elem_code(mem, ac, ic, path, vm)
+        vm.sp = mark
+        return code
+    }
+    trap(path, vm.line, "only a variable, parameter, struct field or array element can be borrowed")
+    return 0
 }
 
 def eval_expr(nd: Array[int, 2621440], ty: Array[int, 1048576],
@@ -194,6 +240,40 @@ def eval_expr(nd: Array[int, 2621440], ty: Array[int, 1048576],
         } else {
             vm.afail = mem[pb + 2]
         }
+        return
+    }
+    if k == 63 {
+        pl: int = nd[e * 10 + 1]
+        code: int = place_addr(nd, ty, mem, fmem, flt, ipool, fpool, bpool, src,
+                               path, vm, pl)
+        if unwinding(vm) {
+            return
+        }
+        pp: int = expr_place_packed(nd, ty, mem, vm, pl)
+        mut sid: int = -1
+        mut nf: int = 0
+        if unpack_kind(pp) == K_ST() or unpack_kind(pp) == K_ENUM() {
+            sid = unpack_len(pp)
+            nf = stb_get(mem, sid, STB_SIZE())
+        }
+        set_ref(mem, fmem, vm.dst, code, sid, nf)
+        return
+    }
+    if k == 64 {
+        op64: int = nd[e * 10 + 1]
+        if nd_kind(nd, op64) != 25 or nt_get(mem, op64, NT_SYM()) != SYM_LOCAL() {
+            trap(path, vm.line, "this value is not a reference")
+        }
+        rc64: int = vm.fp + nt_get(mem, op64, NT_VAL())
+        if mem[rc64 * 4 + 0] != K_REF() {
+            trap(path, vm.line, "this value is not a reference")
+        }
+        rp64: int = nt_get(mem, op64, NT_LIT())
+        if unpack_kind(rp64) != K_REF() {
+            trap(path, vm.line, "this value is not a reference")
+        }
+        ref_read(mem, fmem, ipool, fpool, bpool, path, vm, rc64,
+                 ptr_elem_pk(mem, rp64), vm.dst)
         return
     }
     if k == 20 {
@@ -1044,6 +1124,24 @@ def store_place(nd: Array[int, 2621440], ty: Array[int, 1048576],
                 src: str, path: str, mut vm: VM, tgt: int, value: int) -> None {
     if nd_kind(nd, tgt) == 25 {
         store_name(mem, fmem, path, vm, nd, tgt, value)
+        return
+    }
+    if nd_kind(nd, tgt) == 64 {
+        op: int = nd[tgt * 10 + 1]
+        if nd_kind(nd, op) != 25 or nt_get(mem, op, NT_SYM()) != SYM_LOCAL() {
+            trap(path, vm.line, "this value is not a reference")
+        }
+        rc: int = vm.fp + nt_get(mem, op, NT_VAL())
+        if mem[rc * 4 + 0] != K_REF() {
+            trap(path, vm.line, "this value is not a reference")
+        }
+        rp: int = nt_get(mem, op, NT_LIT())
+        if unpack_kind(rp) != K_REF() {
+            trap(path, vm.line, "this value is not a reference")
+        }
+        narrow_check(mem, path, vm, dst_packed_of(nd, mem, vm, tgt), value)
+        ref_write(mem, fmem, ipool, fpool, bpool, path, vm, rc, value,
+                  ptr_elem_pk(mem, rp))
         return
     }
     if nd_kind(nd, tgt) == 31 {

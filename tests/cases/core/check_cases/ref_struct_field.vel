@@ -1,0 +1,8 @@
+# Refuse.  A struct field cannot hold a reference: references may not escape
+# the scope that owns their pointee.
+struct Holder {
+    pub r: &int
+}
+
+def main() -> None {
+}

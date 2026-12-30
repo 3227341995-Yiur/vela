@@ -1,0 +1,2 @@
+vela: safety error: assigning a whole array through a reference is not supported in this slice: write its elements through the reference, e.g. `(*r)[i] = v`
+  at tests/cases/core/check_cases/ref_whole_array_assign.vel:7

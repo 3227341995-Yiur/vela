@@ -1,0 +1,10 @@
+# Refuse.  `f(&mut x, &mut x)`: one call cannot create two mutable borrows of
+# the same owner.
+def f(a: &mut int, b: &mut int) -> None {
+    *a = *b
+}
+
+def main() -> None {
+    mut x: int = 1
+    f(&mut x, &mut x)
+}

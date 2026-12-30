@@ -114,6 +114,14 @@ pub def K_GROUP() -> int { return 22 }
 # Typed raw pointer (team/pointer): the low byte is K_PTR and bits 8..39 carry
 # (pointee packed kind * 2 + mut) -- see the helpers next to ty_base below.
 pub def K_PTR() -> int { return 23 }
+# Safe reference (team/safe-refs): `&T` (shared) and `&mut T` (exclusive
+# mutable).  The low byte is K_REF and bits 8..39 carry the same descriptor id
+# and mutability bit a raw pointer carries; the descriptor table is shared, so
+# `&T` and `*const T` with the same pointee canonicalise to one descriptor.
+# A reference is a checked borrow: the borrow checker in sema/check_own.vel
+# proves the pointee outlives the reference and that no conflicting access
+# happens while it is alive.
+pub def K_REF() -> int { return 25 }
 
 # ------------------------------------------------------------- mem cell words
 
@@ -1084,6 +1092,52 @@ pub def ty_ptr_elem(ty: Array[int, 1048576], t: int) -> int {
 
 pub def ty_ptr_is_mut(ty: Array[int, 1048576], t: int) -> bool {
     return interned(ty_base(ty, t)) == "*mut"
+}
+
+# ------------------------------------------------------------ safe reference helpers
+#
+# A reference type record is kind 1 with base intern("&") or intern("&mut"); the
+# pointee type index sits in reserved word 5, exactly where a raw pointer keeps
+# its pointee, so array/struct readers never mistake a reference for an array.
+# The packed reference is K_REF in the low byte and (descriptor id * 2 + mut)
+# above it; the descriptor table is the pointer pointee table (MEM_PTRD).
+pub def ty_is_ref(ty: Array[int, 1048576], t: int) -> bool {
+    if t < 0 {
+        return False
+    }
+    s: str = interned(ty_base(ty, t))
+    return s == "&" or s == "&mut"
+}
+
+pub def ty_ref_elem(ty: Array[int, 1048576], t: int) -> int {
+    return ty[t * 8 + 5]
+}
+
+pub def ty_ref_is_mut(ty: Array[int, 1048576], t: int) -> bool {
+    return interned(ty_base(ty, t)) == "&mut"
+}
+
+# The packed reference kind: K_REF + (descriptor id * 2 + mut) * 256, sharing
+# the pointer descriptor table so equal pointee types share one descriptor.
+pub def ref_pk(mut mem: Array[int, 4429824], pointee: int, m: int) -> int {
+    mut n: int = mem[MEM_PTRD()]
+    mut i: int = 0
+    while i < n {
+        if mem[MEM_PTRD() + 1 + i] == pointee {
+            return pack_kind(K_REF(), i * 2 + m)
+        }
+        i += 1
+    }
+    if n >= PTRD_MAX() {
+        panic("vela: compiler: too many distinct reference pointee types")
+    }
+    mem[MEM_PTRD() + 1 + n] = pointee
+    mem[MEM_PTRD()] = n + 1
+    return pack_kind(K_REF(), n * 2 + m)
+}
+
+pub def ref_is_mut(packed: int) -> bool {
+    return unpack_len(packed) % 2 == 1
 }
 
 # Pointer packed kind payload: descriptor id * 2 + mutability.  The descriptor

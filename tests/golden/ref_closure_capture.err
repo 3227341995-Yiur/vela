@@ -1,0 +1,2 @@
+vela: safety error: a closure cannot capture the reference 'r' in this slice: a reference may not escape the scope that owns its pointee
+  at tests/cases/core/check_cases/ref_closure_capture.vel:6

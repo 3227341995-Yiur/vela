@@ -1,0 +1,11 @@
+# Refuse.  Writing a field through a shared reference `&Point`.
+struct Point {
+    pub x: int
+}
+
+def main() -> None {
+    mut p: Point = Point(1)
+    r: &Point = &p
+    (*r).x = 5
+    print(p.x)
+}

@@ -1,0 +1,2 @@
+vela: type error: this argument has type &int, but the parameter expects int
+  at tests/cases/core/check_cases/ref_store_in_struct.vel:9

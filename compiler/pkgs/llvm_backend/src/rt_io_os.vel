@@ -8,7 +8,7 @@
 
 # The IR type of one struct, built on the first mention of it.
 
-from core import ENB_NVAR, ENB_VOFF, K_BAD, K_BOOL, K_ENUM, K_F32, K_FLT, K_FN, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, K_U8, NT_VAL, STB_FOFF, STB_NAME, STB_NFIELD, VM, VRB_FOFF, VRB_NFIELD, enb_get, nd_line, nt_get, pack_kind, sfl_get, stb_get, unpack_kind, unpack_len, vfl_get, vrb_get
+from core import ENB_NVAR, ENB_VOFF, K_BAD, K_BOOL, K_ENUM, K_F32, K_FLT, K_FN, K_I32, K_INT, K_NONE, K_PTR, K_REF, K_ST, K_STR, K_TOKEN, K_U8, NT_VAL, STB_FOFF, STB_NAME, STB_NFIELD, VM, VRB_FOFF, VRB_NFIELD, enb_get, nd_line, nt_get, pack_kind, sfl_get, stb_get, unpack_kind, unpack_len, vfl_get, vrb_get
 from core.support import trap
 from core.type_info import enum_of_row
 from ir_builder import LL_SLOTS, LL_STY_MAX, const_i32, const_i64, ll_a_callv, ll_a_put, ll_at, ll_br, ll_buf, ll_call0, ll_call1, ll_call2, ll_call3, ll_call4, ll_call_n, ll_cbr, ll_ck, ll_ckst, ll_const_cstr, ll_const_slot, ll_const_text_into, ll_cstr_copy, ll_enum_of_var, ll_enum_sid, ll_eq0, ll_fail, ll_imp, ll_new, ll_null_ptr, ll_ok, ll_ptr_bits, ll_ret, ll_ret_void, ll_set_str_slice, ll_str_len, ll_str_ptr, ll_sty_slot, ll_type_of, ll_warn_newline_body, ll_word_addr, rt_cmp, rt_ld32, rt_sel, rt_zx64
@@ -94,6 +94,7 @@ pub def ll_type_of_st(mut lg: LG, mem: Array[int, 4429824], vm: VM,
     if k == K_U8() { return lg.t_i8 }
     if k == K_F32() { return lg.t_f32 }
     if k == K_PTR() { return lg.t_ptr }
+    if k == K_REF() { return lg.t_ptr }
     if k == K_FN() { return lg.t_ptr }
     if k == K_ST() {
         if sid < 0 or sid >= lg.nstruct {

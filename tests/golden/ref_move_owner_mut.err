@@ -1,0 +1,2 @@
+vela: safety error: cannot move 'a' because it is mutably borrowed
+  at tests/cases/core/check_cases/ref_move_owner_mut.vel:5

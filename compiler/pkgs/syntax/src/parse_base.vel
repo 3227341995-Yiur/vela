@@ -305,6 +305,19 @@ def ty_add_arg(mut ty: Array[int, 1048576], mut cx: Ctx, arg: int,
 # ---------------------------------------------------------------------------
 # types
 
+# Whether a parsed type record is a safe reference (`&T` / `&mut T`).  The
+# parser uses this only to refuse reference types in the positions this slice
+# does not implement (nested references, arrays of references, function types,
+# generic arguments, Option/Result/Future payloads); the checker refuses
+# references in struct fields, enum payloads and return types.
+def ty_is_ref(ty: Array[int, 1048576], t: int) -> bool {
+    if t < 0 {
+        return False
+    }
+    s: str = interned(ty[t * 8 + 1])
+    return s == "&" or s == "&mut"
+}
+
 pub def parse_type(src: str, tk: Array[int, 3145728], mut ty: Array[int, 1048576],
                mut cx: Ctx) -> int {
     if cx.err != 0 {
@@ -314,6 +327,33 @@ pub def parse_type(src: str, tk: Array[int, 3145728], mut ty: Array[int, 1048576
     if at_kw(tk, cx, 18) {
         cx.ti += 1
         return ty_add(ty, cx, intern("None"), -1, -1, line)
+    }
+    if at_op(tk, cx, 17) {
+        # `&T` / `&mut T`: a safe reference.  The pointee lives in reserved word
+        # 5 (where a raw pointer keeps its pointee), so every array check still
+        # sees a non-array record.  Nested references are refused here: a
+        # reference to a reference has no place rules in this slice.
+        cx.ti += 1
+        mut rmut: int = 0
+        if at_kw(tk, cx, 19) {
+            cx.ti += 1
+            rmut = 1
+        }
+        pelem: int = parse_type(src, tk, ty, cx)
+        if cx.err != 0 {
+            return -1
+        }
+        if ty_is_ref(ty, pelem) {
+            perr(cx, "nested references are not supported yet: the pointee of a reference cannot itself be a reference type", line)
+            return -1
+        }
+        mut rname: int = intern("&")
+        if rmut == 1 {
+            rname = intern("&mut")
+        }
+        rt: int = ty_add(ty, cx, rname, -1, -1, line)
+        ty[rt * 8 + 5] = pelem
+        return rt
     }
     if at_op(tk, cx, 3) {
         # `*const T` / `*mut T`: typed raw pointer.  The pointee is in word 5
@@ -369,6 +409,10 @@ pub def parse_type(src: str, tk: Array[int, 3145728], mut ty: Array[int, 1048576
                 if cx.err != 0 {
                     return -1
                 }
+                if ty_is_ref(ty, ptys[np]) {
+                    perr(cx, "reference types are not supported in function types in this slice: pass a reference to a named function's parameters instead", ti_line(tk, cx))
+                    return -1
+                }
                 np += 1
                 if at_op(tk, cx, 11) {
                     cx.ti += 1
@@ -389,6 +433,10 @@ pub def parse_type(src: str, tk: Array[int, 3145728], mut ty: Array[int, 1048576
         cx.ti += 1
         ret: int = parse_type(src, tk, ty, cx)
         if cx.err != 0 {
+            return -1
+        }
+        if ty_is_ref(ty, ret) {
+            perr(cx, "reference types are not supported in function types in this slice: pass a reference to a named function's parameters instead", ti_line(tk, cx))
             return -1
         }
         t: int = ty_add(ty, cx, intern("fn"), ret, np, line)
@@ -435,6 +483,10 @@ pub def parse_type(src: str, tk: Array[int, 3145728], mut ty: Array[int, 1048576
         if cx.err != 0 {
             return -1
         }
+        if ty_is_ref(ty, a0) {
+            perr(cx, "Option/Result/Future cannot carry a reference type in this slice: a reference may not be stored in a value", ti_line(tk, cx))
+            return -1
+        }
         if qname == "Result" {
             if not at_op(tk, cx, 11) {
                 perr(cx, "Result needs two type arguments: write Result[T, E]", ti_line(tk, cx))
@@ -443,6 +495,10 @@ pub def parse_type(src: str, tk: Array[int, 3145728], mut ty: Array[int, 1048576
             cx.ti += 1
             a1: int = parse_type(src, tk, ty, cx)
             if cx.err != 0 {
+                return -1
+            }
+            if ty_is_ref(ty, a1) {
+                perr(cx, "Option/Result/Future cannot carry a reference type in this slice: a reference may not be stored in a value", ti_line(tk, cx))
                 return -1
             }
             if at_op(tk, cx, 11) {
@@ -479,6 +535,10 @@ pub def parse_type(src: str, tk: Array[int, 3145728], mut ty: Array[int, 1048576
         cx.ti += 1
         a0: int = parse_type(src, tk, ty, cx)
         if cx.err != 0 {
+            return -1
+        }
+        if ty_is_ref(ty, a0) {
+            perr(cx, "Option/Result/Future cannot carry a reference type in this slice: a reference may not be stored in a value", ti_line(tk, cx))
             return -1
         }
         if at_op(tk, cx, 11) {
@@ -519,6 +579,10 @@ pub def parse_type(src: str, tk: Array[int, 3145728], mut ty: Array[int, 1048576
             if cx.err != 0 {
                 return -1
             }
+            if ty_is_ref(ty, elem) {
+                perr(cx, "an array of references is not supported in this slice: Array[T, N] cannot hold `&T` or `&mut T`", ti_line(tk, cx))
+                return -1
+            }
             if at_op(tk, cx, 11) {
                 cx.ti += 1
                 if tk_kind(tk, cx.ti) != 2 {
@@ -551,6 +615,10 @@ pub def parse_type(src: str, tk: Array[int, 3145728], mut ty: Array[int, 1048576
                 return -1
             }
             argtys[na] = at
+            if ty_is_ref(ty, at) {
+                perr(cx, "a generic type argument cannot be a reference type in this slice", ti_line(tk, cx))
+                return -1
+            }
             na += 1
             if at_op(tk, cx, 11) {
                 cx.ti += 1

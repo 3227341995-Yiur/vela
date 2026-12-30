@@ -1,0 +1,2 @@
+vela: safety error: cannot borrow a temporary value: `&` and `&mut` take a place -- a variable, a parameter, a struct field or an array element
+  at tests/cases/core/check_cases/ref_borrow_temporary.vel:3

@@ -34,9 +34,9 @@
 # called, so every branch here is a statement about the program.
 
 from check_async import as_concrete_kind, ck_arm_names_variant, ck_cond_kind, ck_condition, ck_const_int, ck_cov, ck_ctor_privacy, ck_extern_ok, ck_first_alt, ck_is_extern_param, ck_match_complete, ck_match_rows_build, ck_member_arity_msg, ck_member_msg, ck_narrow_store, ck_no_struct_name_msg, ck_op_div, ck_pat_wild, ck_prelude_ctor, ck_public_name, ck_push, ck_push_par, ck_recv_ck, ck_root_bound, ck_root_name, ck_row_of, ck_shift_count, ck_slice, ck_struct_fields, ck_struct_module, ck_ty_text
-from check_helpers import ck_adapt_pair, ck_arg_kind, ck_arg_kind_ok, ck_bind_kind, ck_bound, ck_compare, ck_compare_pair, ck_etype, ck_is_array_ck, ck_is_int_kind, ck_is_num_kind, ck_is_scalar_kind, ck_kind_of_ck, ck_kind_pair, ck_node_module, ck_op_floordiv, ck_op_mod, ck_op_msg, ck_op_pre, ck_op_quoted, ck_op_shl, ck_op_shr, ck_payload_field, ck_private_method, ck_ptr_builtin, ck_safety, ck_spell_array, ck_spell_ck, ck_type, ck_value_kind
-from check_own import ck_arm_duplicate, ck_async_module, ck_call_params, ck_check_main, ck_dst_packed, ck_extern_call, ck_extern_conflicts, ck_fn_is_unsafe, ck_has_break, ck_index, ck_member_read, ck_member_write, ck_own_function, ck_packed_of, ck_ptr_builtin_result, ck_push_pat_bindings, ck_record_decls, ck_same_type, ck_seen, ck_to_str, ck_unary, ck_unsafe_call
-from core import B_OPTION_NONE, B_OPTION_SOME, B_RESULT_ERR, CAP_DSTP, CAP_NAME, CAP_NEXT, ENB_NAME, ENB_NVAR, ENB_SID, ENB_VOFF, FLAG_UNSAFE, FT_BODY, FT_CAP, FT_DEF, FT_NPARAM, FT_OWNER, FT_PARAM, FT_RETTY, K_BAD, K_BOOL, K_ENUM, K_FLT, K_INT, K_NONE, K_PTR, K_ST, K_STR, MEM_LIBROOT, MET_FN, MET_MUTSELF, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NAME, VRB_NFIELD, cap_get, enb_get, ft_get, is_mut_binding, lam_is_expr, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_kind, sfl_get, stb_get, unpack_kind, unpack_len, vfl_get, vrb_get
+from check_helpers import ck_adapt_pair, ck_arg_kind, ck_arg_kind_ok, ck_bind_kind, ck_bound, ck_compare, ck_compare_pair, ck_etype, ck_is_array_ck, ck_is_int_kind, ck_is_num_kind, ck_is_scalar_kind, ck_kind_of_ck, ck_kind_pair, ck_node_module, ck_op_floordiv, ck_op_mod, ck_op_msg, ck_op_pre, ck_op_quoted, ck_op_shl, ck_op_shr, ck_payload_field, ck_private_method, ck_ptr_builtin, ck_safety, ck_spell_array, ck_spell_ck, ck_type, ck_type_name, ck_value_kind
+from check_own import ck_arm_duplicate, ck_async_module, ck_call_params, ck_check_main, ck_deref_write_ok, ck_dst_packed, ck_expect_ref, ck_expr_packed, ck_extern_call, ck_extern_conflicts, ck_fn_is_unsafe, ck_has_break, ck_index, ck_member_read, ck_member_write, ck_own_function, ck_packed_of, ck_place_has_deref, ck_ptr_builtin_result, ck_push_pat_bindings, ck_record_decls, ck_same_type, ck_seen, ck_to_str, ck_unary, ck_unsafe_call
+from core import B_OPTION_NONE, B_OPTION_SOME, B_RESULT_ERR, CAP_DSTP, CAP_NAME, CAP_NEXT, ENB_NAME, ENB_NVAR, ENB_SID, ENB_VOFF, FLAG_UNSAFE, FT_BODY, FT_CAP, FT_DEF, FT_NPARAM, FT_OWNER, FT_PARAM, FT_RETTY, K_BAD, K_BOOL, K_ENUM, K_FLT, K_INT, K_NONE, K_PTR, K_REF, K_ST, K_STR, MEM_LIBROOT, MET_FN, MET_MUTSELF, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NAME, VRB_NFIELD, cap_get, enb_get, ft_get, is_array, is_mut_binding, lam_is_expr, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_kind, ref_is_mut, sfl_get, stb_get, unpack_kind, unpack_len, vfl_get, vrb_get
 from core.support import ck_int_text, ck_kind_name, ck_quoted, count_chain
 from core.tables import find_method
 from core.type_info import enum_of_row, find_variant, param_packed, shape_of_type, type_packed
@@ -304,6 +304,10 @@ def ck_expect(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
         ck_expect_ptr(nd, mem, path, vm, e, expected)
         return
     }
+    if unpack_kind(expected) == K_REF() {
+        ck_expect_ref(nd, mem, path, vm, e, expected)
+        return
+    }
     if unpack_kind(expected) != K_ENUM() {
         return
     }
@@ -352,6 +356,11 @@ def ck_expect(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
 # An argument this pass cannot type (`ck_packed` answers 0) is left alone.
 def ck_arg_check(nd: Array[int, 2621440], mem: Array[int, 4429824],
                  path: str, vm: VM, a: int, exp: int) -> None {
+    if unpack_kind(exp) == K_REF() {
+        # A reference argument is compared by the full reference type rule in
+        # `ck_expect` (which `ck_expr` already ran for this argument).
+        return
+    }
     if unpack_kind(exp) == K_ENUM() {
         eid: int = enum_of_row(mem, vm, unpack_len(exp))
         if eid >= 0 and enum_prelude_kind(mem, eid) != 0 {
@@ -419,6 +428,11 @@ def ck_body_has_defer(nd: Array[int, 2621440], head: int) -> int {
 # other needs both.
 def ck_member_call(nd: Array[int, 2621440], mem: Array[int, 4429824],
                    path: str, vm: VM, e: int, callee: int) -> None {
+    if ck_place_has_deref(nd, mem, nd[callee * 10 + 1]) {
+        ck_type(path, nd_line(nd, callee),
+                "calling a method through a reference is not supported in this slice: read or write a field with `(*r).field`, or pass the reference to a function")
+        return
+    }
     rc: int = ck_recv_ck(nd, mem, vm, nd[callee * 10 + 1])
     if rc == 0 {
         return
@@ -885,6 +899,31 @@ def ck_expr(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
         # wrong return type).
         return
     }
+    if k == 63 {
+        # `&place` / `&mut place`: the operand is a place expression; its index
+        # subexpressions are ordinary expressions that still have to be checked.
+        # The place/mutability/conflict rules live in the ownership pass.
+        ck_expr(nd, mem, path, vm, nd[e * 10 + 1])
+        return
+    }
+    if k == 64 {
+        # `*r`: this slice dereferences only a reference binding by name.  The
+        # operand must be a local (or parameter) whose packed type is K_REF.
+        op64: int = nd[e * 10 + 1]
+        mut isref64: bool = False
+        if nd_kind(nd, op64) == 25 and nt_get(mem, op64, NT_SYM()) == SYM_LOCAL() {
+            if unpack_kind(nt_get(mem, op64, NT_LIT())) == K_REF() {
+                isref64 = True
+            }
+        }
+        if not isref64 {
+            ck_type(path, nd_line(nd, e),
+                    "`*` can only dereference a reference binding (`&T` / `&mut T`) in this slice")
+            return
+        }
+        ck_expr(nd, mem, path, vm, op64)
+        return
+    }
     if k == 31 {
         ck_expr(nd, mem, path, vm, nd[e * 10 + 1])
         ck_expr(nd, mem, path, vm, nd[e * 10 + 2])
@@ -1059,7 +1098,7 @@ def ck_expr(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
         # inventing storage for it
         base: int = nd[e * 10 + 1]
         bk: int = nd_kind(nd, base)
-        if bk != 25 and bk != 31 and bk != 32 {
+        if bk != 25 and bk != 31 and bk != 32 and bk != 64 {
             ck_type(path, nd_line(nd, e),
                     "cannot read a field from a temporary struct")
         }
@@ -1111,6 +1150,18 @@ def ck_expr(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
                 ck_safety(path, nd_line(nd, e),
                           ck_quoted("'", nd[e * 10 + 1],
                                     "' is an `unsafe def` function: it is not a value -- an unsafe function may only be called directly, inside an `unsafe` context"))
+            }
+            # A function with reference parameters is only ever called
+            # directly: a function value cannot spell a reference type, so an
+            # indirect call could bypass the reference argument rules.
+            mut rp25: int = ft_get(mem, fv25, FT_PARAM())
+            while rp25 > 0 {
+                if unpack_kind(nt_get(mem, rp25, NT_TY())) == K_REF() {
+                    ck_safety(path, nd_line(nd, e),
+                              ck_quoted("'", nd[e * 10 + 1],
+                                        "' takes reference parameters and is not a value: call it directly"))
+                }
+                rp25 = nd_nx(nd, rp25)
             }
         }
         return
@@ -1187,11 +1238,46 @@ def ck_store(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
         ck_store_name(nd, mem, path, vm, s, tgt)
         return
     }
+    if k == 64 {
+        # `*r = v`: only `&mut T` permits writing through the reference, and a
+        # whole-array assignment through a reference is not in this slice.
+        if nd_kind(nd, s) != 6 {
+            ck_type(path, nd_line(nd, s),
+                    "a compound assignment through a reference is not supported in this slice: write `*r = *r + v` instead")
+            return
+        }
+        if ck_deref_write_ok(nd, mem, vm, tgt) == 2 {
+            ck_safety(path, nd_line(nd, s),
+                      "cannot write through a shared reference `&T`: only `&mut T` permits writing through it")
+            return
+        }
+        pk64: int = ck_expr_packed(nd, mem, vm, tgt)
+        if is_array(unpack_kind(pk64)) {
+            ck_safety(path, nd_line(nd, s),
+                      "assigning a whole array through a reference is not supported in this slice: write its elements through the reference, e.g. `(*r)[i] = v`")
+            return
+        }
+        ck_expr(nd, mem, path, vm, nd[tgt * 10 + 1])
+        ck_expr(nd, mem, path, vm, nd[s * 10 + 2])
+        vk64: int = ck_expr_packed(nd, mem, vm, nd[s * 10 + 2])
+        if unpack_kind(pk64) != K_BAD() and vk64 > 0 {
+            if not ck_arg_kind_ok(mem, pk64, vk64) {
+                ck_type(path, nd_line(nd, s),
+                        f"{"this assignment stores a value of type "}{ck_type_name(mem, vm, vk64)}{" through a reference to "}{ck_type_name(mem, vm, pk64)}{"; the types must match"}")
+            }
+        }
+        return
+    }
     if k == 31 {
         # `a[i] = v`: an array that is not `mut` may not have its elements
         # written, and `mut` belongs to the *binding*, which is why the scope
         # stack is asked rather than the type pool
         base: int = nd[tgt * 10 + 1]
+        if ck_deref_write_ok(nd, mem, vm, base) == 2 {
+            ck_safety(path, nd_line(nd, s),
+                      "cannot write through a shared reference `&T`: only `&mut T` permits writing through it")
+            return
+        }
         i: int = ck_root_bound(nd, mem, vm, base)
         if i >= 0 {
             ck: int = sc_ckind(mem, i)
@@ -1217,6 +1303,11 @@ def ck_store(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
         # written to (measured: non-mut `b.v = 5` was accepted, non-mut `a[0] = 5`
         # was refused).
         rc0: int = nd[tgt * 10 + 1]
+        if ck_deref_write_ok(nd, mem, vm, rc0) == 2 {
+            ck_safety(path, nd_line(nd, s),
+                      "cannot write through a shared reference `&T`: only `&mut T` permits writing through it")
+            return
+        }
         ri: int = ck_root_bound(nd, mem, vm, rc0)
         if ri >= 0 {
             if not is_mut_binding(sc_ckind(mem, ri)) {
@@ -1524,6 +1615,14 @@ def ck_function(nd: Array[int, 2621440], ty: Array[int, 1048576],
                 path: str, mut vm: VM, f: int) -> None {
     d: int = ft_get(mem, f, FT_DEF())
     retp: int = type_packed(ty, ft_get(mem, f, FT_RETTY()), mem, vm)
+    if unpack_kind(retp) == K_REF() {
+        # A returned reference would have to point into storage that outlives
+        # the call; this slice has no lifetime annotations or return-borrow
+        # rules, so returning any reference is refused by name.
+        ck_safety(path, nd_line(nd, d),
+                  "returning a reference is not supported in this slice: a reference may only point into storage that outlives it, and this slice has no return-borrow rules")
+        return
+    }
     if (nd[d * 10 + 6] & 16) == 16 {
         # An `async def` answers Future[T] where T is the declared result type.
         # The ordinary single-thread scheduler boxes T's bytes, so T and every
@@ -1612,6 +1711,16 @@ def ck_function(nd: Array[int, 2621440], ty: Array[int, 1048576],
                     ck_quoted("duplicate parameter '", name, "'"))
         }
         pk: int = type_packed(ty, nd[p * 10 + 2], mem, vm)
+        if unpack_kind(pk) == K_REF() {
+            if (nd[p * 10 + 6] & 1) == 1 {
+                ck_type(path, nd_line(nd, p),
+                        "a reference parameter cannot be declared `mut`: mutability lives in the type (`&mut T`)")
+            }
+            if ft_get(mem, f, FT_OWNER()) == -2 {
+                ck_type(path, nd_line(nd, p),
+                        "a lambda cannot take a reference parameter in this slice")
+            }
+        }
         if ext {
             if not ck_is_extern_param(pk) {
                 ck_type(path, nd_line(nd, p),

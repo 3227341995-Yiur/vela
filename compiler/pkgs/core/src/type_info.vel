@@ -4,7 +4,7 @@
 # These queries used to live in the C emitter because it was the first code generator.
 # The C backend has been retired; what remains here is language semantics, not codegen.
 
-from core import B_ABS, B_ADDR, B_ALLOC_ARRAY, B_ALLOC_VALUE, B_ARG, B_ARGC, B_BLOCK_ON, B_BYTES_AT, B_CANCEL, B_CONCAT, B_ENV, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FABS, B_FAIL, B_FLAT_MAP, B_FLOOR, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_INTERN, B_INTERNED, B_LEN, B_MAP, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_POW, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_CAST, B_PTR_EQ, B_PTR_FREE, B_PTR_FROM_INT, B_PTR_IS_ALIGNED, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_MEMCPY, B_PTR_MEMMOVE, B_PTR_NULL, B_PTR_OFFSET, B_PTR_REALLOC, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_READ_TEXT, B_RECOVER, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_RUN_CMD, B_SQRT, B_SUBSTR, B_THEN, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WRITE_TEXT, ENB_NAME, ENB_NVAR, ENB_SID, ENB_VOFF, FT_DEF, FT_RETTY, K_A32, K_AA, K_AB, K_AF, K_AI, K_AS, K_AX, K_BAD, K_BOOL, K_ENUM, K_ERROR, K_F32, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_TOKEN, K_U8, MET_FN, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NAME, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NAME, VRB_NFIELD, arr_kind_of, elem_kind_of, elem_value_kind, enb_get, ft_get, is_array, lam_sigty, met_get, nd_kind, nt_get, pack_elem_sid, pack_kind, pack_ptr, ptr_elem_pk, ptr_load_value_pk, ptr_pk, sfl_get, stb_get, ty_base, ty_elem, ty_fret, ty_is_fn, ty_len, ty_ptr_elem, ty_ptr_is_mut, unpack_elem_sid, unpack_kind, unpack_len, vfl_get, vrb_get
+from core import B_ABS, B_ADDR, B_ALLOC_ARRAY, B_ALLOC_VALUE, B_ARG, B_ARGC, B_BLOCK_ON, B_BYTES_AT, B_CANCEL, B_CONCAT, B_ENV, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FABS, B_FAIL, B_FLAT_MAP, B_FLOOR, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_INTERN, B_INTERNED, B_LEN, B_MAP, B_MAX_FLT, B_MAX_INT, B_MIN_FLT, B_MIN_INT, B_NOW, B_POW, B_PTR_ADDR_OF, B_PTR_ADDR_OF_MUT, B_PTR_ALIGN_OF, B_PTR_CAST, B_PTR_EQ, B_PTR_FREE, B_PTR_FROM_INT, B_PTR_IS_ALIGNED, B_PTR_IS_NULL, B_PTR_LOAD, B_PTR_MEMCPY, B_PTR_MEMMOVE, B_PTR_NULL, B_PTR_OFFSET, B_PTR_REALLOC, B_PTR_SIZE_OF, B_PTR_STORE, B_PTR_TO_INT, B_READ_TEXT, B_RECOVER, B_RT_INT, B_RT_NEW, B_RT_TEXT, B_RUN_CMD, B_SQRT, B_SUBSTR, B_THEN, B_TOKEN_NEW, B_TO_FLOAT, B_TO_INT, B_TO_STR, B_UNESCAPE, B_WRITE_TEXT, ENB_NAME, ENB_NVAR, ENB_SID, ENB_VOFF, FT_DEF, FT_RETTY, K_A32, K_AA, K_AB, K_AF, K_AI, K_AS, K_AX, K_BAD, K_BOOL, K_ENUM, K_ERROR, K_F32, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_REF, K_ST, K_STR, K_TOKEN, K_U8, MET_FN, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NAME, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NAME, VRB_NFIELD, arr_kind_of, elem_kind_of, elem_value_kind, enb_get, ft_get, is_array, lam_sigty, met_get, nd_kind, nt_get, pack_elem_sid, pack_kind, pack_ptr, ptr_elem_pk, ptr_load_value_pk, ptr_pk, ref_pk, sfl_get, stb_get, ty_base, ty_elem, ty_fret, ty_is_fn, ty_len, ty_ptr_elem, ty_ptr_is_mut, ty_ref_elem, ty_ref_is_mut, unpack_elem_sid, unpack_kind, unpack_len, vfl_get, vrb_get
 from core.tables import find_field, find_method
 
 pub def local_kind(mem: Array[int, 4429824], e: int) -> int {
@@ -101,6 +101,23 @@ pub def expr_packed(nd: Array[int, 2621440], ty: Array[int, 1048576],
         # parser packed above the flag bits of word 6
         return pack_kind(K_FN(), lam_sigty(nd, e))
     }
+    if k == 63 {
+        # `&place` / `&mut place`: the packed reference kind.  The place's own
+        # packed type (name, field or element) is the pointee.
+        pl: int = expr_place_packed(nd, ty, mem, vm, nd[e * 10 + 1])
+        if pl <= 0 {
+            return K_BAD()
+        }
+        return ref_pk(mem, pl, nd[e * 10 + 2])
+    }
+    if k == 64 {
+        # `*r`: the pointee of the reference expression, as a value.
+        rp: int = expr_packed(nd, ty, mem, vm, nd[e * 10 + 1])
+        if unpack_kind(rp) == K_REF() {
+            return ptr_elem_pk(mem, rp)
+        }
+        return K_BAD()
+    }
     if k == 31 {
         # an index expression is the element kind of whatever it indexes -- and a
         # str's element is a str, because Vela's character *is* a one-byte str
@@ -115,7 +132,10 @@ pub def expr_packed(nd: Array[int, 2621440], ty: Array[int, 1048576],
             # the element's struct row is already recorded on the base name (`NT_ROW` is the
             # shape the scope cache carries), so an element of `Array[S, N]` keeps its id
             # without any extra bits anywhere.
-            row: int = nt_get(mem, nd[e * 10 + 1], NT_ROW())
+            mut row: int = -1
+            if nd_kind(nd, nd[e * 10 + 1]) == 25 {
+                row = nt_get(mem, nd[e * 10 + 1], NT_ROW())
+            }
             if row >= 0 {
                 # The row decides the kind: an enum owns a row of the same table, and its
                 # value is a tagged block, not a struct of fields.  Answering `K_ST` for an
@@ -298,6 +318,50 @@ pub def expr_packed(nd: Array[int, 2621440], ty: Array[int, 1048576],
     return K_NONE()
 }
 
+# The packed type of a *place* expression (a local or parameter name, a struct
+# field, an array element, nested in any order), or 0 when the expression is not
+# a place rooted at a local binding.  The borrow type rule and the interpreter's
+# reference representation both ask this question, so it lives beside the other
+# packed-kind queries.  (A cast, a call result or a literal is not a place.)
+pub def expr_place_packed(nd: Array[int, 2621440], ty: Array[int, 1048576],
+                      mem: Array[int, 4429824], vm: VM, e: int) -> int {
+    if e <= 0 {
+        return 0
+    }
+    k: int = nd_kind(nd, e)
+    if k == 25 {
+        if nt_get(mem, e, NT_SYM()) != SYM_LOCAL() {
+            return 0
+        }
+        mut p: int = local_kind(mem, e)
+        if unpack_kind(p) == K_AX() {
+            p = pack_elem_sid(pack_kind(K_AX(), unpack_len(p)),
+                              nt_get(mem, e, NT_ROW()))
+        }
+        return p
+    }
+    if k == 32 {
+        base: int = expr_place_packed(nd, ty, mem, vm, nd[e * 10 + 1])
+        if unpack_kind(base) != K_ST() {
+            return 0
+        }
+        sid: int = unpack_len(base)
+        idx: int = find_field(mem, sid, nd[e * 10 + 2])
+        if idx < 0 {
+            return 0
+        }
+        return sfl_get(mem, stb_get(mem, sid, STB_FOFF()) + idx * 2 + 1)
+    }
+    if k == 31 {
+        base2: int = expr_place_packed(nd, ty, mem, vm, nd[e * 10 + 1])
+        if base2 <= 0 {
+            return 0
+        }
+        return array_elem_pk(mem, vm, base2)
+    }
+    return 0
+}
+
 pub def param_packed(nd: Array[int, 2621440], ty: Array[int, 1048576],
                  mem: Array[int, 4429824], vm: VM, p: int) -> int {
     t: int = nd[p * 10 + 2]
@@ -335,6 +399,9 @@ pub def param_packed(nd: Array[int, 2621440], ty: Array[int, 1048576],
         return pack_kind(K_ERROR(), 0)
     }
     if k == K_PTR() {
+        return type_packed(ty, t, mem, vm)
+    }
+    if k == K_REF() {
         return type_packed(ty, t, mem, vm)
     }
     if k == K_GROUP() {
@@ -673,6 +740,9 @@ pub def type_kind(ty: Array[int, 1048576], t: int, mem: Array[int, 4429824],
     if base0 == "*const" or base0 == "*mut" {
         return K_PTR()
     }
+    if base0 == "&" or base0 == "&mut" {
+        return K_REF()
+    }
     if base0 == "Future" {
         return K_FUTURE()
     }
@@ -759,6 +829,14 @@ pub def type_packed(ty: Array[int, 1048576], t: int,
             m = 1
         }
         return ptr_pk(mem, ep, m)
+    }
+    if k == K_REF() {
+        ep: int = type_packed(ty, ty_ref_elem(ty, t), mem, vm)
+        mut mr: int = 0
+        if ty_ref_is_mut(ty, t) {
+            mr = 1
+        }
+        return ref_pk(mem, ep, mr)
     }
     if k == K_FUTURE() {
         return pack_kind(K_FUTURE(), ty_elem(ty, t))

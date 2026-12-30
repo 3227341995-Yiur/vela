@@ -1,0 +1,35 @@
+# Struct fields as borrowed places: `&mut p.x` passed as a call argument,
+# `&mut p` as a whole struct with `(*r).field` reads and writes, and a local
+# `&mut` binding scoped to its block.
+struct Point {
+    pub x: int
+    pub y: int
+}
+
+def set_int(r: &mut int, v: int) -> None {
+    *r = v
+}
+
+def set_point(r: &mut Point, x: int, y: int) -> None {
+    (*r).x = x
+    (*r).y = y
+}
+
+def read_x(r: &Point) -> int {
+    return (*r).x
+}
+
+def main() -> None {
+    mut p: Point = Point(1, 2)
+    set_int(&mut p.x, 7)
+    print(p.x, p.y)
+    set_point(&mut p, 8, 9)
+    print(p.x, p.y)
+    print(read_x(&p))
+    if True {
+        r: &mut Point = &mut p
+        (*r).x = 10
+        print((*r).x, (*r).y)
+    }
+    print(p.x, p.y)
+}

@@ -1,0 +1,30 @@
+# Safe exclusive references (`&mut T`).  A temporary borrow passed as a call
+# argument ends with the call statement, so the owner may be read again after
+# the call.  A local `&mut` binding keeps its owner borrowed until the end of
+# the block that declared it, so the owner is read back after that block.
+def set_to(r: &mut int, v: int) -> None {
+    *r = v
+}
+
+def bump(r: &mut int) -> None {
+    *r = *r + 1
+}
+
+def main() -> None {
+    mut x: int = 10
+    set_to(&mut x, 32)
+    print(x)
+    bump(&mut x)
+    print(x)
+    if True {
+        r: &mut int = &mut x
+        *r = 50
+        print(*r)
+    }
+    print(x)
+    if True {
+        a: &int = &x
+        b: &int = &x
+        print(*a + *b)
+    }
+}

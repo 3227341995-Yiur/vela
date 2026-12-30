@@ -1,0 +1,10 @@
+# Refuse.  `f(&mut x, &x)`: a shared borrow and a mutable borrow of the same
+# owner in one call's argument list conflict.
+def f(a: &mut int, b: &int) -> None {
+    *a = *b
+}
+
+def main() -> None {
+    mut x: int = 1
+    f(&mut x, &x)
+}

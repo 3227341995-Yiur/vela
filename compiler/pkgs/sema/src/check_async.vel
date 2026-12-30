@@ -7,7 +7,7 @@
 #
 
 from check_helpers import MEM_OWN, OWN_NP, OWN_SNAP, OWN_SNAP_MAX, OWN_STATE, ck_bound, ck_etype, ck_fits_kind, ck_is_array_ck, ck_is_extern_scalar, ck_is_int_kind, ck_is_num_kind, ck_no_const, ck_node_module, ck_safety, ck_spell_ck, ck_type, ck_type_name, own_nw
-from core import B_BLOCK_ON, B_CANCEL, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FAIL, B_FLAT_MAP, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_MAP, B_OPTION_NONE, B_OPTION_SOME, B_RECOVER, B_RESULT_ERR, B_RESULT_OK, B_THEN, ENB_NAME, ENB_NVAR, ENB_SID, ENB_VOFF, FT_DEF, FT_NPARAM, FT_OWNER, FT_PARAM, FT_RETTY, K_BAD, K_BOOL, K_ENUM, K_ERROR, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_ST, K_STR, K_U8, MET_FN, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NAME, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NFIELD, enb_get, ft_get, is_ptr_builtin, lam_sigty, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_kind, pack_mut, pack_param, sfl_get, stb_get, ty_base, ty_elem, ty_farity, ty_fparam, ty_fret, unpack_kind, unpack_len, vfl_get, vrb_get
+from core import B_BLOCK_ON, B_CANCEL, B_ERROR_KIND, B_ERROR_LINE, B_ERROR_MESSAGE, B_FAIL, B_FLAT_MAP, B_GROUP_ADOPT, B_GROUP_CANCEL, B_GROUP_NEW, B_GROUP_WAIT, B_MAP, B_OPTION_NONE, B_OPTION_SOME, B_RECOVER, B_RESULT_ERR, B_RESULT_OK, B_THEN, ENB_NAME, ENB_NVAR, ENB_SID, ENB_VOFF, FT_DEF, FT_NPARAM, FT_OWNER, FT_PARAM, FT_RETTY, K_BAD, K_BOOL, K_ENUM, K_ERROR, K_FLT, K_FN, K_FUTURE, K_GROUP, K_I32, K_INT, K_NONE, K_PTR, K_REF, K_ST, K_STR, K_U8, MET_FN, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NAME, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NFIELD, enb_get, ft_get, is_ptr_builtin, lam_sigty, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_kind, pack_mut, pack_param, ptr_elem_pk, sfl_get, stb_get, ty_base, ty_elem, ty_farity, ty_fparam, ty_fret, unpack_kind, unpack_len, vfl_get, vrb_get
 from core.modreg import decl_owner
 from core.support import ck_int_text, ck_kind_name, ck_quoted
 from core.tables import find_field, find_method
@@ -188,6 +188,21 @@ pub def ck_recv_ck(nd: Array[int, 2621440], mem: Array[int, 4429824], vm: VM,
             return 0
         }
         return sc_ckind(mem, i)
+    }
+    if k == 64 {
+        # `(*r).field`: the receiver is the pointee of the reference binding.
+        # Its packed type is the descriptor the binding carries.
+        op64: int = nd[recv * 10 + 1]
+        if nd_kind(nd, op64) == 25 {
+            i64: int = ck_bound(mem, vm, nd[op64 * 10 + 1])
+            if i64 >= 0 {
+                rp64: int = sc_ckind(mem, i64)
+                if unpack_kind(rp64) == K_REF() {
+                    return ptr_elem_pk(mem, rp64)
+                }
+            }
+        }
+        return 0
     }
     if k == 32 {
         # `o.inner`: the field's own declared type is the answer, so the lookup is

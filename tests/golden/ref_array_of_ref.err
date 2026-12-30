@@ -1,0 +1,2 @@
+vela: syntax error: an array of references is not supported in this slice: Array[T, N] cannot hold `&T` or `&mut T`
+  at line 4
