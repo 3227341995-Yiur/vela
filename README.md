@@ -49,6 +49,8 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1
 #   build\build.exe -Tests            build, then run the full suite
 #   build\build.exe -TestOnly         run the suite against build\vela.exe
 #   build\build.exe -Dev              single-generation dev fast path (163s vs ~5.5min full; not an acceptance gate)
+#   build\build.exe -Shards N         run the whole suite in N parallel shards (6-shard full 487/0 in ~136s vs 496s serial)
+#   VELA_NO_OPT=1 (env) with -Dev/-TestOnly: dev-only skip of O2 (outputs unoptimised; never for acceptance)
 #   -Fast, -Filter text, -UpdateDigests, -Quiet, -Report path
 
 # Run or compile a program.  examples/README.md indexes the showcase programs.

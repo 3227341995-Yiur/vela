@@ -20,8 +20,8 @@ lex python_floor_semantics 88577744
 parse python_floor_semantics 640010510
 lex recursion_fib 805394502
 parse recursion_fib 169224875
-lex run_tests 668577863
-parse run_tests 943494824
+lex run_tests 263654113
+parse run_tests 176696448
 lex sieve 101600098
 parse sieve 210571846
 lex string_concat_append 478431183

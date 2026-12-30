@@ -22,6 +22,8 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1
 #   build\build.exe -Tests            构建后跑完整回归
 #   build\build.exe -TestOnly         不重建，直接用 build\vela.exe 跑回归
 #   build\build.exe -Dev              单代开发快路径（163s vs 全量 ~5.5min；非验收门禁）
+#   build\build.exe -Shards N         全量回归分 N 个并行 shard（6 shard 全量 487/0 约 136s，串行约 496s）
+#   环境 VELA_NO_OPT=1 配合 -Dev/-TestOnly：仅开发用，跳过 O2（产物未优化，不能用于验收）
 #   -Fast、-Filter text、-UpdateDigests、-Quiet、-Report path
 
 # 直接解释运行，或编译为原生可执行文件。示例索引见 examples/README.md。

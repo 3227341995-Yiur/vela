@@ -91,7 +91,15 @@ def win_path(path: str) -> str {
 
 def digests_file() -> str { return "tests/golden/digests.txt" }
 def cases_file() -> str { return "tests/manifest.txt" }
-def cap_dir() -> str { return "tests/.work/" }
+def cap_dir() -> str {
+    # Sharded runs set VELA_TEST_WORK to a per-shard directory (ending in /);
+    # the default keeps the historical single-suite capture directory.
+    mut d: str = env("VELA_TEST_WORK")
+    if len(d) == 0 {
+        return "tests/.work/"
+    }
+    return d
+}
 
 # Every capture gets a file of its own, and the reason is a host fact worth
 # writing down.  cl.exe starts a detached telemetry process (vctip.exe) and a PDB
@@ -806,6 +814,18 @@ def main() -> None {
     if mode != "record" and mode != "digests" and mode != "fast" and mode != "all" {
         filter = mode
     }
+    # Optional parallel shard selection: `run_tests.exe <mode> <shard> <count>`.
+    # The driver (`tools/build.vel -Shards N`) launches N processes with isolated
+    # capture directories and summaries.  With two args (or fewer) this is the
+    # historical whole-suite run.
+    mut shard: int = 0
+    mut nshard: int = 1
+    if argc() >= 3 {
+        shard = parse_int(arg(2))
+    }
+    if argc() >= 4 {
+        nshard = parse_int(arg(3))
+    }
 
     cases: str = reads(cases_file())
     if len(cases) == 0 {
@@ -813,6 +833,11 @@ def main() -> None {
     }
     if bytes_of("build/vela.exe") == 0 {
         panic("no compiler to test: run tools/build.ps1 first")
+    }
+    cdir: str = cap_dir()
+    if len(cdir) > 1 {
+        # strip the trailing separator before mkdir (CreateDirectory dislikes it)
+        run_command(concat(concat("mkdir ", q(win_path(substr(cdir, 0, len(cdir) - 1)))), " >nul 2>&1"))
     }
 
     emit_str("run_tests: ")
@@ -843,6 +868,34 @@ def main() -> None {
             mut wanted: bool = len(filter) == 0
             if not wanted {
                 wanted = has(name, filter)
+            }
+            if wanted and nshard > 1 {
+                # The self-host fixpoint is the long pole: give it the last
+                # shard to itself.  Every other manifest entry is assigned by a
+                # stable hash of its source path, so lex/parse/run entries for
+                # the same source always land in the same shard and never race
+                # on the executable written beside it.  Shared-path tests
+                # (io_file, io_stream, pkg_cli, host_roundtrip) use disjoint
+                # files under tests/.work, so they hash like the rest.
+                if name == "selfhost_fixpoint" {
+                    if shard != nshard - 1 {
+                        wanted = False
+                    }
+                } else {
+                    if shard == nshard - 1 {
+                        wanted = False
+                    } else {
+                        mut hv: int = 0
+                        mut hj: int = 0
+                        while hj < len(path) {
+                            hv = (hv * 31 + bytes_at(path, hj)) % 1000003
+                            hj += 1
+                        }
+                        if hv % (nshard - 1) != shard {
+                            wanted = False
+                        }
+                    }
+                }
             }
             if wanted {
                 if only_digests and m != "dumps" and m != "lex" and m != "parse" {
@@ -923,8 +976,17 @@ def main() -> None {
     emit_str(" captures)")
     emit_nl()
 
-    run_command("del /q \"tests\\.work\\_cap_*\" > nul 2>&1")
-    run_command("del /q \"tests\\.work\\_rec.*\" > nul 2>&1")
+    mut sumpath: str = env("VELA_TEST_SUMMARY")
+    if len(sumpath) > 0 {
+        write_text(sumpath, f"PASS {fmt_int(t.npass)}\nFAIL {fmt_int(t.nfail)}\nCHECKS {fmt_int(total)}\nCAPTURES {fmt_int(t.ncap - stamp)}\n")
+    }
+
+    if len(env("VELA_TEST_WORK")) > 0 {
+        run_command(concat(concat("rmdir /s /q ", q(win_path(cap_dir()))), " >nul 2>&1"))
+    } else {
+        run_command("del /q \"tests\\.work\\_cap_*\" > nul 2>&1")
+        run_command("del /q \"tests\\.work\\_rec.*\" > nul 2>&1")
+    }
 
     if t.nfail > 0 {
         panic("the corpus is not green")
