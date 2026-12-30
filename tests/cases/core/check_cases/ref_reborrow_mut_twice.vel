@@ -1,0 +1,10 @@
+# Refuse.  Two mutable reborrows of the same reference in one call.
+def use2(a: &mut int, b: &mut int) -> None {
+    *a = *b
+}
+
+def main() -> None {
+    mut x: int = 1
+    r: &mut int = &mut x
+    use2(&mut *r, &mut *r)
+}

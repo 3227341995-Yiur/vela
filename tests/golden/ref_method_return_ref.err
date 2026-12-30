@@ -1,0 +1,2 @@
+vela: safety error: a method returning a reference is not supported in this slice: write a free function that takes the receiver as a reference parameter
+  at tests/cases/core/check_cases/ref_method_return_ref.vel:5

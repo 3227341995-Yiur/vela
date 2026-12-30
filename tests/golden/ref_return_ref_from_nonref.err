@@ -1,0 +1,2 @@
+vela: type error: this return value has type &int, but the function returns int
+  at tests/cases/core/check_cases/ref_return_ref_from_nonref.vel:7

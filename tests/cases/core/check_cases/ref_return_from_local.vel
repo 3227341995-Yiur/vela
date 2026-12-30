@@ -1,0 +1,9 @@
+# Refuse.  Returning a reference to a local: the result is not derived from
+# the reference parameter, so it would dangle after the call returns.
+def leak(r: &int) -> &int {
+    x: int = 1
+    return &x
+}
+
+def main() -> None {
+}

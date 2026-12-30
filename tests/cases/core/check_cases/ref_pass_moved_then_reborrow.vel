@@ -1,0 +1,11 @@
+# Refuse.  `h(r, &mut *r)`: the first argument moves the `&mut` reference
+# binding `r`, so reborrowing it in the second argument is a use-after-move.
+def h(a: &mut int, b: &mut int) -> None {
+    *a = *b
+}
+
+def main() -> None {
+    mut x: int = 1
+    r: &mut int = &mut x
+    h(r, &mut *r)
+}

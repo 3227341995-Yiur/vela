@@ -35,12 +35,13 @@
 
 from check_async import as_concrete_kind, ck_arm_names_variant, ck_cond_kind, ck_condition, ck_const_int, ck_cov, ck_ctor_privacy, ck_extern_ok, ck_first_alt, ck_is_extern_param, ck_match_complete, ck_match_rows_build, ck_member_arity_msg, ck_member_msg, ck_narrow_store, ck_no_struct_name_msg, ck_op_div, ck_pat_wild, ck_prelude_ctor, ck_public_name, ck_push, ck_push_par, ck_recv_ck, ck_root_bound, ck_root_name, ck_row_of, ck_shift_count, ck_slice, ck_struct_fields, ck_struct_module, ck_ty_text
 from check_helpers import ck_adapt_pair, ck_arg_kind, ck_arg_kind_ok, ck_bind_kind, ck_bound, ck_compare, ck_compare_pair, ck_etype, ck_is_array_ck, ck_is_int_kind, ck_is_num_kind, ck_is_scalar_kind, ck_kind_of_ck, ck_kind_pair, ck_node_module, ck_op_floordiv, ck_op_mod, ck_op_msg, ck_op_pre, ck_op_quoted, ck_op_shl, ck_op_shr, ck_payload_field, ck_private_method, ck_ptr_builtin, ck_safety, ck_spell_array, ck_spell_ck, ck_type, ck_type_name, ck_value_kind
-from check_own import ck_arm_duplicate, ck_async_module, ck_call_params, ck_check_main, ck_deref_write_ok, ck_dst_packed, ck_expect_ref, ck_expr_packed, ck_extern_call, ck_extern_conflicts, ck_fn_is_unsafe, ck_has_break, ck_index, ck_member_read, ck_member_write, ck_own_function, ck_packed_of, ck_place_has_deref, ck_ptr_builtin_result, ck_push_pat_bindings, ck_record_decls, ck_same_type, ck_seen, ck_to_str, ck_unary, ck_unsafe_call
-from core import B_OPTION_NONE, B_OPTION_SOME, B_RESULT_ERR, CAP_DSTP, CAP_NAME, CAP_NEXT, ENB_NAME, ENB_NVAR, ENB_SID, ENB_VOFF, FLAG_UNSAFE, FT_BODY, FT_CAP, FT_DEF, FT_NPARAM, FT_OWNER, FT_PARAM, FT_RETTY, K_BAD, K_BOOL, K_ENUM, K_FLT, K_INT, K_NONE, K_PTR, K_REF, K_ST, K_STR, MEM_LIBROOT, MET_FN, MET_MUTSELF, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NAME, VRB_NFIELD, cap_get, enb_get, ft_get, is_array, is_mut_binding, lam_is_expr, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_kind, ref_is_mut, sfl_get, stb_get, unpack_kind, unpack_len, vfl_get, vrb_get
+from check_own import ck_arm_duplicate, ck_async_module, ck_call_params, ck_check_main, ck_dst_packed, ck_expect_ref, ck_expr_packed, ck_extern_call, ck_extern_conflicts, ck_fn_is_unsafe, ck_has_break, ck_index, ck_member_read, ck_member_write, ck_own_function, ck_packed_of, ck_ptr_builtin_result, ck_push_pat_bindings, ck_record_decls, ck_same_type, ck_seen, ck_to_str, ck_unary, ck_unsafe_call
+from core import B_OPTION_NONE, B_OPTION_SOME, B_RESULT_ERR, CAP_DSTP, CAP_NAME, CAP_NEXT, ENB_NAME, ENB_NVAR, ENB_SID, ENB_VOFF, FLAG_UNSAFE, FT_BODY, FT_CAP, FT_DEF, FT_NPARAM, FT_OWNER, FT_PARAM, FT_RETTY, K_BAD, K_BOOL, K_ENUM, K_FLT, K_INT, K_NONE, K_PTR, K_REF, K_ST, K_STR, MEM_LIBROOT, MET_FN, MET_MUTSELF, NT_LIT, NT_ROW, NT_SYM, NT_TY, NT_VAL, STB_FOFF, STB_NFIELD, SYM_BUILTIN, SYM_FUNC, SYM_LOCAL, SYM_STRUCT, SYM_VARIANT, VM, VRB_ENUM, VRB_FOFF, VRB_NAME, VRB_NFIELD, cap_get, enb_get, ft_get, is_array, is_mut_binding, lam_is_expr, met_get, nd_kind, nd_line, nd_nx, nt_get, nt_put, pack_kind, ptr_elem_pk, ref_is_mut, sfl_get, stb_get, unpack_kind, unpack_len, vfl_get, vrb_get
 from core.support import ck_int_text, ck_kind_name, ck_quoted, count_chain
 from core.tables import find_method
 from core.type_info import enum_of_row, find_variant, param_packed, shape_of_type, type_packed
 from check_ptr import ck_expect_ptr, ck_ptr_assign, ck_ptr_call
+from check_ref import ck_deref_write_ok, ck_place_has_deref
 from sema import enum_prelude_kind, method_is_pub, row_of_packed, sc_ckind
 
 def ck_arith(nd: Array[int, 2621440], path: str, line: int, e: int, op: int,
@@ -428,14 +429,18 @@ def ck_body_has_defer(nd: Array[int, 2621440], head: int) -> int {
 # other needs both.
 def ck_member_call(nd: Array[int, 2621440], mem: Array[int, 4429824],
                    path: str, vm: VM, e: int, callee: int) -> None {
-    if ck_place_has_deref(nd, mem, nd[callee * 10 + 1]) {
-        ck_type(path, nd_line(nd, callee),
-                "calling a method through a reference is not supported in this slice: read or write a field with `(*r).field`, or pass the reference to a function")
-        return
-    }
-    rc: int = ck_recv_ck(nd, mem, vm, nd[callee * 10 + 1])
+    mut rc: int = ck_recv_ck(nd, mem, vm, nd[callee * 10 + 1])
     if rc == 0 {
         return
+    }
+    # Auto-deref a reference receiver: `r.method()` where `r: &S` / `&mut S`
+    # calls the method of `S`.  `(*r).method()` arrives here already as the
+    # pointee's packed type.
+    if unpack_kind(rc) == K_REF() {
+        rcp: int = ptr_elem_pk(mem, rc)
+        if unpack_kind(rcp) == K_ST() {
+            rc = rcp
+        }
     }
     nm: int = nd[callee * 10 + 2]
     if unpack_kind(rc) != K_ST() {
@@ -476,13 +481,29 @@ def ck_member_call(nd: Array[int, 2621440], mem: Array[int, 4429824],
     # binding is the one that has to be `mut` (ck_root_bound walks the chain).
     if met_get(mem, mi, MET_MUTSELF()) == 1 {
         recv: int = nd[callee * 10 + 1]
-        bi: int = ck_root_bound(nd, mem, vm, recv)
-        if bi >= 0 {
-            if not is_mut_binding(sc_ckind(mem, bi)) {
+        rpk: int = ck_expr_packed(nd, mem, vm, recv)
+        if unpack_kind(rpk) == K_REF() {
+            # `r.bump()` with `r` a reference: the mutable method needs `&mut`.
+            if not ref_is_mut(rpk) {
                 ck_safety(path, nd_line(nd, callee),
                           ck_quoted("cannot call the `mut self` method '",
                                     nm,
-                                    "': the receiver was not declared mut"))
+                                    "': the receiver is a shared reference `&T`"))
+            }
+        } elif ck_deref_write_ok(nd, mem, vm, recv) == 2 {
+            ck_safety(path, nd_line(nd, callee),
+                      ck_quoted("cannot call the `mut self` method '",
+                                nm,
+                                "' through a shared reference `&T`"))
+        } else {
+            bi: int = ck_root_bound(nd, mem, vm, recv)
+            if bi >= 0 {
+                if not is_mut_binding(sc_ckind(mem, bi)) {
+                    ck_safety(path, nd_line(nd, callee),
+                              ck_quoted("cannot call the `mut self` method '",
+                                        nm,
+                                        "': the receiver was not declared mut"))
+                }
             }
         }
     }
@@ -902,8 +923,36 @@ def ck_expr(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
     if k == 63 {
         # `&place` / `&mut place`: the operand is a place expression; its index
         # subexpressions are ordinary expressions that still have to be checked.
-        # The place/mutability/conflict rules live in the ownership pass.
-        ck_expr(nd, mem, path, vm, nd[e * 10 + 1])
+        # A place through a dereference is a reborrow (`&*r` / `&mut *r`): the
+        # mutable form needs the source reference itself to be `&mut T`.
+        pl63: int = nd[e * 10 + 1]
+        mut x63: int = pl63
+        mut d63: int = -1
+        while x63 > 0 {
+            kk63: int = nd_kind(nd, x63)
+            if kk63 == 64 {
+                d63 = x63
+                break
+            }
+            if kk63 == 32 or kk63 == 31 {
+                x63 = nd[x63 * 10 + 1]
+            } else {
+                break
+            }
+        }
+        if d63 >= 0 and nd[e * 10 + 2] == 1 {
+            op63: int = nd[d63 * 10 + 1]
+            if nd_kind(nd, op63) == 25 {
+                rk63: int = nt_get(mem, op63, NT_LIT())
+                if unpack_kind(rk63) == K_REF() and not ref_is_mut(rk63) {
+                    ck_safety(path, nd_line(nd, e),
+                              ck_quoted("cannot mutably reborrow through the shared reference '",
+                                        nd[op63 * 10 + 1],
+                                        "': `&mut *r` needs `r` to be `&mut T`"))
+                }
+            }
+        }
+        ck_expr(nd, mem, path, vm, pl63)
         return
     }
     if k == 64 {
@@ -1241,11 +1290,6 @@ def ck_store(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
     if k == 64 {
         # `*r = v`: only `&mut T` permits writing through the reference, and a
         # whole-array assignment through a reference is not in this slice.
-        if nd_kind(nd, s) != 6 {
-            ck_type(path, nd_line(nd, s),
-                    "a compound assignment through a reference is not supported in this slice: write `*r = *r + v` instead")
-            return
-        }
         if ck_deref_write_ok(nd, mem, vm, tgt) == 2 {
             ck_safety(path, nd_line(nd, s),
                       "cannot write through a shared reference `&T`: only `&mut T` permits writing through it")
@@ -1255,6 +1299,19 @@ def ck_store(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
         if is_array(unpack_kind(pk64)) {
             ck_safety(path, nd_line(nd, s),
                       "assigning a whole array through a reference is not supported in this slice: write its elements through the reference, e.g. `(*r)[i] = v`")
+            return
+        }
+        if nd_kind(nd, s) == 7 {
+            # `*r += v`: the compound form reads and writes the pointee, so it
+            # needs a numeric pointee and a value of that same numeric family.
+            if not ck_is_num_kind(unpack_kind(pk64)) {
+                ck_type(path, nd_line(nd, s),
+                        "a compound assignment through a reference needs a numeric pointee")
+            }
+            ck_expr(nd, mem, path, vm, nd[tgt * 10 + 1])
+            ck_expr(nd, mem, path, vm, nd[s * 10 + 2])
+            ck_kind_pair(path, nd_line(nd, s), unpack_kind(pk64),
+                         ck_value_kind(nd, mem, vm, nd[s * 10 + 2]))
             return
         }
         ck_expr(nd, mem, path, vm, nd[tgt * 10 + 1])
@@ -1482,7 +1539,16 @@ def ck_stmt(nd: Array[int, 2621440], mut mem: Array[int, 4429824],
             }
             ck_expect(nd, mem, path, vm, nd[s * 10 + 1], vm.cret)
             ck_expr(nd, mem, path, vm, nd[s * 10 + 1])
+            rvpk: int = ck_expr_packed(nd, mem, vm, nd[s * 10 + 1])
+            if rvpk > 0 and unpack_kind(rvpk) == K_REF() and unpack_kind(vm.cret) != K_REF() {
+                ck_type(path, nd_line(nd, s),
+                        f"{"this return value has type "}{ck_type_name(mem, vm, rvpk)}{", but the function returns "}{ck_type_name(mem, vm, vm.cret)}")
+            }
         } else {
+            if unpack_kind(vm.cret) == K_REF() {
+                ck_type(path, nd_line(nd, s),
+                        f"{"this function returns "}{ck_ty_text(mem, vm, vm.cret)}{", so a return has to give it a value"}")
+            }
             # An Option/Result-returning function cannot return "no value":
             # only the enum's own variants name what the result is.
             if unpack_kind(vm.cret) == K_ENUM() {
@@ -1616,12 +1682,34 @@ def ck_function(nd: Array[int, 2621440], ty: Array[int, 1048576],
     d: int = ft_get(mem, f, FT_DEF())
     retp: int = type_packed(ty, ft_get(mem, f, FT_RETTY()), mem, vm)
     if unpack_kind(retp) == K_REF() {
-        # A returned reference would have to point into storage that outlives
-        # the call; this slice has no lifetime annotations or return-borrow
-        # rules, so returning any reference is refused by name.
-        ck_safety(path, nd_line(nd, d),
-                  "returning a reference is not supported in this slice: a reference may only point into storage that outlives it, and this slice has no return-borrow rules")
-        return
+        # Returning a reference is allowed when the function has exactly one
+        # reference parameter: that parameter's lifetime is the returned
+        # reference's lifetime (input-lifetime elision).  Zero reference
+        # parameters leave the result with nothing to point into; more than one
+        # would need explicit lifetime annotations, which this slice lacks.
+        mut nref: int = 0
+        mut prp: int = ft_get(mem, f, FT_PARAM())
+        while prp > 0 {
+            if unpack_kind(param_packed(nd, ty, mem, vm, prp)) == K_REF() {
+                nref += 1
+            }
+            prp = nd_nx(nd, prp)
+        }
+        if nref == 0 {
+            ck_safety(path, nd_line(nd, d),
+                      "a function returning a reference needs a reference parameter to derive the reference's lifetime from: this function takes none")
+            return
+        }
+        if nref > 1 {
+            ck_safety(path, nd_line(nd, d),
+                      "a function returning a reference with more than one reference parameter needs explicit lifetime annotations, which this slice does not have: keep a single reference parameter")
+            return
+        }
+        if ft_get(mem, f, FT_OWNER()) >= 0 {
+            ck_safety(path, nd_line(nd, d),
+                      "a method returning a reference is not supported in this slice: write a free function that takes the receiver as a reference parameter")
+            return
+        }
     }
     if (nd[d * 10 + 6] & 16) == 16 {
         # An `async def` answers Future[T] where T is the declared result type.

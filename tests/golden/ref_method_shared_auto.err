@@ -1,0 +1,2 @@
+vela: safety error: cannot call the `mut self` method 'bump': the receiver is a shared reference `&T`
+  at tests/cases/core/check_cases/ref_method_shared_auto.vel:13

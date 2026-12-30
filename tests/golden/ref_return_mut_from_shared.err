@@ -1,0 +1,2 @@
+vela: type error: this expression has type &int, but &mut int is expected here
+  at tests/cases/core/check_cases/ref_return_mut_from_shared.vel:3

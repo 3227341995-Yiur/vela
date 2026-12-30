@@ -1,0 +1,2 @@
+vela: safety error: a function returning a reference with more than one reference parameter needs explicit lifetime annotations, which this slice does not have: keep a single reference parameter
+  at tests/cases/core/check_cases/ref_return_ambiguous.vel:3

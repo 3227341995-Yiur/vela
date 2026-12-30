@@ -359,6 +359,11 @@ pub def expr_place_packed(nd: Array[int, 2621440], ty: Array[int, 1048576],
         }
         return array_elem_pk(mem, vm, base2)
     }
+    if k == 64 {
+        # `*r` is a place: the pointee of the reference expression.  This is
+        # what makes `&*r` / `&mut *r` and `&(*r).f` places for the borrow rules.
+        return expr_packed(nd, ty, mem, vm, e)
+    }
     return 0
 }
 

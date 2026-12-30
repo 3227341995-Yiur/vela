@@ -321,9 +321,10 @@ llvm-sys typed ABI 之后）；`std.sync`/`std.thread` 的伪安全句柄由 tas
 - 注：seed 未因后期只改文档/注释而重打；fixpoint/测试反映 `c543a96` 编译器源码。
 
 **仍开放的缺口（不能声称完整内存模型/内存安全）**
-1. 安全借用 `&T`/`&mut T` 已由 §12 的保守第一切片实现（局部/参数 + 字段/数组
-   元素 place、词法块/语句借用区间、独占/共享冲突检查、两引擎一致）；NLL/最后
-   使用分析、显式生命周期、返回引用、引用字段/聚合存储/闭包捕获/重借用、
+1. 安全借用 `&T`/`&mut T` 已由 §12 的保守切片实现（局部/参数 + 字段/数组元素
+   place、词法块/语句借用区间、独占/共享冲突检查、单输入引用的返回引用与生命
+   周期省略、重借用、复合赋值、方法调用、两引擎一致）；NLL/最后使用分析、显式
+   生命周期标注、多输入引用消歧、引用字段/聚合存储/闭包捕获、方法返回引用、
    `&T`↔raw pointer 转换、切片借用、`Drop`/部分移动、未初始化规则仍未实现。
 2. 无 provenance/运行期边界/有效性/对齐/别名检测；越界、悬垂、双重释放、UAF、
    未对齐、重叠 memcpy、`ptr_from_int` 伪造地址仍是 unsafe UB 合同；`ptr_offset`
@@ -355,26 +356,38 @@ llvm-sys typed ABI 之后）；`std.sync`/`std.thread` 的伪安全句柄由 tas
   `parse_grammar.vel` 的 `parse_unary` 前缀 `*`（kind 64）与 `&`/`&mut`
   （kind 63）。二元按位 `&` 与乘法 `*` 语法不变。
 - 检查：`sema/src/check_own.vel` 的 `ck_own_*` 借用位图（每槽共享/可变两位，
-  语句级临时借用 + 块级绑定借用）、`ck_own_alias` 的调用参数冲突、`ck_expect_ref`、
-  `ck_deref_write_ok`、`ck_place_has_deref`；`checker.vel` 的引用赋值/写穿透/返回
-  拒绝/函数值拒绝；`resolver.vel` 的引用局部/参数与字段/载荷拒绝；`generics.vel`
-  的 `&T` 键/替换镜像指针。
+  语句级临时借用 + 块级绑定借用）、`ck_own_alias` 的调用参数冲突、重借用规则、
+  `ck_expect_ref`；`sema/src/check_ref.vel`（新模块）的 place 根、引用 origin 表
+  （`ORIG_BASE`，哪个引用参数/本地 owner 派生）、返回引用 origin 检查、
+  `ck_own_ref_promote`（借用提升的根/重借用槽）、`ck_own_life_arg`（调用结果
+  生命周期实参 = 被调函数唯一引用形参的实参）、`ck_deref_write_ok`、
+  `ck_own_write_reborrow_guard`；`checker.vel` 的引用赋值/写穿透/返回引用规则
+  （单输入引用省略、0 或多引用参数拒绝、方法返回引用拒绝）/函数值拒绝/自动解
+  引用方法接收者/`*r += v`；`resolver.vel` 的引用局部/参数与字段/载荷拒绝；
+  `generics.vel` 的 `&T` 键/替换镜像指针。
 - 解释器：`interp_values.vel` 的 `K_REF` 编码（`mem` cell 下标非负；标量数组池
   元素与 `K_AX` 元素负编码）、`set_ref`/`ref_read`/`ref_write`、
   `place_cell`/`dst_packed_of` 的 deref 支路；`interp_exec.vel` 的 `place_addr`
-  与 `eval_expr` 63/64、`store_place` 的 `*r = v`。引用不是复制值：`*r = v` 写
-  回 owner 的 cell/池，owner 立即读到新值。
+  与 `eval_expr` 63/64、`store_place` 的 `*r = v`；`place_addr` 对 `&*r` 复用
+  源引用编码、对 `&(*r)[i]` 取源引用指向的数组；`call_method` 对引用接收者自动
+  解引用（`r.m()` 与 `(*r).m()` 都操作 pointee 存储）。引用不是复制值：`*r = v`
+  写回 owner 的 cell/池，owner 立即读到新值。
 - LLVM：`ir_builder.vel`/`rt_io_os.vel`/`rt_helpers.vel`/`rt_async.vel` 把 `K_REF`
   映射为 `ptr`（参数、局部、alloca、A 数据布局按 8 字节）；`lower_expr.vel` 的
   `k==63`（复用 `ll_ptr_addr_of`）、`k==64`（`ll_ptr_load_value`）、
   `ll_field_addr`/`ll_index_addr` 的 deref 支路；`lower_stmt.vel` 的 `k==64`
-  保留聚合结果槽、`*r = v` 用 `ll_ptr_store_pk`。
-- 测试：`tests/cases/core/ref_*.vel`（5 个 `run`：shared read、&mut 写回、
-  字段、数组元素、跨函数传递）与 `tests/cases/core/check_cases/ref_*.vel`
-  （24 个 `refuse`，覆盖共享/可变冲突、借用期间读写移动 owner、非 mut 取
-  `&mut`、通过 `&T` 写、从引用移出、返回引用、引用字段/数组、临时借用、
-  `&*r` 重借用、`&mut` 移动后再用、`&T`/`&mut T` 不匹配、闭包捕获、引用存入
-  struct、整体数组赋值、引用上调用方法）。
+  保留聚合结果槽、`*r = v` 用 `ll_ptr_store_pk`、`ll_aug` 的 deref 目标；
+  `ll_ptr_addr_of` 的 `k==64` 支路取源引用指针值；方法调用对引用接收者按
+  pointee 结构查找方法、`mut self` 经 `(*r)` 时直接传源引用指针。
+- 测试：`tests/cases/core/ref_*.vel`（10 个 `run`：shared read、&mut 写回、
+  字段、数组元素、跨函数传递、返回共享引用、返回可变引用、重借用/复合赋值/
+  方法调用、返回重借用、返回字段引用）与 `tests/cases/core/check_cases/ref_*.vel`
+  （39 个 `refuse`，覆盖共享/可变冲突、借用期间读写移动 owner、非 mut 取
+  `&mut`、通过 `&T` 写、从引用移出、引用字段/数组、临时借用、`&mut` 移动后
+  再用、`&T`/`&mut T` 不匹配、闭包捕获、引用存入 struct、整体数组赋值、
+  返回引用的来源/歧义/无引用参数/方法返回、按值参数/局部返回、写/移动被返回
+  引用借用的 owner、重借用冲突、共享引用调用 `mut self`、复合赋值共享引用、
+  引用结果传给 int 等）。
 
 **支持范围（被接受程序的性质）**
 - 引用只能由局部或参数 place（变量、struct 字段、数组元素及其嵌套）经
@@ -388,17 +401,28 @@ llvm-sys typed ABI 之后）；`std.sync`/`std.thread` 的伪安全句柄由 tas
   `&mut T` 只能初始化/接收 `&mut T`。
 - 解引用：只允许引用绑定名；`*r` 读，`*r = v`、`(*r).f = v`、`(*r)[i] = v`
   仅 `&mut T`；`(*r).f`/`(*r)[i]` 读可用于 `&T` 与 `&mut T`。
+- 返回引用：函数恰好一个引用参数时，可 `return r` / `return &*r` /
+  `return &mut *r` / `return &(*r).f` / `return g(r)`（可追溯到该参数）；调用点
+  把结果借用绑定到对应实参 owner：临时借用覆盖语句，绑定初始化提升到引用绑定
+  的块；`&T`/`&mut T` 精确匹配。
+- 重借用：`&*r`（共享）与 `&mut *r`（独占，要求 `r: &mut T`）把借用记在 `r`
+  的槽上；共享重借允许读 `*r`、拒绝写/`mut self`/`&mut *r`，可变重借独占 `r`；
+  作为实参的临时重借到语句结束即释放，可继续使用 `r`。
+- 复合赋值 `*r += v` 等（数值 pointee）；`(*r).m()` 与自动解引用 `r.m()` 的
+  方法调用（`mut self` 需要 `&mut` 接收者）。
 - 两引擎一致：正的 `run` 用例同时解释执行与编译执行并比对输出。
 
 **明确拒绝 / 未完成（不能声称完整借用检查或完整内存模型）**
-1. 没有 NLL/最后使用分析、显式生命周期参数/标注、跨变量借用区间关系推断；
-   借用检查是根绑定粒度（`&mut s.a` 与 `&s.b` 冲突，`&mut a[0]` 与
-   `&mut a[1]` 冲突）。
-2. 不返回引用；不把引用存入 struct/enum/数组/Option/Result/Future/全局；闭包不能
-   捕获引用；不支持引用字段；不支持嵌套引用、`Array[&T,N]`、函数类型中的引用、
-   泛型实参中的引用；带引用参数的函数不是一等值；lambda/async 不接受引用参数。
-3. 不支持 `&*r` / `&mut *r` 重借用、不支持 `mut` 引用重新绑定、不支持对 `*r`
-   整体赋数组、不支持 `*r += v`、不支持通过引用调用方法。
+1. 没有 NLL/最后使用分析、显式生命周期参数/标注（`'a`）、多输入引用的生命周期
+   消歧（>1 个引用参数 + 返回引用在定义处拒绝）；借用检查是根绑定粒度
+   （`&mut s.a` 与 `&s.b` 冲突，`&mut a[0]` 与 `&mut a[1]` 冲突）。
+2. 方法不能返回引用；不把引用存入 struct/enum/数组/Option/Result/Future/全局；
+   闭包不能捕获引用；不支持引用字段；不支持嵌套引用、`Array[&T,N]`、函数类型
+   中的引用、泛型实参中的引用；带引用参数的函数不是一等值；lambda/async 不
+   接受引用参数。
+3. 不支持 `mut` 引用重新绑定、不支持对 `*r` 整体赋数组、不支持非数值 pointee 的
+   复合赋值、不支持字段读取的自动解引用（`r.x`）、不支持对调用返回值直接解
+   引用（`*f(&x)` 先绑定到引用绑定）。
 4. `&T`/`&mut T` 与 `*const T`/`*mut T` 之间没有转换（`ptr_cast` 仍只处理指针），
    没有 `&T`/`&mut T` 的 FFI ABI；`Send`/`Sync`、跨线程/异步引用未做。
 5. 没有 `Drop`/部分移动/未初始化分析；借用检查只保护安全引用本身，

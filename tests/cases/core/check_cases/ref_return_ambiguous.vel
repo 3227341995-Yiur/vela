@@ -1,0 +1,8 @@
+# Refuse.  Two reference parameters and a returned reference: ambiguous
+# without explicit lifetime annotations (which this slice does not have).
+def pick(a: &int, b: &int) -> &int {
+    return a
+}
+
+def main() -> None {
+}

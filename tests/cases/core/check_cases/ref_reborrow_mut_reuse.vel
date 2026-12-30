@@ -1,0 +1,11 @@
+# Refuse.  While a mutable reborrow `&mut *r` is alive, `r` itself cannot be
+# used: the reborrow is the exclusive access to the pointee.
+def main() -> None {
+    mut x: int = 1
+    if True {
+        r: &mut int = &mut x
+        s: &mut int = &mut *r
+        print(*r)
+        print(*s)
+    }
+}

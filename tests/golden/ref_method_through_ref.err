@@ -1,2 +1,0 @@
-vela: type error: calling a method through a reference is not supported in this slice: read or write a field with `(*r).field`, or pass the reference to a function
-  at tests/cases/core/check_cases/ref_method_through_ref.vel:14

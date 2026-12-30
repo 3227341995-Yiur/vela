@@ -1,0 +1,2 @@
+vela: safety error: a function returning a reference needs a reference parameter to derive the reference's lifetime from: this function takes none
+  at tests/cases/core/check_cases/ref_return_no_ref_param.vel:3

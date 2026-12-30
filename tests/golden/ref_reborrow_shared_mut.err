@@ -1,0 +1,2 @@
+vela: safety error: cannot mutably reborrow through the shared reference 'r': `&mut *r` needs `r` to be `&mut T`
+  at tests/cases/core/check_cases/ref_reborrow_shared_mut.vel:6
