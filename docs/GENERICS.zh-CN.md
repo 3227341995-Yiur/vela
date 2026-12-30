@@ -5,11 +5,17 @@
 "泛型与约束"一节的剩余条目仍按审计原文计算，本文只覆盖已经能用、能编译、
 能跑、能被测试钉住的部分。
 
-> 实现位置说明（main `2d84e00`）：本文 "compiler/src" 路径是切片落地时的历史
-> 记录；当前编译器为 `compiler/vela.pkg` 的 8 包 38 模块 workspace，泛型代码在
-> `compiler/pkgs/sema/src/generics.vel`，其余对应 `core`、`syntax`、`sema`、
-> `llvm_backend` 等包；见 [COMPILER_ARCHITECTURE.zh-CN.md](COMPILER_ARCHITECTURE.zh-CN.md)。
-> 语义与缺口结论不变；完整语言设计基线（含泛型 trait 完整形态）仍由 task-40 产出。
+> 实现位置说明（main `c79dbc7`，2026-12-30，已推送）：本文 "compiler/src" 路径是
+> 切片落地时的历史记录；当前编译器为 `compiler/vela.pkg` 的 **9 包、40 个库
+> 模块** workspace（core、lexer、syntax、sema、interp、llvm_shim、llvm_sys、
+> llvm_backend、driver；当前验证 546/0（974 captures）、fixpoint 54,242,435、
+> 1,232 tracked files），泛型代码在 `compiler/pkgs/sema/src/generics.vel`，其余
+> 对应 `core`、`syntax`、`sema`、`llvm_backend` 等包；见
+> [COMPILER_ARCHITECTURE.zh-CN.md](COMPILER_ARCHITECTURE.zh-CN.md)。
+> 语义与缺口结论不变；完整语言设计基线（含泛型 trait 完整形态）已由 task-40
+> 产出（`7a21b21`，`docs/LANGUAGE_DESIGN_BASELINE.zh-CN.md`：11 域 241 条机制、
+> P0 42/P1 140/P2 59、19 个提案），泛型 enum/method、trait object、关联类型、
+> const 泛型、泛型 impl 等仍缺。
 
 ## 0. 一句话概括
 

@@ -32,20 +32,40 @@ rebuilding. `tests\run.ps1 -Fast` skips the self-build fixpoint,
 `build\build.exe -Dev` is a single-generation dev fast path (seed inflate → build
 package tool → check compiler workspace → one self-compile → promote
 `build/vela.exe`; skips stage2 IR, fixpoint, seed repack and package-build smoke;
-measured 163s vs ~5.5min full, byte-identical to the verified `2d84e00` stage2).
+measured 163s → 82s in several runs, also 97s O2 dev/56s warm, etc.).
 It is **not an acceptance gate**: full build, fixpoint, seed repack and the full
 suite remain required for acceptance.
 
+Useful current switches (see `tools/build.vel` for the authoritative list):
+
+- `build\build.exe -Shards N` runs the whole suite in N parallel shards
+  (`tests/run_tests.vel` takes `<shard> <count>`): test paths are hash-sharded,
+  the fixpoint runs alone in the last shard, every shard has its own capture/
+  summary/`.done`, and `tools/build.vel` generates the batches, launches them in
+  the background, waits and aggregates the logs. 6 shards run the full 546/0
+  suite (974 captures) in ~136–163s vs ~496s serial (the serial number was
+  measured at the old 487 suite). `-UpdateDigests` and `-Filter` stay serial.
+- `VELA_NO_OPT=1` in the environment with `-Dev`/`-TestOnly` skips the O2 passes
+  for development only. Outputs are unoptimised and never valid for acceptance;
+  the unoptimised compiler stack-overflows on large sources, so tests and
+  acceptance must use the normal O2 compiler.
+- The current baseline is main `c79dbc7` (2026-12-30): 546 passed / 0 failed
+  (974 captures), fixpoint 54,242,435 bytes, checkrepo ok with 1,232 tracked
+  files; seed 2,693,851 bytes. See [docs/ROADMAP.zh-CN.md](docs/ROADMAP.zh-CN.md)
+  section 0 for the current facts and open debt.
+
 ## Source changes
 
-- The compiler is the `compiler/` package workspace (`compiler/vela.pkg`, 8
-  packages under `compiler/pkgs/<package>/src`, `compiler/vela.lock`). It is
+- The compiler is the `compiler/` package workspace (`compiler/vela.pkg`, 9
+  packages under `compiler/pkgs/<package>/src`, `compiler/vela.lock`: core,
+  lexer, syntax, sema, interp, llvm_shim, llvm_sys, llvm_backend, driver). It is
   written in Vela; there is no C code generator and no source concatenation
   (`tools/link-compiler.vel` and `build/compiler.vel` are gone). Files are real
   modules: default private, explicit `pub`, `from ... import ...`, and every
   package's `[dependency.*]` entries are exactly the packages it imports; the
   package DAG is acyclic. The only native backend is the `llvm_backend` package
-  (its lib root `llvm_backend.vel`); the interpreter must agree with it.
+  (its lib root `llvm_backend.vel`); it depends on `llvm_shim`, not directly on
+  `llvm_sys`; the interpreter must agree with it.
 - `compiler/bootstrap/vela-seed.exe.gz` is the only prebuilt asset and the only
   accepted stage0: a gzip-compressed Vela compiler executable that this
   repository's LLVM backend built from Vela sources. Do not edit it by hand;
@@ -55,14 +75,20 @@ suite remain required for acceptance.
   `compiler/bootstrap/README.md` must be updated in the same commit. The
   generated C bootstrap (`bootstrap/vela.c`) and the old-emitter C path are
   retired -- do not add a C compiler seed or a C code generator back.
-  The `compiler/pkgs/llvm_shim` package is the hand-written Vela LLVM-C bridge
-  (its own package, the compiler's `llvm-sys` layer): `src/llvm_c.vel` holds the
-  130 `unsafe extern c def` declarations (123 LLVM-C + 7 `vela_*` raw-memory
-  helpers) plus one thin `llvm_c_*` wrapper each (opaque handles and C strings
-  cross as `int`); the 92 `unsafe def vshim_*` functions (87 `pub`) with the
-  handle table, validation and error messages are Vela; the driver has one more
-  `_exit` extern. Do not reintroduce a C shim or a header-driven declaration
-  generator.
+  The `compiler/pkgs/llvm_sys` package is the typed LLVM-C binding layer (leaf
+  package, zero dependencies): `src/llvm_sys.vel` defines 12 opaque handle types,
+  125 private `unsafe extern c def` declarations (checked against the LLVM
+  23.1.1 headers) and 125 typed `pub unsafe def llvm_c_*` wrappers; the 7
+  `vela_*` raw-memory helpers live in `src/vela_mem.vel` (`vela_mem_*`, still
+  int addresses). `compiler/pkgs/llvm_shim` is the hand-written Vela adapter:
+  `src/llvm_shim.vel` + `src/shim_helpers.vel` hold 92 `unsafe def vshim_*`
+  functions (87 `pub`) with the handle table, validation and error messages;
+  `src/abi_bridge.vel` is the only layer that converts the shim's internal int
+  handles/state block to typed handles (`ptr_from_int`/`ptr_to_int` only there);
+  `llvm_c.vel` has been deleted. Non-`pub` raw extern declarations are
+  module-private in multi-file programs (`name$<file>`, the back end restores the
+  C symbol); the driver has one more private `_exit` extern. Do not reintroduce a
+  C shim or a header-driven declaration generator.
 - Library code lives in `library/std/src/`; examples live only at top-level `examples/`.
 - Directory conventions follow Rust where Vela has no reason to differ: the
   repository benchmark programs and harness live in `benches/`, and `vela new`
@@ -93,6 +119,9 @@ suite remain required for acceptance.
 - Run `powershell -ExecutionPolicy Bypass -File tools\check-repository.ps1` before
   proposing a change. The check itself is Vela (`tools/check-repository.vel`,
   run by `build\check-repository.exe`); the wrapper only builds and runs it.
+  For iteration, `build\build.exe -TestOnly -Shards 6 -Quiet` gives the full
+  546/0 suite in ~136–163s; it is the same suite as the serial run, with the
+  fixpoint alone in the last shard.
 
 ## Commits
 

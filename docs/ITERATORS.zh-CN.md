@@ -5,6 +5,15 @@
 （以及 checker 的类型判断）里由同一组查询函数给出，见
 `compiler/pkgs/core/src/type_info.vel` 的 `iter_*`。
 
+> **状态说明（main `c79dbc7`，2026-12-30）**：本文是迭代器协议落地时的切片记录；
+> 协议、`for x in expr` 语义、路径 `compiler/pkgs/core/src/type_info.vel` 与
+> `library/std/src/iter/mod.vel` 仍对应当前树。当前编译器已是 9 包、40 个库模块
+> 的 workspace（546/0、974 captures、fixpoint 54,242,435、1,232 tracked files），
+> 泛型/约束（函数/struct + trait）与所有权/安全引用第一切片已落地；但 `std.iter`
+> 的适配器仍都是具体类型（`TakeSpan`/`EnumerateSpan` 等），本文 §7 的
+> “没有泛型/trait”应读作“当时没有；现在有泛型，但通用 `map/filter/zip` 适配器
+> 仍未实现”。§1–§8 的历史切片结论与已知缺口保留，未把未完成项写成完成。
+
 ## 1. 之前是什么样
 
 - `for` 只接受 `range(...)`：`for i in range(0, n, step)` 是唯一形式，节点里直接
@@ -131,9 +140,10 @@ def main() -> None {
 - **`yield` / 推导式 / `with`**：没有做。没有 `yield` 协程状态机；没有
   `[x for x in ...]` 推导式；没有上下文管理器语法糖。它们都是这个协议之上的
   后续切片，不是靠特判能正确补齐的。
-- **泛型适配器**：没有泛型/trait，所以 `std.iter` 的适配器（`TakeSpan`、
-  `EnumerateSpan`）是具体类型。真正通用的 `map/filter/zip` 需要泛型函数与
-  闭包，留给对应切片。
+- **泛型适配器**：切片落地时没有泛型/trait，所以 `std.iter` 的适配器
+  （`TakeSpan`、`EnumerateSpan`）是具体类型。当前编译器已有泛型函数/struct +
+  trait 约束与闭包，但 `std.iter` 仍用这些具体适配器，真正通用的 `map/filter/
+  zip` 仍未实现，留给对应切片。
 - **enum 作为 payload**：LLVM 后端现有布局只允许标量/`str`/struct 作为 enum
   payload（嵌套 enum 在 `ll_payload_cells` 被拒绝）；因此 `Step` 的 value 变体
   不能携带 enum。解释器同样按该限制的语义走（不额外支持）。

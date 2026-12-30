@@ -9,15 +9,25 @@ BSS 默认 arena，同时在同一次合并里保留 move-only `token` kind、ru
 owned 文本、Codec 约束泛型集合与缓冲文件 IO。原生 bootstrap seed 已按新基线重新生成。
 这里记录的是本轮真实交付与明确限制，不是“标准库已成熟”的声明。
 
-> 状态更新（main `2d84e00`，2026-12-29）：本文是 task-21 当时切片记录；其中
+> 状态更新（main `c79dbc7`，2026-12-30，已推送）：本文是 task-21 当时切片记录；其中
 > `runtime/vela_llvm_runtime.c` 的 C 运行时句柄表/文件实现与“C `fopen` ANSI”
 > 描述已被后续 P0 完全自举收口取代——C/C++ 跟踪源 0、`runtime/` 删除、C 运行时
 > 导出 0，当前对应语义由 LLVM 生成的 `vl$rt_*` helper 与 `std.sys`/`sys/windows.vel`
-> 平台边界承担（task-37 后业务模块 0 extern、无 unsafe）。本切片的库 API/限制
-> 结论仍有效；完整内存/借用模型由 task-25 承担（暂停未完成），`std.sync`/
-> `std.thread` 重做由 task-38 承担，`base64` O(n²)/concat malloc 不释放由 task-39
-> 审计，完整语言设计基线由 task-40 产出。task-25 完成前不得声称比 Rust 安全或
-> 生产成熟。
+> 平台边界承担（task-37 后业务模块 0 extern；safety-api 后 `std.bytes` 裸访问为
+> `unsafe def`、`Buffer` 为 move-only，业务模块可在受限入口内出现 `unsafe`）。
+> 本切片的库 API/限制结论仍有效；完整内存/安全引用模型由 task-25 承担（in_progress，
+> safe-refs 第一切片 `c79dbc7` 已合入 `&T`/`&mut T` 与保守词法借用检查，但远未
+> 完整）；`std.sync`/`std.thread` 重做由 task-38 承担（safety-api 已把 codec/free/
+> unlock/wait/join 改为 `unsafe def`、`Channel` 改为不透明 typed handle，但无
+> RAII/Drop/guard、`Mutex<T>`+poisoning、Send/Sync、泛型通道、typed thread spawn、
+> M:N）；task-39 第一切片 `2581dd1` 已落地 encoding/str/path 线性化（8 KiB
+> encoding 651.2 MB/385ms → 2.68 MB/17ms；新 100 KiB 42ms/8.5MB），runtime
+> `ll_concat_into` malloc 不释放/arena 回收等仍开放；task-40 语言设计基线已完成
+> （`7a21b21`：11 域 241 条机制、P0 42/P1 140/P2 59、19 个提案）；task-19 的
+> `-Dev`/`VELA_NO_OPT`/`-Shards N` 已加（6 shards 全量 546/0 约 136–163s；无增量
+> 编译/stdlib 缓存/并行编译；100× rustc 未测未达）。当前验证：546/0（974
+> captures）、fixpoint 54,242,435、1,232 tracked files。task-25 完成前不得声称
+> 内存安全、比 Rust 安全或生产成熟。
 
 ## 1. 编译器 / runtime 基元
 

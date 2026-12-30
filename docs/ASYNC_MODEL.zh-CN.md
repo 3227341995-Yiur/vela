@@ -8,16 +8,24 @@ LLVM 编译路径同时实现**并通过 compiled+interpreted parity 测试。�
 `async lambda` 仍是第 4/6 节明确记录的受限 gap（checker 拒绝/无语法），不被本阶段
 冒充完成；C runtime 债务见第 5 节。
 
-**状态更新（main `2d84e00`，2026-12-29）**：异步核心/取消/TaskGroup 结论不变；
+**状态更新（main `c79dbc7`，2026-12-30）**：异步核心/取消/TaskGroup 结论不变；
 第 5 节提到的 C runtime 已在 P0 完全自举收口中删除（C/C++ 跟踪源 0、`runtime/`
 删除、C 运行时导出 0；async/Promise 执行器与 `vl$*` helper 由 Vela 源码/LLVM
-生成码承担，源码当前位于 `compiler/pkgs/llvm_backend/src/`，编译器为 8 包 38
-模块 workspace）。当前 async 仍是**单线程协作式 FIFO**，无 Send/Sync、M:N 并行、
-async 方法/async lambda；`std.thread` 仅 `(int) -> None` 单字入口、typed handle
-无法跨线程，`std.sync` 的 channel 仍是 `int` token、`Mutex`/`Condvar` 公开
-`to_word`/`from_word`（task-38 重做 `std.sync`/`std.thread`）；长期运行记录回收/
-GC、task-local 取消等仍缺。task-25（完整内存/借用模型）完成前不得声称比 Rust
-安全或生产成熟。详见 ROADMAP 与 FEATURE_GAP_MATRIX。
+生成码承担，源码当前位于 `compiler/pkgs/llvm_backend/src/`，编译器为 **9 包、
+40 个库模块** workspace：core、lexer、syntax、sema、interp、llvm_shim、
+llvm_sys、llvm_backend、driver；验证为 546/0（974 captures）、fixpoint
+54,242,435、1,232 tracked files）。当前 async 仍是**单线程协作式 FIFO**，无
+Send/Sync、M:N 并行、async 方法/async lambda；`std.thread` 仅 `(int) -> None`
+单字入口、typed handle 不能安全跨线程、`join` 为 `unsafe def`；`std.sync` 的
+`Channel` 已由 safety-api（`7ea5821`）改为不透明 typed handle（私有 int raw、
+无安全 codec；`channel_to_word/from_word` 与 mutex/condvar codec、free/unlock/
+wait 为 `unsafe def`），但 `Mutex`/`Condvar` 仍是 Copy typed handle、无
+RAII/Drop/guard、`Mutex<T>`+poisoning、Send/Sync、泛型通道、typed thread spawn、
+M:N 仍由 task-38 重做（未完成）。safe-refs 第一切片（`c79dbc7`）合入
+`&T`/`&mut T` 与保守词法借用检查，但无 async/Send/Sync 引用、无与 raw pointer/
+FFI 的转换，不改变 async 结论。长期运行记录回收/GC、task-local 取消等仍缺；
+task-25（完整内存/安全引用模型）仍 in_progress/未完成。task-25 完成前不得声称
+内存安全、比 Rust 安全或生产成熟。详见 ROADMAP 与 FEATURE_GAP_MATRIX。
 
 ## 0. 用户速查：`async def` / `await` / `block_on`
 
