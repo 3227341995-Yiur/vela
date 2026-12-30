@@ -53,12 +53,12 @@ task-37 已合并入 main（`765ebc9`），本文件是当时 `592cf6a` 基线�
   `checkrepo` ok，**1,056 tracked files**；seed 2,564,457 字节
   （SHA-256 `397823F3...`），解压 7,933,440 字节（SHA-256 `CF9F1F5C...`）。
   docs 已同步（本文件、FFI_BOUNDARY、PACKAGES、ROADMAP、FEATURE_GAP_MATRIX）。
-  （以上是 task-37/2d84e00 的旧门禁数字；本切片 `team/llvm-abi` 实测：fixpoint
-  **52,066,736 bytes identical**；全量 **487 passed / 0 failed**（487 checks，
-  904 captures）；`checkrepo` ok（**1,114 tracked files**）；seed **2,592,925 字节**
-  （SHA-256 `7E411F64B3E9E40603A1BD2DFF65B3277AEFBF961A68B39072598746C7FEABD5`），
+  （以上是 task-37/2d84e00 的旧门禁数字；合并 main 后的联合树实测：fixpoint
+  **52,067,667 bytes identical**；全量 **487 passed / 0 failed**（487 checks，
+  904 captures）；`checkrepo` ok（**1,114 tracked files**）；seed **2,593,107 字节**
+  （SHA-256 `280517728EBF6C1EC48AF2D6708A95755557F2FF3C1334F767223CD9B175A173`），
   解压 `build/vela.exe` **8,009,216 字节**（SHA-256
-  `875B02EF23BFF762401DDA9BAABE3C397A7D6AB90AFD19E7E1D9DFBAA085A4A9`），
+  `2D72623B3B18056F0268934BBA0AF81544985F585CD55E35D13A6167654C959A`），
   inflate/repack 往返哈希一致；详见 `docs/COMPILER_ARCHITECTURE.zh-CN.md` 末节。）
 
 ## 0. 一句话结论
